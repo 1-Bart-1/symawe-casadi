@@ -139,7 +139,7 @@ def assemble(system, layout, x, p):
     spring = unit * ca.repmat(tension, 3, 1)
     incidence = (selector(segs.src, n_points) - selector(segs.dst, n_points)).tocsc()
     ends = abs(incidence)
-    half_mass = segs.density * np.pi * (segs.diameter / 2) ** 2 * rest_length / 2
+    half_mass = rest_length * ca.DM(segs.density * np.pi * (segs.diameter / 2) ** 2 / 2)
     mass = ca.mtimes(half_mass.T, sparse_dm(ends)) + row(points.extra_mass)
     force = (ca.mtimes(spring, sparse_dm(incidence))
              + 0.5 * ca.mtimes(drag, sparse_dm(ends))
