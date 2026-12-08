@@ -20,6 +20,7 @@ function placed_beam()
     return sys
 end
 
-abspath(PROGRAM_FILE) == @__FILE__ &&
+if abspath(PROGRAM_FILE) == @__FILE__
     write(get(ARGS, 1, joinpath(@__DIR__, "..", "data", "v3_beam_structure.yml")),
           to_yaml(placed_beam()))
+end

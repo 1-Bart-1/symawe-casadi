@@ -121,4 +121,6 @@ function main(out_dir)
     end
 end
 
-abspath(PROGRAM_FILE) == @__FILE__ && main(OUT_DIR)
+if abspath(PROGRAM_FILE) == @__FILE__
+    main(OUT_DIR)
+end

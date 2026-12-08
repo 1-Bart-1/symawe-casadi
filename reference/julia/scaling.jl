@@ -62,6 +62,7 @@ function main(dir, how, sizes)
     end
 end
 
-abspath(PROGRAM_FILE) == @__FILE__ &&
+if abspath(PROGRAM_FILE) == @__FILE__
     main(ARGS[1], ARGS[2],
          length(ARGS) < 3 ? [1, 3, 10, 30, 100, 300] : parse.(Int, ARGS[3:end]))
+end
