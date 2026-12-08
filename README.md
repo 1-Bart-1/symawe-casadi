@@ -1,2 +1,53 @@
 # symawe-casadi
-Prototype: a Python + CasADi core for kite system models, dynamic and quasi-steady from one set of equations
+
+A Python + CasADi core for kite system models: one set of equations, integrated in time for
+a dynamic simulation and solved for a quasi-steady (trim) state.
+
+Each kind of component is one short function of CasADi symbols in
+`src/symawe_casadi/components.py`: segment, line and point drag, pulley, winch, wing frame,
+frame damping, panel aerodynamics, rigid body and inflated tube. `Model` compiles each once,
+maps it over every instance with `Function.map`, and wires them together with constant
+sparse matrices. CasADi derives the right-hand side and its sparse Jacobian; CVODES steps
+it in time and a Newton solve finds its trim. Nothing runs in Python per element or per
+step.
+
+It reads the awesIO structure document KiteGeometry.jl writes and SymbolicAWEModels.jl
+reads, so both sides fly the identical kite.
+
+## Install and test
+
+```bash
+pip install -e ".[test]"
+pytest
+```
+
+In a clean container, from the repository root:
+
+```bash
+docker run --rm -v "$PWD":/w -w /w python:3.12 sh -c 'pip install -q -e ".[test]" && pytest'
+```
+
+## Use
+
+```python
+from symawe_casadi import Model, io
+from symawe_casadi.simulate import Simulator
+from symawe_casadi.trim import find_trim
+
+system = io.read_structure("kite.yml", io.read_settings("settings.yml"))
+model = Model(system)
+x, p = model.initial_state(), model.initial_parameters()
+x = Simulator(model, dt=0.05).step(x, p)      # one step in time
+x_trim = find_trim(model, x, p)               # the state at rest nearby
+```
+
+## Studies
+
+- `scripts/scaling.py` and `reference/julia/scaling.jl`: build time and time per step against
+  model size, here and on SymbolicAWEModels.jl's kernel backend, on the same documents.
+  `scripts/plot_scaling.py` draws the figure.
+- `reference/julia/fly_v3.jl` and `scripts/fly_v3.py`: the V3 kite flown on both sides on the
+  same manoeuvre.
+- `scripts/count_lines.py`: lines of code here and in SymbolicAWEModels.jl for the same
+  features.
+- `docs/awetrim_shared_core.md`: what a core shared with AWETrim would look like.

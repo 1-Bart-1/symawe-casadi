@@ -52,6 +52,8 @@ def copies(system, n, spacing=50.0):
     """`n` copies of `system`, side by side `spacing` [m] apart, none touching another."""
     if n == 1:
         return system
+    if len(system.bodies):
+        raise ValueError("copies of a kite with rigid bodies are not supported")
     points, segs, pulleys = system.points, system.segments, system.pulleys
     n_points, n_segments = len(points), len(segs)
     shift = lambda k: points.pos + [0.0, k * spacing, 0.0]
@@ -64,7 +66,8 @@ def copies(system, n, spacing=50.0):
                        pos=np.vstack([shift(k) for k in range(n)]),
                        fixed=stack(points.fixed), extra_mass=stack(points.extra_mass),
                        area=stack(points.area), drag_coeff=stack(points.drag_coeff),
-                       damping_b=stack(points.damping_b)),
+                       damping_b=stack(points.damping_b), body=stack(points.body),
+                       tube=stack(points.tube)),
         segments=replace(segs, names=names(segs.names),
                          src=np.concatenate([segs.src + offset(n_points, k) for k in range(n)]),
                          dst=np.concatenate([segs.dst + offset(n_points, k) for k in range(n)]),

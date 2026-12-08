@@ -31,7 +31,9 @@ def split_lines(system, n_parts):
         fixed=np.r_[points.fixed, np.zeros(new_idx.size, bool)],
         extra_mass=np.r_[points.extra_mass, zeros], area=np.r_[points.area, zeros],
         drag_coeff=np.r_[points.drag_coeff, zeros],
-        damping_b=np.vstack([points.damping_b, np.zeros((new_idx.size, 3))]))
+        damping_b=np.vstack([points.damping_b, np.zeros((new_idx.size, 3))]),
+        body=np.r_[points.body, -np.ones(new_idx.size, int)],
+        tube=np.r_[points.tube, -np.ones(new_idx.size, int)])
 
     chain = np.hstack([segs.src[split, None], new_idx, segs.dst[split, None]])
     kept = np.setdiff1d(np.arange(len(segs)), split)
