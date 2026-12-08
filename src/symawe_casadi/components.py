@@ -187,3 +187,118 @@ def panel_forces(le_1, te_1, le_2, te_2, inflow_1, inflow_2, rho_1, rho_2, induc
     force = panel_load * (cl * lift_dir + cd * drag_dir)
     couple = panel_load * cm * z
     return 0.75 * force + couple, 0.25 * force - couple
+
+
+# ---- rigid bodies and inflated tubes -------------------------------------------------------
+
+QUAT_NORM_GAIN = 10.0
+TUBE_SHEAR_COEFF = 8 / 9
+BREUKELS_2011 = (6582.82, -272.43, 40852.38, 14.31, 271865251.42, 215.93, 14021.79, -589.05,
+                 322.55, 0.0239, 5.3833, 0.0461, 1467.0, 40.908, -191.8, 47.406, -17703.0,
+                 358.05, 0.0918)
+
+
+def quat_rotation(q):
+    """Rotation matrix of the scalar-first quaternion `q`, which need not be unit."""
+    w, x, y, z = q[0], q[1], q[2], q[3]
+    s = 2 / (w**2 + x**2 + y**2 + z**2)
+    return ca.vertcat(
+        ca.horzcat(1 - s * (y**2 + z**2), s * (x * y - z * w), s * (x * z + y * w)),
+        ca.horzcat(s * (x * y + z * w), 1 - s * (x**2 + z**2), s * (y * z - x * w)),
+        ca.horzcat(s * (x * z - y * w), s * (y * z + x * w), 1 - s * (x**2 + y**2)))
+
+
+def quat_rate(q, omega_b):
+    """Rate of the body-to-world quaternion `q` at body-frame spin `omega_b` [rad/s], drawn
+    back to unit norm."""
+    w1, w2, w3 = omega_b[0], omega_b[1], omega_b[2]
+    spin = ca.vertcat(ca.horzcat(0, -w1, -w2, -w3), ca.horzcat(w1, 0, w3, -w2),
+                      ca.horzcat(w2, -w3, 0, w1), ca.horzcat(w3, w2, -w1, 0))
+    return 0.5 * ca.mtimes(spin, q) + QUAT_NORM_GAIN * (1 - ca.sumsqr(q)) * q
+
+
+def body_angular_acceleration(moment_b, omega_b, inertia_b):
+    """Euler's equations [rad/s^2] for principal moments of inertia `inertia_b` [kg m^2]."""
+    return (moment_b - ca.cross(omega_b, inertia_b * omega_b)) / inertia_b
+
+
+def element_frame(pos_a, pos_b, y_a):
+    """Axes [e1 e2 e3] of a tube element and its length: e1 along the chord, e2 the part of
+    body A's y axis `y_a` across it."""
+    chord = pos_b - pos_a
+    length = smooth_norm(chord)
+    e1 = chord / length
+    across = y_a - ca.dot(y_a, e1) * e1
+    e2 = across / smooth_norm(across)
+    return ca.horzcat(e1, e2, ca.cross(e1, e2)), length
+
+
+def rotation_vector(d):
+    """Small-angle rotation vector of the rotation matrix `d`."""
+    return 0.5 * ca.vertcat(d[2, 1] - d[1, 2], d[0, 2] - d[2, 0], d[1, 0] - d[0, 1])
+
+
+def timoshenko_wrench(stretch, theta_a, theta_b, rest_length, shear_coeff, axial_stiffness,
+                      shear_stiffness, torsion_stiffness, bending_stiffness):
+    """Forces and moments [N, N m] at both ends of a two-node Timoshenko element, element
+    frame, for its stretch [m] and end rotations [rad]; bending is the same about both axes."""
+    phi = 12 * bending_stiffness / (shear_coeff * shear_stiffness * rest_length**2)
+    bend = bending_stiffness / (rest_length * (1 + phi))
+    shear = 6 * bending_stiffness / (rest_length**2 * (1 + phi))
+    twist = torsion_stiffness / rest_length * (theta_a[0] - theta_b[0])
+    axial = axial_stiffness * stretch / rest_length
+    force_a = ca.vertcat(axial, -shear * (theta_a[2] + theta_b[2]),
+                         shear * (theta_a[1] + theta_b[1]))
+    near = lambda own, other: -bend * ((4 + phi) * own + (2 - phi) * other)
+    moment_a = ca.vertcat(-twist, near(theta_a[1], theta_b[1]), near(theta_a[2], theta_b[2]))
+    moment_b = ca.vertcat(twist, near(theta_b[1], theta_a[1]), near(theta_b[2], theta_a[2]))
+    return force_a, moment_a, -force_a, moment_b
+
+
+def tube_deformation(pos_a, pos_b, rot_a, rot_b, rest_rot_a, rest_rot_b):
+    """Element axes, length [m] and end rotations [rad] of a tube between two bodies;
+    `rest_rot_*` is each body's rotation relative to the element at rest."""
+    axes, length = element_frame(pos_a, pos_b, rot_a[:, 1])
+    rotation = lambda rot, rest: rotation_vector(ca.mtimes([axes.T, rot, rest.T]))
+    return axes, length, rotation(rot_a, rest_rot_a), rotation(rot_b, rest_rot_b)
+
+
+def tube_loads(pos_a, pos_b, vel_a, vel_b, omega_a, omega_b, axes, length, theta_a, theta_b,
+               rest_length, shear_coeff, axial_stiffness, shear_stiffness, torsion_stiffness,
+               bending_stiffness, damping):
+    """World forces and moments [N, N m] a tube puts on its two bodies: the element's
+    stiffness acting on its deformation plus `damping` [s] times its deformation rate."""
+    rel_vel = vel_b - vel_a
+    frame_spin = ca.dot(axes[:, 0], omega_a) * axes[:, 0] + ca.cross(axes[:, 0], rel_vel) / length
+    rates = (ca.dot(rel_vel, axes[:, 0]), ca.mtimes(axes.T, omega_a - frame_spin),
+             ca.mtimes(axes.T, omega_b - frame_spin))
+    rigidities = (rest_length, shear_coeff, axial_stiffness, shear_stiffness, torsion_stiffness,
+                  bending_stiffness)
+    elastic = timoshenko_wrench(length - rest_length, theta_a, theta_b, *rigidities)
+    viscous = timoshenko_wrench(*(damping * rate for rate in rates), *rigidities)
+    return tuple(ca.mtimes(axes, e + v) for e, v in zip(elastic, viscous))
+
+
+def tube_point(pos_a, axes, length, theta_a, theta_b, frac, offset):
+    """Position of a point riding the deflected centreline of a tube at chord fraction `frac`,
+    with `offset` [m] from it in the element frame (cubic Hermite shape)."""
+    n2 = length * (frac - 2 * frac**2 + frac**3)
+    n4 = length * (frac**3 - frac**2)
+    across = n2 * theta_a[2] + n4 * theta_b[2]
+    normal = -(n2 * theta_a[1] + n4 * theta_b[1])
+    return (pos_a + frac * length * axes[:, 0] + across * axes[:, 1] + normal * axes[:, 2]
+            + ca.mtimes(axes, offset))
+
+
+def tube_rigidities(diameter, pressure):
+    """Axial, shear, torsion and bending stiffness [N, N, N m^2, N m^2] of an inflated tube of
+    `diameter` [m] at `pressure` [Pa], Breukels' 2011 fit."""
+    c = BREUKELS_2011
+    r, p = diameter / 2, pressure / 1e5
+    torsion = (((c[12] * r + c[13]) * p + c[14] * r + c[15])
+               * (c[16] * r**4 * ca.log(p) + c[17] * r**3 + c[18]))
+    area, second_moment = ca.pi * r**2, ca.pi * r**4 / 4
+    shear = torsion / (2 * second_moment) * area
+    slope = (c[4] * r**5 + c[5]) * p + c[6] * r + c[7]
+    bending = slope / (3 * (1 - slope / (TUBE_SHEAR_COEFF * shear)))
+    return bending * area / second_moment, shear, torsion, bending

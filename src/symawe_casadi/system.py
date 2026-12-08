@@ -49,9 +49,23 @@ class Points:
     drag_coeff: np.ndarray
     damping_b: np.ndarray
     "damping [1/s] per wing body axis against the frame following the wing, (n, 3)"
+    body: np.ndarray = None
+    "body a point rides rigidly, where it is placed, -1 for none"
+    tube: np.ndarray = None
+    "tube whose deflected centreline a point rides, where it is placed, -1 for none"
+
+    def __post_init__(self):
+        for name in ("body", "tube"):
+            if getattr(self, name) is None:
+                setattr(self, name, -np.ones(len(self.names), int))
 
     def __len__(self):
         return len(self.names)
+
+    @property
+    def free(self):
+        """Whether each point moves on its own, with a state of its own."""
+        return ~self.fixed & (self.body < 0) & (self.tube < 0)
 
 
 @dataclass
@@ -178,6 +192,64 @@ class Wing:
 
 
 @dataclass
+class Bodies:
+    """Rigid bodies, each with its centre of mass at its origin and its principal axes along
+    its frame."""
+
+    names: list
+    pos: np.ndarray
+    "(n, 3) [m]"
+    quat: np.ndarray
+    "body-to-world rotation, scalar first, (n, 4)"
+    mass: np.ndarray
+    "[kg], without the points riding it"
+    inertia: np.ndarray
+    "principal moments of inertia [kg m^2], (n, 3)"
+    fixed: np.ndarray = None
+    "whether a body is held where it is placed"
+
+    def __post_init__(self):
+        if self.fixed is None:
+            self.fixed = np.zeros(len(self.names), bool)
+
+    def __len__(self):
+        return len(self.names)
+
+
+@dataclass
+class Tubes:
+    """Inflated tubes joining two bodies, each a two-node Timoshenko element unstrained in the
+    bodies' initial pose."""
+
+    names: list
+    body_a: np.ndarray
+    body_b: np.ndarray
+    axial_stiffness: np.ndarray
+    "EA [N]"
+    shear_stiffness: np.ndarray
+    "GA [N]"
+    torsion_stiffness: np.ndarray
+    "GJ [N m^2]"
+    bending_stiffness: np.ndarray
+    "EI [N m^2], the same about both axes"
+    shear_coeff: np.ndarray
+    damping: np.ndarray
+    "Rayleigh stiffness-proportional damping [s]"
+
+    def __len__(self):
+        return len(self.names)
+
+
+def no_bodies():
+    return Bodies(names=[], pos=np.zeros((0, 3)), quat=np.zeros((0, 4)), mass=np.zeros(0),
+                  inertia=np.zeros((0, 3)))
+
+
+def no_tubes():
+    return Tubes([], *(np.zeros(0, int),) * 2, *(np.zeros(0),) * 6)
+
+
+@dataclass
 class KiteSystem:
     """Everything a model is assembled from."""
 
@@ -188,3 +260,5 @@ class KiteSystem:
     winches: Winches
     wing: Wing
     environment: Environment
+    bodies: Bodies = field(default_factory=no_bodies)
+    tubes: Tubes = field(default_factory=no_tubes)

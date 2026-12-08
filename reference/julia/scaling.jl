@@ -2,14 +2,14 @@
 # Build time and time per step of SymbolicAWEModels.jl's kernel backend on the structure
 # documents scripts/scaling.py writes, with the same step, tolerance and wind.
 #
-#   julia --project=reference/julia reference/julia/scaling.jl <dir> [parts ...]
+#   julia --project=reference/julia reference/julia/scaling.jl <dir> lines|kites [n ...]
 
 using SymbolicAWEModels, KiteGeometry, KiteUtils, V3Kite, LinearAlgebra
 using SymbolicAWEModels: init!, next_step!
 
 const DT = 0.05
 const TOLERANCE = 1e-6
-const N_STEPS = 10
+const N_STEPS = 3
 
 "CPU seconds of this process."
 cpu_time() = ccall(:clock, Clong, ()) / 1e6
@@ -49,12 +49,12 @@ function measure(path, set)
             step=sort(steps)[cld(N_STEPS, 2)])
 end
 
-function main(dir, parts)
+function main(dir, how, sizes)
     set = settings()
-    open(joinpath(dir, "scaling_julia.csv"), "w") do io
-        println(io, "parts,states,build,rhs,first_step,step")
-        for n in parts
-            row = measure(joinpath(dir, "v3_lines_$n.yml"), set)
+    open(joinpath(dir, "scaling_julia_$how.csv"), "w") do io
+        println(io, "n,states,build,rhs,first_step,step")
+        for n in sizes
+            row = measure(joinpath(dir, "v3_$(how)_$n.yml"), set)
             println(io, join((n, row...), ","))
             flush(io)
             println(join((n, row...), ","))
@@ -63,4 +63,5 @@ function main(dir, parts)
 end
 
 abspath(PROGRAM_FILE) == @__FILE__ &&
-    main(ARGS[1], isempty(ARGS[2:end]) ? [1, 3, 10, 30, 100, 300] : parse.(Int, ARGS[2:end]))
+    main(ARGS[1], ARGS[2],
+         length(ARGS) < 3 ? [1, 3, 10, 30, 100, 300] : parse.(Int, ARGS[3:end]))

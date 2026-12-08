@@ -22,6 +22,14 @@ def compile_component(name, equations, *sizes):
     return ca.Function(name, args, list(outputs))
 
 
+def mapped(function, n, *args):
+    """`function` evaluated over `n` instances, its outputs side by side; none when `n` is 0."""
+    if n:
+        return function.map(n)(*args)
+    empty = tuple(ca.SX(function.size1_out(i), 0) for i in range(function.n_out()))
+    return empty if len(empty) > 1 else empty[0]
+
+
 def sparse_dm(matrix):
     """A scipy sparse matrix as a CasADi sparse constant."""
     matrix = sp.csc_matrix(matrix)
@@ -64,12 +72,15 @@ class Layout:
     n_tethers: int
     n_winches: int
     n_panels: int
+    n_bodies: int
 
     def x_slices(self):
-        n_free = len(self.free)
+        n_free, n_bodies = len(self.free), self.n_bodies
         return slices(dict(pos=3 * n_free, vel=3 * n_free, pulley_len=self.n_pulleys,
                            pulley_vel=self.n_pulleys, tether_len=self.n_tethers,
-                           winch_vel=self.n_winches))
+                           winch_vel=self.n_winches, body_pos=3 * n_bodies,
+                           body_vel=3 * n_bodies, body_quat=4 * n_bodies,
+                           body_omega=3 * n_bodies))
 
     def p_slices(self):
         return slices(dict(rest_length=self.n_segments, torque=self.n_winches,
@@ -87,12 +98,13 @@ class Model:
     def __init__(self, system):
         self.system = system
         mesh = system.wing.mesh if system.wing else None
-        self.layout = Layout(free=np.flatnonzero(~system.points.fixed),
+        self.layout = Layout(free=np.flatnonzero(system.points.free),
                              n_points=len(system.points), n_segments=len(system.segments),
                              n_pulleys=len(system.pulleys), n_tethers=len(system.tethers),
                              n_winches=len(system.winches),
-                             n_panels=0 if mesh is None else len(mesh.chord_weight))
-        self.x = ca.SX.sym("x", self.layout.x_slices()["winch_vel"].stop)
+                             n_panels=0 if mesh is None else len(mesh.chord_weight),
+                             n_bodies=len(system.bodies))
+        self.x = ca.SX.sym("x", self.layout.x_slices()["body_omega"].stop)
         self.p = ca.SX.sym("p", self.layout.p_slices()["induced_vel"].stop)
         derivative, outputs = assemble(system, self.layout, self.x, self.p)
         self.xdot = derivative
@@ -109,6 +121,8 @@ class Model:
         x[sl["pos"]] = system.points.pos[self.layout.free].ravel()
         x[sl["pulley_len"]] = system.segments.rest_length[system.pulleys.segments[:, 0]]
         x[sl["tether_len"]] = system.tethers.length
+        x[sl["body_pos"]] = system.bodies.pos.ravel()
+        x[sl["body_quat"]] = system.bodies.quat.ravel()
         return x
 
     def initial_parameters(self):
@@ -125,8 +139,12 @@ def assemble(system, layout, x, p):
     n_points, n_free = layout.n_points, len(layout.free)
 
     place = sparse_dm(selector(layout.free, n_points))
-    pos = ca.mtimes(ca.reshape(x[xs["pos"]], 3, n_free), place) + points.pos.T * points.fixed
-    vel = ca.mtimes(ca.reshape(x[xs["vel"]], 3, n_free), place)
+    bodies = body_motion(system.bodies, layout, x)
+    tubes = tube_deformations(system, bodies)
+    ride_pos, ride_vel = riding_point_motion(system, bodies, tubes)
+    pos = (ca.mtimes(ca.reshape(x[xs["pos"]], 3, n_free), place) + points.pos.T * points.fixed
+           + ride_pos)
+    vel = ca.mtimes(ca.reshape(x[xs["vel"]], 3, n_free), place) + ride_vel
     height = pos[2, :]
     wind = ca.mtimes(ca.DM(env.wind_ground),
                      ca.SX.ones(1, n_points)
@@ -160,9 +178,10 @@ def assemble(system, layout, x, p):
     derivative = ca.vertcat(
         x[xs["vel"]], ca.vec(acc[:, layout.free]), x[xs["pulley_vel"]],
         pulley_accelerations(system, tension, x[xs["pulley_vel"]]), tether_vel,
-        winch_accelerations(system, spring, x[xs["winch_vel"]], p[ps["torque"]]))
+        winch_accelerations(system, spring, x[xs["winch_vel"]], p[ps["torque"]]),
+        body_derivative(system, bodies, tubes, pos, force, mass))
     outputs.update(pos=pos, vel=vel, tension=tension, rest_length=rest_length, mass=mass,
-                   force=force)
+                   force=force, body_pos=bodies["pos"], body_quat=bodies["quat"])
     return derivative, outputs
 
 
@@ -220,8 +239,8 @@ def segment_loads(system, pos, vel, wind, rest_length, rest_rate):
 
     segment = compile_component("segment", equations, *([3] * 6), *([1] * 8))
     src, dst = segs.src, segs.dst
-    return segment.map(len(segs))(
-        pos[:, src], pos[:, dst], vel[:, src], vel[:, dst], wind[:, src], wind[:, dst],
+    return mapped(
+        segment, len(segs), pos[:, src], pos[:, dst], vel[:, src], vel[:, dst], wind[:, src], wind[:, dst],
         rest_length.T, rest_rate.T, row(segs.unit_stiffness), row(segs.unit_damping),
         row(segs.compression_frac), row(segs.compression_damping_frac), row(segs.diameter),
         row(env.cd_tether * segs.has_drag))
@@ -230,7 +249,8 @@ def segment_loads(system, pos, vel, wind, rest_length, rest_rate):
 def point_drags(points, apparent_wind, rho):
     """Drag [N] of every point."""
     drag = compile_component("point_drag", phys.point_drag, 3, 1, 1, 1)
-    return drag.map(len(points))(apparent_wind, rho, row(points.drag_coeff), row(points.area))
+    return mapped(drag, len(points), apparent_wind, rho, row(points.drag_coeff),
+                  row(points.area))
 
 
 def pulley_accelerations(system, tension, pulley_vel):
@@ -351,3 +371,174 @@ def parameters_of(model, rest_length, torque=None, induced_vel=None):
     if induced_vel is not None:
         p[sl["induced_vel"]] = np.asarray(induced_vel).T.ravel()
     return p
+
+
+def blocks(indices, size=3):
+    """Columns of the `size`-wide blocks `indices` of a horizontally stacked matrix."""
+    return (size * np.asarray(indices)[:, None] + np.arange(size)).ravel()
+
+
+def body_motion(bodies, layout, x):
+    """Position, velocity, rotation and spin of every body from the state."""
+    xs, n = layout.x_slices(), len(bodies)
+    motion = dict(pos=ca.reshape(x[xs["body_pos"]], 3, n), vel=ca.reshape(x[xs["body_vel"]], 3, n),
+                  quat=ca.reshape(x[xs["body_quat"]], 4, n),
+                  omega_b=ca.reshape(x[xs["body_omega"]], 3, n))
+    if not n:
+        return motion
+    motion["rotation"] = compile_component("rotation", phys.quat_rotation, 4).map(n)(
+        motion["quat"])
+    spin = compile_component("spin", lambda rot, w: ca.mtimes(rot, w), (3, 3), 3)
+    motion["omega"] = spin.map(n)(motion["rotation"], motion["omega_b"])
+    return motion
+
+
+def tube_rest(system):
+    """Rest length [m] of every tube and the rotation of each end body relative to its
+    element at rest, from the bodies' initial pose."""
+    bodies, tubes = system.bodies, system.tubes
+    rotation = compile_component("rotation", phys.quat_rotation, 4)
+    frame = compile_component("element_frame", phys.element_frame, 3, 3, 3)
+    rest_length, rest_a, rest_b = np.zeros(len(tubes)), [], []
+    for k, (a, b) in enumerate(zip(tubes.body_a, tubes.body_b)):
+        rot_a, rot_b = (rotation(bodies.quat[i]).full() for i in (a, b))
+        axes, length = (v.full() for v in frame(bodies.pos[a], bodies.pos[b], rot_a[:, 1]))
+        rest_length[k] = length.item()
+        rest_a.append(axes.T @ rot_a)
+        rest_b.append(axes.T @ rot_b)
+    return rest_length, np.hstack(rest_a or [np.zeros((3, 0))]), np.hstack(rest_b or [np.zeros((3, 0))])
+
+
+def tube_deformations(system, bodies):
+    """Element axes, length and end rotations of every tube."""
+    tubes = system.tubes
+    if not len(tubes):
+        return {}
+    rest_length, rest_a, rest_b = tube_rest(system)
+    a, b = tubes.body_a, tubes.body_b
+    deform = compile_component("tube_deformation", phys.tube_deformation, 3, 3, (3, 3), (3, 3),
+                               (3, 3), (3, 3))
+    rot = bodies["rotation"]
+    axes, length, theta_a, theta_b = deform.map(len(tubes))(
+        bodies["pos"][:, a], bodies["pos"][:, b], rot[:, blocks(a)], rot[:, blocks(b)],
+        ca.DM(rest_a), ca.DM(rest_b))
+    return dict(axes=axes, length=length, theta_a=theta_a, theta_b=theta_b,
+                rest_length=rest_length)
+
+
+def ride_constants(system):
+    """Where each riding point sits: on its body, in the body frame; on its tube, the chord
+    fraction and the offset in the tube's frame, from the initial pose."""
+    points, bodies, tubes = system.points, system.bodies, system.tubes
+    rotation = compile_component("rotation", phys.quat_rotation, 4)
+    frame = compile_component("element_frame", phys.element_frame, 3, 3, 3)
+    on_body = np.flatnonzero((points.body >= 0) & (points.tube < 0))
+    anchor = np.array([rotation(bodies.quat[points.body[k]]).full().T
+                       @ (points.pos[k] - bodies.pos[points.body[k]]) for k in on_body])
+    on_tube = np.flatnonzero(points.tube >= 0)
+    frac, offset = np.zeros(len(on_tube)), np.zeros((len(on_tube), 3))
+    for j, k in enumerate(on_tube):
+        a, b = tubes.body_a[points.tube[k]], tubes.body_b[points.tube[k]]
+        axes, length = (v.full() for v in frame(bodies.pos[a], bodies.pos[b],
+                                                rotation(bodies.quat[a]).full()[:, 1]))
+        rel = points.pos[k] - bodies.pos[a]
+        frac[j] = np.clip(rel @ axes[:, 0] / length.item(), 0, 1)
+        offset[j] = axes.T @ (rel - frac[j] * length.item() * axes[:, 0])
+    return on_body, anchor.reshape(-1, 3), on_tube, frac, offset
+
+
+def riding_point_motion(system, bodies, tubes):
+    """Position and velocity of every point riding a body or a tube, zero elsewhere."""
+    n_points = len(system.points)
+    on_body, anchor, on_tube, frac, offset = ride_constants(system)
+    pos, vel = ca.SX.zeros(3, n_points), ca.SX.zeros(3, n_points)
+    if len(on_body):
+        body = system.points.body[on_body]
+
+        def on_body_motion(body_pos, body_vel, rot, omega, anchor_b):
+            arm = ca.mtimes(rot, anchor_b)
+            return body_pos + arm, body_vel + ca.cross(omega, arm)
+
+        motion = compile_component("body_point", on_body_motion, 3, 3, (3, 3), 3, 3)
+        ride_pos, ride_vel = motion.map(len(on_body))(
+            bodies["pos"][:, body], bodies["vel"][:, body], bodies["rotation"][:, blocks(body)],
+            bodies["omega"][:, body], anchor.T)
+        place = sparse_dm(selector(on_body, n_points))
+        pos, vel = pos + ca.mtimes(ride_pos, place), vel + ca.mtimes(ride_vel, place)
+    if len(on_tube):
+        tube = system.points.tube[on_tube]
+        a, b = system.tubes.body_a[tube], system.tubes.body_b[tube]
+
+        def on_tube_motion(pos_a, pos_b, vel_a, vel_b, omega_a, omega_b, axes, length,
+                           theta_a, theta_b, frac, offset):
+            point = phys.tube_point(pos_a, axes, length, theta_a, theta_b, frac, offset)
+            blend = ((1 - frac) * (vel_a + ca.cross(omega_a, point - pos_a))
+                     + frac * (vel_b + ca.cross(omega_b, point - pos_b)))
+            return point, blend
+
+        motion = compile_component("tube_point", on_tube_motion, *([3] * 6), (3, 3), 1, 3, 3,
+                                   1, 3)
+        ride_pos, ride_vel = motion.map(len(on_tube))(
+            bodies["pos"][:, a], bodies["pos"][:, b], bodies["vel"][:, a], bodies["vel"][:, b],
+            bodies["omega"][:, a], bodies["omega"][:, b], tubes["axes"][:, blocks(tube)],
+            tubes["length"][:, tube], tubes["theta_a"][:, tube], tubes["theta_b"][:, tube],
+            row(frac), offset.T)
+        place = sparse_dm(selector(on_tube, n_points))
+        pos, vel = pos + ca.mtimes(ride_pos, place), vel + ca.mtimes(ride_vel, place)
+    return pos, vel
+
+
+def tube_wrenches(tube_set, bodies, tubes, to):
+    """Force and moment on every body from the tubes joining it."""
+    a, b = tube_set.body_a, tube_set.body_b
+    loads = compile_component("tube_loads", phys.tube_loads, *([3] * 6), (3, 3), 1, 3, 3,
+                              *([1] * 7))
+    force_a, moment_a, force_b, moment_b = loads.map(len(tube_set))(
+        bodies["pos"][:, a], bodies["pos"][:, b], bodies["vel"][:, a], bodies["vel"][:, b],
+        bodies["omega"][:, a], bodies["omega"][:, b], tubes["axes"], tubes["length"],
+        tubes["theta_a"], tubes["theta_b"], row(tubes["rest_length"]),
+        row(tube_set.shear_coeff), row(tube_set.axial_stiffness),
+        row(tube_set.shear_stiffness), row(tube_set.torsion_stiffness),
+        row(tube_set.bending_stiffness), row(tube_set.damping))
+    return (ca.mtimes(force_a, to(a)) + ca.mtimes(force_b, to(b)),
+            ca.mtimes(moment_a, to(a)) + ca.mtimes(moment_b, to(b)))
+
+
+def body_derivative(system, bodies, tubes, pos, force, mass):
+    """Rate of every body's state: the loads of its tubes and of the points riding it."""
+    body_set, tube_set, env = system.bodies, system.tubes, system.environment
+    n = len(body_set)
+    if not n:
+        return ca.SX(0, 1)
+    body_force, body_moment = ca.SX.zeros(3, n), ca.SX.zeros(3, n)
+    to = lambda idx, weights=None: sparse_dm(selector(idx, n, weights))
+    if len(tube_set):
+        body_force, body_moment = tube_wrenches(tube_set, bodies, tubes, to)
+
+    points = system.points
+    on_body = np.flatnonzero((points.body >= 0) & (points.tube < 0))
+    on_tube = np.flatnonzero(points.tube >= 0)
+    _, _, _, frac, _ = ride_constants(system)
+    carriers = np.r_[points.body[on_body], tube_set.body_a[points.tube[on_tube]],
+                     tube_set.body_b[points.tube[on_tube]]]
+    riders = np.r_[on_body, on_tube, on_tube]
+    share = np.r_[np.ones(len(on_body)), 1 - frac, frac]
+    if len(riders):
+        load = force[:, riders] * ca.repmat(row(share), 3, 1)
+        arm = pos[:, riders] - bodies["pos"][:, carriers]
+        torque = compile_component("torque", ca.cross, 3, 3).map(len(riders))(arm, load)
+        body_force += ca.mtimes(load, to(carriers))
+        body_moment += ca.mtimes(torque, to(carriers))
+    total_mass = row(body_set.mass) + ca.mtimes(mass[:, on_body], to(points.body[on_body]))
+    body_force -= ca.mtimes(ca.DM([0, 0, env.g]), row(body_set.mass))
+    euler = compile_component(
+        "body_rates", lambda q, w, rot, moment, inertia: (
+            phys.quat_rate(q, w),
+            phys.body_angular_acceleration(ca.mtimes(rot.T, moment), w, inertia)),
+        4, 3, (3, 3), 3, 3)
+    quat_rate, omega_rate = euler.map(n)(bodies["quat"], bodies["omega_b"], bodies["rotation"],
+                                         body_moment, ca.DM(body_set.inertia.T))
+    moving = row(~body_set.fixed)
+    held = lambda rate: ca.vec(rate * ca.repmat(moving, rate.shape[0], 1))
+    return ca.vertcat(held(bodies["vel"]), held(body_force / ca.repmat(total_mass, 3, 1)),
+                      held(quat_rate), held(omega_rate))

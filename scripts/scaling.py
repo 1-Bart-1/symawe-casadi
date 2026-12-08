@@ -1,6 +1,10 @@
-"""Build time and time per step of the V3 structure with its lines split ever finer.
+"""Build time and time per step of the V3 structure, grown two ways.
 
-    python scripts/scaling.py <structure.yml> <settings.yml> <out_dir> [parts ...]
+    python scripts/scaling.py <structure.yml> <settings.yml> <out_dir> lines|kites [n ...]
+
+`lines` splits every line into `n` segments: one coupled system that grows stiffer. `kites`
+flies `n` copies of the kite side by side: independent blocks, so the curve is the cost of
+evaluating elements alone. Where the two curves part, the time goes into the solve.
 
 The wing is held fixed, so the bridle, the control unit and the tether hang from it in the
 wind; every line takes its placed length as rest length. Each refinement is written as a
@@ -28,18 +32,55 @@ N_STEPS = 3
 
 
 def held_wing_structure(structure, settings):
-    """The kite with its wing points fixed and every line relaxed at its placed length."""
+    """The kite with its wing points fixed, no winch, and every line relaxed at its placed
+    length."""
     system = io.read_structure(structure, settings)
     segs, points = system.segments, system.points
     wing = np.unique(np.r_[segs.src[~segs.has_drag], segs.dst[~segs.has_drag]])
     placed = np.linalg.norm(points.pos[segs.dst] - points.pos[segs.src], axis=1)
+    no_winch = replace(system.winches, **{f: v[:0] for f, v in vars(system.winches).items()})
     return replace(
-        system, wing=None,
+        system, wing=None, winches=no_winch,
         points=replace(points, fixed=points.fixed | np.isin(np.arange(len(points)), wing)),
         segments=replace(segs, rest_length=placed,
                          unit_damping=LINE_DAMPING * segs.unit_stiffness),
         tethers=replace(system.tethers,
                         length=np.array([placed[m].sum() for m in system.tethers.segments])))
+
+
+def copies(system, n, spacing=50.0):
+    """`n` copies of `system`, side by side `spacing` [m] apart, none touching another."""
+    if n == 1:
+        return system
+    points, segs, pulleys = system.points, system.segments, system.pulleys
+    n_points, n_segments = len(points), len(segs)
+    shift = lambda k: points.pos + [0.0, k * spacing, 0.0]
+    stack = lambda values: np.concatenate([values] * n)
+    offset = lambda size, k: k * size
+    names = lambda labels: [f"{label}_{k}" for k in range(n) for label in labels]
+    return replace(
+        system, wing=None,
+        points=replace(points, names=names(points.names),
+                       pos=np.vstack([shift(k) for k in range(n)]),
+                       fixed=stack(points.fixed), extra_mass=stack(points.extra_mass),
+                       area=stack(points.area), drag_coeff=stack(points.drag_coeff),
+                       damping_b=stack(points.damping_b)),
+        segments=replace(segs, names=names(segs.names),
+                         src=np.concatenate([segs.src + offset(n_points, k) for k in range(n)]),
+                         dst=np.concatenate([segs.dst + offset(n_points, k) for k in range(n)]),
+                         **{field: stack(getattr(segs, field)) for field in (
+                             "rest_length", "diameter", "density", "unit_stiffness",
+                             "unit_damping", "compression_frac", "compression_damping_frac",
+                             "has_drag")}),
+        pulleys=replace(pulleys, segments=np.vstack([pulleys.segments + offset(n_segments, k)
+                                                     for k in range(n)]),
+                        efficiency=stack(pulleys.efficiency), damping=stack(pulleys.damping),
+                        friction_epsilon=stack(pulleys.friction_epsilon)),
+        tethers=replace(system.tethers,
+                        segments=[[s + offset(n_segments, k) for s in members]
+                                  for k in range(n) for members in system.tethers.segments],
+                        length=stack(system.tethers.length)),
+    )
 
 
 def cpu_time(call):
@@ -75,16 +116,19 @@ def measure(system):
                 solver_steps=simulator.integrator.stats()["nsteps"])
 
 
-def main(structure, settings, out_dir, *parts):
+GROW = {"lines": split_lines, "kites": copies}
+
+
+def main(structure, settings, out_dir, how, *sizes):
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     base = held_wing_structure(structure, io.read_settings(settings))
-    with open(out_dir / "scaling_python.csv", "w", newline="") as file:
+    with open(out_dir / f"scaling_python_{how}.csv", "w", newline="") as file:
         writer = None
-        for n_parts in map(int, parts or (1, 3, 10, 30, 100, 300)):
-            system = split_lines(base, n_parts)
-            io.write_structure(system, out_dir / f"v3_lines_{n_parts}.yml", f"v3_lines_{n_parts}")
-            row = dict(parts=n_parts, segments=len(system.segments), **measure(system))
+        for n in map(int, sizes or (1, 3, 10, 30, 100, 300)):
+            system = GROW[how](base, n)
+            io.write_structure(system, out_dir / f"v3_{how}_{n}.yml", f"v3_{how}_{n}")
+            row = dict(n=n, segments=len(system.segments), **measure(system))
             writer = writer or csv.DictWriter(file, fieldnames=list(row))
             if file.tell() == 0:
                 writer.writeheader()
