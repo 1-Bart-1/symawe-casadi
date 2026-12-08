@@ -47,7 +47,7 @@ end
 Cold-start solve; returns CL, CD, CS, CMx, CMy, CMz.
 """
 function coefficients(solver, body)
-    if isdefined(VortexStepMethod, :solve)
+    if Base.isexported(VortexStepMethod, :solve)
         results = solve(solver, body, nothing)
         return [results[key] for key in ("cl", "cd", "cs", "cmx", "cmy", "cmz")]
     end
