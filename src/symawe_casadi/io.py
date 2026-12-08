@@ -12,9 +12,11 @@ from dataclasses import replace
 import numpy as np
 import yaml
 
-from .system import (AeroMesh, Environment, Points, Pulleys, Segments, Tethers, Winches, Wing,
-                     KiteSystem)
+from . import components as phys
+from .system import (AeroMesh, Bodies, Environment, Points, Pulleys, Segments, Tethers, Tubes,
+                     Winches, Wing, KiteSystem)
 
+TUBE_SHEAR_COEFF = 5 / 6
 PULLEY_EFFICIENCY = 0.95
 PULLEY_FRICTION_EPSILON = 0.1
 WINCH_FRICTION_EPSILON = 6.0
@@ -71,15 +73,66 @@ def read_structure(path, settings):
     segments = read_segments(document, segments_table, point_index, tethers, settings)
     stations = Table(document, "spanwise_stations")
     wing_points = [point_index[name] for pts in stations.column("points") for name in pts]
-    points = read_points(points_table, document, tethers, segments, wing_points, settings)
+    wings = Table(document, "wings")
+    bodies = read_bodies(Table(document, "bodies"), wings.column("body"))
+    body_index = {name: k for k, name in enumerate(bodies.names)}
+    tubes = read_tubes(Table(document, "tubes"), body_index, materials(document))
+    tube_index = {name: k for k, name in enumerate(tubes.names)}
+    points = read_points(points_table, document, tethers, segments,
+                         [] if len(bodies) else wing_points, settings)
+    points.body = np.array([body_index.get(name, -1) for name in points_table.column("body")])
+    points.tube = np.array([tube_index.get(name, -1) for name in points_table.column("tube")])
     segments.has_drag = ~(np.isin(segments.src, wing_points) & np.isin(segments.dst, wing_points))
     winches = read_winches(Table(document, "winches"), point_index, settings)
-    wings = Table(document, "wings")
     wing = (read_wing(wings, stations, point_index, winches) if len(wings) else None)
     return KiteSystem(points=points, segments=segments,
                       pulleys=read_pulleys(Table(document, "pulleys"), segment_index),
                       tethers=tethers, winches=winches, wing=wing,
-                      environment=environment(settings))
+                      environment=environment(settings), bodies=bodies, tubes=tubes)
+
+
+def materials(document):
+    """The law and parameters of each material, by name."""
+    return {name: (law, params) for name, law, params in Table(document, "materials").rows}
+
+
+def read_bodies(table, wing_bodies):
+    """Rigid bodies, but for the wings' own, whose pose follows their points."""
+    keep = [k for k, name in enumerate(table.column("name")) if name not in wing_bodies]
+    pick = lambda name, default=None: [table.column(name, default)[k] for k in keep]
+    inertia = np.array(pick("extra_inertia_KA", np.zeros((3, 3)).tolist()), float)
+    inertia = inertia.reshape(len(keep), 3, 3)
+    if any(np.count_nonzero(tensor - np.diag(np.diag(tensor))) for tensor in inertia):
+        raise ValueError("a body's inertia must have its principal axes along its frame")
+    return Bodies(names=pick("name"), pos=np.array(pick("pos_ENU"), float).reshape(-1, 3),
+                  quat=np.array(pick("Q_KA2ENU"), float).reshape(-1, 4),
+                  mass=np.array(pick("extra_mass", 0.0), float),
+                  inertia=np.diagonal(inertia, axis1=1, axis2=2).reshape(-1, 3),
+                  fixed=np.array(pick("fixed", False), bool))
+
+
+def read_tubes(table, body_index, material_laws):
+    """Tubes, with the rigidities a row leaves unset from its material's law."""
+    names = table.column("name")
+    given = [table.floats(name) for name in ("EA", "GA", "GJ", "EIy", "EIz")]
+    law = [phys.tube_rigidities(d, p, material_laws[m][1]) if m else (np.nan,) * 4
+           for d, p, m in zip(table.floats("diameter"), table.floats("pressure"),
+                              table.column("material"))]
+    from_law = np.array(law, float).reshape(-1, 4)
+    axial, shear, torsion, bending, bending_z = (
+        np.where(np.isnan(value), from_law[:, column], value)
+        for value, column in zip(given, (0, 1, 2, 3, 3)))
+    if not np.all(np.isfinite(bending) & (bending > 0) & (shear > 0) & (torsion > 0)):
+        raise ValueError("a tube's rigidities are unset or outside its law's fitted range")
+    if not np.allclose(bending, bending_z):
+        raise ValueError("a tube must bend alike about both axes")
+    ends = table.column("bodies")
+    return Tubes(names=names, body_a=np.array([body_index[a] for a, _ in ends], int),
+                 body_b=np.array([body_index[b] for _, b in ends], int),
+                 axial_stiffness=axial, shear_stiffness=shear, torsion_stiffness=torsion,
+                 bending_stiffness=bending,
+                 shear_coeff=table.floats("shear_coeff", TUBE_SHEAR_COEFF),
+                 damping=table.floats("damping", 0.0))
 
 
 def read_tethers(table, segment_index):
@@ -90,10 +143,9 @@ def read_tethers(table, segment_index):
 
 def read_segments(document, table, point_index, tethers, settings):
     """Segments, with stiffness from their material and damping as SymbolicAWEModels sets it."""
-    materials = {name: params for name, _, params in Table(document, "materials").rows}
     ends = table.column("points")
     diameter = table.floats("diameter")
-    material = [materials[name] for name in table.column("material")]
+    material = [materials(document)[name][1] for name in table.column("material")]
     density = np.array([m["density"] for m in material])
     stiffness = np.array([m["youngs_modulus"] for m in material]) * np.pi * (diameter / 2) ** 2
     damping = table.floats("unit_damping")
@@ -123,7 +175,7 @@ def per_axis(values):
 
 
 def read_points(table, document, tethers, segments, wing_points, settings):
-    """Points; a wing without mass of its own spreads the kite mass over its station points."""
+    """Points; a wing without mass of its own spreads the kite mass over `wing_points`."""
     extra_mass = table.floats("extra_mass", 0.0)
     if wing_points and not extra_mass[wing_points].any():
         extra_mass[wing_points] += settings["kite"]["mass"] / len(wing_points)
@@ -189,28 +241,45 @@ def read_wing(wings, stations, point_index, winches):
 
 def write_structure(system, path, name):
     """Write a kite system without a wing as an awesIO structure document."""
-    points, segs = system.points, system.segments
+    points, segs, bodies, tubes = system.points, system.segments, system.bodies, system.tubes
     area = np.pi * (segs.diameter / 2) ** 2
     laws = sorted({(d, e) for d, e in zip(segs.density, segs.unit_stiffness / area)})
     material = {law: f"line_{k + 1}" for k, law in enumerate(laws)}
     table = lambda headers, units, rows: {"headers": headers, "units": units, "data": rows}
     point_name = lambda k: points.names[k]
     segment_name = lambda k: segs.names[k]
+    name_of = lambda names, k: names[k] if k >= 0 else None
     document = {
         "metadata": {"name": name, "description": "", "note": "", "awesIO_version": "0.1.0",
                      "schema": "structure_schema.yml", "n_points": len(points),
                      "connectivity_sha": connectivity_sha(
-                         len(points), np.c_[segs.src, segs.dst] + 1)},
+                         (len(points), np.c_[segs.src, segs.dst] + 1),
+                         (len(bodies), np.c_[tubes.body_a, tubes.body_b] + 1), (0, []))},
         "materials": table(["name", "law", "parameters"], ["-", "-", "-"],
                            [[material[law], "linear",
                              {"density": float(law[0]), "youngs_modulus": float(law[1])}]
                             for law in laws]),
         "points": table(
-            ["name", "fixed", "body", "pos_ENU", "extra_mass", "area", "drag_coeff"],
-            ["-", "-", "-", "m", "kg", "m^2", "-"],
-            [[point_name(k), bool(points.fixed[k]), None, points.pos[k].tolist(),
+            ["name", "fixed", "body", "pos_ENU", "tube", "extra_mass", "area", "drag_coeff"],
+            ["-", "-", "-", "m", "-", "kg", "m^2", "-"],
+            [[point_name(k), bool(points.fixed[k]), name_of(bodies.names, points.body[k]),
+              points.pos[k].tolist(), name_of(tubes.names, points.tube[k]),
               float(points.extra_mass[k]), float(points.area[k]), float(points.drag_coeff[k])]
              for k in range(len(points))]),
+        "bodies": table(
+            ["name", "pos_ENU", "Q_KA2ENU", "extra_mass", "extra_inertia_KA", "fixed"],
+            ["-", "m", "-", "kg", "kg*m^2", "-"],
+            [[bodies.names[k], bodies.pos[k].tolist(), bodies.quat[k].tolist(),
+              float(bodies.mass[k]), np.diag(bodies.inertia[k]).tolist(), bool(bodies.fixed[k])]
+             for k in range(len(bodies))]),
+        "tubes": table(
+            ["name", "bodies", "EA", "GA", "GJ", "EIy", "EIz", "shear_coeff", "damping"],
+            ["-", "-", "N", "N", "N*m^2", "N*m^2", "N*m^2", "-", "s"],
+            [[tubes.names[k], [bodies.names[tubes.body_a[k]], bodies.names[tubes.body_b[k]]],
+              float(tubes.axial_stiffness[k]), float(tubes.shear_stiffness[k]),
+              float(tubes.torsion_stiffness[k]), float(tubes.bending_stiffness[k]),
+              float(tubes.bending_stiffness[k]), float(tubes.shear_coeff[k]),
+              float(tubes.damping[k])] for k in range(len(tubes))]),
         "segments": table(
             ["name", "points", "rest_length", "diameter", "material", "unit_damping",
              "compression_frac", "compression_damping_frac"],
@@ -221,9 +290,9 @@ def write_structure(system, path, name):
               float(segs.unit_damping[k]), float(segs.compression_frac[k]),
               float(segs.compression_damping_frac[k])] for k in range(len(segs))]),
         "pulleys": table(
-            ["name", "segments", "efficiency", "damping", "friction_epsilon"],
-            ["-", "-", "-", "N*s/m", "m/s"],
-            [[f"pulley_{k + 1}", [segment_name(a), segment_name(b)],
+            ["name", "segments", "type", "efficiency", "damping", "friction_epsilon"],
+            ["-", "-", "-", "-", "N*s/m", "m/s"],
+            [[f"pulley_{k + 1}", [segment_name(a), segment_name(b)], "DYNAMIC",
               float(system.pulleys.efficiency[k]), float(system.pulleys.damping[k]),
               float(system.pulleys.friction_epsilon[k])]
              for k, (a, b) in enumerate(system.pulleys.segments)]),
@@ -238,11 +307,13 @@ def write_structure(system, path, name):
         yaml.safe_dump(document, file, sort_keys=False)
 
 
-def connectivity_sha(n_points, segment_points):
-    """KiteGeometry's hash of which points each segment joins, one-based, for a document
-    without bodies, tubes or canopy faces."""
-    elements = "".join(",".join(map(str, pair)) + ";" for pair in segment_points)
-    return hashlib.sha256(f"{n_points};{elements}0;0;".encode()).hexdigest()
+def connectivity_sha(*sections):
+    """KiteGeometry's hash of a document's connectivity: for points, bodies and canopy faces
+    in turn, their count and the one-based rows each segment, tube or face joins."""
+    preimage = "".join(f"{count};" + "".join(",".join(map(str, element)) + ";"
+                                            for element in elements)
+                       for count, elements in sections)
+    return hashlib.sha256(preimage.encode()).hexdigest()
 
 
 def tether_end(segs, members, first):

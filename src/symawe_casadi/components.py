@@ -193,9 +193,6 @@ def panel_forces(le_1, te_1, le_2, te_2, inflow_1, inflow_2, rho_1, rho_2, induc
 
 QUAT_NORM_GAIN = 10.0
 TUBE_SHEAR_COEFF = 8 / 9
-BREUKELS_2011 = (6582.82, -272.43, 40852.38, 14.31, 271865251.42, 215.93, 14021.79, -589.05,
-                 322.55, 0.0239, 5.3833, 0.0461, 1467.0, 40.908, -191.8, 47.406, -17703.0,
-                 358.05, 0.0918)
 
 
 def quat_rotation(q):
@@ -290,15 +287,14 @@ def tube_point(pos_a, axes, length, theta_a, theta_b, frac, offset):
             + ca.mtimes(axes, offset))
 
 
-def tube_rigidities(diameter, pressure):
+def tube_rigidities(diameter, pressure, c):
     """Axial, shear, torsion and bending stiffness [N, N, N m^2, N m^2] of an inflated tube of
-    `diameter` [m] at `pressure` [Pa], Breukels' 2011 fit."""
-    c = BREUKELS_2011
+    `diameter` [m] at `pressure` [Pa], by Breukels' 2011 fit with its constants `c` (C1..C19)."""
     r, p = diameter / 2, pressure / 1e5
-    torsion = (((c[12] * r + c[13]) * p + c[14] * r + c[15])
-               * (c[16] * r**4 * ca.log(p) + c[17] * r**3 + c[18]))
+    torsion = (((c["C13"] * r + c["C14"]) * p + c["C15"] * r + c["C16"])
+               * (c["C17"] * r**4 * ca.log(p) + c["C18"] * r**3 + c["C19"]))
     area, second_moment = ca.pi * r**2, ca.pi * r**4 / 4
     shear = torsion / (2 * second_moment) * area
-    slope = (c[4] * r**5 + c[5]) * p + c[6] * r + c[7]
+    slope = (c["C5"] * r**5 + c["C6"]) * p + c["C7"] * r + c["C8"]
     bending = slope / (3 * (1 - slope / (TUBE_SHEAR_COEFF * shear)))
     return bending * area / second_moment, shear, torsion, bending

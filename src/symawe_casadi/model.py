@@ -240,7 +240,8 @@ def segment_loads(system, pos, vel, wind, rest_length, rest_rate):
     segment = compile_component("segment", equations, *([3] * 6), *([1] * 8))
     src, dst = segs.src, segs.dst
     return mapped(
-        segment, len(segs), pos[:, src], pos[:, dst], vel[:, src], vel[:, dst], wind[:, src], wind[:, dst],
+        segment, len(segs), pos[:, src], pos[:, dst], vel[:, src], vel[:, dst], wind[:, src],
+        wind[:, dst],
         rest_length.T, rest_rate.T, row(segs.unit_stiffness), row(segs.unit_damping),
         row(segs.compression_frac), row(segs.compression_damping_frac), row(segs.diameter),
         row(env.cd_tether * segs.has_drag))
@@ -406,7 +407,8 @@ def tube_rest(system):
         rest_length[k] = length.item()
         rest_a.append(axes.T @ rot_a)
         rest_b.append(axes.T @ rot_b)
-    return rest_length, np.hstack(rest_a or [np.zeros((3, 0))]), np.hstack(rest_b or [np.zeros((3, 0))])
+    stack = lambda rotations: np.hstack(rotations or [np.zeros((3, 0))])
+    return rest_length, stack(rest_a), stack(rest_b)
 
 
 def tube_deformations(system, bodies):
@@ -523,13 +525,14 @@ def body_derivative(system, bodies, tubes, pos, force, mass):
                      tube_set.body_b[points.tube[on_tube]]]
     riders = np.r_[on_body, on_tube, on_tube]
     share = np.r_[np.ones(len(on_body)), 1 - frac, frac]
+    total_mass = row(body_set.mass)
     if len(riders):
         load = force[:, riders] * ca.repmat(row(share), 3, 1)
         arm = pos[:, riders] - bodies["pos"][:, carriers]
         torque = compile_component("torque", ca.cross, 3, 3).map(len(riders))(arm, load)
         body_force += ca.mtimes(load, to(carriers))
         body_moment += ca.mtimes(torque, to(carriers))
-    total_mass = row(body_set.mass) + ca.mtimes(mass[:, on_body], to(points.body[on_body]))
+        total_mass += ca.mtimes(mass[:, riders] * row(share), to(carriers))
     body_force -= ca.mtimes(ca.DM([0, 0, env.g]), row(body_set.mass))
     euler = compile_component(
         "body_rates", lambda q, w, rot, moment, inertia: (

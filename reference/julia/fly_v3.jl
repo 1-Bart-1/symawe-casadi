@@ -65,7 +65,7 @@ function aero_mesh(sam)
         error("the comparison assumes no flow curvature term")
     names = [p.name for p in sam.definition.points]
     strut = Dict{Tuple{Int, Symbol}, String}()
-    for i in wing_points(sam, 1)
+    for i in SymbolicAWEModels.wing_points(sam, 1)
         entry = get(mode.point_to_vsm_point, i, nothing)
         entry === nothing || (strut[entry] = string(names[i]))
     end
@@ -96,8 +96,8 @@ function fly!(sam, kite_set)
     for k in 1:round(Int, SIM_TIME / DT)
         time = k * DT
         steering = STEERING * clamp((time - RAMP[1]) / (RAMP[2] - RAMP[1]), 0, 1)
-        set_steering!(sam, steering)
-        set_depower!(sam, DEPOWER)
+        set_steering!(sam, steering, kite_set.geom)
+        set_depower!(sam, DEPOWER, steering, kite_set.geom)
         sim_step!(sam; set_values=[0.0], dt=DT, vsm_interval=0, vsm_min_wind=Inf)
         push!(log, merge(state(sam), Dict("time" => time, "steering" => steering)))
     end
@@ -109,7 +109,8 @@ function main(out_dir)
     sam, kite_set = settled_model()
     write(joinpath(out_dir, "v3_structure.yml"), to_yaml(sam.definition))
     env = sam.set
-    conditions = Dict("wind_ground" => [V_WIND, 0.0, 0.0], "profile_law" => Int(env.profile_law),
+    conditions = Dict("wind_ground" => [V_WIND, 0.0, 0.0],
+        "profile_law" => Int(env.profile_law),
         "h_ref" => env.h_ref, "alpha" => env.alpha, "z0" => env.z0, "rho_0" => env.rho_0,
         "g" => env.g_earth, "dt" => DT, "tolerance" => TOLERANCE,
         "induced_vel" => zeros(3, Int(sam.aero[1].vsm_wing.n_panels)))

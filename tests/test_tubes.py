@@ -59,3 +59,15 @@ def test_split_cantilever_bends_as_one_built_that_fine():
         p = model.initial_parameters()
         tips.append(model.outputs(x=find_trim(model, model.initial_state(), p), p=p)["pos"])
     assert np.allclose(tips[0].full(), tips[1].full(), atol=1e-9)
+
+
+def test_free_tube_falls_as_fast_as_the_point_riding_it():
+    from dataclasses import replace
+    system = cantilever(1)
+    system.bodies.fixed[:] = False
+    system.points = replace(system.points, pos=np.array([[0.5 * LENGTH, 0, 0]]),
+                            body=np.array([-1]), tube=np.array([0]))
+    model = Model(system)
+    xdot = model.rhs(model.initial_state(), model.initial_parameters()).full().ravel()
+    body_acc = xdot[model.layout.x_slices()["body_vel"]].reshape(-1, 3)
+    assert np.allclose(body_acc, [0, 0, -G])

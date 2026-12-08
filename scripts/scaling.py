@@ -1,13 +1,17 @@
 """Build time and time per step of the V3 structure, grown two ways.
 
-    python scripts/scaling.py <structure.yml> <settings.yml> <out_dir> lines|kites [n ...]
+    python scripts/scaling.py <structure.yml> <settings.yml> <out_dir> lines|kites|beam [n ...]
 
 `lines` splits every line into `n` segments: one coupled system that grows stiffer. `kites`
 flies `n` copies of the kite side by side: independent blocks, so the curve is the cost of
-evaluating elements alone. Where the two curves part, the time goes into the solve.
+evaluating elements alone. Where the two curves part, the time goes into the solve. `beam`
+splits every tube of a beam kite into `n` Timoshenko elements: a structure that is large
+because it is detailed.
 
-The wing is held fixed, so the bridle, the control unit and the tether hang from it in the
-wind; every line takes its placed length as rest length. Each refinement is written as a
+The wing is held, so the bridle, the control unit and the tether hang from it in the wind;
+every line takes its placed length as rest length. A wing of points is held at all of them,
+a beam wing at the two bodies its frame takes its height from, so its tubes bend under the
+lines' loads. Each refinement is written as a
 structure document for the Julia side of the comparison and timed here: building the model,
 building the integrator, one right-hand side and Jacobian evaluation, and steps of 0.05 s.
 Times are CPU seconds of this process.
@@ -22,7 +26,7 @@ from pathlib import Path
 import numpy as np
 
 from symawe_casadi import Model, io
-from symawe_casadi.refine import split_lines
+from symawe_casadi.refine import split_lines, split_tubes
 from symawe_casadi.simulate import Simulator
 
 DT = 0.05
@@ -32,15 +36,19 @@ N_STEPS = 3
 
 
 def held_wing_structure(structure, settings):
-    """The kite with its wing points fixed, no winch, and every line relaxed at its placed
-    length."""
+    """The kite with its wing held, no winch, and every line relaxed at its placed length."""
     system = io.read_structure(structure, settings)
-    segs, points = system.segments, system.points
-    wing = np.unique(np.r_[segs.src[~segs.has_drag], segs.dst[~segs.has_drag]])
+    segs, points, bodies = system.segments, system.points, system.bodies
+    if len(bodies):
+        wing = []
+        held = np.unique(points.body[system.wing.z_to > 0])
+        bodies = replace(bodies, fixed=bodies.fixed | np.isin(np.arange(len(bodies)), held))
+    else:
+        wing = np.unique(np.r_[segs.src[~segs.has_drag], segs.dst[~segs.has_drag]])
     placed = np.linalg.norm(points.pos[segs.dst] - points.pos[segs.src], axis=1)
     no_winch = replace(system.winches, **{f: v[:0] for f, v in vars(system.winches).items()})
     return replace(
-        system, wing=None, winches=no_winch,
+        system, wing=None, winches=no_winch, bodies=bodies,
         points=replace(points, fixed=points.fixed | np.isin(np.arange(len(points)), wing)),
         segments=replace(segs, rest_length=placed,
                          unit_damping=LINE_DAMPING * segs.unit_stiffness),
@@ -119,7 +127,7 @@ def measure(system):
                 solver_steps=simulator.integrator.stats()["nsteps"])
 
 
-GROW = {"lines": split_lines, "kites": copies}
+GROW = {"lines": split_lines, "kites": copies, "beam": split_tubes}
 
 
 def main(structure, settings, out_dir, how, *sizes):
