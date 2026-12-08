@@ -35,7 +35,9 @@ JULIA = {
                                         "system_structure/definition_models.jl",
                                         "system_structure/system_structure_core.jl",
                                         "system_structure/run_values.jl"],
-    "time stepping and trim": ["simulate.jl", "equilibrium.jl", "model_management.jl"],
+    "time stepping and trim": ["simulate.jl", "equilibrium.jl",
+                               ("symbolic_awe_model.jl", 575, 654),
+                               ("model_management.jl", 573, 757)],
 }
 
 

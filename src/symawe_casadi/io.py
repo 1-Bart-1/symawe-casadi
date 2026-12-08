@@ -5,10 +5,13 @@ SymbolicAWEModels' own columns included; values it leaves unset take the same de
 there, from the settings file.
 """
 
+import json
+from dataclasses import replace
+
 import numpy as np
 import yaml
 
-from .system import (Environment, Points, Pulleys, Segments, Tethers, Winches, Wing,
+from .system import (AeroMesh, Environment, Points, Pulleys, Segments, Tethers, Winches, Wing,
                      KiteSystem)
 
 PULLEY_EFFICIENCY = 0.95
@@ -237,3 +240,36 @@ def tether_end(segs, members, first):
     ends = np.r_[segs.src[members], segs.dst[members]]
     once = [p for p in ends if np.count_nonzero(ends == p) == 1]
     return once[0] if first else once[-1]
+
+
+def read_run(structure, settings, conditions):
+    """The kite system of a structure document flown as a run's conditions describe it.
+
+    `conditions` is the JSON reference/julia/fly_v3.jl writes: the wind, and the wing's
+    aerodynamic mesh with its strut points named as in the structure document.
+    """
+    with open(conditions) as file:
+        run = json.load(file)
+    system = read_structure(structure, settings)
+    system.environment = replace(system.environment,
+                                 wind_ground=np.asarray(run["wind_ground"], float),
+                                 profile_law=run["profile_law"], h_ref=run["h_ref"],
+                                 alpha=run["alpha"], z0=run["z0"], rho_0=run["rho_0"],
+                                 g=run["g"])
+    system.wing = replace(system.wing, mesh=read_mesh(run["mesh"], system.points.names))
+    return system, run
+
+
+def read_mesh(mesh, point_names):
+    """The aerodynamic mesh of a run's conditions."""
+    index = {name: k for k, name in enumerate(point_names)}
+    array = lambda key: np.asarray(mesh[key], float)
+    return AeroMesh(strut_le=np.array([index[n] for n in mesh["strut_le"]]),
+                    strut_te=np.array([index[n] for n in mesh["strut_te"]]),
+                    strut_left=np.asarray(mesh["strut_left"], int),
+                    strut_weight=array("strut_weight"), le_offset_b=array("le_offset_b"),
+                    te_offset_b=array("te_offset_b"),
+                    inflow_le_frac=float(mesh["inflow_le_frac"]),
+                    chord_weight=array("chord_weight"), alpha_grid=array("alpha"),
+                    cl=array("cl"), cd=array("cd"), cm=array("cm"),
+                    spanwise_b=array("spanwise_b"), force_scale=float(mesh["force_scale"]))

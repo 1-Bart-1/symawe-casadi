@@ -24,7 +24,7 @@ from symawe_casadi.simulate import Simulator
 DT = 0.05
 TOLERANCE = 1e-6
 LINE_DAMPING = 0.01
-N_STEPS = 10
+N_STEPS = 3
 
 
 def held_wing_structure(structure, settings):

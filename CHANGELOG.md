@@ -1,0 +1,15 @@
+# Changelog
+
+## Unreleased
+
+### Added
+
+- Component equations of a kite system — segment, line and point drag, pulley, winch, wing
+  frame, frame damping, panel aerodynamics — as plain functions of CasADi symbols.
+- `Model`: those functions mapped over a system's components into one sparse right-hand side
+  and its Jacobian; `Simulator` integrates it with CVODES, `find_trim` solves it for the
+  quasi-steady state.
+- `io.read_structure`, `io.write_structure`: the awesIO structure document KiteGeometry.jl
+  writes and SymbolicAWEModels.jl reads; `io.read_run` adds a SymbolicAWEModels.jl run's wind
+  and aerodynamic mesh.
+- `refine.split_lines`: every line split into a chain of equal segments.

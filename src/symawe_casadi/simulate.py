@@ -17,3 +17,10 @@ class Simulator:
     def step(self, x, p):
         """State after one step from `x` with parameters `p`."""
         return np.asarray(self.integrator(x0=x, p=p)["xf"]).ravel()
+
+    def fly(self, x, parameters):
+        """States after each step from `x`, step `k` held at `parameters[k]`."""
+        states = [np.asarray(x, float)]
+        for p in parameters:
+            states.append(self.step(states[-1], p))
+        return np.array(states)

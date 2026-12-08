@@ -327,3 +327,27 @@ def aero_forces(wing, frame, pos, vel, wind, rho, induced_vel):
                                               sparse_dm(selector(idx, n_points)))
     return ca.mtimes(axes, on_points(force_le, mesh.strut_le)
                      + on_points(force_te, mesh.strut_te))
+
+
+def state_of(model, pos, vel, pulley_len, pulley_vel, tether_len, winch_vel):
+    """The state vector of `model` from its quantities; `pos`, `vel` are (n_points, 3)."""
+    sl, free = model.layout.x_slices(), model.layout.free
+    x = np.zeros(model.x.numel())
+    x[sl["pos"]] = np.asarray(pos)[free].ravel()
+    x[sl["vel"]] = np.asarray(vel)[free].ravel()
+    for name, value in dict(pulley_len=pulley_len, pulley_vel=pulley_vel,
+                            tether_len=tether_len, winch_vel=winch_vel).items():
+        x[sl[name]] = np.ravel(value)
+    return x
+
+
+def parameters_of(model, rest_length, torque=None, induced_vel=None):
+    """The parameter vector of `model`; torque and induced velocity default to zero."""
+    sl = model.layout.p_slices()
+    p = np.zeros(model.p.numel())
+    p[sl["rest_length"]] = rest_length
+    if torque is not None:
+        p[sl["torque"]] = torque
+    if induced_vel is not None:
+        p[sl["induced_vel"]] = np.asarray(induced_vel).T.ravel()
+    return p
