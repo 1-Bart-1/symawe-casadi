@@ -59,3 +59,55 @@ def split_lines(system, n_parts):
     pulleys = replace(system.pulleys, segments=new_index[system.pulleys.segments])
     return replace(system, points=new_points, segments=new_segments, pulleys=pulleys,
                    tethers=Tethers(segments=tether_members, length=system.tethers.length))
+
+
+def split_tubes(system, n_parts):
+    """The system with every tube split into `n_parts` elements of equal length.
+
+    The new bodies lie evenly on each tube's chord, turned as its first body. Each takes
+    1/n_parts of the mean mass of the tube's end bodies, with the inertia of a thin rod of
+    its share of the tube; the elements keep the tube's rigidities, and their Rayleigh damping
+    shrinks with 1/n_parts^2, which keeps the damping ratio of an element's bending mode.
+    Points riding a tube ride the element they lie on.
+    """
+    bodies, tubes, points = system.bodies, system.tubes, system.points
+    if n_parts == 1 or not len(tubes):
+        return system
+    n_new = n_parts - 1
+    a, b = tubes.body_a, tubes.body_b
+    fraction = np.arange(1, n_parts) / n_parts
+    chord = bodies.pos[b] - bodies.pos[a]
+    new_pos = bodies.pos[a][:, None, :] + fraction[None, :, None] * chord[:, None, :]
+    mass = 0.5 * (bodies.mass[a] + bodies.mass[b]) / n_parts
+    length = np.linalg.norm(chord, axis=1) / n_parts
+    inertia = mass * length**2 / 12
+    new_body = len(bodies) + np.arange(len(tubes) * n_new).reshape(len(tubes), n_new)
+    repeat = lambda values: np.repeat(values, n_new, axis=0)
+    new_bodies = replace(
+        bodies, names=bodies.names + [f"{t}_body_{i}" for t in tubes.names
+                                      for i in range(1, n_parts)],
+        pos=np.vstack([bodies.pos, new_pos.reshape(-1, 3)]),
+        quat=np.vstack([bodies.quat, repeat(bodies.quat[a])]),
+        mass=np.r_[bodies.mass, repeat(mass)],
+        inertia=np.vstack([bodies.inertia, np.tile(repeat(inertia)[:, None], (1, 3))]),
+        fixed=np.r_[bodies.fixed, np.zeros(new_body.size, bool)])
+
+    ends = np.hstack([a[:, None], new_body, b[:, None]])
+    part = lambda values: np.repeat(values, n_parts)
+    new_tubes = replace(
+        tubes, names=[f"{t}_{i}" for t in tubes.names for i in range(1, n_parts + 1)],
+        body_a=ends[:, :-1].ravel(), body_b=ends[:, 1:].ravel(),
+        axial_stiffness=part(tubes.axial_stiffness), shear_stiffness=part(tubes.shear_stiffness),
+        torsion_stiffness=part(tubes.torsion_stiffness),
+        bending_stiffness=part(tubes.bending_stiffness), shear_coeff=part(tubes.shear_coeff),
+        damping=part(tubes.damping) / n_parts**2)
+
+    riding = np.flatnonzero(points.tube >= 0)
+    tube = points.tube[riding]
+    along = np.einsum("ij,ij->i", points.pos[riding] - bodies.pos[a[tube]], chord[tube])
+    element = np.clip((along / np.sum(chord[tube]**2, axis=1) * n_parts).astype(int), 0,
+                      n_parts - 1)
+    new_tube = points.tube.copy()
+    new_tube[riding] = tube * n_parts + element
+    return replace(system, bodies=new_bodies, tubes=new_tubes,
+                   points=replace(points, tube=new_tube))

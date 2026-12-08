@@ -46,3 +46,16 @@ def test_cantilever_tip_deflects_as_timoshenko_beam_theory(n_elements):
     expected = np.sum(loads * (nodes**2 * (3 * LENGTH - nodes) / (6 * EI)
                                + nodes / (SHEAR_COEFF * GA)))
     assert np.isclose(-tip[2], expected, rtol=2e-3)
+
+
+def test_split_cantilever_bends_as_one_built_that_fine():
+    from symawe_casadi.refine import split_tubes
+    built, split = cantilever(4), split_tubes(cantilever(1), 4)
+    split.bodies.mass[2:] = NODE_MASS
+    split.bodies.inertia[2:] = 0.01
+    tips = []
+    for system in (built, split):
+        model = Model(system)
+        p = model.initial_parameters()
+        tips.append(model.outputs(x=find_trim(model, model.initial_state(), p), p=p)["pos"])
+    assert np.allclose(tips[0].full(), tips[1].full(), atol=1e-9)
