@@ -5,6 +5,7 @@ SymbolicAWEModels' own columns included; values it leaves unset take the same de
 there, from the settings file.
 """
 
+import hashlib
 import json
 from dataclasses import replace
 
@@ -196,8 +197,10 @@ def write_structure(system, path, name):
     point_name = lambda k: points.names[k]
     segment_name = lambda k: segs.names[k]
     document = {
-        "metadata": {"name": name, "awesIO_version": "0.1.0", "schema": "structure_schema.yml",
-                     "n_points": len(points)},
+        "metadata": {"name": name, "description": "", "note": "", "awesIO_version": "0.1.0",
+                     "schema": "structure_schema.yml", "n_points": len(points),
+                     "connectivity_sha": connectivity_sha(
+                         len(points), np.c_[segs.src, segs.dst] + 1)},
         "materials": table(["name", "law", "parameters"], ["-", "-", "-"],
                            [[material[law], "linear",
                              {"density": float(law[0]), "youngs_modulus": float(law[1])}]
@@ -233,6 +236,13 @@ def write_structure(system, path, name):
     }
     with open(path, "w") as file:
         yaml.safe_dump(document, file, sort_keys=False)
+
+
+def connectivity_sha(n_points, segment_points):
+    """KiteGeometry's hash of which points each segment joins, one-based, for a document
+    without bodies, tubes or canopy faces."""
+    elements = "".join(",".join(map(str, pair)) + ";" for pair in segment_points)
+    return hashlib.sha256(f"{n_points};{elements}0;0;".encode()).hexdigest()
 
 
 def tether_end(segs, members, first):

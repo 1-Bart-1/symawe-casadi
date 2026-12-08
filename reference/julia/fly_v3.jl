@@ -61,7 +61,8 @@ end
 "The ContinuousAero mesh of the first wing: strut points, refined sections and polars."
 function aero_mesh(sam)
     mode = sam.aero[1]
-    flow_curvature_enabled(mode) && error("the comparison assumes no flow curvature term")
+    SymbolicAWEModels.flow_curvature_enabled(mode) &&
+        error("the comparison assumes no flow curvature term")
     names = [p.name for p in sam.definition.points]
     strut = Dict{Tuple{Int, Symbol}, String}()
     for i in wing_points(sam, 1)
