@@ -121,7 +121,7 @@ def per_axis(values):
 def read_points(table, document, tethers, segments, wing_points, settings):
     """Points; a wing without mass of its own spreads the kite mass over its station points."""
     extra_mass = table.floats("extra_mass", 0.0)
-    if not extra_mass[wing_points].any():
+    if wing_points and not extra_mass[wing_points].any():
         extra_mass[wing_points] += settings["kite"]["mass"] / len(wing_points)
     damping = per_axis(table.column("body_frame_damping", 0.0))
     tether_damping = Table(document, "tethers").column("body_frame_damping")
@@ -181,3 +181,59 @@ def read_wing(wings, stations, point_index, winches):
     y_from, y_to = (point_weights(ref, point_index) for ref in wings.column("y_ref_points")[0])
     return Wing(origin=origin, z_from=z_from, z_to=z_to, y_from=y_from, y_to=y_to,
                 base_point=int(winches.point[0]), mesh=None)
+
+
+def write_structure(system, path, name):
+    """Write a kite system without a wing as an awesIO structure document."""
+    points, segs = system.points, system.segments
+    area = np.pi * (segs.diameter / 2) ** 2
+    laws = sorted({(d, e) for d, e in zip(segs.density, segs.unit_stiffness / area)})
+    material = {law: f"line_{k + 1}" for k, law in enumerate(laws)}
+    table = lambda headers, units, rows: {"headers": headers, "units": units, "data": rows}
+    point_name = lambda k: points.names[k]
+    segment_name = lambda k: segs.names[k]
+    document = {
+        "metadata": {"name": name, "awesIO_version": "0.1.0", "schema": "structure_schema.yml",
+                     "n_points": len(points)},
+        "materials": table(["name", "law", "parameters"], ["-", "-", "-"],
+                           [[material[law], "linear",
+                             {"density": float(law[0]), "youngs_modulus": float(law[1])}]
+                            for law in laws]),
+        "points": table(
+            ["name", "fixed", "body", "pos_ENU", "extra_mass", "area", "drag_coeff"],
+            ["-", "-", "-", "m", "kg", "m^2", "-"],
+            [[point_name(k), bool(points.fixed[k]), None, points.pos[k].tolist(),
+              float(points.extra_mass[k]), float(points.area[k]), float(points.drag_coeff[k])]
+             for k in range(len(points))]),
+        "segments": table(
+            ["name", "points", "rest_length", "diameter", "material", "unit_damping",
+             "compression_frac", "compression_damping_frac"],
+            ["-", "-", "m", "m", "-", "N*s", "-", "-"],
+            [[segment_name(k), [point_name(segs.src[k]), point_name(segs.dst[k])],
+              float(segs.rest_length[k]), float(segs.diameter[k]),
+              material[(segs.density[k], segs.unit_stiffness[k] / area[k])],
+              float(segs.unit_damping[k]), float(segs.compression_frac[k]),
+              float(segs.compression_damping_frac[k])] for k in range(len(segs))]),
+        "pulleys": table(
+            ["name", "segments", "efficiency", "damping", "friction_epsilon"],
+            ["-", "-", "-", "N*s/m", "m/s"],
+            [[f"pulley_{k + 1}", [segment_name(a), segment_name(b)],
+              float(system.pulleys.efficiency[k]), float(system.pulleys.damping[k]),
+              float(system.pulleys.friction_epsilon[k])]
+             for k, (a, b) in enumerate(system.pulleys.segments)]),
+        "tethers": table(
+            ["name", "start_point", "end_point", "segments"], ["-", "-", "-", "-"],
+            [[f"tether_{k + 1}", point_name(tether_end(segs, members, first=True)),
+              point_name(tether_end(segs, members, first=False)),
+              [segment_name(s) for s in members]]
+             for k, members in enumerate(system.tethers.segments)]),
+    }
+    with open(path, "w") as file:
+        yaml.safe_dump(document, file, sort_keys=False)
+
+
+def tether_end(segs, members, first):
+    """The point at the start or end of a chain of segments."""
+    ends = np.r_[segs.src[members], segs.dst[members]]
+    once = [p for p in ends if np.count_nonzero(ends == p) == 1]
+    return once[0] if first else once[-1]
