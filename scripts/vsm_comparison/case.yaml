@@ -4,7 +4,7 @@ inflow:
   beta: 5.0 # [deg] sideslip, applied to every point
   alpha: 8.0 # [deg] angle of attack of the single inflow
   alpha_sweep: [0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0] # [deg]
-n_panels: 36 # [-] panels along the span, uniformly spaced
+n_panels: 40 # [-] panels along the span, uniformly spaced
 reference_point: [0.422646, 0.0, 9.3667] # [m] moment reference point
 density: 1.225 # [kg/m^3]
 viscosity: 1.81e-5 # [Pa s] dynamic viscosity

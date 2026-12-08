@@ -1,7 +1,8 @@
-"""Aerodynamic coefficients of the V3 wing from the Python VSM (awegroup/Vortex-Step-Method v2.3.0).
+"""Aerodynamic coefficients of the V3 wing from the Python VSM v2.3.0.
 
 Usage: python run_python.py <Vortex-Step-Method checkout at v2.3.0> <output csv>
 """
+
 import csv
 import sys
 from pathlib import Path
@@ -12,7 +13,9 @@ from VSM.core.BodyAerodynamics import BodyAerodynamics
 from VSM.core.Solver import Solver
 
 CASE = yaml.safe_load((Path(__file__).parent / "case.yaml").read_text())
-GEOMETRY = "data/TUDELFT_V3_KITE/CAD_derived_geometry/aero_geometry_CAD_CFD_NF_combined.yaml"
+GEOMETRY = (
+    "data/TUDELFT_V3_KITE/CAD_derived_geometry/aero_geometry_CAD_CFD_NF_combined.yaml"
+)
 COEFFICIENTS = ("cl", "cd", "cs", "cmx", "cmy", "cmz")
 
 
@@ -27,7 +30,9 @@ def apparent_wind(alpha, beta):
 def solvers():
     """The solver at its defaults and at the hand-matched settings of `case.yaml`."""
     physics = dict(
-        reference_point=CASE["reference_point"], rho=CASE["density"], mu=CASE["viscosity"]
+        reference_point=CASE["reference_point"],
+        rho=CASE["density"],
+        mu=CASE["viscosity"],
     )
     matched = CASE["matched"]
     return {
@@ -64,7 +69,9 @@ def main(python_repo, output):
                 body.va = apparent_wind(alpha, beta)
                 results = solver.solve(body)
                 if not results["gamma_converged"]:
-                    raise RuntimeError(f"{settings} solve at alpha {alpha} did not converge")
+                    raise RuntimeError(
+                        f"{settings} solve at alpha {alpha} did not converge"
+                    )
                 coefficients = [float(results[key]) for key in COEFFICIENTS]
                 writer.writerow(["python", settings, alpha, beta] + coefficients)
 

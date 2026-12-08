@@ -17,9 +17,11 @@ Both codes read the same 37 sections and the same polar CSVs from their own repo
 | artificial viscosity | `is_with_artificial_viscosity=False` | `is_with_artificial_viscosity=false` |
 | viscous drag correction | `is_with_viscous_drag_correction=False` | `is_with_viscous_drag_correction=false` |
 | air | `rho=1.225`, `mu=1.81e-5` | `density=1.225`, `mu=1.81e-5` |
-| panels | 36, `"uniform"` | 36, `LINEAR` |
+| panels | 40, `"uniform"` | 40, `LINEAR` |
 
 Both codes get the inflow as the same velocity vector, `speed * [cos α cos β, sin β, sin α cos β]`.
+
+Keep the panel count away from 36, one fewer than the sections: there VortexStepMethod.jl keeps the given sections as panels while Python respaces them, and the two meshes differ.
 
 ## Running it
 
