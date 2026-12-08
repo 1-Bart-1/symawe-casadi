@@ -1,0 +1,19 @@
+"""Time integration of a model with CVODES, the stiff BDF solver shipped inside CasADi."""
+
+import casadi as ca
+import numpy as np
+
+
+class Simulator:
+    """Steps a model forward by `dt` [s] at a time, holding the parameters over each step."""
+
+    def __init__(self, model, dt, abstol=1e-6, reltol=1e-6):
+        dae = {"x": model.x, "p": model.p, "ode": model.xdot}
+        options = {"abstol": abstol, "reltol": reltol, "linear_solver": "csparse",
+                   "newton_scheme": "direct", "max_num_steps": 100000}
+        self.dt = dt
+        self.integrator = ca.integrator("step", "cvodes", dae, 0.0, dt, options)
+
+    def step(self, x, p):
+        """State after one step from `x` with parameters `p`."""
+        return np.asarray(self.integrator(x0=x, p=p)["xf"]).ravel()
