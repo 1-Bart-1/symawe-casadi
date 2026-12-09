@@ -38,7 +38,8 @@ def fly(data_dir, settings):
     build = time.process_time() - start
     x = state_of(model, *(julia[key][0] for key in ("pos", "vel", "pulley_len",
                                                     "pulley_vel", "tether_len", "winch_vel")))
-    parameters = [parameters_of(model, rest_length) for rest_length in julia["rest_length"][1:]]
+    parameters = [parameters_of(model, rest_length, induced_vel=run["induced_vel"])
+                  for rest_length in julia["rest_length"][1:]]
     start = time.process_time()
     states = simulator.fly(x, parameters)
     flight = time.process_time() - start

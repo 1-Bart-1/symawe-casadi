@@ -113,7 +113,9 @@ function main(out_dir)
         "profile_law" => Int(env.profile_law),
         "h_ref" => env.h_ref, "alpha" => env.alpha, "z0" => env.z0, "rho_0" => env.rho_0,
         "g" => env.g_earth, "dt" => DT, "tolerance" => TOLERANCE,
-        "induced_vel" => zeros(3, Int(sam.aero[1].vsm_wing.n_panels)))
+        "winch_brake" => [run_value(sam, :winches, i, :brake)
+                          for i in eachindex(sam.definition.winches)],
+        "induced_vel" => collect(eachcol(sam.aero[1].v_ind)))
     open(joinpath(out_dir, "v3_conditions.json"), "w") do io
         JSON.print(io, merge(conditions, Dict("mesh" => aero_mesh(sam))))
     end

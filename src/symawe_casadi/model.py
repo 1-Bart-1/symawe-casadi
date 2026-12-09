@@ -363,14 +363,17 @@ def state_of(model, pos, vel, pulley_len, pulley_vel, tether_len, winch_vel):
 
 
 def parameters_of(model, rest_length, torque=None, induced_vel=None):
-    """The parameter vector of `model`; torque and induced velocity default to zero."""
+    """The parameter vector of `model`; torque and induced velocity default to zero.
+
+    `induced_vel` is the wing's body-frame induced velocity [m/s], (n_panels, 3).
+    """
     sl = model.layout.p_slices()
     p = np.zeros(model.p.numel())
     p[sl["rest_length"]] = rest_length
     if torque is not None:
         p[sl["torque"]] = torque
     if induced_vel is not None:
-        p[sl["induced_vel"]] = np.asarray(induced_vel).T.ravel()
+        p[sl["induced_vel"]] = np.asarray(induced_vel).ravel()
     return p
 
 

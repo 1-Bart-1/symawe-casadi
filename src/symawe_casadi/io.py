@@ -326,8 +326,9 @@ def tether_end(segs, members, first):
 def read_run(structure, settings, conditions):
     """The kite system of a structure document flown as a run's conditions describe it.
 
-    `conditions` is the JSON reference/julia/fly_v3.jl writes: the wind, and the wing's
-    aerodynamic mesh with its strut points named as in the structure document.
+    `conditions` is the JSON reference/julia/fly_v3.jl writes: the wind, the winches'
+    brakes, and the wing's aerodynamic mesh with its strut points named as in the structure
+    document.
     """
     with open(conditions) as file:
         run = json.load(file)
@@ -337,6 +338,7 @@ def read_run(structure, settings, conditions):
                                  profile_law=run["profile_law"], h_ref=run["h_ref"],
                                  alpha=run["alpha"], z0=run["z0"], rho_0=run["rho_0"],
                                  g=run["g"])
+    system.winches = replace(system.winches, brake=np.asarray(run["winch_brake"], bool))
     system.wing = replace(system.wing, mesh=read_mesh(run["mesh"], system.points.names))
     return system, run
 
