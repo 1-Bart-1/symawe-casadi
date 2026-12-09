@@ -7,12 +7,13 @@ b1b95db (2026-11-02) and proposes what the two could share.*
 
 `symawe_casadi` reproduces the physics of SymbolicAWEModels.jl in Python with CasADi. It has
 one short function per component kind: segment tension, line and point drag, pulley, winch,
-wing frame, frame damping and panel aerodynamics. Each function is a `ca.Function` of SX
+wing frame, frame damping, panel aerodynamics, rigid body, Timoshenko tube and a point riding
+a body or tube. Each function is a `ca.Function` of SX
 symbols. The model maps every function over its instances and wires them together with
 constant index arrays and sparse matrices. From that one graph CasADi derives:
 
 - the right-hand side `f(x, p)` of a Cartesian lumped-mass system: positions, velocities,
-  pulley lengths and tether lengths;
+  pulley lengths, tether lengths and the poses of rigid bodies;
 - its sparse Jacobian, used by CVODES (BDF) for time stepping;
 - the quasi-steady (trim) state, from the same right-hand side with the velocities set to
   zero, solved with `ca.rootfinder`.
@@ -83,11 +84,11 @@ blanks, comments or docstrings:
 
 | feature | this package (Python) | SymbolicAWEModels.jl |
 |---|---:|---:|
-| component equations | 105 | 1,505 |
-| assembly | 247 | 4,316 |
-| structure, reading and refining | 333 | 1,397 |
-| time stepping and trim | 28 | 948 |
-| **total** | **713** | **8,166** |
+| component equations | 175 | 1,710 |
+| assembly | 425 | 4,316 |
+| structure, reading and refining | 510 | 1,487 |
+| time stepping and trim | 51 | 639 |
+| **total** | **1,161** | **8,152** |
 
 The Julia side carries more features than these rows show: several aero modes, a
 ModelingToolkit backend next to the kernel backend, and run-time value access. So the ratio
