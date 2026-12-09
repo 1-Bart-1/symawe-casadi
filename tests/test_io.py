@@ -1,10 +1,12 @@
 from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
+import pytest
 import yaml
 
 from conftest import hanging_line
-from symawe_casadi.io import read_structure, write_structure
+from symawe_casadi.io import read_settings, read_structure, without_wing, write_structure
 from test_tubes import cantilever
 
 # KiteGeometry.connectivity_sha of the two-segment hanging line, as Julia computed it on load.
@@ -45,3 +47,27 @@ def test_bodies_tubes_and_riding_points_read_back_as_written(tmp_path):
         assert np.array_equal(getattr(read.bodies, name), value)
     for name, value in vars(system.tubes).items():
         assert np.array_equal(getattr(read.tubes, name), value)
+
+
+def test_placed_v3_beam_kite_reads_back_as_written(tmp_path):
+    data = Path(__file__).parent / "data" / "v3"
+    settings = read_settings(data / "v3_settings.yml")
+    system = without_wing(read_structure(data / "v3_beam_structure.yml", settings))
+    assert (system.points.body >= 0).any() and (system.points.tube >= 0).any()
+    path = tmp_path / "beam.yml"
+    write_structure(system, path, "v3_beam")
+    read = read_structure(path, settings)
+    for part in ("points", "segments", "bodies", "tubes"):
+        for name, value in vars(getattr(system, part)).items():
+            read_value = getattr(getattr(read, part), name)
+            if np.asarray(value).dtype.kind == "f":
+                assert np.allclose(read_value, value, rtol=1e-15, atol=0), f"{part}.{name}"
+            else:
+                assert np.array_equal(read_value, value), f"{part}.{name}"
+
+
+def test_segment_without_line_drag_is_refused_by_a_document_without_a_wing(tmp_path):
+    system = hanging_line(2)
+    system = replace(system, segments=replace(system.segments, has_drag=np.array([True, False])))
+    with pytest.raises(ValueError, match="line drag"):
+        write_structure(system, tmp_path / "line.yml", "line")

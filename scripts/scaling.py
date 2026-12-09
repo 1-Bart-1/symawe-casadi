@@ -137,7 +137,7 @@ def main(structure, settings, out_dir, how, *sizes):
     with open(out_dir / f"scaling_python_{how}.csv", "w", newline="") as file:
         writer = None
         for n in map(int, sizes or (1, 3, 10, 30, 100, 300)):
-            system = GROW[how](base, n)
+            system = io.without_wing(GROW[how](base, n))
             io.write_structure(system, out_dir / f"v3_{how}_{n}.yml", f"v3_{how}_{n}")
             row = dict(n=n, segments=len(system.segments), **measure(system))
             writer = writer or csv.DictWriter(file, fieldnames=list(row))

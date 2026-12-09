@@ -241,9 +241,19 @@ def read_wing(wings, stations, point_index, winches):
                 base_point=int(winches.point[0]), mesh=None)
 
 
+def without_wing(system):
+    """`system` as a structure document without a wing holds it: line drag on every segment."""
+    segments = replace(system.segments, has_drag=np.ones(len(system.segments), bool))
+    return replace(system, wing=None, segments=segments)
+
+
 def write_structure(system, path, name):
-    """Write a kite system without a wing as an awesIO structure document."""
+    """Write a kite system without a wing as an awesIO structure document.
+
+    Such a document gives every segment line drag, so a segment without it is an error."""
     points, segs, bodies, tubes = system.points, system.segments, system.bodies, system.tubes
+    if not segs.has_drag.all():
+        raise ValueError("a structure document without a wing gives every segment line drag")
     area = np.pi * (segs.diameter / 2) ** 2
     laws = sorted({(d, e) for d, e in zip(segs.density, segs.unit_stiffness / area)})
     material = {law: f"line_{k + 1}" for k, law in enumerate(laws)}
