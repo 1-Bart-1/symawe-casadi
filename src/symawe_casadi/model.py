@@ -332,12 +332,16 @@ def aero_forces(wing, frame, pos, vel, wind, rho, induced_vel):
     chord_weight = row(mesh.chord_weight)
     alpha = compile_component("panel_alpha", phys.panel_angle_of_attack, *([3] * 7), 1) \
         .map(n_panels)(*geometry, induced_vel, chord_weight)
-    lookup = ca.interpolant("polar", "linear", [mesh.alpha_grid], 1).map(n_panels)
+    panel_index = ca.DM(np.arange(n_panels)).T
+    polar = lambda name, table: ca.interpolant(
+        name, "linear", [np.arange(n_panels), mesh.alpha_grid], np.ravel(table, order="F"))
+    lookup = lambda table, name: polar(name, table).map(n_panels)(
+        ca.vertcat(panel_index, alpha))
     panel = compile_component("panel_forces", phys.panel_forces, *([3] * 6), 1, 1, 3,
                               *([1] * 5), 3, 1)
     force_le, force_te = panel.map(n_panels)(
         *geometry, section_rho[left], section_rho[right], induced_vel, chord_weight, alpha,
-        lookup(alpha, mesh.cl.T), lookup(alpha, mesh.cd.T), lookup(alpha, mesh.cm.T),
+        lookup(mesh.cl, "cl"), lookup(mesh.cd, "cd"), lookup(mesh.cm, "cm"),
         ca.DM(mesh.spanwise_b), mesh.force_scale)
 
     halves = sparse_dm(sp.coo_matrix((np.full(2 * n_panels, 0.5),
