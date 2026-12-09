@@ -1,6 +1,7 @@
 #!/bin/sh
-# Fly the V3 kite against the SymbolicAWEModels.jl run in tests/data/v3 and time the model as
-# it grows, then draw both figures into <out_dir> (default results).
+# Fly the V3 kite against the SymbolicAWEModels.jl run in tests/data/v3, trim its wing with
+# the CasADi VSM and time the model as it grows, then draw both figures into <out_dir>
+# (default results).
 #
 #     sh scripts/reproduce.sh [out_dir]
 #
@@ -11,6 +12,7 @@ out=${1:-results}
 data=tests/data/v3
 python scripts/fly_v3.py "$data" "$out/v3"
 python scripts/plot_v3_flight.py "$out/v3/v3_flight.npz" "$out/v3_flight.png"
+python scripts/trim_v3_wing.py "$data" "$out/v3"
 python scripts/scaling.py "$data/v3_structure.yml" "$data/v3_settings.yml" "$out/scaling" \
     lines 1 3 10 30 100
 python scripts/scaling.py "$data/v3_structure.yml" "$data/v3_settings.yml" "$out/scaling" \
