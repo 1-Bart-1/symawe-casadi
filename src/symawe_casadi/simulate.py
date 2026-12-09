@@ -1,4 +1,5 @@
-"""Time integration of a model with CVODES, the stiff BDF solver shipped inside CasADi."""
+"""Time integration of a model with CVODES, the stiff BDF solver shipped inside CasADi, on
+the MUMPS sparse LU it also ships."""
 
 import casadi as ca
 import numpy as np
@@ -9,7 +10,7 @@ class Simulator:
 
     def __init__(self, model, dt, abstol=1e-6, reltol=1e-6):
         dae = {"x": model.x, "p": model.p, "ode": model.xdot}
-        options = {"abstol": abstol, "reltol": reltol, "linear_solver": "csparse",
+        options = {"abstol": abstol, "reltol": reltol, "linear_solver": "mumps",
                    "newton_scheme": "direct", "max_num_steps": 100000}
         self.dt = dt
         self.integrator = ca.integrator("step", "cvodes", dae, 0.0, dt, options)

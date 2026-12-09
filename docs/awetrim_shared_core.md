@@ -71,8 +71,10 @@ simulator of the full bridle and tether, through `f`, without new physics code.
   parametric values is one call node with derivatives, mapped over the panels.
 - **Time CasADi functions through `Function.buffer()`.** Otherwise converting between
   Python and `DM` dominates the timing.
-- **Sparse direct linear solver.** CVODES with `linear_solver: csparse` and
-  `newton_scheme: direct` factors a 6,590-state Jacobian in about 3 ms.
+- **Sparse direct linear solver, chosen by structure.** CVODES with `newton_scheme:
+  direct` on CasADi's CSparse takes 3 s per 0.05 s step of a 6,590-state split-line kite
+  but 103 s on a 4,802-state beam kite, whose Jacobian fills in without reordering; MUMPS,
+  also shipped in CasADi, takes 10 s and 2.4 s. Time steps use MUMPS.
 
 ## Size
 
