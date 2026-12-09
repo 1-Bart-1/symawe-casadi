@@ -18,7 +18,7 @@ def turned(quat, rotation):
     return product / ca.repmat(ca.sqrt(ca.sum1(product**2)), 4, 1)
 
 
-def find_trim(model, x_guess, p, tolerance=1e-9, wing=None, line_search=False):
+def find_trim(model, x_guess, p, tolerance=1e-9, wing=None, line_search=False, verbose=False):
     """State at rest near `x_guess` where every point, pulley rope and body is in equilibrium.
 
     The unknowns are the free point positions, the pulley splits, and the body positions and
@@ -49,7 +49,7 @@ def find_trim(model, x_guess, p, tolerance=1e-9, wing=None, line_search=False):
     residual = ca.Function("residual", [z], [model.rhs(x, p)[balance]])
     solver = ca.rootfinder("trim", "newton", residual,
                            {"linear_solver": "csparse", "abstol": tolerance, "max_iter": 200,
-                            "line_search": line_search})
+                            "line_search": line_search, "print_iteration": verbose})
     z_trim = solver(np.r_[at_rest[unknown], np.zeros(3 * n_moving)])
     return np.asarray(ca.Function("state", [z], [x])(z_trim)).ravel()
 
