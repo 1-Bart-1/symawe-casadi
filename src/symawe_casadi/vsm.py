@@ -24,8 +24,6 @@ AERO_CENTRE = 0.25  # chord fraction of the bound vortex
 CONTROL_POINT = 0.75  # chord fraction where the circulation is solved
 
 
-# ---- vortex filaments and panels ------------------------------------------------------------
-
 def norm(v):
     return ca.sqrt(ca.sumsqr(v))
 
@@ -150,8 +148,6 @@ def trailed_force(rho, net_circulation, velocity, leg):
     """Kutta-Joukowski force [N] on a section's leg from bound vortex to trailing edge."""
     return rho * net_circulation * ca.cross(velocity, leg)
 
-
-# ---- assembly ---------------------------------------------------------------------------------
 
 def chord_weights(width):
     """Each panel's chord weight from its own and its neighbours' widths (1, n)."""
@@ -458,14 +454,14 @@ def _unrolled_pair(core_fraction, strip_x, strip_w):
     leg_velocity = lambda a, b: trailing_filament(point, a, b, speed)
     velocity = (leg_velocity(rb1, rte1) + leg_velocity(rte2, rb2)
                 - leg_velocity(bp1, te1) - leg_velocity(te2, bp2))
-    for x, w in zip(strip_x, strip_w):
-        f = (x - AERO_CENTRE) / (1 - AERO_CENTRE)
-        n1, n2 = bp1 + f * (te1 - bp1), bp2 + f * (te2 - bp2)
-        u1, u2 = rb1 + f * (rte1 - rb1), rb2 + f * (rte2 - rb2)
-        velocity += w * (bound_filament(point, n2, n1, core_fraction)
-                         - bound_filament(point, u2, u1, core_fraction)
-                         + leg_velocity(n1, te1) + leg_velocity(te2, n2)
-                         - leg_velocity(u1, rte1) - leg_velocity(rte2, u2))
+    for chordwise, weight in zip(strip_x, strip_w):
+        along = (chordwise - AERO_CENTRE) / (1 - AERO_CENTRE)
+        actual_1, actual_2 = bp1 + along * (te1 - bp1), bp2 + along * (te2 - bp2)
+        flat_1, flat_2 = rb1 + along * (rte1 - rb1), rb2 + along * (rte2 - rb2)
+        velocity += weight * (bound_filament(point, actual_2, actual_1, core_fraction)
+                              - bound_filament(point, flat_2, flat_1, core_fraction)
+                              + leg_velocity(actual_1, te1) + leg_velocity(te2, actual_2)
+                              - leg_velocity(flat_1, rte1) - leg_velocity(rte2, flat_2))
     return [packed], [velocity]
 
 

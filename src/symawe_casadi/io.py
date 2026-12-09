@@ -340,8 +340,8 @@ def read_run(run_dir):
 
     `run_dir` holds what reference/julia/fly_v3.jl writes: the structure document, the
     settings file, and the conditions: the wind, the winches' brakes and the wing's
-    aerodynamic mesh with its strut points named as in the
-    structure document. Any JSON file there may be gzipped.
+    aerodynamic mesh with its strut points named as in the structure document. Any JSON
+    file there may be gzipped.
     """
     with open_text(run_file(run_dir, "v3_conditions.json")) as file:
         run = json.load(file)
