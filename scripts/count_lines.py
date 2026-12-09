@@ -1,6 +1,7 @@
-"""Lines of code of this package and of the SymbolicAWEModels.jl files with the same features.
+"""Lines of code of this package and of the SymbolicAWEModels.jl files with the same features,
+and of its Vortex-Step-Method against the VortexStepMethod.jl files holding the same steps.
 
-    python scripts/count_lines.py <SymbolicAWEModels.jl checkout>
+    python scripts/count_lines.py <SymbolicAWEModels.jl checkout> <VortexStepMethod.jl checkout>
 
 A line counts when it is not blank, not a comment and not part of a docstring.
 """
@@ -17,6 +18,9 @@ PYTHON = {
     "structure, reading and refining": ["system.py", "io.py", "refine.py"],
     "time stepping and trim": ["simulate.py", "trim.py"],
 }
+PYTHON_VSM = {"Vortex-Step-Method": ["vsm.py"]}
+JULIA_VSM = {"Vortex-Step-Method": ["filament.jl", "wake.jl", "panel.jl", "panel_aerodynamics.jl",
+                                    "body_aerodynamics.jl", "solver.jl"]}
 JULIA = {
     "component equations": [
         "components/kernels.jl", "generate_system/helpers.jl", "generate_system/point_eqs.jl",
@@ -83,15 +87,17 @@ def table(groups, root, count):
             for group, names in groups.items()}
 
 
-def main(julia_checkout):
+def main(julia_checkout, vsm_checkout):
     package = Path(__file__).resolve().parents[1] / "src" / "symawe_casadi"
     python = table(PYTHON, package, python_lines)
     julia = table(JULIA, Path(julia_checkout) / "src", julia_lines)
+    python.update(table(PYTHON_VSM, package, python_lines))
+    julia.update(table(JULIA_VSM, Path(vsm_checkout) / "src", julia_lines))
     print(f"{'feature':34s} {'Python':>7s} {'Julia':>7s}")
-    for group in PYTHON:
+    for group in python:
         print(f"{group:34s} {python[group]:7d} {julia[group]:7d}")
     print(f"{'total':34s} {sum(python.values()):7d} {sum(julia.values()):7d}")
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(*sys.argv[1:])

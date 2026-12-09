@@ -14,8 +14,9 @@ import numpy as np
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
-SIDES = {"julia": ("SymbolicAWEModels.jl", "#f47230", "-"),
-         "python": ("Python + CasADi", "#257de0", "--")}
+SIDES = {"julia": ("SymbolicAWEModels.jl, its VSM", "#f47230", "-"),
+         "python": ("Python + CasADi, Julia's induced velocity", "#257de0", "--"),
+         "python_vsm": ("Python + CasADi, CasADi VSM", "#2a9d55", ":")}
 KITE, GROUND_SEGMENT = "1", "1_seg_6"
 
 
@@ -31,10 +32,13 @@ def main(flight, out):
         path.plot(pos[:, 1], pos[:, 2], style, color=color, lw=2, label=label)
         force.plot(time, data[f"{side}_tension"][:, ground], style, color=color, lw=2)
     steering.plot(time, data["steering"], color="#444444", lw=2)
-    distance = np.linalg.norm(data["python_pos"] - data["julia_pos"], axis=2)
-    gap.semilogy(time[1:], distance[1:, kite], color="#444444", lw=2, label="kite")
-    gap.semilogy(time[1:], distance[1:].max(1), ":", color="#444444", lw=2,
-                 label="farthest point")
+    for side in ("python", "python_vsm"):
+        label, color, _ = SIDES[side]
+        distance = np.linalg.norm(data[f"{side}_pos"] - data["julia_pos"], axis=2)
+        gap.semilogy(time[1:], distance[1:, kite], color=color, lw=2,
+                     label=label.split(", ")[1] + ", kite")
+        gap.semilogy(time[1:], distance[1:].max(1), ":", color=color, lw=1.5,
+                     label="farthest point")
     path.set(xlabel="crosswind y [m]", ylabel="height z [m]", title="kite path, from downwind")
     force.set(xlabel="time [s]", ylabel="tether force at the ground [N]")
     steering.set(xlabel="time [s]", ylabel="steering input [-]")

@@ -3,11 +3,20 @@
 # the same kite on the same inputs: the structure document, the settings file, the run's
 # conditions and aerodynamic mesh, the settled start, and the flight it is compared against.
 #
-#   julia --project=reference/julia reference/julia/fly_v3.jl [out_dir]
+# It also times the run: the model build (cold, or from the model cache), the first step and
+# the flight, on the backend named, with the VSM re-solved every step or, with `frozen`,
+# never after the start.
+#
+#   julia --project=reference/julia reference/julia/fly_v3.jl [out_dir] [monolith|kernel] \
+#       [cold|cached] [frozen]
 
+const PROCESS_START = (wall=time(), cpu=ccall(:clock, Clong, ()) / 1e6)
 using V3Kite, SymbolicAWEModels, KiteGeometry, VortexStepMethod, LinearAlgebra, JSON
 
 const OUT_DIR = get(ARGS, 1, joinpath(@__DIR__, "..", "data"))
+const BACKEND = get(ARGS, 2, "monolith")
+const COLD = get(ARGS, 3, "cached") == "cold"
+const VSM_INTERVAL = get(ARGS, 4, "") == "frozen" ? 0 : 1
 const PROJECT = "system_psm.yaml"
 const TETHER_LENGTH = 262.0     # [m]
 const ELEVATION = 70.0          # [deg]
@@ -19,10 +28,22 @@ const SIM_TIME = 20.0           # [s]
 const DT = 0.05                 # [s]
 const TOLERANCE = 1e-6          # integrator abs and rel tolerance in flight
 const STEERING_TAPES = ("steering_right", "power", "steering_left")
+const VSM_MIN_WIND = 0.5        # [m/s] below this apparent wind the VSM is not re-solved
+
+"CPU seconds of this process, all threads."
+cpu_time() = ccall(:clock, Clong, ()) / 1e6
+
+"`f()`, its wall-clock and its CPU seconds."
+function timed(f)
+    wall, cpu = time(), cpu_time()
+    result = f()
+    return result, (wall=time() - wall, cpu=cpu_time() - cpu)
+end
 
 function settled_model()
     kite_set = load_kite(PROJECT)
     kite_set.aero_mode = ContinuousAero()
+    kite_set.backend = parse_backend(BACKEND)
     config = V3SettleConfig(project=PROJECT, kite_set=kite_set, v_wind=V_WIND,
         tether_length=TETHER_LENGTH, dt=DT, num_steps=80, num_substeps=1, decay_steps=30,
         body_start_damping=[0.0, 0.0, 40.0], start_depower=DEPOWER * 100 + 10,
@@ -30,7 +51,7 @@ function settled_model()
     el = deg2rad(ELEVATION)
     sam, _, failed = settle_wing(config;
         position=TETHER_LENGTH .* [cos(el), 0.0, sin(el)], velocity=zeros(3), heading=0.0,
-        steering=0.0, depower=DEPOWER, wind_vec=[V_WIND, 0.0, 0.0])
+        steering=0.0, depower=DEPOWER, wind_vec=[V_WIND, 0.0, 0.0], remake_model=COLD)
     failed && error("settling failed")
     set_run_value!(sam, :winches, 1, :brake, true)
     sam.integrator.opts.abstol = TOLERANCE
@@ -46,9 +67,12 @@ values_of(sam, collection, quantity) =
     [collect(run_value(sam, collection, i, quantity))
      for i in eachindex(getproperty(sam.definition, collection))]
 
-"The run's state: what the Python model's state and inputs are made of."
+"The run's state: what the Python model's state and inputs are made of, and the VSM
+solution the next step flies on."
 function state(sam)
     return Dict(
+        "induced_vel" => [collect(column) for column in eachcol(sam.aero[1].v_ind)],
+        "chord_weight" => copy(sam.aero[1].chord_weight),
         "pos" => values_of(sam, :points, :pos_w), "vel" => values_of(sam, :points, :vel_w),
         "rest_length" => values_of(sam, :segments, :rest_length),
         "tension" => values_of(sam, :segments, :force),
@@ -90,23 +114,41 @@ function aero_mesh(sam)
         "cm" => polar(VortexStepMethod.calculate_cm))
 end
 
-"Fly the open-loop manoeuvre from the settled `sam`, logging the state every step."
-function fly!(sam, kite_set)
-    log = [merge(state(sam), Dict("time" => 0.0, "steering" => 0.0))]
-    for k in 1:round(Int, SIM_TIME / DT)
-        time = k * DT
-        steering = STEERING * clamp((time - RAMP[1]) / (RAMP[2] - RAMP[1]), 0, 1)
-        set_steering!(sam, steering, kite_set.geom)
-        set_depower!(sam, DEPOWER, steering, kite_set.geom)
-        sim_step!(sam; set_values=[0.0], dt=DT, vsm_interval=0, vsm_min_wind=Inf)
-        push!(log, merge(state(sam), Dict("time" => time, "steering" => steering)))
-    end
-    return log
+"One step of the manoeuvre at `time`, the VSM re-solved after it unless frozen."
+function step!(sam, kite_set, time)
+    steering = STEERING * clamp((time - RAMP[1]) / (RAMP[2] - RAMP[1]), 0, 1)
+    set_steering!(sam, steering, kite_set.geom)
+    set_depower!(sam, DEPOWER, steering, kite_set.geom)
+    sim_step!(sam; set_values=[0.0], dt=DT, vsm_interval=VSM_INTERVAL,
+              vsm_min_wind=VSM_MIN_WIND) ||
+        error("unstable step at t = $time s")
+    return steering
 end
 
+"""Fly the open-loop manoeuvre from the settled `sam`, logging the state every step.
+Returns the log and the time of the first step and of all the others."""
+function fly!(sam, kite_set)
+    log = [merge(state(sam), Dict("time" => 0.0, "steering" => 0.0))]
+    n_steps = round(Int, SIM_TIME / DT)
+    steering, first_step = timed(() -> step!(sam, kite_set, DT))
+    push!(log, merge(state(sam), Dict("time" => DT, "steering" => steering)))
+    rest = (wall=0.0, cpu=0.0)
+    for k in 2:n_steps
+        steering, elapsed = timed(() -> step!(sam, kite_set, k * DT))
+        rest = (wall=rest.wall + elapsed.wall, cpu=rest.cpu + elapsed.cpu)
+        push!(log, merge(state(sam), Dict("time" => k * DT, "steering" => steering)))
+    end
+    return log, first_step, rest
+end
+
+"The integrator's method and tolerances."
+solver_of(sam) = Dict("method" => string(nameof(typeof(sam.integrator.alg))),
+    "abstol" => sam.integrator.opts.abstol, "reltol" => sam.integrator.opts.reltol)
+
 function main(out_dir)
+    loaded = (wall=time() - PROCESS_START.wall, cpu=cpu_time() - PROCESS_START.cpu)
     mkpath(out_dir)
-    sam, kite_set = settled_model()
+    (sam, kite_set), build = timed(settled_model)
     write(joinpath(out_dir, "v3_structure.yml"), to_yaml(sam.definition))
     cp(joinpath(V3Kite.v3_data_path(), "sim_settings_v3kite.yaml"),
        joinpath(out_dir, "v3_settings.yml"); force=true)
@@ -116,14 +158,21 @@ function main(out_dir)
         "h_ref" => env.h_ref, "alpha" => env.alpha, "z0" => env.z0, "rho_0" => env.rho_0,
         "g" => env.g_earth, "dt" => DT, "tolerance" => TOLERANCE,
         "winch_brake" => [run_value(sam, :winches, i, :brake)
-                          for i in eachindex(sam.definition.winches)],
-        "induced_vel" => collect(eachcol(sam.aero[1].v_ind)))
+                          for i in eachindex(sam.definition.winches)])
     open(joinpath(out_dir, "v3_conditions.json"), "w") do io
         JSON.print(io, merge(conditions, Dict("mesh" => aero_mesh(sam))))
     end
-    log = fly!(sam, kite_set)
+    log, first_step, rest = fly!(sam, kite_set)
     open(joinpath(out_dir, "v3_flight.json"), "w") do io
         JSON.print(io, log)
+    end
+    timing = Dict("backend" => BACKEND, "cold" => COLD, "vsm_interval" => VSM_INTERVAL,
+        "load_packages" => loaded, "build" => build,
+        "first_step" => first_step, "other_steps" => rest, "solver" => solver_of(sam),
+        "states" => length(sam.integrator.u), "threads" => Threads.nthreads())
+    suffix = (COLD ? "cold" : "cached") * (VSM_INTERVAL == 0 ? "_frozen" : "")
+    open(joinpath(out_dir, "v3_timing_$(BACKEND)_$(suffix).json"), "w") do io
+        JSON.print(io, timing)
     end
 end
 

@@ -8,6 +8,8 @@ three-quarter-chord control points by relaxed fixed-point iteration, as VortexSt
 does. Axes follow VortexStepMethod.jl: `x` chordwise, `y` spanwise, `z` normal to both.
 """
 
+import contextlib
+import tempfile
 from dataclasses import dataclass
 
 import casadi as ca
@@ -158,7 +160,7 @@ def chord_weights(width):
         return ca.DM([[0.5]])
     left_share = width[:-1] / (width[:-1] + width[1:])
     share = ca.horzcat(left_share[0],
-                      0.25 * (left_share[:-1] + left_share[1:] + 1) if n > 2 else ca.SX(1, 0),
+                      0.25 * (left_share[:-1] + left_share[1:] + 1) if n > 2 else width[:0],
                       left_share[-1])
     return 1 - share
 
@@ -185,39 +187,56 @@ class Settings:
     "iterations compiled into one call between convergence tests"
 
 
+def compiled(name, inputs, outputs, input_names, output_names):
+    """A CasADi function compiled to machine code by the C compiler, built in a temporary
+    directory."""
+    options = {"jit": True, "compiler": "shell", "jit_name": f"symawe_{name}",
+               "jit_cleanup": False,
+               "jit_options": {"flags": ["-O2"], "cleanup": False}}
+    with tempfile.TemporaryDirectory() as build, contextlib.chdir(build):
+        return ca.Function(name, inputs, outputs, input_names, output_names, options)
+
+
 class Wing:
     """A Vortex-Step-Method wing of `n_panels` panels with polar tables per panel.
 
     `cl`, `cd`, `cm` are (n_panels, len(alpha_grid)) tables on `alpha_grid` [rad], held
     flat beyond it. The geometry is given per call as section edges `le`, `te` (3, n+1) in
-    any frame, with the panel inflow `va` (3, n) in the same frame.
+    any frame, with the panel inflow `va` (3, n) in the same frame. With `compile` the
+    functions a solve calls are compiled to machine code.
     """
 
-    def __init__(self, n_panels, alpha_grid, cl, cd, cm, settings=Settings()):
+    def __init__(self, n_panels, alpha_grid, cl, cd, cm, settings=Settings(), compile=False):
         self.n, self.settings = n_panels, settings
         self.tables = (np.asarray(alpha_grid, float), np.asarray(cl), np.asarray(cd),
                        np.asarray(cm))
         n = n_panels
-        le, te = ca.SX.sym("le", 3, n + 1), ca.SX.sym("te", 3, n + 1)
-        va, gamma = ca.SX.sym("va", 3, n), ca.SX.sym("gamma", 1, n)
-        aic = ca.SX.sym("aic", 3 * n, n)
-        args = dict(le=le, te=te, va=va)
+        le, te = ca.MX.sym("le", 3, n + 1), ca.MX.sym("te", 3, n + 1)
+        va, gamma = ca.MX.sym("va", 3, n), ca.MX.sym("gamma", 1, n)
+        aic = ca.MX.sym("aic", 3 * n, n)
+        function = compiled if compile else ca.Function
         geometry = self.geometry(le, te)
-        self.influence = ca.Function(
+        self.influence = function(
             "influence", [le, te, va],
             [self.influence_matrix(geometry, geometry["control_point"], va, True, True)],
             ["le", "te", "va"], ["aic"])
-        update = self.relaxed_update(geometry, va, aic, gamma)
-        step = ca.Function("step", [gamma, aic, le, te, va], [update])
-        self.iterate = self.compiled_block(step, gamma, aic, args)
+        step = ca.Function("step", [gamma, aic, le, te, va],
+                           [self.relaxed_update(geometry, va, aic, gamma)])
+        gamma_next, error = self.iterations(step, gamma, aic, le, te, va)
+        self.iterate = function("iterate", [gamma, aic, le, te, va], [gamma_next, error],
+                                ["gamma", "aic", "le", "te", "va"], ["gamma_next", "error"])
+        self.residual = ca.Function(
+            "residual", [gamma, le, te, va],
+            [self.relaxed_update(geometry, va, self.influence(le, te, va), gamma) - gamma])
         self.induced = ca.Function("induced", [aic, gamma],
                                    [ca.reshape(ca.mtimes(aic, gamma.T), 3, n)])
+        self.chord_weight = ca.Function("chord_weight", [le, te], [geometry["chord_weight"]])
         self.panels = ca.Function("panels", [le, te], list(geometry.values()), ["le", "te"],
                                   list(geometry.keys()))
         self.trailed_influence = ca.Function(
             "trailed_influence", [le, te, va],
             [self.influence_matrix(geometry, geometry["aero_centre"], va, False)])
-        aic_qc, rho = ca.SX.sym("aic_qc", 3 * n, n), ca.SX.sym("rho")
+        aic_qc, rho = ca.MX.sym("aic_qc", 3 * n, n), ca.MX.sym("rho")
         self.loads = ca.Function("loads", [le, te, va, gamma, aic, aic_qc, rho],
                                  list(self.panel_loads(geometry, le, te, va, gamma, aic,
                                                        aic_qc, rho)),
@@ -284,17 +303,13 @@ class Wing:
         clamped = ca.fmin(ca.fmax(alpha, alpha_grid[0]), alpha_grid[-1])
         return polar_lookup(tables[column - 1], alpha_grid, clamped)
 
-    def compiled_block(self, step, gamma, aic, args):
-        """`settings.block` updates as one function, with the relative change of the last."""
-        gamma_m, aic_m = ca.MX.sym("gamma", gamma.shape), ca.MX.sym("aic", aic.shape)
-        le, te, va = (ca.MX.sym(k, v.shape) for k, v in args.items())
-        current = previous = gamma_m
+    def iterations(self, step, gamma, *args):
+        """`settings.block` updates from `gamma`, and the relative change of the last."""
+        current = previous = gamma
         for _ in range(self.settings.block):
-            previous, current = current, step(current, aic_m, le, te, va)
+            previous, current = current, step(current, *args)
         change = ca.mmax(ca.fabs(current - previous)) / self.settings.relaxation
-        error = change / ca.fmax(ca.mmax(ca.fabs(current)), 1e-3)
-        return ca.Function("iterate", [gamma_m, aic_m, le, te, va], [current, error],
-                           ["gamma", "aic", "le", "te", "va"], ["gamma_next", "error"])
+        return current, change / ca.fmax(ca.mmax(ca.fabs(current)), 1e-3)
 
     def panel_loads(self, geometry, le, te, va, gamma, aic, aic_qc, rho):
         """Panel forces [N] and section moments [Nm], (3, n), and the forces on the legs
@@ -336,6 +351,70 @@ class Wing:
             if float(error) < self.settings.rtol:
                 return gamma.full(), aic, done
         raise RuntimeError(f"circulation not converged in {limit} iterations: {float(error)}")
+
+
+class Circulation(ca.Callback):
+    """The converged circulation of `wing` as a CasADi function of its section edges and
+    inflow, solved by the relaxed loop and differentiated by the implicit function theorem
+    at the converged circulation."""
+
+    def __init__(self, wing):
+        ca.Callback.__init__(self)
+        self.wing, self.gamma = wing, None
+        self.construct("circulation", {})
+
+    def get_n_in(self):
+        return 3
+
+    def get_n_out(self):
+        return 1
+
+    def get_sparsity_in(self, i):
+        n = self.wing.n
+        return ca.Sparsity.dense(3, n if i == 2 else n + 1)
+
+    def get_sparsity_out(self, i):
+        return ca.Sparsity.dense(1, self.wing.n)
+
+    def eval(self, args):
+        self.gamma, _, _ = self.wing.solve(*args, self.gamma)
+        return [self.gamma]
+
+    def has_jacobian(self):
+        return True
+
+    def get_jacobian(self, name, input_names, output_names, options):
+        inputs = [ca.MX.sym(f"in_{i}", self.sparsity_in(i)) for i in range(3)]
+        gamma = ca.MX.sym("gamma", self.sparsity_out(0))
+        residual = self.wing.residual(gamma, *inputs)
+        # relaxation scales the residual alike in both blocks, so it cancels
+        sensitivity = -ca.solve(ca.jacobian(residual, gamma),
+                                ca.jacobian(residual, ca.vertcat(*map(ca.vec, inputs))))
+        sizes = np.cumsum([0] + [arg.numel() for arg in inputs])
+        blocks = ca.horzsplit(sensitivity, list(sizes))
+        return ca.Function(name, inputs + [gamma], blocks, input_names, output_names, options)
+
+
+class Refresh:
+    """Re-solves the circulation of a model's wing at a state, warm-started from the last
+    solve, and puts the induced velocity and chord weights into the model's parameters."""
+
+    def __init__(self, model, settings, compile=True):
+        mesh = model.system.wing.mesh
+        self.wing = Wing(len(mesh.chord_weight), mesh.alpha_grid, mesh.cl, mesh.cd, mesh.cm,
+                         settings, compile)
+        self.sections = model.outputs.factory("sections", ["x", "p"],
+                                              ["le_b", "te_b", "inflow_b"])
+        self.slices = model.layout.p_slices()
+        self.gamma = None
+
+    def __call__(self, x, p):
+        le, te, va = self.sections(x, p)
+        self.gamma, aic, _ = self.wing.solve(le, te, va, self.gamma)
+        p = np.array(p, float)
+        p[self.slices["induced_vel"]] = np.ravel(self.wing.induced(aic, self.gamma), "F")
+        p[self.slices["chord_weight"]] = np.ravel(self.wing.chord_weight(le, te))
+        return p
 
 
 def curved_bound_correction(geometry, va, core_fraction):

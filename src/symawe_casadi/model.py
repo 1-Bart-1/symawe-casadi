@@ -84,7 +84,7 @@ class Layout:
 
     def p_slices(self):
         return slices(dict(rest_length=self.n_segments, torque=self.n_winches,
-                           induced_vel=3 * self.n_panels))
+                           induced_vel=3 * self.n_panels, chord_weight=self.n_panels))
 
 
 class Model:
@@ -105,7 +105,7 @@ class Model:
                              n_panels=0 if mesh is None else len(mesh.chord_weight),
                              n_bodies=len(system.bodies))
         self.x = ca.SX.sym("x", self.layout.x_slices()["body_omega"].stop)
-        self.p = ca.SX.sym("p", self.layout.p_slices()["induced_vel"].stop)
+        self.p = ca.SX.sym("p", self.layout.p_slices()["chord_weight"].stop)
         derivative, outputs = assemble(system, self.layout, self.x, self.p)
         self.xdot = derivative
         self.rhs = ca.Function("rhs", [self.x, self.p], [derivative], ["x", "p"], ["xdot"])
@@ -126,10 +126,9 @@ class Model:
         return x
 
     def initial_parameters(self):
-        """Parameter vector: the segments' rest lengths, zero torque and induced velocity."""
-        p = np.zeros(self.p.numel())
-        p[self.layout.p_slices()["rest_length"]] = self.system.segments.rest_length
-        return p
+        """Parameter vector: the segments' rest lengths, zero torque and induced velocity,
+        and the mesh's chord weights."""
+        return parameters_of(self, self.system.segments.rest_length)
 
 
 def assemble(system, layout, x, p):
@@ -166,11 +165,13 @@ def assemble(system, layout, x, p):
     outputs = {}
     if system.wing is not None:
         frame = wing_frame(system.wing, pos, vel, x[xs["pos"]], x[xs["vel"]])
-        aero = aero_forces(system.wing, frame, pos, vel, wind, rho,
-                           ca.reshape(p[ps["induced_vel"]], 3, layout.n_panels))
+        aero, sections = aero_forces(system.wing, frame, pos, vel, wind, rho,
+                                     ca.reshape(p[ps["induced_vel"]], 3, layout.n_panels),
+                                     p[ps["chord_weight"]].T)
         force += aero
         damping = frame_dampings(points, frame, pos, vel)
-        outputs.update(axes=frame["axes"], omega_b=frame["omega_b"], aero_force=aero)
+        outputs.update(axes=frame["axes"], omega_b=frame["omega_b"], aero_force=aero,
+                       **sections)
     else:
         damping = ca.SX.zeros(3, n_points)
     acc = force / ca.repmat(mass, 3, 1) - damping
@@ -314,8 +315,9 @@ def polar_lookup(table, alpha_grid, alpha):
     return polar.map(n_panels)(ca.vertcat(ca.DM(np.arange(n_panels)).T, alpha))
 
 
-def aero_forces(wing, frame, pos, vel, wind, rho, induced_vel):
-    """Aerodynamic force [N] on every point from the wing's panels, world frame."""
+def aero_forces(wing, frame, pos, vel, wind, rho, induced_vel, chord_weight):
+    """Aerodynamic force [N] on every point from the wing's panels, world frame, and the
+    sections' edges `le_b`, `te_b` and the panels' inflow `inflow_b`, body frame."""
     mesh, axes = wing.mesh, frame["axes"]
     n_points, n_struts, n_sections = pos.shape[1], len(mesh.strut_le), len(mesh.strut_left)
     sections = np.arange(n_sections)
@@ -338,7 +340,6 @@ def aero_forces(wing, frame, pos, vel, wind, rho, induced_vel):
     left, right = np.arange(n_panels), np.arange(1, n_sections)
     geometry = (le[:, left], te[:, left], le[:, right], te[:, right], inflow[:, left],
                 inflow[:, right])
-    chord_weight = row(mesh.chord_weight)
     alpha = compile_component("panel_alpha", phys.panel_angle_of_attack, *([3] * 7), 1) \
         .map(n_panels)(*geometry, induced_vel, chord_weight)
     panel = compile_component("panel_forces", phys.panel_forces, *([3] * 6), 1, 1, 3,
@@ -354,8 +355,10 @@ def aero_forces(wing, frame, pos, vel, wind, rho, induced_vel):
     to_struts = sparse_dm(blend.T)
     on_points = lambda forces, idx: ca.mtimes(ca.mtimes(ca.mtimes(forces, halves), to_struts),
                                               sparse_dm(selector(idx, n_points)))
-    return ca.mtimes(axes, on_points(force_le, mesh.strut_le)
-                     + on_points(force_te, mesh.strut_te))
+    panel_inflow = 0.5 * (inflow[:, left] + inflow[:, right])
+    return (ca.mtimes(axes, on_points(force_le, mesh.strut_le)
+                      + on_points(force_te, mesh.strut_te)),
+            dict(le_b=le, te_b=te, inflow_b=panel_inflow))
 
 
 def state_of(model, pos, vel, pulley_len, pulley_vel, tether_len, winch_vel):
@@ -370,8 +373,9 @@ def state_of(model, pos, vel, pulley_len, pulley_vel, tether_len, winch_vel):
     return x
 
 
-def parameters_of(model, rest_length, torque=None, induced_vel=None):
-    """The parameter vector of `model`; torque and induced velocity default to zero.
+def parameters_of(model, rest_length, torque=None, induced_vel=None, chord_weight=None):
+    """The parameter vector of `model`; torque and induced velocity default to zero, the
+    chord weights to the mesh's.
 
     `induced_vel` is the wing's body-frame induced velocity [m/s], (n_panels, 3).
     """
@@ -382,6 +386,11 @@ def parameters_of(model, rest_length, torque=None, induced_vel=None):
         p[sl["torque"]] = torque
     if induced_vel is not None:
         p[sl["induced_vel"]] = np.asarray(induced_vel).ravel()
+    wing = model.system.wing
+    if chord_weight is None and wing is not None and wing.mesh is not None:
+        chord_weight = wing.mesh.chord_weight
+    if chord_weight is not None:
+        p[sl["chord_weight"]] = np.ravel(chord_weight)
     return p
 
 
