@@ -305,6 +305,15 @@ def frame_dampings(points, frame, pos, vel):
                                     frame["base"], frame["axes"], frame["omega_b"])
 
 
+def polar_lookup(table, alpha_grid, alpha):
+    """Each panel's coefficient at its angle of attack `alpha` [rad] (1, n_panels), linear in
+    its row of `table` (n_panels, len(alpha_grid))."""
+    n_panels = table.shape[0]
+    polar = ca.interpolant("polar", "linear", [np.arange(n_panels), alpha_grid],
+                           np.ravel(table, order="F"))
+    return polar.map(n_panels)(ca.vertcat(ca.DM(np.arange(n_panels)).T, alpha))
+
+
 def aero_forces(wing, frame, pos, vel, wind, rho, induced_vel):
     """Aerodynamic force [N] on every point from the wing's panels, world frame."""
     mesh, axes = wing.mesh, frame["axes"]
@@ -332,16 +341,11 @@ def aero_forces(wing, frame, pos, vel, wind, rho, induced_vel):
     chord_weight = row(mesh.chord_weight)
     alpha = compile_component("panel_alpha", phys.panel_angle_of_attack, *([3] * 7), 1) \
         .map(n_panels)(*geometry, induced_vel, chord_weight)
-    panel_index = ca.DM(np.arange(n_panels)).T
-    polar = lambda name, table: ca.interpolant(
-        name, "linear", [np.arange(n_panels), mesh.alpha_grid], np.ravel(table, order="F"))
-    lookup = lambda table, name: polar(name, table).map(n_panels)(
-        ca.vertcat(panel_index, alpha))
     panel = compile_component("panel_forces", phys.panel_forces, *([3] * 6), 1, 1, 3,
                               *([1] * 5), 3, 1)
     force_le, force_te = panel.map(n_panels)(
         *geometry, section_rho[left], section_rho[right], induced_vel, chord_weight, alpha,
-        lookup(mesh.cl, "cl"), lookup(mesh.cd, "cd"), lookup(mesh.cm, "cm"),
+        *(polar_lookup(table, mesh.alpha_grid, alpha) for table in (mesh.cl, mesh.cd, mesh.cm)),
         ca.DM(mesh.spanwise_b), mesh.force_scale)
 
     halves = sparse_dm(sp.coo_matrix((np.full(2 * n_panels, 0.5),

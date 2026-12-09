@@ -5,9 +5,11 @@ SymbolicAWEModels' own columns included; values it leaves unset take the same de
 there, from the settings file.
 """
 
+import gzip
 import hashlib
 import json
 from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
 import yaml
@@ -323,15 +325,18 @@ def tether_end(segs, members, first):
     return once[0] if first else once[-1]
 
 
-def read_run(structure, settings, conditions):
-    """The kite system of a structure document flown as a run's conditions describe it.
+def read_run(run_dir):
+    """The kite system of a SymbolicAWEModels.jl run, and the run's conditions.
 
-    `conditions` is the JSON reference/julia/fly_v3.jl writes: the wind, the winches'
-    brakes, and the wing's aerodynamic mesh with its strut points named as in the structure
-    document.
+    `run_dir` holds what reference/julia/fly_v3.jl writes: the structure document, the
+    settings file, and the conditions: the wind, the winches' brakes, the frozen induced
+    velocity and the wing's aerodynamic mesh with its strut points named as in the
+    structure document. Any JSON file there may be gzipped.
     """
-    with open(conditions) as file:
+    with open_text(run_file(run_dir, "v3_conditions.json")) as file:
         run = json.load(file)
+    structure = run_file(run_dir, "v3_structure.yml")
+    settings = read_settings(run_file(run_dir, "v3_settings.yml"))
     system = read_structure(structure, settings)
     system.environment = replace(system.environment,
                                  wind_ground=np.asarray(run["wind_ground"], float),
@@ -341,6 +346,17 @@ def read_run(structure, settings, conditions):
     system.winches = replace(system.winches, brake=np.asarray(run["winch_brake"], bool))
     system.wing = replace(system.wing, mesh=read_mesh(run["mesh"], system.points.names))
     return system, run
+
+
+def run_file(run_dir, name):
+    """The file `name` of a run directory, or its gzipped copy where only that exists."""
+    path = Path(run_dir) / name
+    return path if path.exists() else path.with_name(name + ".gz")
+
+
+def open_text(path):
+    """A text file opened for reading, decompressed where its name ends in .gz."""
+    return gzip.open(path, "rt") if str(path).endswith(".gz") else open(path)
 
 
 def read_mesh(mesh, point_names):

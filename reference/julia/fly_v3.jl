@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
 # Flies the V3 kite on SymbolicAWEModels.jl and writes what the Python model needs to fly
-# the same kite on the same inputs: the structure document, the run's settings and
-# aerodynamic mesh, the settled start, and the flight it is compared against.
+# the same kite on the same inputs: the structure document, the settings file, the run's
+# conditions and aerodynamic mesh, the settled start, and the flight it is compared against.
 #
 #   julia --project=reference/julia reference/julia/fly_v3.jl [out_dir]
 
@@ -108,6 +108,8 @@ function main(out_dir)
     mkpath(out_dir)
     sam, kite_set = settled_model()
     write(joinpath(out_dir, "v3_structure.yml"), to_yaml(sam.definition))
+    cp(joinpath(V3Kite.v3_data_path(), "sim_settings_v3kite.yaml"),
+       joinpath(out_dir, "v3_settings.yml"); force=true)
     env = sam.set
     conditions = Dict("wind_ground" => [V_WIND, 0.0, 0.0],
         "profile_law" => Int(env.profile_law),
