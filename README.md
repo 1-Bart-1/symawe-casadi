@@ -1,18 +1,10 @@
 # symawe-casadi
 
-A Python + CasADi core for kite system models: one set of equations, integrated in time for
-a dynamic simulation and solved for a quasi-steady (trim) state.
+A Python + CasADi core for kite system models: one set of equations, integrated in time for a dynamic simulation and solved for a quasi-steady (trim) state.
 
-Each kind of component is one short function of CasADi symbols in
-`src/symawe_casadi/components.py`: segment, line and point drag, pulley, winch, wing frame,
-frame damping, panel aerodynamics, rigid body and inflated tube. `Model` compiles each once,
-maps it over every instance with `Function.map`, and wires them together with constant
-sparse matrices. CasADi derives the right-hand side and its sparse Jacobian; CVODES steps
-it in time and a Newton solve finds its trim. Nothing runs in Python per element or per
-step.
+Each kind of component is one short function of CasADi symbols in `src/symawe_casadi/components.py`: segment, line and point drag, pulley, winch, wing frame, frame damping, panel aerodynamics, rigid body and inflated tube. `Model` compiles each once, maps it over every instance with `Function.map`, and wires them together with constant sparse matrices. CasADi derives the right-hand side and its sparse Jacobian; CVODES steps it in time and a Newton solve finds its trim. Nothing runs in Python per element or per step.
 
-It reads the awesIO structure document KiteGeometry.jl writes and SymbolicAWEModels.jl
-reads, so both sides fly the identical kite.
+It reads the awesIO structure document KiteGeometry.jl writes and SymbolicAWEModels.jl reads, so both sides fly the identical kite.
 
 ## Install and test
 
@@ -41,13 +33,19 @@ x = Simulator(model, dt=0.05).step(x, p)      # one step in time
 x_trim = find_trim(model, x, p)               # the state at rest nearby
 ```
 
+## Reproduce the comparison
+
+```bash
+pip install -e ".[test,figures]"
+pytest                          # includes the V3 flight held to the Julia run
+sh scripts/reproduce.sh         # V3 flight and scaling figures into results/
+```
+
+The Julia flight, structure documents and kernel-backend tables come from the scripts in `reference/julia`, below; `tests/data/v3` holds what they wrote for the V3 kite. The scaling figure draws the Julia tables beside the Python ones where they are in `results/scaling`.
+
 ## Studies
 
-- `scripts/scaling.py` and `reference/julia/scaling.jl`: build time and time per step against
-  model size, here and on SymbolicAWEModels.jl's kernel backend, on the same documents.
-  `scripts/plot_scaling.py` draws the figure.
-- `reference/julia/fly_v3.jl` and `scripts/fly_v3.py`: the V3 kite flown on both sides on the
-  same manoeuvre.
-- `scripts/count_lines.py`: lines of code here and in SymbolicAWEModels.jl for the same
-  features.
+- `scripts/scaling.py` and `reference/julia/scaling.jl`: build time and time per step against model size, here and on SymbolicAWEModels.jl's kernel backend, on the same documents. `scripts/plot_scaling.py` draws the figure.
+- `reference/julia/fly_v3.jl` and `scripts/fly_v3.py`: the V3 kite flown on both sides on the same manoeuvre. `reference/julia/beam_structure.jl` writes the placed V3 beam kite.
+- `scripts/count_lines.py`: lines of code here and in SymbolicAWEModels.jl for the same features.
 - `docs/awetrim_shared_core.md`: what a core shared with AWETrim would look like.

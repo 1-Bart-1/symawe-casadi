@@ -28,7 +28,7 @@ def read(path):
 
 def main(results, out):
     results = Path(results)
-    fig, axes = plt.subplots(1, 2, figsize=(10, 4.2), constrained_layout=True)
+    fig, axes = plt.subplots(1, 2, figsize=(10, 5), constrained_layout=True)
     for side, (side_label, color) in SIDES.items():
         for how, (how_label, style, marker) in GROWTH.items():
             path = results / f"scaling_{side}_{how}.csv"
@@ -44,7 +44,8 @@ def main(results, out):
         ax.grid(True, which="major", color="#e6e6e6", lw=0.8)
         for spine in ("top", "right"):
             ax.spines[spine].set_visible(False)
-    axes[0].legend(frameon=False, fontsize=8, loc="upper left")
+    handles, labels = axes[0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="outside lower center", ncol=2, frameon=False, fontsize=9)
     fig.savefig(out, dpi=130)
 
 
