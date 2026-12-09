@@ -2,7 +2,7 @@
 
     python scripts/plot_scaling.py <results_dir> <out.png>
 
-Reads scaling_<side>_<how>.csv for side python|julia and how lines|kites|tubes, whichever
+Reads scaling_<side>_<how>.csv for side python|julia and how lines|kites|beam, whichever
 exist, as scripts/scaling.py and reference/julia/scaling.jl write them.
 """
 
@@ -17,7 +17,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 
 SIDES = {"python": ("Python + CasADi", "#257de0"), "julia": ("Julia kernel backend", "#f47230")}
 GROWTH = {"lines": ("lines split", "-", "o"), "kites": ("kites side by side", "--", "s"),
-          "tubes": ("beam kite, tubes split", ":", "^")}
+          "beam": ("beam kite, tubes split", ":", "^")}
 PANELS = (("build", "build time [s CPU]"), ("step", "time per 0.05 s step [s CPU]"))
 
 
