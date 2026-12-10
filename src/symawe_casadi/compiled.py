@@ -9,16 +9,13 @@ import numpy as np
 import scipy.sparse as sp
 
 
-def compiled(name, inputs, outputs, input_names=None, output_names=None, flags=("-O1",)):
+def compiled(name, inputs, outputs, input_names, output_names, flags=("-O2",)):
     """A CasADi function compiled to machine code by the C compiler, built in a temporary
     directory."""
-    names = {} if input_names is None else {"input_names": input_names,
-                                            "output_names": output_names}
     options = {"jit": True, "compiler": "shell", "jit_name": f"symawe_{name}",
-               "jit_cleanup": False, "jit_options": {"flags": list(flags), "cleanup": False},
-               **names}
+               "jit_cleanup": False, "jit_options": {"flags": list(flags), "cleanup": False}}
     with tempfile.TemporaryDirectory() as build, contextlib.chdir(build):
-        return ca.Function(name, inputs, outputs, options)
+        return ca.Function(name, inputs, outputs, input_names, output_names, options)
 
 
 class Bound:
@@ -45,16 +42,14 @@ class Derivatives:
     integrator takes, at the parameters last passed to `hold`.
 
     The Jacobian's nonzeros come in the compressed sparse column order of `pattern`, its
-    sparsity with the diagonal added. With `compile` the right-hand side is compiled to
-    machine code.
+    sparsity with the diagonal added.
     """
 
-    def __init__(self, model, compile=False):
+    def __init__(self, model):
         n = model.x.numel()
         self.p = np.zeros(model.p.numel())
         state = np.zeros(n)
-        rhs = (compiled if compile else ca.Function)("rhs", [model.x, model.p], [model.xdot])
-        self.rhs_call = Bound(rhs, state, self.p)
+        self.rhs_call = Bound(model.rhs, state, self.p)
         self.jacobian_call = Bound(model.jacobian, state, self.p)
         sparsity = model.jacobian.sparsity_out(0)
         rows = np.r_[sparsity.row(), np.arange(n)]
