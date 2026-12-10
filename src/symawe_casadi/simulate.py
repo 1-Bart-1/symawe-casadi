@@ -12,19 +12,19 @@ class Simulator:
     """Steps a model forward by `dt` [s] at a time, holding the parameters over each step.
 
     `start(x)` sets the state; each `step(p)` then continues the integration, its order,
-    step size and Jacobian, from where the last one ended.
+    step size and Jacobian, from where the last one ended. `evaluations` counts the
+    right-hand side and Jacobian evaluations since the start.
     """
 
-    def __init__(self, model, dt, abstol=1e-6, reltol=1e-6, derivatives=None):
+    def __init__(self, model, dt, abstol=1e-6, reltol=1e-6):
         self.dt = dt
-        self.derivatives = derivatives or Derivatives(model)
-        n = model.x.numel()
-        pattern = self.derivatives.pattern
+        self.derivatives = Derivatives(model)
         self.solver = CVODE(self.derivatives.rhs, jacfn=self.derivatives.jacobian,
-                            linsolver="sparse", sparsity=pattern, method="BDF",
-                            atol=abstol, rtol=reltol, max_num_steps=100000)
+                            linsolver="sparse", sparsity=self.derivatives.pattern,
+                            method="BDF", atol=abstol, rtol=reltol, max_num_steps=100000)
         self.time = 0.0
-        self.x = np.zeros(n)
+        self.x = np.zeros(model.x.numel())
+        self.evaluations = {"rhs": 0, "jacobian": 0}
 
     def start(self, x):
         """Start a new flight at state `x`."""
@@ -40,6 +40,7 @@ class Simulator:
         if not result.success:
             raise RuntimeError(f"integration failed at t = {self.time} s: {result.message}")
         self.x = np.array(result.y)
+        self.evaluations = {"rhs": result.nfev, "jacobian": result.njev}
         return self.x
 
     def fly(self, x, parameters, refresh=None):

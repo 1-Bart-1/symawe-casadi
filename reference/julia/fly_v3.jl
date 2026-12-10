@@ -141,9 +141,14 @@ function fly!(sam, kite_set)
     return log, first_step, rest
 end
 
-"The integrator's method and tolerances."
-solver_of(sam) = Dict("method" => string(nameof(typeof(sam.integrator.alg))),
-    "abstol" => sam.integrator.opts.abstol, "reltol" => sam.integrator.opts.reltol)
+"The integrator's method, tolerances and its counts of steps and evaluations so far."
+function solver_of(sam)
+    stats = sam.integrator.stats
+    return Dict("method" => string(nameof(typeof(sam.integrator.alg))),
+        "abstol" => sam.integrator.opts.abstol, "reltol" => sam.integrator.opts.reltol,
+        "steps" => stats.naccept + stats.nreject, "rhs" => stats.nf, "jacobian" => stats.njacs,
+        "factorizations" => stats.nw)
+end
 
 function main(out_dir)
     loaded = (wall=time() - PROCESS_START.wall, cpu=cpu_time() - PROCESS_START.cpu)
