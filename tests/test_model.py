@@ -22,11 +22,8 @@ def test_simulation_settles_where_the_trim_says(line):
     model = Model(line)
     p = model.initial_parameters()
     trim = find_trim(model, model.initial_state(), p)
-    x = model.initial_state()
-    simulator = Simulator(model, dt=0.5)
-    for _ in range(20):
-        x = simulator.step(x, p)
-    assert np.abs(x - trim).max() < 1e-6
+    states = Simulator(model, dt=0.5).fly(model.initial_state(), [p] * 20)
+    assert np.abs(states[-1] - trim).max() < 1e-6
 
 
 def test_crosswind_drag_blows_the_line_downwind():

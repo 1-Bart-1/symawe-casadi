@@ -8,13 +8,12 @@ three-quarter-chord control points by relaxed fixed-point iteration, as VortexSt
 does. Axes follow VortexStepMethod.jl: `x` chordwise, `y` spanwise, `z` normal to both.
 """
 
-import contextlib
-import tempfile
 from dataclasses import dataclass
 
 import casadi as ca
 import numpy as np
 
+from .compiled import compiled
 from .model import compile_component, polar_lookup
 
 OSEEN = 1.25643
@@ -181,16 +180,6 @@ class Settings:
     "bound filament core radius over its length [-]"
     block: int = 20
     "iterations compiled into one call between convergence tests"
-
-
-def compiled(name, inputs, outputs, input_names, output_names):
-    """A CasADi function compiled to machine code by the C compiler, built in a temporary
-    directory."""
-    options = {"jit": True, "compiler": "shell", "jit_name": f"symawe_{name}",
-               "jit_cleanup": False,
-               "jit_options": {"flags": ["-O2"], "cleanup": False}}
-    with tempfile.TemporaryDirectory() as build, contextlib.chdir(build):
-        return ca.Function(name, inputs, outputs, input_names, output_names, options)
 
 
 class Wing:
