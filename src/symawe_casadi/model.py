@@ -92,7 +92,8 @@ class Model:
 
     `rhs(x, p)` gives the state derivative, `jacobian(x, p)` its sparse derivative with
     respect to `x`, and `outputs(x, p)` named quantities such as point positions and
-    segment tensions.
+    segment tensions. The Jacobian goes through the wing's polar coefficients by the chain
+    rule.
     """
 
     def __init__(self, system):
@@ -106,13 +107,16 @@ class Model:
                              n_bodies=len(system.bodies))
         self.x = ca.SX.sym("x", self.layout.x_slices()["body_omega"].stop)
         self.p = ca.SX.sym("p", self.layout.p_slices()["chord_weight"].stop)
-        derivative, outputs = assemble(system, self.layout, self.x, self.p)
+        polars = Polars(mesh)
+        derivative, outputs = assemble(system, self.layout, self.x, self.p, polars)
+        jacobian = polars.chain_rule(derivative, self.x)
+        derivative, jacobian, *values = polars.looked_up([derivative, jacobian,
+                                                          *outputs.values()])
         self.xdot = derivative
         self.rhs = ca.Function("rhs", [self.x, self.p], [derivative], ["x", "p"], ["xdot"])
-        self.outputs = ca.Function("outputs", [self.x, self.p], list(outputs.values()),
-                                   ["x", "p"], list(outputs.keys()))
-        self.jacobian = ca.Function("jacobian", [self.x, self.p],
-                                    [ca.jacobian(derivative, self.x)])
+        self.outputs = ca.Function("outputs", [self.x, self.p], values, ["x", "p"],
+                                   list(outputs.keys()))
+        self.jacobian = ca.Function("jacobian", [self.x, self.p], [jacobian])
 
     def initial_state(self):
         """State vector of the system as given: its positions, at rest."""
@@ -131,8 +135,49 @@ class Model:
         return parameters_of(self, self.system.segments.rest_length)
 
 
-def assemble(system, layout, x, p):
-    """State derivative and named outputs of `system` as expressions of `x` and `p`."""
+class Polars:
+    """The wing's panel coefficients cl, cd, cm as symbols (3, n_panels), each standing for
+    its polar looked up at the panel's angle of attack."""
+
+    def __init__(self, mesh):
+        self.mesh = mesh
+        self.symbols = ca.SX.sym("polar", 3, 0 if mesh is None else len(mesh.chord_weight))
+        self.alpha = ca.SX(1, self.symbols.shape[1])
+
+    def __call__(self, alpha):
+        """The coefficients' symbols, cl, cd and cm as rows, at the angle of attack `alpha`
+        [rad] (1, n_panels)."""
+        self.alpha = alpha
+        return [self.symbols[k, :] for k in range(3)]
+
+    def tables(self):
+        return () if self.mesh is None else (self.mesh.cl, self.mesh.cd, self.mesh.cm)
+
+    def looked_up(self, expressions):
+        """`expressions` with the symbols replaced by their polars' values."""
+        values = ca.vertcat(*(polar_lookup(table, self.mesh.alpha_grid, self.alpha)
+                              for table in self.tables())) if self.mesh else self.symbols
+        return ca.substitute(expressions, [self.symbols], [values])
+
+    def chain_rule(self, expression, x):
+        """Jacobian of `expression` with respect to `x`, through the coefficients."""
+        direct = ca.jacobian(expression, x)
+        if self.mesh is None:
+            return direct
+        alpha = ca.SX.sym("alpha", self.alpha.shape)
+        slopes = ca.vertcat(*(ca.diag(ca.jacobian(polar_lookup(table, self.mesh.alpha_grid,
+                                                               alpha), alpha)).T
+                              for table in self.tables()))
+        slopes = ca.substitute(slopes, alpha, self.alpha)
+        n_panels = self.symbols.shape[1]
+        panel_rows = list(np.repeat(np.arange(n_panels), 3))
+        through = ca.mtimes(ca.diag(ca.vec(slopes)), ca.jacobian(self.alpha.T, x)[panel_rows, :])
+        return direct + ca.mtimes(ca.jacobian(expression, ca.vec(self.symbols)), through)
+
+
+def assemble(system, layout, x, p, polars):
+    """State derivative and named outputs of `system` as expressions of `x` and `p`, the
+    wing's coefficients those of `polars`."""
     env, points, segs = system.environment, system.points, system.segments
     xs, ps = layout.x_slices(), layout.p_slices()
     n_points, n_free = layout.n_points, len(layout.free)
@@ -165,7 +210,7 @@ def assemble(system, layout, x, p):
     outputs = {}
     if system.wing is not None:
         frame = wing_frame(system.wing, pos, vel, x[xs["pos"]], x[xs["vel"]])
-        aero, sections = aero_forces(system.wing, frame, pos, vel, wind, rho,
+        aero, sections = aero_forces(system.wing, frame, pos, vel, wind, rho, polars,
                                      ca.reshape(p[ps["induced_vel"]], 3, layout.n_panels),
                                      p[ps["chord_weight"]].T)
         force += aero
@@ -315,7 +360,7 @@ def polar_lookup(table, alpha_grid, alpha):
     return polar.map(n_panels)(ca.vertcat(ca.DM(np.arange(n_panels)).T, alpha))
 
 
-def aero_forces(wing, frame, pos, vel, wind, rho, induced_vel, chord_weight):
+def aero_forces(wing, frame, pos, vel, wind, rho, polars, induced_vel, chord_weight):
     """Aerodynamic force [N] on every point from the wing's panels, world frame, and the
     sections' edges `le_b`, `te_b` and the panels' inflow `inflow_b`, body frame."""
     mesh, axes = wing.mesh, frame["axes"]
@@ -346,7 +391,7 @@ def aero_forces(wing, frame, pos, vel, wind, rho, induced_vel, chord_weight):
                               *([1] * 5), 3, 1)
     force_le, force_te = panel.map(n_panels)(
         *geometry, section_rho[left], section_rho[right], induced_vel, chord_weight, alpha,
-        *(polar_lookup(table, mesh.alpha_grid, alpha) for table in (mesh.cl, mesh.cd, mesh.cm)),
+        *polars(alpha),
         ca.DM(mesh.spanwise_b), mesh.force_scale)
 
     halves = sparse_dm(sp.coo_matrix((np.full(2 * n_panels, 0.5),
