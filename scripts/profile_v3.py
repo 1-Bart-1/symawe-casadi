@@ -15,10 +15,8 @@ import time
 
 from symawe_casadi import Model, io, vsm
 from symawe_casadi.model import parameters_of, state_of
-from symawe_casadi.replay import STATE, read_flight
+from symawe_casadi.replay import STATE, V3_VSM, read_flight
 from symawe_casadi.simulate import Simulator
-
-V3_VSM = vsm.Settings(relaxation=0.01, rtol=1e-6, max_iterations=5000)
 
 
 def main(run_dir, n_steps=100):

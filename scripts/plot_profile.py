@@ -3,9 +3,10 @@
     python scripts/plot_profile.py <out.png> <label>=<stacks.txt>=<ms per step> ...
 
 Each stacks file is what `py-spy record --native --format raw` wrote for a flight, and `ms per
-step` the CPU time per step that flight printed. A sample counts when its stack holds the flight; it goes to the first of
-these its stack shows: Python (the innermost frame is Python), the VSM, the linear solve,
-the Jacobian, the right-hand side, and else the integrator's own work. Each part's share of
+step` the CPU time per step that flight printed. A sample counts when its stack holds the
+flight; it goes to the first of these its stack shows: Python (the innermost frame is
+Python), the VSM, the linear solve, the Jacobian, the right-hand side, and else the
+integrator's own work. Each part's share of
 the samples times the CPU per step goes to <out.png> and, as JSON, beside it.
 """
 

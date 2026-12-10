@@ -22,11 +22,8 @@ import numpy as np  # noqa: E402
 
 from symawe_casadi import Model, io, vsm  # noqa: E402
 from symawe_casadi.model import parameters_of, state_of  # noqa: E402
-from symawe_casadi.replay import STATE, read_flight, replay  # noqa: E402
+from symawe_casadi.replay import STATE, V3_VSM, read_flight, replay  # noqa: E402
 from symawe_casadi.simulate import Simulator  # noqa: E402
-
-# VortexStepMethod settings of the V3 kite in V3Kite.jl: relaxation, tolerance, iterations
-V3_VSM = vsm.Settings(relaxation=0.01, rtol=1e-6, max_iterations=5000)
 
 
 def clocks():
