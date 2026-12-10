@@ -4,7 +4,7 @@ A Python + CasADi core for kite system models: one set of equations, integrated 
 
 The wing's aerodynamics come from a Vortex-Step-Method written in CasADi in `src/symawe_casadi/vsm.py`: the influence matrices, the circulation and the forces are CasADi functions, the circulation is re-solved between time steps, and the trim solve sees how it moves with the wing's shape.
 
-Each kind of component is one short function of CasADi symbols in `src/symawe_casadi/components.py`: segment, line and point drag, pulley, winch, wing frame, frame damping, panel aerodynamics, rigid body and inflated tube. `Model` compiles each once, maps it over every instance with `Function.map`, and wires them together with constant sparse matrices. CasADi derives the right-hand side and its sparse Jacobian; CVODES steps it in time and a Newton solve finds its trim. Nothing runs in Python per element or per step.
+Each kind of component is one short function of CasADi symbols in `src/symawe_casadi/components.py`: segment, line and point drag, pulley, winch, wing frame, frame damping, panel aerodynamics, rigid body and inflated tube. `Model` compiles each once, maps it over every instance with `Function.map`, and wires them together with constant sparse matrices. CasADi derives the right-hand side and its sparse Jacobian, taken through the wing's polar coefficients by the chain rule; SUNDIALS' CVODE steps it in time, carrying its order, step size and Jacobian from one step to the next, and a Newton solve finds its trim. Nothing runs in Python per element; per step, Python passes the state to and from CVODE.
 
 It reads the awesIO structure document KiteGeometry.jl writes and SymbolicAWEModels.jl reads, so both sides fly the identical kite.
 
@@ -31,7 +31,9 @@ from symawe_casadi.trim import find_trim
 system = io.read_structure("kite.yml", io.read_settings("settings.yml"))
 model = Model(system)
 x, p = model.initial_state(), model.initial_parameters()
-x = Simulator(model, dt=0.05).step(x, p)      # one step in time
+simulator = Simulator(model, dt=0.05)
+simulator.start(x)
+x = simulator.step(p)                         # one step in time
 x_trim = find_trim(model, x, p)               # the state at rest nearby
 
 from symawe_casadi import vsm
