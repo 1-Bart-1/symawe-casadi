@@ -47,7 +47,7 @@ def main(run_dir, out_dir="results/v3"):
                       chord_weight=flight["chord_weight"][0])
     mesh = system.wing.mesh
     wing = vsm.Wing(len(mesh.chord_weight), mesh.alpha_grid, mesh.cl, mesh.cd, mesh.cm, SETTINGS)
-    refresh = vsm.Refresh(model, SETTINGS, compile=False)
+    refresh = vsm.Refresh(model, SETTINGS)
     result = {}
     for name, vsm_wing in (("frozen", None), ("vsm", wing)):
         start = time.process_time()

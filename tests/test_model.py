@@ -2,6 +2,7 @@ import numpy as np
 
 from conftest import hanging_line
 from symawe_casadi import Model
+from symawe_casadi.elimination import eliminate
 from symawe_casadi.refine import split_lines
 from symawe_casadi.simulate import Simulator
 from symawe_casadi.trim import find_trim
@@ -51,5 +52,6 @@ def test_compiled_model_grows_linearly_with_the_number_of_segments():
     small, large = (Model(hanging_line(n)) for n in (100, 1000))
     per_segment = lambda model, n: model.rhs.n_instructions() / n
     assert per_segment(large, 1000) < 1.05 * per_segment(small, 100)
-    jac_nnz = lambda model, n: model.jacobian.sparsity_out(0).nnz() / n
-    assert jac_nnz(large, 1000) < 1.05 * jac_nnz(small, 100)
+    programs = [eliminate(model.network) for model in (small, large)]
+    for size in (lambda program: len(program.entries), lambda program: len(program.target)):
+        assert size(programs[1]) / 1000 < 1.05 * size(programs[0]) / 100

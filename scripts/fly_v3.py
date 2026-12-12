@@ -52,8 +52,8 @@ def timed_flight(system, run, julia):
         steps.append(elapsed(start))
     other = {key: sum(step[key] for step in steps[1:]) for key in ("cpu", "wall")}
     timing = {"build": build, "first_step": steps[0], "other_steps": other,
-              "states": int(model.x.numel()),
-              "solver": {"method": "CVODE BDF, SuperLU_MT", **simulator.evaluations,
+              "states": model.n_states,
+              "solver": {"method": "Rodas5P, sparse block LU", **simulator.evaluations,
                          "abstol": run["tolerance"],
                          "reltol": run["tolerance"]},
               "vsm": {"panels": refresh.wing.n, "relaxation": V3_VSM.relaxation,
