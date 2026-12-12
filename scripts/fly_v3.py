@@ -22,11 +22,8 @@ import numpy as np  # noqa: E402
 
 from symawe_casadi import Model, io, vsm  # noqa: E402
 from symawe_casadi.model import parameters_of, state_of  # noqa: E402
-from symawe_casadi.replay import STATE, read_flight, replay  # noqa: E402
+from symawe_casadi.replay import STATE, V3_VSM, read_flight, replay  # noqa: E402
 from symawe_casadi.simulate import Simulator  # noqa: E402
-
-# VortexStepMethod settings of the V3 kite in V3Kite.jl: relaxation, tolerance, iterations
-V3_VSM = vsm.Settings(relaxation=0.01, rtol=1e-6, max_iterations=5000)
 
 
 def clocks():
@@ -46,17 +43,18 @@ def timed_flight(system, run, julia):
     simulator = Simulator(model, run["dt"], run["tolerance"], run["tolerance"])
     refresh = vsm.Refresh(model, V3_VSM)
     build = elapsed(start)
-    x = state_of(model, *(julia[key][0] for key in STATE))
-    states, steps = [x], []
+    simulator.start(state_of(model, *(julia[key][0] for key in STATE)))
+    states, steps = [simulator.x], []
     for rest_length in julia["rest_length"][1:]:
         start = clocks()
         p = refresh(states[-1], parameters_of(model, rest_length))
-        states.append(simulator.step(states[-1], p))
+        states.append(simulator.step(p))
         steps.append(elapsed(start))
     other = {key: sum(step[key] for step in steps[1:]) for key in ("cpu", "wall")}
     timing = {"build": build, "first_step": steps[0], "other_steps": other,
               "states": int(model.x.numel()),
-              "solver": {"method": "CVODES BDF, MUMPS", "abstol": run["tolerance"],
+              "solver": {"method": "CVODE BDF, SuperLU_MT", **simulator.evaluations,
+                         "abstol": run["tolerance"],
                          "reltol": run["tolerance"]},
               "vsm": {"panels": refresh.wing.n, "relaxation": V3_VSM.relaxation,
                       "rtol": V3_VSM.rtol}}

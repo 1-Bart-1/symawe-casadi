@@ -4,11 +4,13 @@ import json
 
 import numpy as np
 
-from . import io
+from . import io, vsm
 from .model import parameters_of, state_of
 from .simulate import Simulator
 
 STATE = ("pos", "vel", "pulley_len", "pulley_vel", "tether_len", "winch_vel")
+V3_VSM = vsm.Settings(relaxation=0.01, rtol=1e-6, max_iterations=5000)
+"VortexStepMethod settings of the V3 kite in V3Kite.jl"
 
 
 def read_flight(run_dir):

@@ -117,14 +117,11 @@ def measure(system):
     repeats = max(3, 200_000 // model.x.numel())
     t_rhs = evaluation_time(model.rhs, x, p, repeats)
     t_jacobian = evaluation_time(model.jacobian, x, p, max(3, repeats // 10))
-    x, t_first = cpu_time(lambda: simulator.step(x, p))
-    steps = []
-    for _ in range(N_STEPS):
-        x, t_step = cpu_time(lambda: simulator.step(x, p))
-        steps.append(t_step)
+    simulator.start(x)
+    _, t_first = cpu_time(lambda: simulator.step(p))
+    steps = [cpu_time(lambda: simulator.step(p))[1] for _ in range(N_STEPS)]
     return dict(states=model.x.numel(), build=t_model + t_integrator, rhs=t_rhs,
-                jacobian=t_jacobian, first_step=t_first, step=float(np.median(steps)),
-                solver_steps=simulator.integrator.stats()["nsteps"])
+                jacobian=t_jacobian, first_step=t_first, step=float(np.median(steps)))
 
 
 GROW = {"lines": split_lines, "kites": copies, "beam": split_tubes}

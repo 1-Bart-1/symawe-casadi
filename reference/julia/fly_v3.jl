@@ -5,10 +5,10 @@
 #
 # It also times the run: the model build (cold, or from the model cache), the first step and
 # the flight, on the backend named, with the VSM re-solved every step or, with `frozen`,
-# never after the start.
+# never after the start, at the integrator tolerance given.
 #
 #   julia --project=reference/julia reference/julia/fly_v3.jl [out_dir] [monolith|kernel] \
-#       [cold|cached] [frozen]
+#       [cold|cached] [every|frozen] [tolerance]
 
 const PROCESS_START = (wall=time(), cpu=ccall(:clock, Clong, ()) / 1e6)
 using V3Kite, SymbolicAWEModels, KiteGeometry, VortexStepMethod, LinearAlgebra, JSON
@@ -26,7 +26,7 @@ const DEPOWER = 0.25            # [-]
 const RAMP = (3.0, 5.0)         # [s] start and end of the steering ramp
 const SIM_TIME = 20.0           # [s]
 const DT = 0.05                 # [s]
-const TOLERANCE = 1e-6          # integrator abs and rel tolerance in flight
+const TOLERANCE = parse(Float64, get(ARGS, 5, "1e-6"))  # integrator abs and rel tolerance
 const STEERING_TAPES = ("steering_right", "power", "steering_left")
 const VSM_MIN_WIND = 0.5        # [m/s] below this apparent wind the VSM is not re-solved
 
@@ -141,9 +141,14 @@ function fly!(sam, kite_set)
     return log, first_step, rest
 end
 
-"The integrator's method and tolerances."
-solver_of(sam) = Dict("method" => string(nameof(typeof(sam.integrator.alg))),
-    "abstol" => sam.integrator.opts.abstol, "reltol" => sam.integrator.opts.reltol)
+"The integrator's method, tolerances and its counts of steps and evaluations so far."
+function solver_of(sam)
+    stats = sam.integrator.stats
+    return Dict("method" => string(nameof(typeof(sam.integrator.alg))),
+        "abstol" => sam.integrator.opts.abstol, "reltol" => sam.integrator.opts.reltol,
+        "steps" => stats.naccept + stats.nreject, "rhs" => stats.nf, "jacobian" => stats.njacs,
+        "factorizations" => stats.nw)
+end
 
 function main(out_dir)
     loaded = (wall=time() - PROCESS_START.wall, cpu=cpu_time() - PROCESS_START.cpu)
