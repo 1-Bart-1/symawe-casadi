@@ -1,2 +1,59 @@
 # symawe-casadi
-Prototype: a Python + CasADi core for kite system models, dynamic and quasi-steady from one set of equations
+
+A Python + CasADi core for kite system models: one set of equations, integrated in time for a dynamic simulation and solved for a quasi-steady (trim) state.
+
+The wing's aerodynamics come from a Vortex-Step-Method written in CasADi in `src/symawe_casadi/vsm.py`: the influence matrices, the circulation and the forces are CasADi functions, the circulation is re-solved between time steps, and the trim solve sees how it moves with the wing's shape.
+
+Each kind of component is one short function of CasADi symbols in `src/symawe_casadi/components.py`: segment, line and point drag, pulley, winch, wing frame, frame damping, panel aerodynamics, rigid body and inflated tube. `Model` compiles each once, maps it over every instance with `Function.map`, and wires them together with constant sparse matrices. CasADi derives the right-hand side and its sparse Jacobian; CVODES steps it in time and a Newton solve finds its trim. Nothing runs in Python per element or per step.
+
+It reads the awesIO structure document KiteGeometry.jl writes and SymbolicAWEModels.jl reads, so both sides fly the identical kite.
+
+## Install and test
+
+```bash
+pip install -e ".[test]"
+pytest
+```
+
+In a clean container, from the repository root:
+
+```bash
+docker run --rm -v "$PWD":/w -w /w python:3.12 sh -c 'pip install -q -e ".[test]" && pytest'
+```
+
+## Use
+
+```python
+from symawe_casadi import Model, io
+from symawe_casadi.simulate import Simulator
+from symawe_casadi.trim import find_trim
+
+system = io.read_structure("kite.yml", io.read_settings("settings.yml"))
+model = Model(system)
+x, p = model.initial_state(), model.initial_parameters()
+x = Simulator(model, dt=0.05).step(x, p)      # one step in time
+x_trim = find_trim(model, x, p)               # the state at rest nearby
+
+from symawe_casadi import vsm
+refresh = vsm.Refresh(model, vsm.Settings())  # circulation re-solved at a state
+x = Simulator(model, dt=0.05).fly(x, [p] * 20, refresh)
+```
+
+## Reproduce the comparison
+
+```bash
+pip install -e ".[test,figures]"
+pytest                          # includes the V3 flight held to the Julia run
+sh scripts/reproduce.sh         # V3 flight and scaling figures into results/
+```
+
+The Julia flight, structure documents and kernel-backend tables come from the scripts in `reference/julia`, below; `tests/data/v3` holds what they wrote for the V3 kite. The scaling figure draws the Julia tables beside the Python ones where they are in `results/scaling`.
+
+## Studies
+
+- `scripts/scaling.py` and `reference/julia/scaling.jl`: build time and time per step against model size, here and on SymbolicAWEModels.jl's kernel backend, on the same documents. `scripts/plot_scaling.py` draws the figure.
+- `reference/julia/fly_v3.jl` and `scripts/fly_v3.py`: the V3 kite flown on both sides on the same manoeuvre. `reference/julia/beam_structure.jl` writes the placed V3 beam kite.
+- `scripts/trim_v3_wing.py`: the V3 wing trimmed with the CasADi VSM inside the Newton solve, against a trim on frozen aerodynamics.
+- `reference/python/vsm_reference.py`: the Python VSM's answer on the V3 wing, held by `tests/test_vsm.py`.
+- `scripts/count_lines.py`: lines of code here and in SymbolicAWEModels.jl for the same features.
+- `docs/awetrim_shared_core.md`: what a core shared with AWETrim would look like.
