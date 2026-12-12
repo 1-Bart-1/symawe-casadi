@@ -141,15 +141,14 @@ def frame_damping(vel, frame_vel, axes, damping_b):
     return ca.mtimes(axes, damping_b * ca.mtimes(axes.T, vel - frame_vel))
 
 
-def panel_angle_of_attack(le_1, te_1, le_2, te_2, inflow_1, inflow_2, induced_vel,
-                          chord_weight):
+def panel_angle_of_attack(le_1, te_1, le_2, te_2, inflow, induced_vel, chord_weight):
     """Angle of attack [rad] of a wing panel between two sections, all in the body frame.
 
-    `inflow_*` is the apparent wind at each section, `induced_vel` the wake's induced
-    velocity at the panel and `chord_weight` where along the span the chord is taken.
+    `inflow` is the apparent wind and `induced_vel` the wake's induced velocity at the
+    panel, `chord_weight` where along the span the chord is taken.
     """
     x, y, z, _, _ = panel_axes(le_1, te_1, le_2, te_2, chord_weight)
-    inflow = 0.5 * (inflow_1 + inflow_2) + induced_vel
+    inflow = inflow + induced_vel
     return ca.atan2(ca.dot(inflow, z), ca.dot(inflow, ca.cross(y, z)))
 
 
@@ -167,8 +166,8 @@ def panel_axes(le_1, te_1, le_2, te_2, chord_weight):
     return x, y, z, width, chord
 
 
-def panel_forces(le_1, te_1, le_2, te_2, inflow_1, inflow_2, rho_1, rho_2, induced_vel,
-                 chord_weight, alpha, cl, cd, cm, spanwise, force_scale):
+def panel_forces(le_1, te_1, le_2, te_2, inflow, rho, induced_vel, chord_weight, alpha, cl,
+                 cd, cm, spanwise, force_scale):
     """Aerodynamic forces [N] on the leading and trailing edge of a wing panel, body frame.
 
     The lift and drag act on the quarter chord, and the pitching moment `cm` is a couple
@@ -176,8 +175,8 @@ def panel_forces(le_1, te_1, le_2, te_2, inflow_1, inflow_2, rho_1, rho_2, induc
     all forces.
     """
     x, y, z, width, chord = panel_axes(le_1, te_1, le_2, te_2, chord_weight)
-    inflow = 0.5 * (inflow_1 + inflow_2) + induced_vel
-    dynamic_pressure = 0.25 * (rho_1 + rho_2) * ca.sumsqr(ca.cross(inflow, y))
+    inflow = inflow + induced_vel
+    dynamic_pressure = 0.5 * rho * ca.sumsqr(ca.cross(inflow, y))
     inflow_dir = ca.cos(alpha) * ca.cross(y, z) + ca.sin(alpha) * z
     lift_dir = ca.cross(inflow_dir, y)
     lift_dir = lift_dir / smooth_norm(lift_dir)
@@ -212,6 +211,12 @@ def quat_rate(q, omega_b):
     spin = ca.vertcat(ca.horzcat(0, -w1, -w2, -w3), ca.horzcat(w1, 0, w3, -w2),
                       ca.horzcat(w2, -w3, 0, w1), ca.horzcat(w3, w2, -w1, 0))
     return 0.5 * ca.mtimes(spin, q) + QUAT_NORM_GAIN * (1 - ca.sumsqr(q)) * q
+
+
+def rigid_velocity(arm, vel, rotation, omega_b):
+    """Velocity [m/s] of the point at `arm` [m] from the origin of a body moving at `vel` and
+    turning at `omega_b` [rad/s] in its own frame."""
+    return vel + ca.cross(ca.mtimes(rotation, omega_b), arm)
 
 
 def body_angular_acceleration(moment_b, omega_b, inertia_b):
