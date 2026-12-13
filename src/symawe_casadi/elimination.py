@@ -117,23 +117,19 @@ class Eliminator:
     def __init__(self, network):
         self.n = network.size
         self.fields = network.fields
-        self.stage_offsets, edges, matrices, size = [], [], [], 0
+        self.stage_offsets, edges, size = [], [], 0
         for stage in network.stages:
+            self.stage_offsets.append(size)
             if isinstance(stage, Combine):
                 source, target = network.fields[stage.source], network.fields[stage.target]
                 rows, columns = target.at(stage.matrix.col), source.at(stage.matrix.row)
                 weight = np.broadcast_to(stage.matrix.data, rows.shape)
                 edges.append([rows.ravel(), columns.ravel(), np.full(rows.size, -1),
                               weight.ravel()])
-                self.stage_offsets.append(0)
-                continue
-            if isinstance(stage, Lookup):
-                self.stage_offsets.append(0)
-                continue
-            *edge, used = stage_edges(network, stage, size)
-            edges.append(edge)
-            self.stage_offsets.append(size)
-            size += used
+            elif not isinstance(stage, Lookup):
+                *edge, used = stage_edges(network, stage, size)
+                edges.append(edge)
+                size += used
         self.constants_offset = size
         self.constants = [1.0]
         edges = self.relevant(edges)

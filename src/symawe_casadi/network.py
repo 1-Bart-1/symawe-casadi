@@ -3,8 +3,8 @@
 A field holds one column per point, segment, panel or whatever it belongs to. A stage adds to
 fields from fields before it: a kernel evaluated over many instances, a constant matrix
 combining columns, or a table looked up. The same description is evaluated symbolically by
-CasADi (`evaluate`) and, as flat index arrays, by the compiled driver (`flat`), so the wiring
-of a model is written once.
+CasADi (`evaluate`) and, laid out by `compiled`, by the compiled driver, so the wiring of a
+model is written once.
 """
 
 from dataclasses import dataclass, field
@@ -84,7 +84,7 @@ class Lookup:
 
 @dataclass
 class Network:
-    """Fields and stages in order; `at` builds the (field, columns) a stage reads or writes."""
+    """Fields by name and the stages that fill them, in the order they run."""
 
     fields: dict = field(default_factory=dict)
     stages: list = field(default_factory=list)
