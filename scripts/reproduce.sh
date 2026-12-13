@@ -20,7 +20,7 @@ python scripts/trim_v3_wing.py "$data" "$out/v3"
 python scripts/scaling.py "$data/v3_structure.yml" "$data/v3_settings.yml" "$out/scaling" \
     lines 1 3 10 30 100
 python scripts/scaling.py "$data/v3_structure.yml" "$data/v3_settings.yml" "$out/scaling" \
-    kites 1 10 100 300
+    kites 1 10 100 150
 python scripts/scaling.py "$data/v3_beam_structure.yml" "$data/v3_settings.yml" \
     "$out/scaling" beam 1 4 16 32 64 80
 python scripts/plot_scaling.py "$out/scaling" "$out/scaling.png"
