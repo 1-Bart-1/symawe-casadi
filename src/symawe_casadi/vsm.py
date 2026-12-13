@@ -106,7 +106,8 @@ class Wing:
         weight = chord_weights(width)
         panel = kernels.vortex_panel
         values = panel.function.map(n)(le[:, :-1], te[:, :-1], le[:, 1:], te[:, 1:], weight)
-        return dict(zip(panel.outputs, values), chord_weight=weight, te_1=te[:, :-1], te_2=te[:, 1:])
+        return dict(zip(panel.outputs, values), chord_weight=weight, te_1=te[:, :-1],
+                    te_2=te[:, 1:])
 
     @staticmethod
     def bound(le, te, shift):

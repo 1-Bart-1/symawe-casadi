@@ -5,10 +5,11 @@
 #
 # It also times the run: the model build (cold, or from the model cache), the first step and
 # the flight, on the backend named, with the VSM re-solved every step or, with `frozen`,
-# never after the start, at the integrator tolerance given.
+# never after the start, at the integrator tolerance given, on V3Kite's numerical Jacobian or
+# on the backend's `analytic` one.
 #
 #   julia --project=reference/julia reference/julia/fly_v3.jl [out_dir] [monolith|kernel] \
-#       [cold|cached] [every|frozen] [tolerance]
+#       [cold|cached] [every|frozen] [tolerance] [numerical|analytic]
 
 const PROCESS_START = (wall=time(), cpu=ccall(:clock, Clong, ()) / 1e6)
 using V3Kite, SymbolicAWEModels, KiteGeometry, VortexStepMethod, LinearAlgebra, JSON
@@ -27,6 +28,7 @@ const RAMP = (3.0, 5.0)         # [s] start and end of the steering ramp
 const SIM_TIME = 20.0           # [s]
 const DT = 0.05                 # [s]
 const TOLERANCE = parse(Float64, get(ARGS, 5, "1e-6"))  # integrator abs and rel tolerance
+const ANALYTIC_JACOBIAN = get(ARGS, 6, "numerical") == "analytic"
 const STEERING_TAPES = ("steering_right", "power", "steering_left")
 const VSM_MIN_WIND = 0.5        # [m/s] below this apparent wind the VSM is not re-solved
 
@@ -44,6 +46,7 @@ function settled_model()
     kite_set = load_kite(PROJECT)
     kite_set.aero_mode = ContinuousAero()
     kite_set.backend = parse_backend(BACKEND)
+    ANALYTIC_JACOBIAN && (kite_set.analytic_jacobian = true)
     config = V3SettleConfig(project=PROJECT, kite_set=kite_set, v_wind=V_WIND,
         tether_length=TETHER_LENGTH, dt=DT, num_steps=80, num_substeps=1, decay_steps=30,
         body_start_damping=[0.0, 0.0, 40.0], start_depower=DEPOWER * 100 + 10,
@@ -172,10 +175,12 @@ function main(out_dir)
         JSON.print(io, log)
     end
     timing = Dict("backend" => BACKEND, "cold" => COLD, "vsm_interval" => VSM_INTERVAL,
+        "analytic_jacobian" => ANALYTIC_JACOBIAN,
         "load_packages" => loaded, "build" => build,
         "first_step" => first_step, "other_steps" => rest, "solver" => solver_of(sam),
         "states" => length(sam.integrator.u), "threads" => Threads.nthreads())
-    suffix = (COLD ? "cold" : "cached") * (VSM_INTERVAL == 0 ? "_frozen" : "")
+    suffix = (COLD ? "cold" : "cached") * (VSM_INTERVAL == 0 ? "_frozen" : "") *
+             (ANALYTIC_JACOBIAN ? "_analytic" : "")
     open(joinpath(out_dir, "v3_timing_$(BACKEND)_$(suffix).json"), "w") do io
         JSON.print(io, timing)
     end

@@ -3,7 +3,7 @@
  * re-solves the wing's circulation between steps.
  *
  * Nothing here knows a kite. The arrays a `struct model` points to are laid out by
- * simulate.py from network.py, elimination.py and factorization.py, and the equations are the
+ * compiled.py from network.py, elimination.py and factorization.py, and the equations are the
  * kernels codegen.py compiles.
  */
 
@@ -20,7 +20,7 @@ extern kernel *const KERNELS[];
 enum { VALUES, JACOBIAN };
 enum { KERNEL_STAGE, COMBINE_STAGE, LOOKUP_STAGE };
 enum { STAGES = 8, MAX_SLOTS = 512 };
-enum { RIGHT_HAND_SIDE, JACOBIAN_TIME, FACTORIZATION, SOLVE, CIRCULATION, N_TIMERS };
+enum { RIGHT_HAND_SIDE, JACOBIAN_TIME, FACTORIZATION, SOLVE, CIRCULATION, FLIGHT, N_TIMERS };
 
 struct table {
     int count, size, n_cells, n_buckets;
@@ -69,10 +69,11 @@ struct model {
     double seconds[N_TIMERS];
 };
 
+/* CPU seconds of this thread where the model is timed, else 0. */
 static double now(const struct model *m) {
     struct timespec t;
     if (!m->timed) return 0;
-    clock_gettime(CLOCK_MONOTONIC, &t);
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
     return t.tv_sec + 1e-9 * t.tv_nsec;
 }
 
@@ -661,7 +662,7 @@ int refresh(struct model *m, struct wing *w, const double *x) {
  * The state after each step goes to `states`. Returns the steps flown. */
 int fly(struct model *m, struct wing *w, double *x, double dt, int n_steps,
         const double *parameters, double *states) {
-    double *work = malloc((STAGES + 2L) * m->n_states * sizeof(double));
+    double start = now(m), *work = malloc((STAGES + 2L) * m->n_states * sizeof(double));
     int step = 0;
     for (; step < n_steps; step++) {
         memcpy(m->values + m->n_states, parameters + (long)step * m->n_parameters,
@@ -671,6 +672,7 @@ int fly(struct model *m, struct wing *w, double *x, double dt, int n_steps,
         memcpy(states + (long)step * m->n_states, x, m->n_states * sizeof(double));
     }
     free(work);
+    m->seconds[FLIGHT] += now(m) - start;
     return step;
 }
 

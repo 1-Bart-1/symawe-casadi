@@ -50,6 +50,12 @@ class Simulator:
         return states
 
     @property
+    def cpu_seconds(self):
+        """CPU seconds since the start by `compiled.TIMERS`, counted while
+        `compiled.timed` is set."""
+        return dict(zip(compiled.TIMERS, self.compiled.seconds))
+
+    @property
     def evaluations(self):
         """Evaluations, factorizations and integration steps since the start."""
         return {name: getattr(self.compiled, f"n_{field}") for name, field in (

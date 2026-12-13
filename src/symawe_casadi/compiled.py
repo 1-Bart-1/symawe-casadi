@@ -15,7 +15,8 @@ from .network import Combine, Lookup
 INT, LONG, DOUBLE = POINTER(c_int), POINTER(c_long), POINTER(c_double)
 TYPES = {INT: np.dtype(c_int), LONG: np.dtype(c_long), DOUBLE: np.dtype(c_double)}
 KERNEL_NUMBER = {name: k for k, name in enumerate(KERNELS)}
-TIMERS = ("right-hand side", "Jacobian", "factorization", "triangular solves", "VSM")
+TIMERS = ("right-hand side", "Jacobian", "factorization", "triangular solves", "VSM", "flight")
+"what the driver sums the CPU seconds of where `timed` is set, the whole `flight` last"
 
 
 class Record(ctypes.Structure):
@@ -38,8 +39,8 @@ class Table(Record):
 
 
 class Stage(Record):
-    _fields_ = [("kind", c_int), ("on_rate_path", c_int), ("kernel", c_int), ("count", c_int), ("n_inputs", c_int),
-                ("n_constants", c_int), ("n_nonzeros", c_int), ("n_targets", c_int),
+    _fields_ = [("kind", c_int), ("on_rate_path", c_int), ("kernel", c_int),
+                ("count", c_int), ("n_inputs", c_int), ("n_constants", c_int), ("n_nonzeros", c_int), ("n_targets", c_int),
                 ("inputs", INT), ("constants", DOUBLE), ("target_slots", INT),
                 ("targets", INT), ("weights", DOUBLE), ("table", Table),
                 ("derivatives", c_long)]
@@ -70,8 +71,8 @@ class CompiledWing(Record):
     _fields_ = [("n_panels", c_int), ("max_iterations", c_int), ("relaxation", c_double),
                 ("rtol", c_double), ("core_fraction", c_double), ("lift", Table),
                 ("panel_kernel", c_int), ("weight_kernel", c_int), ("horseshoe_kernel", c_int),
-                ("self_kernel", c_int), ("flow_kernel", c_int), ("update_kernel", c_int), ("edges_le", c_int),
-                ("edges_te", c_int), ("inflow", c_int), ("induced", c_int),
+                ("self_kernel", c_int), ("flow_kernel", c_int), ("update_kernel", c_int),
+                ("edges_le", c_int), ("edges_te", c_int), ("inflow", c_int), ("induced", c_int),
                 ("chord_weight", c_int), ("circulation", DOUBLE), ("n_solves", c_long),
                 ("n_iterations", c_long)]
 
@@ -124,8 +125,8 @@ def table_of(grid, tables):
     n_buckets = int(np.ceil((grid[-1] - grid[0]) * per_unit))
     cells = np.searchsorted(grid, grid[0] + np.arange(n_buckets) / per_unit, "right") - 1
     return Table(count=count, size=2 * n_tables, n_cells=n_grid - 1, n_buckets=n_buckets,
-                 grid=grid, lines=np.transpose(lines, (2, 3, 0, 1)), buckets=np.clip(cells, 0, n_grid - 2),
-                 buckets_per_unit=per_unit)
+                 grid=grid, lines=np.transpose(lines, (2, 3, 0, 1)),
+                 buckets=np.clip(cells, 0, n_grid - 2), buckets_per_unit=per_unit)
 
 
 def compiled_stage(network, stage, derivatives):
@@ -181,7 +182,8 @@ def compile_model(model, abstol, reltol):
     compiled = CompiledModel(
         n_values=network.size, n_states=n, n_parameters=model.n_parameters,
         rate_offset=rate_offset, n_stages=len(stages), stages=stages,
-        base=network.base(), values=aligned(np.zeros(network.size + 1)), n_phases=len(program.phases), phases=program.phases,
+        base=network.base(), values=aligned(np.zeros(network.size + 1)),
+        n_phases=len(program.phases), phases=program.phases,
         n_entries=len(program.entries), sums_offset=program.sums_offset,
         pool_size=program.size, product_target=program.target, product_a=program.a,
         product_b=program.b, entry_place=program.entries, entry_slot=lu.slots[:-n],

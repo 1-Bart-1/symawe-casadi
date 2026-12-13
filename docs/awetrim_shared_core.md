@@ -4,10 +4,10 @@
 
 ## What this package is
 
-`symawe_casadi` reproduces the physics of SymbolicAWEModels.jl in Python with CasADi. It has one short function per component kind: segment tension, line and point drag, pulley, winch, wing frame, frame damping, panel aerodynamics, rigid body, Timoshenko tube and a point riding a body or tube. Each function is a `ca.Function` of SX symbols. The model maps every function over its instances and wires them together with constant index arrays and sparse matrices. From that one graph CasADi derives:
+`symawe_casadi` reproduces the physics of SymbolicAWEModels.jl in Python with CasADi. It has one short function per component kind: segment tension, line and point drag, pulley, winch, wing frame, frame damping, panel aerodynamics, rigid body, Timoshenko tube and a point riding a body or tube. Each function is a `ca.Function` of SX symbols. The model wires their instances together with constant index arrays and sparse matrices. That one network gives:
 
 - the right-hand side `f(x, p)` of a Cartesian lumped-mass system: positions, velocities, pulley lengths, tether lengths and the poses of rigid bodies;
-- its sparse Jacobian, used by CVODES (BDF) for time stepping;
+- its sparse Jacobian, assembled from each function's own, which CasADi derives and a C compiler builds once for every kite; both serve the implicit time stepping;
 - the quasi-steady (trim) state, from the same right-hand side with the velocities set to zero, solved with `ca.rootfinder`.
 
 Nothing runs in Python per element or per step. The model reads the same awesIO structure document as SymbolicAWEModels.jl and AWETrim's `aerostructural/coupled/awesio_structure.py`.
@@ -32,7 +32,7 @@ Nothing runs in Python per element or per step. The model reads the same awesIO 
 
 The core of the proposal is the **contract**: a component is a function of its own numbers. It takes the positions and velocities of its points and its parameters, and returns forces, or tensions and accelerations. It has no attributes and no global state. Such a function:
 
-- maps over thousands of instances with `Function.map`, which keeps the graph and the Jacobian linear in the element count (measured below);
+- runs over thousands of instances, compiled once, which keeps the work and the Jacobian linear in the element count;
 - serves the time-domain model and the trim unchanged;
 - can be called with numpy arguments for tests and plotting.
 
@@ -40,10 +40,10 @@ AWETrim's `panel_kernels.py` and `profile_laws.py` already have this shape. The 
 
 ## Choices that mattered, with numbers
 
-- **SX, not MX, for the assembled model.** For 10k segments on the box this was measured on, the all-SX graph built in 0.4 s and its sparse Jacobian in 3.5 s. One right-hand side evaluation took 1.8 ms and one Jacobian evaluation 12 ms, all growing linearly. The same model as an MX graph with a symbolic Jacobian took 39 s to build and 2 s to evaluate.
+- **SX, not MX, where CasADi evaluates the assembled model**, as it does for the trim. For 10k segments on the box this was measured on, the all-SX graph built in 0.4 s and its sparse Jacobian in 3.5 s. One right-hand side evaluation took 1.8 ms and one Jacobian evaluation 12 ms, all growing linearly. The same model as an MX graph with a symbolic Jacobian took 39 s to build and 2 s to evaluate.
 - **Interpolated polars stay inside SX.** `ca.interpolant(..., "linear", ...)` with parametric values is one call node with derivatives, mapped over the panels.
 - **Time CasADi functions through `Function.buffer()`.** Otherwise converting between Python and `DM` dominates the timing.
-- **Sparse direct linear solver, chosen by structure.** CVODES with `newton_scheme: direct` on CasADi's CSparse takes 3 s per 0.05 s step of a 6,590-state split-line kite but 103 s on a 4,802-state beam kite, whose Jacobian fills in without reordering; MUMPS, also shipped in CasADi, takes 10 s and 2.4 s. Time steps now use SUNDIALS' CVODE outside CasADi, on SuperLU_MT, so its history survives from one step to the next.
+- **Sparse direct linear solver, chosen by structure.** CVODES with `newton_scheme: direct` on CasADi's CSparse takes 3 s per 0.05 s step of a 6,590-state split-line kite but 103 s on a 4,802-state beam kite, whose Jacobian fills in without reordering; MUMPS, also shipped in CasADi, takes 10 s and 2.4 s. Time steps now run outside CasADi, on a block LU written for these matrices, which fills in as little as SuperLU's best ordering and factors 8 to 30 times faster.
 
 ## Size
 

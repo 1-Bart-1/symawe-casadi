@@ -15,7 +15,7 @@ lines' loads. Each refinement is written as a
 structure document for the Julia side of the comparison and timed here: building the model,
 laying it out for the compiled driver, and steps of 0.05 s with the time a step spends in the
 right-hand side, the Jacobian, the factorizations and the triangular solves. Times are CPU
-seconds of this process, but for that split, which is wall-clock.
+seconds of this process.
 """
 
 import csv
@@ -27,7 +27,6 @@ from pathlib import Path
 import numpy as np
 
 from symawe_casadi import Model, io
-from symawe_casadi.compiled import TIMERS
 from symawe_casadi.refine import split_lines, split_tubes
 from symawe_casadi.simulate import Simulator
 
@@ -110,11 +109,9 @@ def measure(system):
     _, t_first = cpu_time(lambda: simulator.step(p))
     steps = [cpu_time(lambda: simulator.step(p))[1] for _ in range(N_STEPS)]
     simulator.compiled.timed = 1
-    before = np.array(simulator.compiled.seconds)
     simulator.step(p)
-    split = np.array(simulator.compiled.seconds) - before
     return dict(states=model.n_states, build=t_model + t_integrator, first_step=t_first,
-                step=float(np.median(steps)), **dict(zip(TIMERS, split)))
+                step=float(np.median(steps)), **simulator.cpu_seconds)
 
 
 GROW = {"lines": split_lines, "kites": copies, "beam": split_tubes}
