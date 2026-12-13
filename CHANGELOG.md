@@ -18,7 +18,7 @@
 
 - `Simulator` runs a compiled driver: the components' compiled kernels, a sparse Jacobian assembled from theirs, a block LU planned once, and the Rosenbrock method Rodas5P. `start(x)` begins a flight, `step(p)` continues it, and `step(p, refresh)` and `fly(x, parameters, refresh)` re-solve the wing's circulation before every step inside the driver. scikit-sundae is no longer a dependency.
 - `Model` is a network of kernels. `model.rhs` and `model.outputs` are CasADi functions made from it on first use; `model.n_states` and `model.n_parameters` replace the symbols `model.x` and `model.p`, and `model.jacobian` is gone: `compiled.linearize` gives the Jacobian.
-- `vsm.Wing.solve` and `vsm.Refresh` run in the compiled driver. `vsm.Refresh` has no `compile` option and `vsm.Settings` no `block`.
+- `vsm.Wing.solve` and `vsm.Refresh` run in the compiled driver; `compiled.refresh` gives the parameters with the circulation re-solved at one state.
 
 ### Fixed
 

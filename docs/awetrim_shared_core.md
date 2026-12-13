@@ -43,11 +43,11 @@ AWETrim's `panel_kernels.py` and `profile_laws.py` already have this shape. The 
 - **SX, not MX, where CasADi evaluates the assembled model**, as it does for the trim. For 10k segments on the box this was measured on, the all-SX graph built in 0.4 s and its sparse Jacobian in 3.5 s. One right-hand side evaluation took 1.8 ms and one Jacobian evaluation 12 ms, all growing linearly. The same model as an MX graph with a symbolic Jacobian took 39 s to build and 2 s to evaluate.
 - **Interpolated polars stay inside SX.** `ca.interpolant(..., "linear", ...)` with parametric values is one call node with derivatives, mapped over the panels.
 - **Time CasADi functions through `Function.buffer()`.** Otherwise converting between Python and `DM` dominates the timing.
-- **Sparse direct linear solver, chosen by structure.** CVODES with `newton_scheme: direct` on CasADi's CSparse takes 3 s per 0.05 s step of a 6,590-state split-line kite but 103 s on a 4,802-state beam kite, whose Jacobian fills in without reordering; MUMPS, also shipped in CasADi, takes 10 s and 2.4 s. Time steps now run outside CasADi, on a block LU written for these matrices, which fills in as little as SuperLU's best ordering and factors 8 to 30 times faster.
+- **Sparse direct linear solver, chosen by structure.** CVODES with `newton_scheme: direct` on CasADi's CSparse takes 3 s per 0.05 s step of a 6,590-state split-line kite but 103 s on a 4,802-state beam kite, whose Jacobian fills in without reordering; MUMPS, also shipped in CasADi, takes 10 s and 2.4 s. Time steps now run outside CasADi, on a block LU written for these matrices. On the 22,000-state beam kite its factors hold 1.19 million numbers, rows of three padded to four, against 1.08 million for SuperLU with its minimum-degree ordering.
 
 ## Size
 
-`docs/lines_of_code.md` counts code lines, without blanks, comments or docstrings: 2,936 here, 588 of them the C driver, against 10,621 in SymbolicAWEModels.jl and VortexStepMethod.jl for the same features. The component equations, the part to share, are 176 lines against 1,710.
+`docs/lines_of_code.md` counts code lines, without blanks, comments or docstrings: 2,935 here, 588 of them the C driver, against 10,621 in SymbolicAWEModels.jl and VortexStepMethod.jl for the same features. The component equations, the part to share, are 176 lines against 1,710.
 
 The Julia side carries more features than that count shows: several aero modes, a ModelingToolkit backend next to the kernel backend, and run-time value access. So the ratio overstates the saving for the same features. Most of the difference is in wiring the components and generating their code.
 

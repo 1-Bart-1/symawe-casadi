@@ -4,10 +4,10 @@ import numpy as np
 import pytest
 
 from conftest import hanging_line
-from symawe_casadi import Model, io
-from symawe_casadi.compiled import compile_model, linearize
+from symawe_casadi import Model, io, vsm
+from symawe_casadi.compiled import compile_model, linearize, refresh, solve_circulation
 from symawe_casadi.model import parameters_of, state_of
-from symawe_casadi.replay import STATE, read_flight
+from symawe_casadi.replay import STATE, V3_VSM, read_flight
 from test_tubes import cantilever
 
 RUN = Path(__file__).parent / "data" / "v3"
@@ -40,3 +40,17 @@ def test_compiled_rate_and_jacobian_match_the_casadi_equations(case):
                                       np.zeros((len(p), 4))).full()
     np.testing.assert_allclose(jacobian @ directions, derivative, rtol=0,
                                atol=1e-12 * np.abs(derivative).max())
+
+
+def test_refreshed_parameters_carry_the_circulation_of_the_model_s_own_section_edges():
+    model, x, p = v3_in_flight()
+    out, slices = model.outputs(x=x, p=p), model.layout.p_slices()
+    wing = vsm.Refresh(model, V3_VSM).compiled
+    *_, induced, weights = solve_circulation(wing, out["le_b"], out["te_b"], out["inflow_b"],
+                                             np.zeros(wing.n_panels))
+    refreshed = refresh(compile_model(model, 1e-6, 1e-6), wing, x, p)
+    np.testing.assert_allclose(refreshed[slices["induced_vel"]], induced, rtol=0, atol=1e-9)
+    np.testing.assert_allclose(refreshed[slices["chord_weight"]], weights, rtol=0, atol=1e-12)
+    rest = np.ones(len(p), bool)
+    rest[slices["induced_vel"]] = rest[slices["chord_weight"]] = False
+    np.testing.assert_array_equal(refreshed[rest], p[rest])

@@ -40,7 +40,8 @@ class Table(Record):
 
 class Stage(Record):
     _fields_ = [("kind", c_int), ("on_rate_path", c_int), ("kernel", c_int),
-                ("count", c_int), ("n_inputs", c_int), ("n_constants", c_int), ("n_nonzeros", c_int), ("n_targets", c_int),
+                ("count", c_int), ("n_inputs", c_int), ("n_constants", c_int),
+                ("n_nonzeros", c_int), ("n_targets", c_int),
                 ("inputs", INT), ("constants", DOUBLE), ("target_slots", INT),
                 ("targets", INT), ("weights", DOUBLE), ("table", Table),
                 ("derivatives", c_long)]
@@ -224,6 +225,17 @@ def solve_circulation(wing, le, te, inflow, circulation):
     if iterations < 0:
         raise RuntimeError(f"circulation not converged in {wing.max_iterations} iterations")
     return arrays[3], influence.reshape(3 * n, n, order="F"), iterations, induced, weights
+
+
+def refresh(model, wing, x, p):
+    """Parameters `p` of the compiled `model` with the induced velocity and chord weights of
+    the circulation of `wing` re-solved at state `x`."""
+    n, values = model.n_states, model.given["values"]
+    values[n:n + model.n_parameters] = p
+    x = np.array(x, float)
+    if library().refresh(ctypes.byref(model), ctypes.byref(wing), x.ctypes.data_as(DOUBLE)):
+        raise RuntimeError(f"circulation not converged in {wing.max_iterations} iterations")
+    return values[n:n + model.n_parameters].copy()
 
 
 def fly(model, wing, x, dt, parameters):

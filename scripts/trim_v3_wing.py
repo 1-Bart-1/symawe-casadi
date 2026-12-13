@@ -18,7 +18,7 @@ from pathlib import Path
 
 import numpy as np
 
-from symawe_casadi import Model, io, vsm
+from symawe_casadi import Model, compiled, io, vsm
 from symawe_casadi.model import parameters_of, state_of
 from symawe_casadi.replay import STATE, read_flight
 from symawe_casadi.trim import find_trim
@@ -48,13 +48,16 @@ def main(run_dir, out_dir="results/v3"):
     mesh = system.wing.mesh
     wing = vsm.Wing(len(mesh.chord_weight), mesh.alpha_grid, mesh.cl, mesh.cd, mesh.cm, SETTINGS)
     refresh = vsm.Refresh(model, SETTINGS)
+    driver = compiled.compile_model(model, 1e-6, 1e-6)
     result = {}
     for name, vsm_wing in (("frozen", None), ("vsm", wing)):
         start = time.process_time()
         trimmed = find_trim(model, x, p, tolerance=1e-6, wing=vsm_wing)
-        result[name] = dict(cpu=time.process_time() - start,
+        cpu = time.process_time() - start
+        refreshed = compiled.refresh(driver, refresh.compiled, trimmed, p)
+        result[name] = dict(cpu=cpu,
                             moved=float(np.abs(trimmed - x)[model.layout.x_slices()["pos"]].max()),
-                            left_with_vsm=largest_acceleration(model, trimmed, refresh(trimmed, p)))
+                            left_with_vsm=largest_acceleration(model, trimmed, refreshed))
         print(name, result[name])
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)

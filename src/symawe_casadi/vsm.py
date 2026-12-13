@@ -233,27 +233,16 @@ class Circulation(ca.Callback):
 
 
 class Refresh:
-    """Re-solves the circulation of a model's wing at a state, warm-started from the last
-    solve. `Simulator` runs it before every step; called, it gives the parameters with the
-    induced velocity and chord weights of the solution in them."""
+    """The circulation of a model's wing, re-solved at a state warm-started from the last
+    solve: `Simulator` runs it before every step, `compiled.refresh` once."""
 
     def __init__(self, model, settings):
         mesh, fields = model.system.wing.mesh, model.network.fields
-        self.model = model
         places = dict(edges_le="le_b", edges_te="te_b", inflow="inflow_b",
                       induced="p.induced_vel", chord_weight="p.chord_weight")
         self.compiled = compiled.compile_wing(
             len(mesh.chord_weight), mesh.alpha_grid, mesh.cl, settings,
             {place: fields[name].offset for place, name in places.items()})
-
-    def __call__(self, x, p):
-        out, slices = self.model.outputs(x=x, p=p), self.model.layout.p_slices()
-        circulation = self.compiled.given["circulation"]
-        circulation[:], _, _, induced, weights = compiled.solve_circulation(
-            self.compiled, out["le_b"], out["te_b"], out["inflow_b"], circulation)
-        p = np.array(p, float)
-        p[slices["induced_vel"]], p[slices["chord_weight"]] = induced, weights
-        return p
 
 
 def curved_bound_correction(geometry, va, core_fraction):
