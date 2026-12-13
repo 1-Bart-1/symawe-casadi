@@ -56,7 +56,8 @@ struct model {
     struct stage *stages;
     const double *base;
     double *values;
-    long n_products, n_entries, sums_offset, pool_size;
+    long n_phases, n_entries, sums_offset, pool_size;
+    const long *phases;      /* [elimination][in a row, sharing b, single] */
     const int *product_target, *product_a, *product_b;
     const int *entry_place;
     const long *entry_slot, *diagonal_slot;
@@ -148,6 +149,22 @@ static double *rate(struct model *m, const double *x) {
     return m->values + m->rate_offset;
 }
 
+/* pool[target] += pool[a] pool[b] for every product, four at a time where they lie in a row. */
+static void run_products(const struct model *m) {
+    double *pool = m->pool;
+    const int *target = m->product_target, *a = m->product_a, *b = m->product_b;
+    for (const long *count = m->phases; count < m->phases + 3 * m->n_phases; count += 3) {
+        for (long i = 0; i < count[0]; i++)
+            *(quad *)(pool + target[i]) += *(quad *)(pool + a[i]) * *(quad *)(pool + b[i]);
+        target += count[0], a += count[0], b += count[0];
+        for (long i = 0; i < count[1]; i++)
+            *(quad *)(pool + target[i]) += *(quad *)(pool + a[i]) * pool[b[i]];
+        target += count[1], a += count[1], b += count[1];
+        for (long i = 0; i < count[2]; i++) pool[target[i]] += pool[a[i]] * pool[b[i]];
+        target += count[2], a += count[2], b += count[2];
+    }
+}
+
 /* The Jacobian at the state `evaluate` last ran at, in the layout of the factors. */
 static void differentiate(struct model *m) {
     double start = now(m), *pool = m->pool;
@@ -162,8 +179,7 @@ static void differentiate(struct model *m) {
         }
     }
     memset(pool + m->sums_offset, 0, (m->pool_size - m->sums_offset) * sizeof(double));
-    for (long i = 0; i < m->n_products; i++)
-        pool[m->product_target[i]] += pool[m->product_a[i]] * pool[m->product_b[i]];
+    run_products(m);
     for (long i = 0; i < m->n_entries; i++)
         m->jacobian[m->entry_slot[i]] = pool[m->entry_place[i]];
     m->n_jacobians++;

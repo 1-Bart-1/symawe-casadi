@@ -3,7 +3,9 @@
 Every stage's derivative is an edge list between numbers of the value vector. Eliminating the
 fields between the state and its rate by the chain rule leaves the Jacobian. That is worked
 out once, on the pattern alone, and gives a program `pool[target] += pool[a] * pool[b]` over
-one pool of numbers, which the driver runs at every state.
+one pool of numbers, which the driver runs at every state. The products of one elimination do
+not read each other's sums, so they run in any order, and those whose numbers follow each
+other in the pool run `WIDTH` at once.
 """
 
 from dataclasses import dataclass
@@ -13,6 +15,8 @@ import numpy as np
 from .kernels import LANES
 from .network import Combine, Lookup
 
+WIDTH = 4
+"products one instruction takes"
 SUMS = 1 << 40
 "where the sums are numbered from until the size of the pool before them is known"
 
@@ -30,6 +34,9 @@ class Program:
     sums_offset: int
     "from here to `size` the pool starts at zero"
     size: int
+    phases: np.ndarray
+    """per elimination, how many entries of `target`, `a` and `b` stand for `WIDTH` products in
+    a row, how many for as many that share their b, and how many for one"""
     target: np.ndarray
     a: np.ndarray
     b: np.ndarray
@@ -46,8 +53,43 @@ def blocks_of(count):
     return -(-count // LANES)
 
 
+def in_lane_order(a, b):
+    """The order of the products of `a` and `b` that takes neighbours in the pool together:
+    the k-th product of each number in a lane, then the k + 1-th."""
+    by_a = np.lexsort((b, a))
+    first = np.r_[True, np.diff(a[by_a]) != 0]
+    start = np.flatnonzero(first)[np.cumsum(first) - 1]
+    turn = np.empty(len(a), int)
+    turn[by_a] = np.arange(len(a)) - start
+    return np.lexsort((b, a, turn, a // LANES))
+
+
+def in_batches(target, a, b):
+    """The products regrouped as (counts, target, a, b): first those that run `WIDTH` at once
+    with consecutive numbers, then those that share their b, each by its first product, and
+    then the single ones."""
+    steps = np.stack([np.diff(values) for values in (target, a, b)], axis=1)
+    kind = np.zeros(len(steps), int)
+    for number, step in enumerate(((1, 1, 1), (1, 1, 0), (1, 0, 1)), 1):
+        kind[np.all(steps == step, axis=1)] = number
+    breaks = (kind == 0) | np.r_[False, (kind[1:] != kind[:-1]) & (kind[:-1] != 0)]
+    start = np.r_[0, np.flatnonzero(breaks) + 1][:len(target)]
+    length = np.diff(np.r_[start, len(target)])
+    within = np.arange(len(target)) - np.repeat(start, length)
+    whole = within < np.repeat(length // WIDTH * WIDTH, length)
+    lead = np.flatnonzero(whole & (within % WIDTH == 0))
+    of_lead = kind[lead]
+    swapped = of_lead == 3
+    first, second = np.where(swapped, b[lead], a[lead]), np.where(swapped, a[lead], b[lead])
+    along, shared = of_lead == 1, of_lead > 1
+    pick = lambda values, single: np.r_[values[along], values[shared], single[~whole]]
+    return ((along.sum(), shared.sum(), (~whole).sum()), pick(target[lead], target),
+            pick(first, a), pick(second, b))
+
+
 def stage_edges(network, stage, offset):
-    """Rows, columns, places in the pool and weights of a kernel stage's derivatives, its own numbers starting at `offset`, and how many those are."""
+    """Rows, columns, places in the pool and weights of a kernel stage's derivatives, its own
+    numbers starting at `offset`, and how many those are."""
     pattern = stage.kernel.jacobian.sparsity()
     nz_row, nz_col = np.array(pattern.row()), np.repeat(np.arange(pattern.size2()),
                                                         np.diff(pattern.colind()))
@@ -180,11 +222,16 @@ class Eliminator:
         place[group[fold]] = self.constant(values[a[fold] - self.constants_offset]
                                            * values[b[fold] - self.constants_offset])
         owned[group[fold]] = False
-        new = np.flatnonzero(place < 0)
+        summed = np.flatnonzero(~(alias | fold))
+        a, b, group = a[summed], b[summed], group[summed]
+        order = in_lane_order(a, b)
+        a, b, group = a[order], b[order], group[order]
+        met, when = np.unique(group, return_index=True)
+        new = met[np.argsort(when)]
+        new = new[place[new] < 0]
         place[new] = SUMS + self.n_sums + np.arange(len(new))
         self.n_sums += len(new)
-        summed = ~(alias | fold)
-        self.products.append((place[group[summed]], a[summed], b[summed]))
+        self.products.append(in_batches(place[group], a, b))
         self.rows = np.r_[self.rows[rest], keys // self.n]
         self.columns = np.r_[self.columns[rest], keys % self.n]
         self.places = np.r_[self.places[rest], place]
@@ -224,7 +271,8 @@ def eliminate(network):
     edges.eliminate(network.eliminate_first)
     sums = edges.constants_offset + len(edges.constants)
     final = lambda place: np.where(place >= SUMS, sums - SUMS + place, place)
-    target, a, b = (final(np.concatenate(part)) for part in zip(*edges.products))
-    return Program(edges.stage_offsets, edges.on_rate_path, edges.constants_offset, np.array(edges.constants),
-                   sums, sums + edges.n_sums, target, a, b, edges.rows, edges.columns,
+    phases, *products = zip(*edges.products)
+    return Program(edges.stage_offsets, edges.on_rate_path, edges.constants_offset,
+                   np.array(edges.constants), sums, sums + edges.n_sums, np.array(phases),
+                   *(final(np.concatenate(part)) for part in products), edges.rows, edges.columns,
                    final(edges.places))

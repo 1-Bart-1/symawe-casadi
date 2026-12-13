@@ -55,9 +55,9 @@ class Plan(Record):
 class CompiledModel(Record):
     _fields_ = [("n_values", c_int), ("n_states", c_int), ("n_parameters", c_int),
                 ("rate_offset", c_int), ("n_stages", c_int), ("stages", POINTER(Stage)),
-                ("base", DOUBLE), ("values", DOUBLE), ("n_products", c_long),
+                ("base", DOUBLE), ("values", DOUBLE), ("n_phases", c_long),
                 ("n_entries", c_long), ("sums_offset", c_long), ("pool_size", c_long),
-                ("product_target", INT), ("product_a", INT), ("product_b", INT),
+                ("phases", LONG), ("product_target", INT), ("product_a", INT), ("product_b", INT),
                 ("entry_place", INT), ("entry_slot", LONG), ("diagonal_slot", LONG),
                 ("pool", DOUBLE), ("jacobian", DOUBLE), ("factors", DOUBLE), ("plan", Plan),
                 ("abstol", c_double), ("reltol", c_double), ("step_size", c_double),
@@ -181,7 +181,7 @@ def compile_model(model, abstol, reltol):
     compiled = CompiledModel(
         n_values=network.size, n_states=n, n_parameters=model.n_parameters,
         rate_offset=rate_offset, n_stages=len(stages), stages=stages,
-        base=network.base(), values=aligned(np.zeros(network.size + 1)), n_products=len(program.target),
+        base=network.base(), values=aligned(np.zeros(network.size + 1)), n_phases=len(program.phases), phases=program.phases,
         n_entries=len(program.entries), sums_offset=program.sums_offset,
         pool_size=program.size, product_target=program.target, product_a=program.a,
         product_b=program.b, entry_place=program.entries, entry_slot=lu.slots[:-n],
