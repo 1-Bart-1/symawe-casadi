@@ -53,7 +53,7 @@ x = Simulator(model, dt=0.05).fly(x, [p] * 20, refresh)
 pip install -e ".[test,figures]"
 python -m symawe_casadi.codegen
 pytest                          # includes the V3 flight held to the Julia run
-sh scripts/reproduce.sh         # V3 flight and scaling figures into results/
+sh scripts/reproduce.sh         # prints the timing table, draws the figures into results/
 ```
 
 The Julia flight, structure documents and kernel-backend tables come from the scripts in `reference/julia`, below; `tests/data/v3` holds what they wrote for the V3 kite. The scaling figure draws the Julia tables beside the Python ones where they are in `results/scaling`.
@@ -62,7 +62,7 @@ The Julia flight, structure documents and kernel-backend tables come from the sc
 
 - `scripts/scaling.py` and `reference/julia/scaling.jl`: build time and time per step against model size, here and on SymbolicAWEModels.jl's kernel backend, on the same documents. `scripts/plot_scaling.py` draws the figure.
 - `reference/julia/fly_v3.jl` and `scripts/fly_v3.py`: the V3 kite flown on both sides on the same manoeuvre. `reference/julia/beam_structure.jl` writes the placed V3 beam kite.
-- `scripts/profile_v3.py` and `reference/julia/profile_v3.jl`: the CPU time of a V3 step split by what it is spent on, on both sides. `scripts/plot_profile.py` draws them.
+- `scripts/profile_v3.py` and `reference/julia/profile_v3.jl`: the CPU time of a V3 step split by what it is spent on, on both sides. `scripts/plot_profile.py` draws them. `scripts/timing_table.py` prints both sides' times as one table.
 - `scripts/trim_v3_wing.py`: the V3 wing trimmed with the CasADi VSM inside the Newton solve, against a trim on frozen aerodynamics.
 - `reference/python/vsm_reference.py`: the Python VSM's answer on the V3 wing, held by `tests/test_vsm.py`.
 - `scripts/count_lines.py`: lines of code here and in SymbolicAWEModels.jl for the same features.

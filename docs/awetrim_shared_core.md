@@ -27,7 +27,7 @@ Nothing runs in Python per element or per step. The model reads the same awesIO 
 | line drag, KCU drag, panel force law | `aerodynamics/panel_kernels.py`, `line_drag.py`, `kcu_drag.py` | `components.segment_drag`, `point_drag`, `panel_forces` | one set of kernels, plain functions of CasADi or numpy arguments |
 | segment, pulley and winch dynamics | not present (tethers are quasi-steady) | `components.segment_tension`, `pulley_acceleration`, `winch_acceleration` | from here |
 | structure reader | `awesio_structure.py`, `factory.py` | `io.read_structure` | one reader returning plain arrays |
-| assembly into `f(x, p)` | `@property` graph, implicit state | `model.assemble`, explicit `x`, `p` | explicit state, mapped component functions |
+| assembly into `f(x, p)` | `@property` graph, implicit state | `network.Network`, explicit `x`, `p` | explicit state, component functions wired by index arrays |
 | trim | IPOPT feasibility NLP; hand-written Newton for the VSM trim | `ca.rootfinder` on `f` with the velocities zeroed | both fit on top of an explicit `f` |
 
 The core of the proposal is the **contract**: a component is a function of its own numbers. It takes the positions and velocities of its points and its parameters, and returns forces, or tensions and accelerations. It has no attributes and no global state. Such a function:
@@ -47,17 +47,9 @@ AWETrim's `panel_kernels.py` and `profile_laws.py` already have this shape. The 
 
 ## Size
 
-`python scripts/count_lines.py <SymbolicAWEModels.jl checkout>` counts code lines, without blanks, comments or docstrings:
+`docs/lines_of_code.md` counts code lines, without blanks, comments or docstrings: 2,936 here, 588 of them the C driver, against 10,621 in SymbolicAWEModels.jl and VortexStepMethod.jl for the same features. The component equations, the part to share, are 176 lines against 1,710.
 
-| feature | this package (Python) | SymbolicAWEModels.jl |
-|---|---:|---:|
-| component equations | 175 | 1,710 |
-| assembly | 425 | 4,316 |
-| structure, reading and refining | 510 | 1,487 |
-| time stepping and trim | 51 | 639 |
-| **total** | **1,161** | **8,152** |
-
-The Julia side carries more features than these rows show: several aero modes, a ModelingToolkit backend next to the kernel backend, and run-time value access. So the ratio overstates the saving for the same features. Most of the difference is in assembly, which CasADi's `map` and its automatic sparse Jacobian take over.
+The Julia side carries more features than that count shows: several aero modes, a ModelingToolkit backend next to the kernel backend, and run-time value access. So the ratio overstates the saving for the same features. Most of the difference is in wiring the components and generating their code.
 
 ## Open questions for you
 

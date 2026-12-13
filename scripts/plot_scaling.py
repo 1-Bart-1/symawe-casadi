@@ -15,10 +15,11 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
-SIDES = {"python": ("Python + CasADi", "#257de0"), "julia": ("Julia kernel backend", "#f47230")}
-GROWTH = {"lines": ("lines split", "-", "o"), "kites": ("kites side by side", "--", "s"),
-          "beam": ("beam kite, tubes split", ":", "^")}
-PANELS = (("build", "build time [s CPU]"), ("step", "time per 0.05 s step [s CPU]"))
+SIDES = {"python": ("Python + CasADi", "#257de0", "o"),
+         "julia": ("Julia kernel backend", "#f47230", "s")}
+GROWTH = {"lines": "every line split", "kites": "kites side by side",
+          "beam": "beam kite, tubes split"}
+PANELS = {"build": "build [s CPU]", "step": "0.05 s step [s CPU]"}
 
 
 def read(path):
@@ -27,25 +28,27 @@ def read(path):
 
 
 def main(results, out):
-    results = Path(results)
-    fig, axes = plt.subplots(1, 2, figsize=(10, 5), constrained_layout=True)
-    for side, (side_label, color) in SIDES.items():
-        for how, (how_label, style, marker) in GROWTH.items():
-            path = results / f"scaling_{side}_{how}.csv"
-            if not path.exists():
-                continue
-            rows = read(path)
-            states = [r["states"] for r in rows]
-            for ax, (key, _) in zip(axes, PANELS):
-                ax.plot(states, [r[key] for r in rows], style, marker=marker, color=color,
-                        lw=2, ms=6, label=f"{side_label}, {how_label}")
-    for ax, (_, label) in zip(axes, PANELS):
-        ax.set(xscale="log", yscale="log", xlabel="states", ylabel=label)
+    fig, axes = plt.subplots(len(PANELS), len(GROWTH), figsize=(10, 6), sharex="col",
+                             sharey="row", layout="constrained")
+    for side, (label, color, marker) in SIDES.items():
+        for how, column in zip(GROWTH, axes.T):
+            path = Path(results) / f"scaling_{side}_{how}.csv"
+            rows = read(path) if path.exists() else []
+            for ax, key in zip(column, PANELS):
+                ax.plot([row["states"] for row in rows], [row[key] for row in rows],
+                        marker=marker, color=color, lw=2, ms=7, label=label)
+    for ax in axes.flat:
+        ax.set(xscale="log", yscale="log")
         ax.grid(True, which="major", color="#e6e6e6", lw=0.8)
-        for spine in ("top", "right"):
-            ax.spines[spine].set_visible(False)
-    handles, labels = axes[0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="outside lower center", ncol=2, frameon=False, fontsize=9)
+        ax.spines[["top", "right"]].set_visible(False)
+    for ax, title in zip(axes[0], GROWTH.values()):
+        ax.set_title(title, fontsize=11)
+    for ax, label in zip(axes[:, 0], PANELS.values()):
+        ax.set_ylabel(label)
+    for ax in axes[-1]:
+        ax.set_xlabel("states")
+    fig.legend(*axes[0, 0].get_legend_handles_labels(), loc="outside lower center", ncols=2,
+               frameon=False)
     fig.savefig(out, dpi=130)
 
 
