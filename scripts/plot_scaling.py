@@ -14,6 +14,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib.ticker import NullFormatter  # noqa: E402
 
 SIDES = {"python": ("Python + CasADi", "#257de0", "o"),
          "julia": ("Julia kernel backend", "#f47230", "s")}
@@ -28,7 +29,7 @@ def read(path):
 
 
 def main(results, out):
-    fig, axes = plt.subplots(len(PANELS), len(GROWTH), figsize=(10, 6), sharex="col",
+    fig, axes = plt.subplots(len(PANELS), len(GROWTH), figsize=(10, 6), sharex=True,
                              sharey="row", layout="constrained")
     for side, (label, color, marker) in SIDES.items():
         for how, column in zip(GROWTH, axes.T):
@@ -39,6 +40,7 @@ def main(results, out):
                         marker=marker, color=color, lw=2, ms=7, label=label)
     for ax in axes.flat:
         ax.set(xscale="log", yscale="log")
+        ax.xaxis.set_minor_formatter(NullFormatter())
         ax.grid(True, which="major", color="#e6e6e6", lw=0.8)
         ax.spines[["top", "right"]].set_visible(False)
     for ax, title in zip(axes[0], GROWTH.values()):
