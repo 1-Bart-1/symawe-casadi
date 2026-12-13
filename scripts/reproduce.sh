@@ -5,8 +5,10 @@
 #
 #     sh scripts/reproduce.sh [out_dir]
 #
-# The Julia scaling curves join the figure where reference/julia/scaling.jl has written its
-# tables into <out_dir>/scaling.
+# It fills the table's Python column only. The Julia columns come from reference/julia/fly_v3.jl
+# and profile_v3.jl, and the Julia scaling curves join the figure where
+# reference/julia/scaling.jl has written its tables into <out_dir>/scaling. The "Python
+# before" column comes from scripts/fly_v3.py and profile_v3.py on a checkout of main.
 set -eu
 out=${1:-results}
 data=tests/data/v3

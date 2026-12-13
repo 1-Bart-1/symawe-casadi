@@ -10,13 +10,13 @@ import json
 import sys
 from pathlib import Path
 
-import matplotlib.pyplot as plt
-
 PARTS = {"linear solve": "#2a78d6", "Jacobian": "#1baf7a", "right-hand side": "#eda100",
          "VSM": "#4a3aa7", "Python": "#e34948", "integrator, other": "#a5a49c"}
 
 
 def main(out, *runs):
+    import matplotlib.pyplot as plt
+
     splits = {label: json.loads(Path(path).read_text())
               for label, path in (run.split("=") for run in runs)}
     labels = list(splits)[::-1]

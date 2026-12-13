@@ -50,6 +50,7 @@ def timed_flight(system, run, julia):
         states.append(simulator.step(parameters_of(model, rest_length), refresh))
         steps.append(elapsed(start))
     other = {key: sum(step[key] for step in steps[1:]) for key in ("cpu", "wall")}
+    other["count"] = len(steps) - 1
     timing = {"build": build, "first_step": steps[0], "other_steps": other,
               "states": model.n_states,
               "solver": {"method": "Rodas5P, sparse block LU", **simulator.evaluations,

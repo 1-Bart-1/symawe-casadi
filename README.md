@@ -53,7 +53,7 @@ x = Simulator(model, dt=0.05).fly(x, [p] * 20, refresh)
 pip install -e ".[test,figures]"
 python -m symawe_casadi.codegen
 pytest                          # includes the V3 flight held to the Julia run
-sh scripts/reproduce.sh         # prints the timing table, draws the figures into results/
+sh scripts/reproduce.sh         # prints the Python column of the timing table, draws the figures into results/
 ```
 
 The Julia flight, structure documents and kernel-backend tables come from the scripts in `reference/julia`, below; `tests/data/v3` holds what they wrote for the V3 kite. The scaling figure draws the Julia tables beside the Python ones where they are in `results/scaling`.

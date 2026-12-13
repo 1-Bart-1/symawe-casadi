@@ -5,8 +5,8 @@
 #
 # It also times the run: the model build (cold, or from the model cache), the first step and
 # the flight, on the backend named, with the VSM re-solved every step or, with `frozen`,
-# never after the start, at the integrator tolerance given, on V3Kite's numerical Jacobian or
-# on the backend's `analytic` one.
+# never after the start, at the integrator tolerance given, on V3Kite's numerical Jacobian
+# or on the backend's `analytic` one.
 #
 #   julia --project=reference/julia reference/julia/fly_v3.jl [out_dir] [monolith|kernel] \
 #       [cold|cached] [every|frozen] [tolerance] [numerical|analytic]
@@ -129,7 +129,7 @@ function step!(sam, kite_set, time)
 end
 
 """Fly the open-loop manoeuvre from the settled `sam`, logging the state every step.
-Returns the log and the time of the first step and of all the others."""
+Returns the log, the time of the first step and the time and count of all the others."""
 function fly!(sam, kite_set)
     log = [merge(state(sam), Dict("time" => 0.0, "steering" => 0.0))]
     n_steps = round(Int, SIM_TIME / DT)
@@ -141,7 +141,7 @@ function fly!(sam, kite_set)
         rest = (wall=rest.wall + elapsed.wall, cpu=rest.cpu + elapsed.cpu)
         push!(log, merge(state(sam), Dict("time" => k * DT, "steering" => steering)))
     end
-    return log, first_step, rest
+    return log, first_step, merge(rest, (count=n_steps - 1,))
 end
 
 "The integrator's method, tolerances and its counts of steps and evaluations so far."
@@ -149,8 +149,8 @@ function solver_of(sam)
     stats = sam.integrator.stats
     return Dict("method" => string(nameof(typeof(sam.integrator.alg))),
         "abstol" => sam.integrator.opts.abstol, "reltol" => sam.integrator.opts.reltol,
-        "steps" => stats.naccept + stats.nreject, "rhs" => stats.nf, "jacobian" => stats.njacs,
-        "factorizations" => stats.nw)
+        "steps" => stats.naccept + stats.nreject, "rhs" => stats.nf,
+        "jacobian" => stats.njacs, "factorizations" => stats.nw)
 end
 
 function main(out_dir)

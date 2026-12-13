@@ -14,15 +14,15 @@ from pathlib import Path
 from plot_profile import PARTS
 
 FLIGHT = (("packages loaded [s]", "load_packages"), ("model built [s]", "build"),
-          ("first step [s]", "first_step"), ("the 399 steps after it [s]", "other_steps"))
-N_STEPS = 399
+          ("first step [s]", "first_step"), ("the steps after it [s]", "other_steps"))
 
 
 def column(files):
     """One side's cells, top to bottom."""
     timing, *split = (json.loads(Path(path).read_text()) for path in files.split(","))
     seconds = [timing[key]["cpu"] for _, key in FLIGHT]
-    cells = [f"{value:.2f}" for value in seconds + [1000 * seconds[-1] / N_STEPS]]
+    per_step = 1000 * seconds[-1] / timing["other_steps"]["count"]
+    cells = [f"{value:.2f}" for value in seconds + [per_step]]
     return cells + [f"{split[0].get(part, 0.0):.2f}" if split else "" for part in PARTS]
 
 
