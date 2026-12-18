@@ -40,7 +40,7 @@ def timed_flight(system, run, julia):
     step, timing each part."""
     start = clocks()
     model = Model(system)
-    simulator = Simulator(model, run["dt"], run["tolerance"], run["tolerance"])
+    simulator = Simulator(model.network, run["dt"], run["tolerance"], run["tolerance"])
     refresh = vsm.Refresh(model, V3_VSM)
     build = elapsed(start)
     simulator.start(state_of(model, *(julia[key][0] for key in STATE)))

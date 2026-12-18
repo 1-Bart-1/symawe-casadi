@@ -14,7 +14,6 @@ from .network import Combine, Lookup
 
 INT, LONG, DOUBLE = POINTER(c_int), POINTER(c_long), POINTER(c_double)
 TYPES = {INT: np.dtype(c_int), LONG: np.dtype(c_long), DOUBLE: np.dtype(c_double)}
-KERNEL_NUMBER = {name: k for k, name in enumerate(KERNELS)}
 TIMERS = ("right-hand side", "Jacobian", "factorization", "triangular solves", "VSM", "flight")
 "what the driver sums the CPU seconds of where `timed` is set, the whole `flight` last"
 
@@ -152,7 +151,7 @@ def compiled_stage(network, stage, derivatives):
             weights.append(np.broadcast_to(weight, (size, stage.count)))
         first += size
     constants = np.vstack([np.zeros((0, stage.count)), *stage.constants.values()])
-    return Stage(kind=0, kernel=KERNEL_NUMBER[kernel.name], count=stage.count,
+    return Stage(kind=0, kernel=kernel_number(kernel.name), count=stage.count,
                  n_inputs=sum(kernel.inputs.values()), n_constants=len(constants),
                  n_nonzeros=kernel.jacobian.nnz(), n_targets=sum(map(len, slots)),
                  inputs=places_in_lanes(network, stage.inputs.values(), None),
@@ -161,15 +160,42 @@ def compiled_stage(network, stage, derivatives):
                  weights=in_lanes(np.vstack(weights)), derivatives=derivatives)
 
 
-def compile_model(model, abstol, reltol):
-    """`model` as the driver's struct, its Jacobian and the LU of its systems planned."""
-    network, n = model.network, model.n_states
+def kernel_number(name):
+    """The place of the kernel `name` in the compiled library's table."""
+    return list(KERNELS).index(name)
+
+
+def fields_of(network, prefix):
+    """The fields of `network` whose names start with `prefix`, in order."""
+    return [f for name, f in network.fields.items() if name.startswith(prefix)]
+
+
+def in_one_run(fields, start):
+    """Whether `fields` lie column after column, one after the other, from `start`."""
+    ends = start + np.cumsum([0] + [f.extent for f in fields])
+    return all(not f.rows and f.offset == end for f, end in zip(fields, ends))
+
+
+def driver_fields(network):
+    """The fields `x.*`, `p.*` and `d.*` of `network`, refused unless laid out as the driver
+    reads them: `x.*` then `p.*` from the start, `d.*` in one run in the order of `x.*`."""
+    states, parameters, rates = (fields_of(network, prefix) for prefix in ("x.", "p.", "d."))
+    shape = lambda fields: [(f.name[2:], f.size, f.count) for f in fields]
+    if not (states and in_one_run(states + parameters, 0) and shape(rates) == shape(states)
+            and in_one_run(rates, rates[0].offset)):
+        raise ValueError("the driver steps a network that begins with its fields x.* and p.*,"
+                         " with d.* in the order of x.*, each added with rows=False")
+    return states, parameters, rates
+
+
+def compile_model(network, abstol, reltol):
+    """`network` as the driver's struct, its Jacobian and the LU of its systems planned."""
+    states, parameters, rates = driver_fields(network)
+    n = sum(f.extent for f in states)
     program = eliminate(network)
-    rate_offset = network.fields["d.pos"].offset
-    starts, widths = [], []
-    for name, (size, count) in model.layout.state().items():
-        starts.append(network.fields[f"x.{name}"].offset + size * np.arange(count))
-        widths.append(np.full(count, size))
+    rate_offset = rates[0].offset
+    starts = [f.offset + f.size * np.arange(f.count) for f in states]
+    widths = [np.full(f.count, f.size) for f in states]
     diagonal = np.arange(n)
     lu = plan(np.concatenate(starts), np.concatenate(widths),
               np.r_[program.rows - rate_offset, diagonal], np.r_[program.columns, diagonal])
@@ -181,7 +207,8 @@ def compile_model(model, abstol, reltol):
     pool = aligned(np.zeros(program.size))
     pool[program.constants_offset:][:len(program.constants)] = program.constants
     compiled = CompiledModel(
-        n_values=network.size, n_states=n, n_parameters=model.n_parameters,
+        n_values=network.size, n_states=n,
+        n_parameters=sum(f.extent for f in parameters),
         rate_offset=rate_offset, n_stages=len(stages), stages=stages,
         base=network.base(), values=aligned(np.zeros(network.size + 1)),
         n_phases=len(program.phases), phases=program.phases,
@@ -204,11 +231,12 @@ def compile_wing(n_panels, alpha_grid, cl, settings, places=None):
         n_panels=n_panels, max_iterations=settings.max_iterations,
         relaxation=settings.relaxation, rtol=settings.rtol,
         core_fraction=settings.core_fraction, lift=table_of(alpha_grid, [cl]),
-        panel_kernel=KERNEL_NUMBER["vortex_panel"], weight_kernel=KERNEL_NUMBER["chord_weight"],
-        horseshoe_kernel=KERNEL_NUMBER["horseshoe"],
-        self_kernel=KERNEL_NUMBER["section_self_induction"],
-        flow_kernel=KERNEL_NUMBER["section_flow"],
-        update_kernel=KERNEL_NUMBER["circulation_update"], circulation=np.zeros(n_panels),
+        panel_kernel=kernel_number("vortex_panel"),
+        weight_kernel=kernel_number("chord_weight"),
+        horseshoe_kernel=kernel_number("horseshoe"),
+        self_kernel=kernel_number("section_self_induction"),
+        flow_kernel=kernel_number("section_flow"),
+        update_kernel=kernel_number("circulation_update"), circulation=np.zeros(n_panels),
         **(places or {}))
 
 

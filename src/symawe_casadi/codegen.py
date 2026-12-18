@@ -2,8 +2,9 @@
 
     python -m symawe_casadi.codegen
 
-builds it, which a first simulation otherwise does itself. Nothing in it depends on a model,
-so it is built once per machine and source version and serves every kite.
+builds it, which a first simulation otherwise does itself. It holds every kernel registered
+when it is asked for: the package's, and any a script adds. Nothing in it depends on a model,
+so it is built once per machine, source version and set of kernels and serves every kite.
 """
 
 import ctypes
@@ -107,13 +108,20 @@ def build(target):
         partial.replace(target)
 
 
-@cache
 def library():
-    """The compiled library, built first where this source has not been on this machine."""
+    """The compiled library of every kernel registered so far, built first where this source
+    and these kernels have not been on this machine."""
+    return library_of(tuple(KERNELS))
+
+
+@cache
+def library_of(names):
     cache_home = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
     source = b"".join(path.read_bytes() for path in sorted(Path(__file__).parent.glob("*"))
                       if path.name in ("codegen.py", "components.py", "driver.c", "kernels.py",
                                        "vortex.py"))
+    source += b"".join(kernel_source(KERNELS[name]).encode() for name in names
+                       if KERNELS[name].equations.__module__.partition(".")[0] != __package__)
     machine = next((line for line in Path("/proc/cpuinfo").read_text().splitlines()
                     if line.startswith("flags")), "") if Path("/proc/cpuinfo").exists() else ""
     key = hashlib.sha256(source + machine.encode() + ca.__version__.encode()).hexdigest()[:16]

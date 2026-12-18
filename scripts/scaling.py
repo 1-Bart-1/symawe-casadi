@@ -103,7 +103,7 @@ def cpu_time(call):
 
 def measure(system):
     model, t_model = cpu_time(lambda: Model(system))
-    simulator, t_integrator = cpu_time(lambda: Simulator(model, DT, TOLERANCE, TOLERANCE))
+    simulator, t_integrator = cpu_time(lambda: Simulator(model.network, DT, TOLERANCE, TOLERANCE))
     x, p = model.initial_state(), model.initial_parameters()
     simulator.start(x)
     _, t_first = cpu_time(lambda: simulator.step(p))
