@@ -33,7 +33,7 @@ function link(inputs, chain)
     return tension * unit
 end
 
-# ---- the wiring: link k joins point k - 1 to point k; point 0 is the anchor -------------
+# Link k joins point k - 1 to point k; point 0 is the anchor.
 """State indices of point `i`'s three components after `offset`, zeros for the anchor."""
 index(i, offset) = i == 0 ? SVector(0, 0, 0) : SVector(1, 2, 3) .+ (offset + 3i - 3)
 point(x, i, offset) = i == 0 ? zero(SVector{3, Float64}) : x[index(i, offset)]
@@ -84,9 +84,11 @@ mutable struct Solver
     tableau::Tuple{Float64, Vector{Vector{Float64}}, Vector{Vector{Float64}}}
     jacobian::SparseMatrixCSC{Float64, Int}
     system::SparseMatrixCSC{Float64, Int}
-    slots::Array{Int, 4}
     "place in the pattern of entry (i, j) of side 1 or 2 of link k, 0 for the anchor's"
+    slots::Array{Int, 4}
+    "places of the diagonal in the pattern"
     diagonal::Vector{Int}
+    "places of the identity block that makes positions move at the velocities"
     kinematic::Vector{Int}
     factors::KLU.KLUFactorization{Float64, Int}
     at_start::Vector{Float64}
@@ -123,15 +125,16 @@ function Solver(chain, abstol, reltol)
                   [zeros(6n) for _ in 1:8], 0.0, 0, 0)
 end
 
-function jacobian!(s, x)
-    chain, values = s.chain, nonzeros(s.jacobian)
+function jacobian!(solver, x)
+    chain, values = solver.chain, nonzeros(solver.jacobian)
     fill!(values, 0)
-    values[s.kinematic] .= 1
+    values[solver.kinematic] .= 1
     for k in 1:chain.n
-        jacobian = ForwardDiff.jacobian(in -> link(in, chain), inputs(x, k, chain.n))
+        jacobian = ForwardDiff.jacobian(link_inputs -> link(link_inputs, chain),
+                                        inputs(x, k, chain.n))
         for (side, block) in enumerate((jacobian, -jacobian) ./ chain.mass)
             @inbounds for j in 1:12, i in 1:3
-                slot = s.slots[i, j, side, k]
+                slot = solver.slots[i, j, side, k]
                 slot > 0 && (values[slot] += block[i, j])
             end
         end
@@ -146,62 +149,60 @@ function add_stages!(out, base, scale, weights, stages)
     end
 end
 
-"""One step of size `h` from `x` to `s.next`; its error over the tolerance, RMS over the
-states."""
-function try_step!(s, h, x)
-    gamma, a, c = s.tableau
-    nonzeros(s.system) .= .-nonzeros(s.jacobian)
-    @views nonzeros(s.system)[s.diagonal] .+= 1 / (h * gamma)
-    klu!(s.factors, s.system)
+"""One step of size `h` from `x` to `solver.next`; its error over the tolerance, RMS over
+the states."""
+function try_step!(solver, h, x)
+    gamma, a, c = solver.tableau
+    nonzeros(solver.system) .= .-nonzeros(solver.jacobian)
+    @views nonzeros(solver.system)[solver.diagonal] .+= 1 / (h * gamma)
+    klu!(solver.factors, solver.system)
     for k in 1:8
-        f = s.at_start
+        derivative = solver.at_start
         if k > 1
-            add_stages!(s.next, x, 1, a[k], s.stages)
-            rate!(s.rate, s.next, s.chain)
-            f = s.rate
+            add_stages!(solver.next, x, 1, a[k], solver.stages)
+            rate!(solver.rate, solver.next, solver.chain)
+            derivative = solver.rate
         end
-        add_stages!(s.stages[k], f, 1 / h, c[k], s.stages)
-        ldiv!(s.factors, s.stages[k])
+        add_stages!(solver.stages[k], derivative, 1 / h, c[k], solver.stages)
+        ldiv!(solver.factors, solver.stages[k])
     end
     sum = 0.0
-    @inbounds for (i, last) in enumerate(s.stages[8])
-        s.next[i] += last
-        sum += (last / (s.abstol + s.reltol * max(abs(x[i]), abs(s.next[i]))))^2
+    @inbounds for (i, last) in enumerate(solver.stages[8])
+        solver.next[i] += last
+        scale = solver.abstol + solver.reltol * max(abs(x[i]), abs(solver.next[i]))
+        sum += (last / scale)^2
     end
     return sqrt(sum / length(x))
 end
 
-"""Integrate `x` over `duration` [s], the step size carried on from the last step."""
-function integrate!(s, x, duration)
-    time, moved = 0.0, true
+"""The state `start` flown for `duration` [s] from a first step of 1e-4 s."""
+function fly(solver, start, duration)
+    x, time, moved = copy(start), 0.0, true
+    solver.step_size, solver.steps, solver.rejected = min(1e-4, duration), 0, 0
     while duration - time > 1e-12 * duration
         left = duration - time
-        h = s.step_size >= left ? left : min(s.step_size, left / 2)
+        h = solver.step_size >= left ? left : min(solver.step_size, left / 2)
         if moved
-            rate!(s.at_start, x, s.chain)
-            jacobian!(s, x)
+            rate!(solver.at_start, x, solver.chain)
+            jacobian!(solver, x)
         end
-        estimate = try_step!(s, h, x)
+        estimate = try_step!(solver, h, x)
         moved = estimate <= 1
         growth = isfinite(estimate) ? 0.9 * max(estimate, 1e-12)^-0.2 : 0.2
         suggested = h * clamp(growth, 0.2, 6)
         if moved
-            x .= s.next
+            x .= solver.next
             time += h
-            s.steps += 1
-            s.step_size = h < s.step_size ? max(s.step_size, suggested) : suggested
+            solver.steps += 1
+            solver.step_size = h < solver.step_size ? max(solver.step_size, suggested) :
+                               suggested
         else
-            s.rejected += 1
-            s.step_size = suggested
+            solver.rejected += 1
+            solver.step_size = suggested
             suggested < 1e-14 * duration && error("no step size meets the tolerance")
         end
     end
     return x
-end
-
-function fly(s, x, duration)
-    s.step_size, s.steps, s.rejected = min(1e-4, duration), 0, 0
-    return integrate!(s, copy(x), duration)
 end
 
 chain = Chain(n = isempty(ARGS) ? 20 : parse(Int, ARGS[1]))

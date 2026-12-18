@@ -39,11 +39,11 @@ def elastic_link(pos_a, pos_b):
     return dict(pull=(ca.norm_2(delta) - 1) * delta)
 
 
-def links_of_its_own(n=5):
-    """`n` points in a row from an anchor, tied by a kernel registered outside the package:
-    its network and CasADi rate, and a state."""
+def links_of_its_own(n=5, fields=("x.pos", "x.vel", "d.pos", "d.vel")):
+    """`n` points in a row from an anchor, tied by a kernel registered outside the package,
+    its `fields` added in that order: its network and CasADi rate, and a state."""
     net, before, after = Network(), np.arange(n), np.arange(1, n + 1)
-    for name in ("x.pos", "x.vel", "d.pos", "d.vel"):
+    for name in fields:
         net.add_field(name, 3, n, rows=False)
     net.add_field("pos", 3, n + 1)
     net.add_field("force", 3, n + 1)
@@ -79,6 +79,12 @@ def test_compiled_rate_and_jacobian_match_the_casadi_equations(case):
 def test_a_kernel_name_is_registered_once():
     with pytest.raises(ValueError, match="elastic_link"):
         kernel(dict(pos_a=3, pos_b=3))(elastic_link.equations)
+
+
+def test_a_network_the_driver_would_misread_is_refused():
+    model, _, _ = links_of_its_own(fields=("x.pos", "x.vel", "d.vel", "d.pos"))
+    with pytest.raises(ValueError, match="in the order of x"):
+        compile_model(model.network, 1e-6, 1e-6)
 
 
 def test_refreshed_parameters_carry_the_circulation_of_the_model_s_own_section_edges():

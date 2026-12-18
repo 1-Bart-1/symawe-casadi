@@ -121,7 +121,7 @@ def library_of(names):
                       if path.name in ("codegen.py", "components.py", "driver.c", "kernels.py",
                                        "vortex.py"))
     source += b"".join(kernel_source(KERNELS[name]).encode() for name in names
-                       if not KERNELS[name].equations.__module__.startswith(__package__))
+                       if KERNELS[name].equations.__module__.partition(".")[0] != __package__)
     machine = next((line for line in Path("/proc/cpuinfo").read_text().splitlines()
                     if line.startswith("flags")), "") if Path("/proc/cpuinfo").exists() else ""
     key = hashlib.sha256(source + machine.encode() + ca.__version__.encode()).hexdigest()[:16]

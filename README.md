@@ -47,7 +47,7 @@ refresh = vsm.Refresh(model, vsm.Settings())  # circulation re-solved at a state
 x = Simulator(model.network, dt=0.05).fly(x, [p] * 20, refresh)
 ```
 
-A system that is not a kite runs on the same machinery: register its kernel with `kernels.kernel`, wire it into a `Network` whose first fields are the state `x.*`, the parameters `p.*` and the state's rates `d.*`, and give that network to `Simulator`. `scripts/kernel_mwe/chain.py` does this for a chain of point masses in 60 lines, and `scripts/kernel_mwe/chain.jl` flies the same chain with the same Rodas5P in plain Julia:
+A system that is not a kite runs on the same machinery: register its kernel with `kernels.kernel`, wire it into a `Network` whose first fields are the state `x.*`, the parameters `p.*` and the state's rates `d.*`, and give that network to `Simulator`. `scripts/kernel_mwe/chain.py` does this for a chain of point masses in 64 lines, and `scripts/kernel_mwe/chain.jl` flies the same chain with the same Rodas5P in plain Julia:
 
 ```bash
 python scripts/kernel_mwe/chain.py 200    # the number of masses, 20 by default

@@ -170,12 +170,30 @@ def fields_of(network, prefix):
     return [f for name, f in network.fields.items() if name.startswith(prefix)]
 
 
+def in_one_run(fields, start):
+    """Whether `fields` lie column after column, one after the other, from `start`."""
+    ends = start + np.cumsum([0] + [f.extent for f in fields])
+    return all(not f.rows and f.offset == end for f, end in zip(fields, ends))
+
+
+def driver_fields(network):
+    """The fields `x.*`, `p.*` and `d.*` of `network`, refused unless laid out as the driver
+    reads them: `x.*` then `p.*` from the start, `d.*` in one run in the order of `x.*`."""
+    states, parameters, rates = (fields_of(network, prefix) for prefix in ("x.", "p.", "d."))
+    shape = lambda fields: [(f.name[2:], f.size, f.count) for f in fields]
+    if not (states and in_one_run(states + parameters, 0) and shape(rates) == shape(states)
+            and in_one_run(rates, rates[0].offset)):
+        raise ValueError("the driver steps a network that begins with its fields x.* and p.*,"
+                         " with d.* in the order of x.*, each added with rows=False")
+    return states, parameters, rates
+
+
 def compile_model(network, abstol, reltol):
     """`network` as the driver's struct, its Jacobian and the LU of its systems planned."""
-    states = fields_of(network, "x.")
+    states, parameters, rates = driver_fields(network)
     n = sum(f.extent for f in states)
     program = eliminate(network)
-    rate_offset = fields_of(network, "d.")[0].offset
+    rate_offset = rates[0].offset
     starts = [f.offset + f.size * np.arange(f.count) for f in states]
     widths = [np.full(f.count, f.size) for f in states]
     diagonal = np.arange(n)
@@ -190,7 +208,7 @@ def compile_model(network, abstol, reltol):
     pool[program.constants_offset:][:len(program.constants)] = program.constants
     compiled = CompiledModel(
         n_values=network.size, n_states=n,
-        n_parameters=sum(f.extent for f in fields_of(network, "p.")),
+        n_parameters=sum(f.extent for f in parameters),
         rate_offset=rate_offset, n_stages=len(stages), stages=stages,
         base=network.base(), values=aligned(np.zeros(network.size + 1)),
         n_phases=len(program.phases), phases=program.phases,
