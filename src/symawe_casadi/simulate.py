@@ -12,16 +12,17 @@ FIRST_STEP = 1e-4
 
 
 class Simulator:
-    """Steps a model forward by `dt` [s] at a time, holding the parameters over each step.
+    """Steps a model's `network` forward by `dt` [s] at a time, holding the parameters over
+    each step.
 
     `start(x)` sets the state; each `step(p)` then continues the integration, with the step
     size the last one ended on. `abstol` and `reltol` bound the local error of every state.
     """
 
-    def __init__(self, model, dt, abstol=1e-6, reltol=1e-6):
+    def __init__(self, network, dt, abstol=1e-6, reltol=1e-6):
         self.dt = dt
-        self.compiled = compiled.compile_model(model, abstol, reltol)
-        self.x = np.zeros(model.n_states)
+        self.compiled = compiled.compile_model(network, abstol, reltol)
+        self.x = np.zeros(self.compiled.n_states)
         library()
 
     def start(self, x):

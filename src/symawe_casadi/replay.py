@@ -28,7 +28,7 @@ def replay(model, run, flight, first=0, last=None, refresh=None):
     and chord weights logged at its start, or on what `refresh` solves for at that state.
     """
     last = len(flight["time"]) - 1 if last is None else last
-    simulator = Simulator(model, run["dt"], run["tolerance"], run["tolerance"])
+    simulator = Simulator(model.network, run["dt"], run["tolerance"], run["tolerance"])
     x = state_of(model, *(flight[key][first] for key in STATE))
     parameters = [parameters_of(model, flight["rest_length"][k + 1],
                                 induced_vel=flight["induced_vel"][k],

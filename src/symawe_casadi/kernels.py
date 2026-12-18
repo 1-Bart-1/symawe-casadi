@@ -60,9 +60,12 @@ KERNELS = {}
 
 
 def kernel(inputs, constants=None):
-    """Register the decorated equations as the kernel of their name."""
+    """Register the decorated equations as the kernel of their name, which no other kernel
+    has."""
     def register(equations):
         name = equations.__name__
+        if name in KERNELS:
+            raise ValueError(f"a kernel named {name} exists already")
         KERNELS[name] = Kernel(name, equations, inputs, constants or {})
         return KERNELS[name]
     return register

@@ -23,7 +23,7 @@ def test_simulation_settles_where_the_trim_says(line):
     model = Model(line)
     p = model.initial_parameters()
     trim = find_trim(model, model.initial_state(), p)
-    states = Simulator(model, dt=0.5).fly(model.initial_state(), [p] * 20)
+    states = Simulator(model.network, dt=0.5).fly(model.initial_state(), [p] * 20)
     assert np.abs(states[-1] - trim).max() < 1e-6
 
 

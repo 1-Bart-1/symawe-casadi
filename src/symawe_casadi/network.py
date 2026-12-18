@@ -84,7 +84,11 @@ class Lookup:
 
 @dataclass
 class Network:
-    """Fields by name and the stages that fill them, in the order they run."""
+    """Fields by name and the stages that fill them, in the order they run.
+
+    A network the driver steps begins with its state's fields `x.*`, its parameters' `p.*` and
+    the state's rates `d.*` in the order of `x.*`, each added with `rows=False`.
+    """
 
     fields: dict = field(default_factory=dict)
     stages: list = field(default_factory=list)

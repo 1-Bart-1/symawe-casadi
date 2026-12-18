@@ -48,7 +48,7 @@ def main(run_dir, out_dir="results/v3"):
     mesh = system.wing.mesh
     wing = vsm.Wing(len(mesh.chord_weight), mesh.alpha_grid, mesh.cl, mesh.cd, mesh.cm, SETTINGS)
     refresh = vsm.Refresh(model, SETTINGS)
-    driver = compiled.compile_model(model, 1e-6, 1e-6)
+    driver = compiled.compile_model(model.network, 1e-6, 1e-6)
     result = {}
     for name, vsm_wing in (("frozen", None), ("vsm", wing)):
         start = time.process_time()

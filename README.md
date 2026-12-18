@@ -37,14 +37,21 @@ from symawe_casadi.trim import find_trim
 system = io.read_structure("kite.yml", io.read_settings("settings.yml"))
 model = Model(system)
 x, p = model.initial_state(), model.initial_parameters()
-simulator = Simulator(model, dt=0.05)
+simulator = Simulator(model.network, dt=0.05)
 simulator.start(x)
 x = simulator.step(p)                         # one step in time
 x_trim = find_trim(model, x, p)               # the state at rest nearby
 
 from symawe_casadi import vsm
 refresh = vsm.Refresh(model, vsm.Settings())  # circulation re-solved at a state
-x = Simulator(model, dt=0.05).fly(x, [p] * 20, refresh)
+x = Simulator(model.network, dt=0.05).fly(x, [p] * 20, refresh)
+```
+
+A system that is not a kite runs on the same machinery: register its kernel with `kernels.kernel`, wire it into a `Network` whose first fields are the state `x.*`, the parameters `p.*` and the state's rates `d.*`, and give that network to `Simulator`. `scripts/kernel_mwe/chain.py` does this for a chain of point masses in 60 lines, and `scripts/kernel_mwe/chain.jl` flies the same chain with the same Rodas5P in plain Julia:
+
+```bash
+python scripts/kernel_mwe/chain.py 200    # the number of masses, 20 by default
+julia --project=scripts/kernel_mwe scripts/kernel_mwe/chain.jl 200
 ```
 
 ## Reproduce the comparison
