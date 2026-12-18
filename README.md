@@ -4,7 +4,10 @@ A Python + CasADi core for kite system models: one set of equations, integrated 
 
 The wing's aerodynamics come from a Vortex-Step-Method written in CasADi in `src/symawe_casadi/vsm.py`: the influence matrices, the circulation and the forces are CasADi functions, the circulation is re-solved between time steps, and the trim solve sees how it moves with the wing's shape.
 
-Each kind of component is one short function of CasADi symbols in `src/symawe_casadi/components.py`: segment, line and point drag, pulley, winch, wing frame, frame damping, panel aerodynamics, rigid body and inflated tube. `Model` compiles each once, maps it over every instance with `Function.map`, and wires them together with constant sparse matrices. CasADi derives the right-hand side and its sparse Jacobian, taken through the wing's polar coefficients by the chain rule; SUNDIALS' CVODE steps it in time, carrying its order, step size and Jacobian from one step to the next, and a Newton solve finds its trim. Nothing runs in Python per element; per step, Python passes the state to and from CVODE.
+Each kind of component is one short function of CasADi symbols in `src/symawe_casadi/components.py`: segment, line and point drag, pulley, winch, wing frame, frame damping, panel aerodynamics, rigid body and inflated tube. `src/symawe_casadi/kernels.py` makes each a kernel: the function and its small Jacobian, which CasADi derives. `Model` wires the kernels' instances into one network, and that network is used twice:
+
+- **In time.** The kernels are compiled to C once per machine, eight instances at a time, and serve every kite. `Simulator` lays a model out as index arrays, with no compilation: the order in which to run the kernels, the products that assemble the sparse Jacobian from their small ones, and a block LU planned once on its pattern. `driver.c` then evaluates, factors and steps with Rodas5P, a stiffly accurate Rosenbrock method of order five, and re-solves the wing's circulation between steps. Python makes one call per flight.
+- **At rest.** The same network evaluated on CasADi symbols is `model.rhs`, which a Newton solve takes to the trim.
 
 It reads the awesIO structure document KiteGeometry.jl writes and SymbolicAWEModels.jl reads, so both sides fly the identical kite.
 
@@ -12,8 +15,11 @@ It reads the awesIO structure document KiteGeometry.jl writes and SymbolicAWEMod
 
 ```bash
 pip install -e ".[test]"
+python -m symawe_casadi.codegen   # compiles the kernels; the first simulation does it otherwise
 pytest
 ```
+
+The build step needs a C compiler (`cc`, or the one `CC` names) and nothing else; gcc on Linux is what it is tested with. It writes one library to `~/.cache/symawe_casadi`, built again only when the kernels, the driver, CasADi or the processor change.
 
 In a clean container, from the repository root:
 
@@ -45,8 +51,9 @@ x = Simulator(model, dt=0.05).fly(x, [p] * 20, refresh)
 
 ```bash
 pip install -e ".[test,figures]"
+python -m symawe_casadi.codegen
 pytest                          # includes the V3 flight held to the Julia run
-sh scripts/reproduce.sh         # V3 flight and scaling figures into results/
+sh scripts/reproduce.sh         # prints the Python column of the timing table, draws the figures into results/
 ```
 
 The Julia flight, structure documents and kernel-backend tables come from the scripts in `reference/julia`, below; `tests/data/v3` holds what they wrote for the V3 kite. The scaling figure draws the Julia tables beside the Python ones where they are in `results/scaling`.
@@ -55,6 +62,7 @@ The Julia flight, structure documents and kernel-backend tables come from the sc
 
 - `scripts/scaling.py` and `reference/julia/scaling.jl`: build time and time per step against model size, here and on SymbolicAWEModels.jl's kernel backend, on the same documents. `scripts/plot_scaling.py` draws the figure.
 - `reference/julia/fly_v3.jl` and `scripts/fly_v3.py`: the V3 kite flown on both sides on the same manoeuvre. `reference/julia/beam_structure.jl` writes the placed V3 beam kite.
+- `scripts/profile_v3.py` and `reference/julia/profile_v3.jl`: the CPU time of a V3 step split by what it is spent on, on both sides. `scripts/plot_profile.py` draws them. `scripts/timing_table.py` prints both sides' times as one table.
 - `scripts/trim_v3_wing.py`: the V3 wing trimmed with the CasADi VSM inside the Newton solve, against a trim on frozen aerodynamics.
 - `reference/python/vsm_reference.py`: the Python VSM's answer on the V3 wing, held by `tests/test_vsm.py`.
 - `scripts/count_lines.py`: lines of code here and in SymbolicAWEModels.jl for the same features.

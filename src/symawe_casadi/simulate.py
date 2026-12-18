@@ -1,115 +1,63 @@
-"""Time integration of a model with the BDF method of SUNDIALS' CVODE on a sparse LU,
-continued from one step to the next as one flight, on the model's right-hand side and
-Jacobian called through fixed buffers."""
+"""Time integration of a model by the compiled driver, one flight continued from step to step
+by a Rosenbrock method of order five on the model's sparse Jacobian."""
+
+import ctypes
 
 import numpy as np
-import scipy.sparse as sp
-from sksundae.cvode import CVODE
+
+from . import compiled
+from .codegen import library
+
+FIRST_STEP = 1e-4
 
 
 class Simulator:
     """Steps a model forward by `dt` [s] at a time, holding the parameters over each step.
 
-    `start(x)` sets the state; each `step(p)` then continues the integration, its order,
-    step size and Jacobian, from where the last one ended. `evaluations` counts the
-    right-hand side and Jacobian evaluations since the start.
+    `start(x)` sets the state; each `step(p)` then continues the integration, with the step
+    size the last one ended on. `abstol` and `reltol` bound the local error of every state.
     """
 
     def __init__(self, model, dt, abstol=1e-6, reltol=1e-6):
         self.dt = dt
-        self.derivatives = Derivatives(model)
-        self.solver = CVODE(self.derivatives.rhs, jacfn=self.derivatives.jacobian,
-                            linsolver="sparse", sparsity=self.derivatives.pattern,
-                            method="BDF", atol=abstol, rtol=reltol, max_num_steps=100000)
-        self.time = 0.0
-        self.x = np.zeros(model.x.numel())
-        self.evaluations = {"rhs": 0, "jacobian": 0}
+        self.compiled = compiled.compile_model(model, abstol, reltol)
+        self.x = np.zeros(model.n_states)
+        library()
 
     def start(self, x):
         """Start a new flight at state `x`."""
-        self.time = 0.0
         self.x = np.array(x, float)
-        self.solver.init_step(self.time, self.x)
+        self.compiled.step_size = min(FIRST_STEP, self.dt)
+        for name in ("n_rates", "n_jacobians", "n_factorizations", "n_steps", "n_rejected"):
+            setattr(self.compiled, name, 0)
+        ctypes.memset(self.compiled.seconds, 0, ctypes.sizeof(self.compiled.seconds))
 
-    def step(self, p):
-        """State after one more step, with parameters `p` held over it."""
-        self.derivatives.hold(p)
-        self.time += self.dt
-        result = self.solver.step(self.time, tstop=self.time)
-        if not result.success:
-            raise RuntimeError(f"integration failed at t = {self.time} s: {result.message}")
-        self.x = np.array(result.y)
-        self.evaluations = {"rhs": result.nfev, "jacobian": result.njev}
-        return self.x
+    def step(self, p, refresh=None):
+        """State after one more step, with parameters `p` held over it; with a
+        `vsm.Refresh` the wing's circulation is re-solved first."""
+        return self.advance([p], refresh)[0]
 
     def fly(self, x, parameters, refresh=None):
-        """States after each step from `x`, step `k` held at `parameters[k]`, or at what
-        `refresh(x, parameters[k])` makes of them at the state the step starts from."""
+        """The state `x` and those after each step from it, step `k` on `parameters[k]`,
+        with a `vsm.Refresh` the wing's circulation re-solved at the start of each."""
         self.start(x)
-        states = [self.x]
-        for p in parameters:
-            states.append(self.step(p if refresh is None else refresh(states[-1], p)))
-        return np.array(states)
+        return np.vstack([self.x, self.advance(parameters, refresh)])
 
+    def advance(self, parameters, refresh):
+        wing = None if refresh is None else refresh.compiled
+        states = compiled.fly(self.compiled, wing, self.x, self.dt, parameters)
+        self.x = states[-1]
+        return states
 
-class Bound:
-    """A CasADi function called on fixed arrays: its inputs are bound once and its outputs
-    land in arrays it owns."""
+    @property
+    def cpu_seconds(self):
+        """CPU seconds since the start by `compiled.TIMERS`, counted while
+        `compiled.timed` is set."""
+        return dict(zip(compiled.TIMERS, self.compiled.seconds))
 
-    def __init__(self, function, *inputs):
-        self.buffer, self.run = function.buffer()
-        self.inputs = list(inputs)
-        for k, value in enumerate(self.inputs):
-            self.bind(k, value)
-        self.outputs = [np.zeros(function.nnz_out(k)) for k in range(function.n_out())]
-        for k, value in enumerate(self.outputs):
-            self.buffer.set_res(k, memoryview(value))
-
-    def bind(self, k, value):
-        """Read input `k` from the array `value` from now on."""
-        self.inputs[k] = np.ascontiguousarray(value, float)
-        self.buffer.set_arg(k, memoryview(self.inputs[k]))
-
-
-class Derivatives:
-    """The right-hand side of `model` and its sparse Jacobian as the callbacks an
-    integrator takes, at the parameters last passed to `hold`.
-
-    The Jacobian's nonzeros come in the compressed sparse column order of `pattern`, its
-    sparsity with the diagonal added.
-    """
-
-    def __init__(self, model):
-        n = model.x.numel()
-        self.p = np.zeros(model.p.numel())
-        state = np.zeros(n)
-        self.rhs_call = Bound(model.rhs, state, self.p)
-        self.jacobian_call = Bound(model.jacobian, state, self.p)
-        sparsity = model.jacobian.sparsity_out(0)
-        rows = np.r_[sparsity.row(), np.arange(n)]
-        columns = np.r_[np.repeat(np.arange(n), np.diff(sparsity.colind())), np.arange(n)]
-        order = np.r_[np.arange(sparsity.nnz()), np.full(n, sparsity.nnz())]
-        entries = sp.coo_matrix((np.ones(len(rows)), (rows, columns)), shape=(n, n)).tocsc()
-        entries.sort_indices()
-        self.pattern = entries
-        position = {(i, j): k for i, j, k in zip(rows[::-1], columns[::-1], order[::-1])}
-        self.gather = np.array([position[i, j] for i, j in zip(
-            entries.indices, np.repeat(np.arange(n), np.diff(entries.indptr)))])
-        self.found = np.zeros(sparsity.nnz() + 1)
-
-    def hold(self, p):
-        """Evaluate at parameters `p` from now on."""
-        self.p[:] = p
-
-    def rhs(self, t, x, xdot):
-        """Write the state derivative at `x` into `xdot`."""
-        self.rhs_call.bind(0, x)
-        self.rhs_call.buffer.set_res(0, memoryview(xdot))
-        self.rhs_call.run()
-
-    def jacobian(self, t, x, xdot, values):
-        """Write the Jacobian's nonzeros at `x` into `values`, in `pattern`'s order."""
-        self.jacobian_call.bind(0, x)
-        self.jacobian_call.run()
-        self.found[:-1] = self.jacobian_call.outputs[0]
-        values[:] = self.found[self.gather]
+    @property
+    def evaluations(self):
+        """Evaluations, factorizations and integration steps since the start."""
+        return {name: getattr(self.compiled, f"n_{field}") for name, field in (
+            ("rhs", "rates"), ("jacobian", "jacobians"), ("factorizations", "factorizations"),
+            ("steps", "steps"), ("rejected", "rejected"))}

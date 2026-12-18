@@ -13,8 +13,9 @@ every line takes its placed length as rest length. A wing of points is held at a
 a beam wing at the two bodies its frame takes its height from, so its tubes bend under the
 lines' loads. Each refinement is written as a
 structure document for the Julia side of the comparison and timed here: building the model,
-building the integrator, one right-hand side and Jacobian evaluation, and steps of 0.05 s.
-Times are CPU seconds of this process.
+laying it out for the compiled driver, and steps of 0.05 s with the time a step spends in the
+right-hand side, the Jacobian, the factorizations and the triangular solves. Times are CPU
+seconds of this process.
 """
 
 import csv
@@ -100,28 +101,17 @@ def cpu_time(call):
     return result, time.process_time() - start
 
 
-def evaluation_time(function, x, p, repeats):
-    buffer, run = function.buffer()
-    for k, value in enumerate((x, p)):
-        buffer.set_arg(k, memoryview(np.ascontiguousarray(value)))
-    out = np.zeros(function.nnz_out(0))
-    buffer.set_res(0, memoryview(out))
-    run()
-    return cpu_time(lambda: [run() for _ in range(repeats)])[1] / repeats
-
-
 def measure(system):
     model, t_model = cpu_time(lambda: Model(system))
     simulator, t_integrator = cpu_time(lambda: Simulator(model, DT, TOLERANCE, TOLERANCE))
     x, p = model.initial_state(), model.initial_parameters()
-    repeats = max(3, 200_000 // model.x.numel())
-    t_rhs = evaluation_time(model.rhs, x, p, repeats)
-    t_jacobian = evaluation_time(model.jacobian, x, p, max(3, repeats // 10))
     simulator.start(x)
     _, t_first = cpu_time(lambda: simulator.step(p))
     steps = [cpu_time(lambda: simulator.step(p))[1] for _ in range(N_STEPS)]
-    return dict(states=model.x.numel(), build=t_model + t_integrator, rhs=t_rhs,
-                jacobian=t_jacobian, first_step=t_first, step=float(np.median(steps)))
+    simulator.compiled.timed = 1
+    simulator.step(p)
+    return dict(states=model.n_states, build=t_model + t_integrator, first_step=t_first,
+                step=float(np.median(steps)), **simulator.cpu_seconds)
 
 
 GROW = {"lines": split_lines, "kites": copies, "beam": split_tubes}
