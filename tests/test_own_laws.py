@@ -16,7 +16,7 @@ from symawe_casadi import LibraryError, Model, System, cmake_dir, load_laws
 from symawe_casadi.library import library
 from symawe_casadi.system import read_text
 from test_linearized_wing import moving_state, rigid_model
-from test_rigid_wing import TURNED, wing_of
+from test_rigid_wing import HIGH, TURNED, wing_of
 from v3_run import logged_state, read_flight, run_file
 
 ROOT = Path(__file__).parents[1]
@@ -223,6 +223,32 @@ def test_a_line_law_of_ones_own_flies_as_its_equation_integrated_apart():
     assert abs(model.part(of_table[-1], "x.pos")[0, 2] - ours[0]) > 1e-4
 
 
+RELAXING = dict(density=0.0, stiffness=STIFFNESS, branch_stiffness=3e4, relaxation_time=0.1,
+                creep=0.02)
+
+
+def relaxing_rates(_, state):
+    """The mass on a line with a spring in a row with a dashpot beside its spring: height and
+    speed of the mass and the strain `creep` of the dashpot."""
+    height, speed, creep = state
+    strain = -height / LENGTH - 1
+    force = RELAXING["stiffness"] * strain + RELAXING["branch_stiffness"] * (strain - creep)
+    return [speed, (force - DAMPING / LENGTH * speed) / MASS - G,
+            (strain - creep) / RELAXING["relaxation_time"]]
+
+
+def test_a_line_law_with_a_state_of_its_own_flies_as_its_equations_integrated_apart():
+    model, states = flown(hung("relaxing", RELAXING, stretch=1.03), duration=0.5)
+    assert model.names("x.creep") == ["line"]
+    assert model.part(model.state(), "x.creep")[0, 0] == RELAXING["creep"]
+    apart = solve_ivp(relaxing_rates, (0, 0.5), [-1.03 * LENGTH, 0, RELAXING["creep"]],
+                      rtol=1e-11, atol=1e-11, method="Radau").y[:, -1]
+    ours = [model.part(states[-1], field)[0, axis]
+            for field, axis in (("x.pos", 2), ("x.vel", 2), ("x.creep", 0))]
+    assert abs(apart[2] - RELAXING["creep"]) > 1e-3
+    np.testing.assert_allclose(ours, apart, rtol=1e-7, atol=1e-8)
+
+
 def test_a_mass_hangs_where_a_line_law_of_ones_own_gives_its_weight():
     model = Model(hung("stiffening", STIFFENING))
     strain = brentq(lambda strain: stiffening_force(strain) - MASS * G, 0, 0.1)
@@ -279,10 +305,44 @@ def test_a_tube_law_of_ones_own_loads_its_bodies():
     assert model.system.tubes[0].tie_stiffness == stiffness
 
 
-def slender_force(inflow, rho, lift_slope=SLENDER["lift_slope"]):
-    """The force of the air on the example's slender wing, in its frame."""
+TIE = dict(tie_stiffness=400.0, tie_damping=3.0, tie_relaxation=0.1, tie_creep=[0.1, 0.0, 0.3])
+TIED_MASS, TIED_APART = 2.0, np.array([0.3, 0.0, 1.2])
+
+
+def tie_rates(_, state):
+    """Two equal masses tied by a spring whose rest offset `creep` follows their offset: the
+    offset of the second from the first, its rate and the creep."""
+    offset, speed, creep = state.reshape(3, 3)
+    force = TIE["tie_stiffness"] * (offset - creep) + TIE["tie_damping"] * speed
+    return np.concatenate([speed, -2 * force / TIED_MASS, (offset - creep) / TIE["tie_relaxation"]])
+
+
+def test_a_tube_law_with_a_state_of_its_own_flies_as_its_equations_integrated_apart():
+    bodies = [dict(name=name, pos_ENU=pos, Q_KA2ENU=[1.0, 0, 0, 0], extra_mass=TIED_MASS,
+                   extra_inertia_KA=np.eye(3).tolist())
+              for name, pos in (("low", [0.0, 0.0, 0.0]), ("high", TIED_APART.tolist()))]
+    model, states = flown(system_of(bodies=bodies, tubes=[dict(
+        name="tie", bodies=["low", "high"], EA=1.0, GA=1.0, GJ=1.0, EIy=1.0, EIz=1.0,
+        model=dict(model="relaxing_tie", **TIE))]), duration=0.5)
+    assert model.names("x.tube_tie_creep") == ["tie"]
+    np.testing.assert_array_equal(model.part(model.state(), "x.tube_tie_creep"), [TIE["tie_creep"]])
+    apart = solve_ivp(tie_rates, (0, 0.5), [*TIED_APART, 0, 0, 0, *TIE["tie_creep"]], rtol=1e-11,
+                      atol=1e-11, method="Radau").y[:, -1].reshape(3, 3)
+    ours = [*(np.diff(model.part(states[-1], field), axis=0)[0]
+              for field in ("x.body_pos", "x.body_vel")),
+            model.part(states[-1], "x.tube_tie_creep")[0]]
+    assert abs(apart[2] - TIE["tie_creep"]).max() > 0.05
+    np.testing.assert_allclose(ours, apart, rtol=1e-7, atol=1e-8)
+    np.testing.assert_allclose(model.part(states[-1], "x.body_pos").mean(axis=0),
+                               TIED_APART / 2 - [0, 0, G * 0.5**2 / 2], rtol=1e-9)
+
+
+def slender_force(inflow, rho, lift_slope=SLENDER["lift_slope"], alpha=None):
+    """The force of the air on the example's slender wing, in its frame, at the angle of attack
+    of the `inflow` unless another `alpha` is given."""
     speed, across = np.linalg.norm(inflow), np.cross(inflow, [0, 1, 0])
-    lift = lift_slope * np.arctan2(inflow[2], inflow[0]) * across / np.linalg.norm(across)
+    alpha = np.arctan2(inflow[2], inflow[0]) if alpha is None else alpha
+    lift = lift_slope * alpha * across / np.linalg.norm(across)
     return 0.5 * rho * SLENDER["area"] * speed**2 * (lift + SLENDER["drag_coeff"] * inflow / speed)
 
 
@@ -304,6 +364,53 @@ def test_an_aero_law_of_ones_own_loads_a_rigid_wing_as_a_whole():
     model.system.wing.lift_slope = 2.0
     out = model.evaluate(model.state(body_vel=velocity), None, "aero_force_b")
     np.testing.assert_allclose(out["aero_force_b"][0], slender_force(inflow, rho, 2.0), rtol=1e-12)
+
+
+LAGGING = {**SLENDER, "mode": "lagging", "alpha_lag": 0.2, "felt_alpha": 0.05}
+WING_MASS = 5.0
+
+
+def lone_wing():
+    """A rigid wing of the example's lagging law that is a body alone, whose turning nothing
+    damps, in still air."""
+    return system_of(
+        bodies=[dict(name="kite", pos_ENU=HIGH.tolist(), extra_mass=WING_MASS,
+                     Q_KA2ENU=np.roll(TURNED.as_quat(), 1).tolist(),
+                     extra_inertia_KA=np.diag([4.0, 2.0, 5.0]).tolist())],
+        wings=[dict(name="wing", body="kite", dynamics_type="RIGID_DYNAMICS", aero_mode=LAGGING,
+                    angular_damping=0.0)])
+
+
+def lagging_rates(_, state, rho_of):
+    """The wing falling without turning through still air of a density `rho_of` its height:
+    its position, its velocity and the angle of attack that its lift follows."""
+    velocity, felt = state[3:6], state[6]
+    inflow = TURNED.inv().apply(-velocity)
+    force = TURNED.apply(slender_force(inflow, rho_of(state[2]), alpha=felt))
+    return [*velocity, *(force / WING_MASS - [0, 0, G]),
+            (np.arctan2(inflow[2], inflow[0]) - felt) / LAGGING["alpha_lag"]]
+
+
+def test_an_aero_law_with_a_state_of_its_own_flies_as_its_equations_integrated_apart():
+    model = Model(lone_wing())
+    assert model.names("x.wing_felt_alpha") == ["wing"]
+    assert model.part(model.state(), "x.wing_felt_alpha")[0, 0] == LAGGING["felt_alpha"]
+    velocity = -TURNED.apply([12.0, 0.5, 1.5])
+    x = model.state(body_vel=[velocity])
+    # the air's density is the library's, taken as a line over the few metres of the flight
+    heights = HIGH[2] + np.array([-3.0, 3.0])
+    rho = [model.evaluate(model.state(body_pos=[[*HIGH[:2], height]]), None,
+                          "wing_rho")["wing_rho"][0, 0] for height in heights]
+    model.start(x, TIGHT, TIGHT)
+    last = model.fly([model.parameters()] * 20, 0.2 / 20)[-1]
+    apart = solve_ivp(lagging_rates, (0, 0.2), [*HIGH, *velocity, LAGGING["felt_alpha"]],
+                      args=(lambda height: np.interp(height, heights, rho),), rtol=1e-11,
+                      atol=1e-11, method="Radau").y[:, -1]
+    ours = [*model.part(last, "x.body_pos")[0], *model.part(last, "x.body_vel")[0],
+            model.part(last, "x.wing_felt_alpha")[0, 0]]
+    assert abs(apart[6] - LAGGING["felt_alpha"]) > 0.05 and abs(apart[2] - HIGH[2]) < 3.0
+    np.testing.assert_array_equal(model.part(last, "x.body_quat"), model.part(x, "x.body_quat"))
+    np.testing.assert_allclose(ours, apart, rtol=1e-6, atol=1e-7)
 
 
 def v3_by(aero_mode):
