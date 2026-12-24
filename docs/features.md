@@ -1,0 +1,216 @@
+# Features
+
+What the packages here offer beside those they replace: SymbolicAWEModels.jl (SAM), VortexStepMethod.jl 6.3.1 and the Python package VSM 2.3.0. The kite library is the Python package `symawe_casadi` and the Julia package `SymAWECasADi`; the solver package under `vsm/` is `VSM` in Python and `VortexStepMethod` in Julia. Each row names what answers a feature here and a test that shows it, as `file::test`; a `::test` without a file is in the file named before it. Tests of the kite library are in `tests/` (Python) and `test/` (Julia), those of the solver package in `vsm/tests` (Python) and `vsm/test` (Julia). What is missing or weaker is listed at the end. `docs/interface.md` describes every call named here.
+
+## Kite: files
+
+| Feature | In SAM | Here | Test |
+|---|---|---|---|
+| Read an awesIO structure document | `load_structure`, `from_yaml` | `read_system`, `System` | `tests/test_documents.py::test_a_document_that_awesio_accepts_is_read` |
+| Refuse what awesIO's schema refuses, with all that is wrong at once | through KiteGeometry.jl | `schema/structure_schema.yml` is awesIO's own, checked in C++ | `tests/test_documents.py::test_a_document_that_awesio_refuses_is_refused_with_what_is_wrong`, `::test_every_problem_of_a_document_is_told_at_once` |
+| Columns beyond awesIO, each with unit, values and default | registered models | `schema/structure_columns.yml` | `tests/test_documents.py::test_what_a_row_leaves_out_is_as_the_schema_says` |
+| Keep what other programs put in a document | yes | kept on writing; `strict=False` reads it | `tests/test_documents.py::test_what_others_put_in_a_document_is_kept` |
+| Settings file: tolerances, sample rate, duration, wind, air, gravity | KiteUtils settings | `schema/settings_schema.yml`, `Model.run` | `tests/test_documents.py::test_a_run_is_as_the_settings_say_until_it_is_changed`, `::test_every_setting_changes_the_model` |
+| Starting state in the settings: tether length, elevation, reel-out speed, depower | KiteUtils settings | `initial:` `l_tethers`, `elevations`, `v_reel_outs`, `depowers` | `tests/test_documents.py::test_the_settings_give_the_start` |
+| An old settings key says where it belongs now | none | refused with the place | `tests/test_documents.py::test_settings_that_are_none_are_refused_with_where_they_belong` |
+| Convert a KiteUtils settings file | none | `scripts/convert_settings.py` | `tests/test_documents.py::test_settings_of_kiteutils_are_converted_without_a_loss_untold` |
+| Project file naming the other files | yes | `read_project`, `project_file` | `tests/test_run.py::test_a_project_names_the_files_of_its_system` |
+| Tethers placed by length, tension or stretch | `init_stretched_length`, `init_tether_force`, `init_stretch_frac` | the same columns | `tests/test_documents.py::test_a_tether_starts_at_the_length_and_tension_it_is_given` |
+| Write a system back, wing included | `to_yaml` | `System.write` | `tests/test_documents.py::test_a_wing_is_written_where_it_was_placed`, `tests/test_system.py::test_placed_v3_beam_kite_reads_back_as_written` |
+| Several wings in one document | several rows of `wings` | `System.wings`, the columns `wing_idx` of points and `wing` of bodies, stations and faces, a list of `mesh` in the conditions | `tests/test_wings.py::test_a_system_of_a_rigid_wing_with_stations_and_a_wing_with_flaps_reads_back_as_written`, `::test_the_two_kites_on_file_are_the_unlike_ones_and_say_which_panels_are_whose` |
+| A file that KiteGeometry.jl places a kite from | read through KiteGeometry.jl | refused as one that is not placed, with what to do; the document KiteGeometry.jl writes is read | `tests/test_system.py::test_a_document_that_kitegeometry_wrote_is_read_and_a_file_it_places_from_is_not` |
+| Aerodynamic mesh of a wing from its geometry, polars and solver settings | `create_vsm_wing` and section matching | `add_mesh`, or `read_system(aero_geometry=, vsm_settings=)` | `tests/test_mesh.py::test_the_mesh_of_the_v3_kite_from_its_files_is_that_of_symbolicawemodels` |
+| Wing from an `.obj` surface: sections, polars, mass and inertia | yes | the same | `tests/test_mesh.py::test_an_obj_file_gives_the_panels_and_polars_of_its_slices`, `::test_an_obj_file_gives_a_rigid_wing_the_mass_of_its_surface` |
+| Rigid wing's `com`, `unit_inertia`, reference points | yes | the same | `tests/test_mesh.py::test_the_centre_and_inertia_in_the_wings_row_are_those_of_its_body` |
+| `aero_scale_chord`, `aero_z_offset` | yes | the same | `tests/test_mesh.py::test_the_aerodynamic_scale_and_offset_act_on_the_panels` |
+| Place a kite by elevation, azimuth, heading, chained | `Transform` | `System.place` | `tests/test_transforms.py::test_a_transform_can_turn_about_what_another_turns` |
+| Put a flying kite back, with rates | `reposition!` | `Model.reposition` | `tests/test_transforms.py::test_a_repositioned_wing_moves_at_the_rates_it_is_given` |
+| Refine lines and tubes | when authored | `split_lines`, `split_tubes` | `tests/test_model.py::test_split_line_keeps_its_mass_and_stiffness`, `tests/test_tubes.py::test_split_cantilever_bends_as_one_built_that_fine` |
+| Build a model | symbolic, compiled and cached per kite | no compilation per kite | `tests/test_model.py::test_flight_settles_in_the_state_at_rest` |
+
+## Kite: components
+
+| Feature | In SAM | Here | Test |
+|---|---|---|---|
+| Lines: stiffness and damping over the rest length, slack fractions | yes | yes | `tests/test_segments.py::test_a_line_pulls_by_its_law_of_strain_and_damps_per_rest_length`, `tests/test_model.py::test_hanging_line_carries_the_weight_below_each_segment` |
+| Line drag and mass | yes | yes | `tests/test_model.py::test_crosswind_drag_blows_the_line_downwind` |
+| Line force as a law of strain | a Julia function | a table in the material, `law: force_over_strain`, or a law of one's own | `tests/test_segments.py::test_a_mass_hangs_where_the_law_gives_its_weight` |
+| How far the segments are stretched | `segment_stretch_stats` | `segment_stretch_stats` | `tests/test_parameters.py::test_the_stretch_of_the_segments_in_tension_counts_a_pulley_as_one_line` |
+| Pulleys with losses and a brake | yes | yes | `tests/test_parameters.py::test_a_parameter_set_in_flight_acts_as_the_document_that_gives_it` |
+| Winch by torque, friction, several tethers | `TorqueWinch` | the same | `tests/test_winches.py::test_a_winch_reels_all_its_tethers_and_feels_the_sum_of_their_pulls` |
+| Winch by length control | `CascadedLengthWinch` | the same | `tests/test_winches.py::test_a_length_controlled_winch_reels_to_its_set_length_at_its_speed_limit` |
+| Holding torque | `calc_steady_torque` | `holding_torque` | `tests/test_winches.py::test_the_holding_torque_keeps_a_winch_at_rest` |
+| A kite on a fixed tether end, without a winch | yes | the wing's outputs, `initial: elevations` and `find_equilibrium` go about the winch its lines lead to, else the fixed point, else the origin | `tests/test_wings.py::test_a_kite_on_a_fixed_tether_end_flies_as_on_a_braked_winch`, `::test_a_kite_on_a_fixed_tether_end_is_raised_and_held_about_that_end` |
+| Points: loads, dampings, apparent mass, constraints | yes | yes | `tests/test_motion.py::test_a_point_on_its_sphere_moves_only_along_its_radial`, `::test_world_damping_slows_each_axis_at_its_rate` |
+| Damping against the frame of the wing a point hangs from | by connectivity | by connectivity; a body against the wing it names | `tests/test_wings.py::test_a_damped_point_that_hangs_from_no_wing_or_from_two_is_refused`, `::test_a_body_is_damped_against_the_wing_it_names` |
+| Rigid bodies with riding points | principal axes | full inertia tensor | `tests/test_bodies.py::test_a_body_made_of_points_moves_as_one_given_their_mass_centre_and_inertia` |
+| Timoshenko tubes with two bending rigidities and anchors | yes | yes | `tests/test_tube_models.py::test_a_tube_bends_about_each_axis_with_its_own_rigidity` |
+| Spring tubes, and both kinds from a strain energy | yes | yes | `tests/test_tube_models.py::test_an_undamped_tube_with_a_strain_energy_keeps_its_energy_at_large_rotations` |
+| Spring tubes that soften and are split | yes | `torsion_law` and `bending_law` as a map of numbers, `split_tubes` | `tests/test_tube_models.py::test_the_springs_of_a_tube_soften_with_their_angles_by_their_laws`, `::test_a_split_tube_of_springs_is_a_row_of_stiffer_ones` |
+| Softening: Breukels, saturating, Comer-Levy | yes | by name, with numbers of one's own | `tests/test_tube_models.py::test_a_wrinkled_tube_bends_by_the_section_of_comer_and_levy` |
+| Mass of a tube's fabric from its areal density | `tube_mass` | `tube_mass` | `tests/test_tube_models.py::test_the_fabric_of_a_tube_weighs_its_surface_times_its_areal_density` |
+| Wind: four profiles, or one per point | yes | yes | `tests/test_motion.py::test_a_line_flies_in_the_wind_at_its_middle_of_a_height_profile`, `::test_every_point_flies_in_a_wind_of_its_own` |
+| A winch law of one's own | a winch model written in Julia | a kernel named under `model` of the winch's `dynamics`, loaded with `load_laws` | `tests/test_own_laws.py::test_a_winch_law_of_ones_own_flies_as_its_equation_integrated_apart`, `::test_the_v3_kite_flies_the_same_on_a_winch_law_that_is_the_torque_winch` |
+| A line law of one's own | a Julia function | a kernel named as the `law` of the material | `tests/test_own_laws.py::test_a_line_law_of_ones_own_flies_as_its_equation_integrated_apart` |
+| A tube law of one's own | a tube model written in Julia | a kernel named as the tube's `model` | `tests/test_own_laws.py::test_a_tube_law_of_ones_own_loads_its_bodies` |
+| Aerodynamics of one's own on a rigid wing as a whole | an aero model written in Julia | a kernel named as the wing's `aero_mode` | `tests/test_own_laws.py::test_an_aero_law_of_ones_own_loads_a_rigid_wing_as_a_whole` |
+| Aerodynamics of one's own per panel, on the library's mesh and circulation | an aero model written in Julia | a kernel named as the `panel_law` of an `aero_mode` that is `continuous`, `direct` or `linearized` | `tests/test_own_laws.py::test_the_v3_kite_flies_the_same_on_a_panel_law_that_is_the_librarys_polars`, `::test_a_panel_law_twists_the_stations_of_a_rigid_wing_as_the_librarys_polars_do` |
+| States of a law of one's own | states of the model written | an input whose rate the kernel gives is a state `x.winch_<name>`, `x.<name>`, `x.tube_<name>` or `x.wing_<name>`: a property, linearized, saved, and settled by `find_equilibrium` | `tests/test_own_laws.py::test_a_winch_law_with_a_state_of_its_own_flies_as_its_equations_integrated_apart`, `::test_a_state_of_a_law_is_a_property_has_derivatives_is_found_at_rest_and_is_saved`, `::test_a_line_law_with_a_state_of_its_own_flies_as_its_equations_integrated_apart`, `::test_a_tube_law_with_a_state_of_its_own_flies_as_its_equations_integrated_apart`, `::test_an_aero_law_with_a_state_of_its_own_flies_as_its_equations_integrated_apart` |
+| Numbers of a law of one's own, changed in place and differentiated | fields of the model written | given beside the law's name in the document, held as `p.*` with a column per component | `tests/test_own_laws.py::test_a_number_of_a_law_changes_in_place_and_has_its_derivative` |
+| Build such laws without a checkout of the library | none: Julia code in the session | the CMake package `symawe_casadi` in the wheel and the library archive, found by `cmake_dir()`, with `add_compiled_kernels`; `examples/own_laws` is a library to copy | `test/runtests.jl::"a kite flies on a law of one's own, compiled apart"`, `tests/test_own_laws.py::test_a_law_that_no_loaded_library_has_or_whose_numbers_are_not_given_is_refused` |
+
+## Kite: aerodynamics
+
+| Feature | In SAM | Here | Test |
+|---|---|---|---|
+| Forces that follow the motion | `ContinuousAero` | `continuous`, the default | `tests/test_mesh.py::test_the_v3_kite_flies_the_same_on_the_mesh_from_its_files` |
+| Forces held over a step | `AeroDirect`, the default for wings of points | `direct` | `tests/test_aerodynamics.py::test_held_forces_are_those_of_the_panels_at_the_start_of_a_step` |
+| Linearized rigid wing | `AeroLinearized`, the default for rigid wings | `linearized` | `tests/test_linearized_wing.py::test_where_it_is_linearized_a_wing_is_loaded_as_by_its_panels` |
+| Flat plates | `AeroPlate` | `plate` | `tests/test_rigid_wing.py::test_a_plate_is_loaded_by_the_polar_of_its_wing_at_its_twisted_angle` |
+| Pressure spread over the chord | `AeroPressure` | `pressure` | `tests/test_pressure.py::test_the_pressure_adds_up_to_the_force_of_the_panels` |
+| No aerodynamics | `AeroNone` | `none` | `tests/test_aerodynamics.py::test_a_wing_without_aerodynamics_has_no_load` |
+| Share of the drag of a rigid wing | `drag_frac` | `p.wing_drag_frac`, on a linearized wing and on one that holds its forces | `tests/test_linearized_wing.py::test_the_drag_of_a_rigid_wing_is_scaled`, `::test_the_drag_share_of_a_wing_that_holds_its_forces_moves_it_alike_about_any_origin` |
+| Polars of the sections as they deform | live polars | `use_live_polars` | `tests/test_live_polars.py::test_live_polars_fly_as_tables_of_their_samples_do` |
+| How live polars are sampled: angles and transition | the `airfoil` block of the solver's settings | the same block: `live_offsets`, `n_crit`, `xtr_upper`, `xtr_lower` | `tests/test_live_polars.py::test_live_polars_are_sampled_as_the_airfoil_block_of_the_vsm_settings_says` |
+| Live polars warn of a section the network does not trust and of a wing solved outside the sampled angles | warnings | a `FlightWarning` once for each, from `p.live_confidence` below 0.5 and `p.live_drift` above 1 | `tests/test_live_polars.py::test_a_live_wing_warns_once_of_polars_its_network_does_not_trust`, `::test_a_live_wing_warns_once_of_flying_outside_the_angles_of_its_polars` |
+| Check a live polar against another solver | `check_live_polar` | `check_live_polar`: with XFoil in Julia after `using Xfoil`, with a `reference` that is given in Python | `tests/test_live_polars.py::test_a_panel_of_a_live_wing_is_checked_against_another_solver`, `test/runtests.jl::"live polars come from the network the package carries"` |
+| Flaps, polars over deflection | in `AeroPressure` | in every mode with panels | `tests/test_flaps.py::test_a_deflected_wing_flies_by_the_polars_at_that_deflection` |
+| Wagner's lag, entrained air, flow curvature | `UnsteadyAero` | `unsteady` | `tests/test_aerodynamics.py::test_the_lift_lags_a_step_in_angle_of_attack_by_the_function_of_wagner` |
+| Rigid wing with stations of static or dynamic twist | yes | yes | `tests/test_rigid_wing.py::test_a_section_turns_by_the_couple_of_its_points_and_against_damping_and_stiffness` |
+| A rigid and a point wing on the same files | yes | yes | `tests/test_mesh.py::test_a_rigid_wing_has_the_loads_of_one_of_points_on_the_same_files` |
+| Several wings, each with its own frame, mode, circulation and outputs | yes, each wing solved by itself | yes, each wing solved by itself: the wings do not induce velocity on each other; `wing_columns` says which panels are whose | `tests/test_wings.py::test_two_kites_far_apart_fly_as_each_does_alone`, `::test_two_unlike_kites_each_keep_their_own_loads_and_damping`, `::test_a_linearized_model_of_two_kites_answers_as_finite_differences_do` |
+| Pressure mode and live polars with several wings | yes | each wing loads its own ribs and bends its own sections | `tests/test_wings.py::test_kites_that_fly_by_the_pressure_on_them_each_load_their_own_ribs`, `::test_kites_of_live_polars_each_bend_their_own_sections` |
+| Solve the wing every few steps, or no more | `vsm_interval` | `run.aero_interval`, from `solver: aero_interval` of the settings | `tests/test_aero_solve.py::test_a_wing_solved_at_intervals_flies_in_the_wake_of_its_last_solve`, `::test_the_settings_say_how_often_a_wing_is_solved_and_what_a_failed_solve_does` |
+| Fly on with the last solve where one fails | `vsm_warn_on_fail` | `run.aero_keep_last`, with a `FlightWarning` once | `tests/test_aero_solve.py::test_a_wing_keeps_its_last_solve_when_one_fails_and_warns_of_it_once` |
+| Least wind in which a wing has a wake | `vsm_min_wind`, a switch at 0.5 m/s | `run.min_wind`, 0.5 m/s: no wake below half of it, all of it from it on, a share that rises smoothly in between | `tests/test_aero_solve.py::test_a_wing_that_holds_its_forces_has_none_below_the_least_wind`, `tests/test_wings.py::test_the_wake_of_a_wing_comes_in_with_its_inflow_without_a_jump_or_a_kink`, `::test_in_a_light_wind_a_wing_is_loaded_by_its_polars_alone` |
+| Still air | loads without a wake | in no flow at all the loads and their derivatives are zero, not NaN; `find_equilibrium` balances a kite hanging in still air | `tests/test_wings.py::test_in_no_flow_a_wing_has_no_load_and_its_derivatives_are_none`, `::test_a_kite_hanging_in_still_air_carries_its_weight` |
+| Options of the wing's solve: loop, artificial viscosity, first circulation, lifting line | `solver_settings` of the solver's settings file | `VortexSettings` with `loop`, `viscosity`, `elliptic_start`, `lifting_line` beside `relaxation`, `rtol`, `max_iterations`, `core_fraction`; `VortexSettings(of=system)` reads them from that block | `tests/test_aero_solve.py::test_a_kite_solves_its_circulation_as_its_vsm_settings_say` |
+| Aerodynamic and drag force of each point, moments of each station | per point and per station | the fields `aero_force` and `drag_force` per point, `station_aero_moment` and `station_tether_moment` per station, and the properties `aero_force`, `drag_force`, `aero_moment`, `tether_moment` | `tests/test_properties.py::test_the_drag_of_a_point_is_apart_from_its_other_loads`, `::test_the_aerodynamic_forces_of_the_points_of_a_wing_add_up_to_the_wings`, `::test_the_moment_of_a_station_is_that_of_the_air_and_that_of_its_other_loads` |
+| Aerodynamics solved on a second core | none | `aero_solve="threaded"`, or `snapshot_aero`, `solve_aero`, `use_aero` | `tests/test_aero_solve.py::test_the_thread_leaves_the_v3_flight_as_it_is_to_the_last_bit` |
+
+## Kite: running and analysis
+
+| Feature | In SAM | Here | Test |
+|---|---|---|---|
+| Fly step by step | `next_step!` | `Model.step`, `Model.fly` | `tests/test_model.py::test_a_flight_goes_on_as_if_never_interrupted` |
+| Fly a series of torques, putting the kite back at intervals | `sim!`, `sim_reposition!` | `Model.simulate` | `tests/test_run.py::test_a_kite_is_put_back_after_every_interval` |
+| Change a value where it is, without rebuilding | fields of `sam.sys_struct` | `model.system.segments["kcu"].unit_stiffness = 5e4`, the model's own memory | `tests/test_properties.py::test_a_number_changed_in_place_acts_as_the_system_that_gives_it`, `::test_a_view_is_the_number_the_model_reads` |
+| Change a value by name | `set_run_value!` | the array `p`, by field and name | `tests/test_parameters.py::test_columns_are_known_by_the_components_they_belong_to` |
+| Wind profile and air density in flight | yes | `environment.h_ref`, `alpha`, `z0`, `rho_0`, `profile_law` | `tests/test_properties.py::test_every_property_but_what_a_model_works_out_can_be_changed_with_an_effect` |
+| Solvers of one's own choice | `ODEProblem` | `ODEProblem(model, tspan)` in Julia, `Model.right_hand_side` for scipy | `test/runtests.jl::"the solvers of SciML fly the V3 as the library does"`, `tests/test_right_hand_side.py::test_scipy_flies_as_the_library` |
+| Heading, course, spherical coordinates, angles, loads | `run_value` | `Model.evaluate`, and properties of the wing | `tests/test_wing_outputs.py::test_heading_course_and_turn_rate_are_seen_along_the_tether` |
+| Settle with the winches braked | `find_steady_state!` | `Model.find_steady_state` | `tests/test_equilibrium.py::test_a_steady_state_is_flown_to_with_the_winches_braked` |
+| Shape of a kite held in a pose | `find_equilibrium!` | `Model.find_equilibrium` | `tests/test_crosswind.py::test_a_kite_at_rest_pulls_as_its_predecessor_found` |
+| Quasi-steady crosswind flight, straight or turning | a pull request of SAM | `find_equilibrium(flying=True, turn_rate=)`, `steer` | `tests/test_crosswind.py::test_a_simulation_flies_on_from_the_state_found` |
+| Balance of several kites in one system | not compared | an `Equilibrium` for each wing, each held about its own base; `steer` takes the `wing` | `tests/test_wings.py::test_two_kites_held_in_their_poses_come_to_rest_as_each_does_alone`, `::test_two_kites_are_found_flying_crosswind_each_about_its_own_base`, `::test_two_kites_hang_in_balance_in_still_air_as_each_does_alone` |
+| Choose between attached and stalled circulation | none | `branch` | `tests/test_crosswind.py::test_the_branch_chooses_between_the_circulations_of_one_pose` |
+| Linearize | dense A, B, C, D, aerodynamics held | sparse, to state and parameters, of any output, circulation included | `tests/test_aerodynamics.py::test_named_outputs_are_linearized_with_the_circulation_following` |
+| Check numbers before a run | at every `init!` | `Model.check_run`, which `Model.simulate` runs itself, warning of what is suspicious; and the reader's checks | `tests/test_run.py::test_all_that_would_break_a_run_is_in_one_message`, `::test_a_simulation_checks_its_run_itself`, `::test_a_rigid_wing_without_stations_is_suspicious` |
+| Save and load a state | `SysState` in an Arrow log | `save_state`, `load_state`, one state as JSON | `tests/test_run.py::test_a_state_is_saved_and_read_back_to_the_last_bit` |
+| Log of a flight: time, states and outputs after every step, saved and loaded | `Logger`, `SysLog`, `save_log`, `load_log` | `Model.keep_log`, `Log`, `Log.save`, `load_log` (`keep_log!`, `save_log`, `load_log` in Julia), one JSON file that both packages read | `tests/test_run.py::test_a_log_keeps_the_time_the_state_and_the_fields_named_after_every_step`, `::test_a_log_of_no_fields_named_keeps_what_the_model_works_out` |
+| Go on with a flight from a file | from a `SysState` of the log | `Model.save_flight`, `Model.load_flight`: the flight goes on to the last bit as it would have, the circulation and a lagged solve included | `tests/test_run.py::test_a_flight_resumed_from_a_file_equals_the_uninterrupted_one_to_the_last_bit` |
+| The flight until a step fails | `sim!` warns and returns the log so far | `fly` and `simulate` raise `FlightFailed`, which holds the states flown until then; the log keeps them | `tests/test_run.py::test_the_steps_flown_before_one_fails_are_kept_and_the_failure_raised` |
+| Copies of a model in threads | one model per thread | `copy` | `tests/test_model.py::test_copies_of_a_model_fly_apart_in_threads` |
+| Draw a kite in three dimensions | `plot` | `plot_geometry` of a model at a state or of a system, in Julia with MakieControlPlots loaded | `test/plots.jl::"the geometry is drawn where the model has its parts"`, `::"a system is drawn as it is given, its tubes between their bodies"` |
+| Plot a flight: path and outputs over time, two flights compared | plots of a log over time | `plot_flight`, `plot_flight!` | `test/plots.jl::"a flight is drawn as its path and its outputs over time"` |
+| Angle of attack and loads along the span | `plot_aoa` | `plot_wing`: angle of attack, lift coefficient, circulation and force of every panel | `test/plots.jl::"the wing's solution is drawn along its span"` |
+| Path of the wing on the sphere | `plot_sphere_trajectory` | `plot_sphere_trajectory` | `test/plots.jl::"the wing's way over the sphere is where it is seen from its base"` |
+| The wing in its own frame | `plot_body_frame` | `plot_body_frame`, from the front, the side or the top | `test/plots.jl::"the wing is drawn in its own frame from three sides"` |
+| Replay a flight, and record it as a film | `replay`, `record` | `replay` with a slider, `record_flight` to an `.mp4` or a `.gif` | `test/plots.jl::"a flight is replayed by a slider and written as a film"` |
+| Plots of several wings | yes | every wing is drawn; `plot_wing` and `plot_body_frame` take the `wing` | `test/plots.jl::"every wing of two kites is drawn, each where and as it flies"` |
+| No plotting library unless plots are asked for | an extension | an extension: without MakieControlPlots the plot functions have no methods | `test/runtests.jl::"the package loads without a plotting library"` |
+| Languages | Julia | C, Python, Julia on one compiled library | `test/runtests.jl::"SymAWECasADi"`, `tests/test_versions.py::test_wrappers_of_a_package_declare_one_version` |
+
+## Kite: agreement with SymbolicAWEModels.jl
+
+Recorded again from SymbolicAWEModels.jl on its main branch, flown on the solver package of this repository, with the segment law over the rest length that both now have. The recordings are in `tests/data/agreement`, and the numbers are the largest relative differences measured, each below the bound its test holds.
+
+| Compared | Recorded from SAM | Measured here | Test |
+|---|---|---|---|
+| V3 kite on the wake SAM logged | 21 states of a flight of 20 s | tensions 5e-12, accelerations of the points 1.4e-9, pulleys 1.1e-7, the wing's force 5e-14 and moment 3e-13 | `tests/test_agreement.py::test_v3_kite_responds_to_the_logged_wake_as_symbolicawemodels_does`, `test/runtests.jl::"the V3 kite flies as SymbolicAWEModels.jl logged it"` |
+| V3 kite flown through a steering ramp on the logged wake | positions and tether forces | 1.7e-6 m and 0.006 N apart, bounds 1e-4 m and 0.1 N | `tests/test_agreement.py::test_v3_kite_flies_through_the_steering_ramp_on_the_logged_wake` |
+| V3 kite, its own circulation: where the sections are laid, the wake, the chord weights | SAM's wing in the solver | sections within 1e-12 m, the wake's velocity 7e-12, chord weights 3e-15 | `tests/test_agreement.py::test_v3_kite_lays_its_sections_and_solves_its_circulation_as_symbolicawemodels_does` |
+| V3 kite, the forces of its own circulation | forces on the sections as built | the wing's force 0.16 to 0.90 % apart, the ramp 0.042 m and 12.4 N, since the forces here act on the sections as they are laid on the struts, on which both solve the circulation | `tests/test_agreement.py::test_v3_kite_on_its_own_circulation_differs_by_the_sections_its_forces_act_on` |
+| Kite of two plates: no aerodynamics, torque winch, cascaded winch | rates and 20 steps | rates 3e-12 and 4e-12, flights 1e-9 m | `tests/test_agreement.py::test_a_system_responds_as_symbolicawemodels_does`, `::test_a_system_without_a_wake_moves_as_symbolicawemodels_does` |
+| Kite of two plates on the logged wake: continuous, flow curvature, Wagner's lag | rates and the wing's force | rates 4e-10 and 5e-12, force 4e-14 and 8e-15 | `tests/test_agreement.py::test_a_system_responds_as_symbolicawemodels_does` |
+| Kite of two plates, its own circulation | the wake and the wing's force | wake 3e-14; force 3.8 to 5.2 % apart on a canopy that billows by 8 %, by the sections the forces act on as for the V3 | `tests/test_agreement.py::test_a_kite_of_two_plates_solves_the_circulation_of_symbolicawemodels` |
+| Air carried along | set every step from the mesh as last laid | 2.6e-12 with SAM's carried air; with the air of the kite as built, which the library carries, accelerations 3.4e-4 to 8.7e-4 apart | `tests/test_agreement.py::test_the_air_carried_along_is_that_of_the_kite_as_built` |
+| Pressure mode | the wing's force and moment | force 2e-14; the moment is that force on 0.33 to 0.75 mm of a chord of 1.04 m | `tests/test_agreement.py::test_a_surface_takes_its_panels_forces_as_symbolicawemodels_spreads_them` |
+| Tubes: Timoshenko and springs, by forces and by energy | a body on a tube | 1e-11 | `tests/test_agreement.py::test_a_body_on_a_tube_moves_as_symbolicawemodels_has_it` |
+| Forces held over a step | `AeroDirect` | equal at rest to 1e-5 once the air's density is that of the wing's origin; 6 to 31 % of the wing's force apart on a pitching kite of two plates, by where the wind is taken | `tests/test_agreement.py::test_held_forces_are_those_of_symbolicawemodels_but_for_where_the_wind_is_taken` |
+| V3 kite held at rest, against the finder of SAM's pull request | tether force in 10 poses and winds | within 0.2 to 0.7 %, bound 3 % | `tests/test_crosswind.py::test_a_kite_at_rest_pulls_as_its_predecessor_found` |
+| V3 kite at rest past stall | 2904 N, one of several circulations of that shape | 2710 N; the test holds SAM's load between the two that the library finds | `tests/test_crosswind.py::test_past_stall_the_load_the_predecessor_found_is_one_of_those_the_wing_has` |
+| SAM's own kite of two plates in balance | the air's load at rest and flying | at rest 1.0009 and 0.9998 of it; flying 0.846 of it, and 0.994 with the wind taken at mid-chord as `AeroDirect` does | `tests/test_agreement.py::test_the_predecessors_kite_of_two_plates_bears_the_air_load_found_here` |
+
+## Vortex-Step-Method
+
+| Feature | In VortexStepMethod.jl 6.3.1 / VSM 2.3.0 | Here | Test |
+|---|---|---|---|
+| Names and arguments of the Julia package | 6.3.1 | all exports kept | `vsm/test/Aqua.jl::"Aqua.jl"`, `vsm/test/solver/test_solver.jl::"Solver Constructor Tests"` |
+| Names and arguments of the Python package | 2.3.0 | kept but for two helpers | `vsm/tests/Solver/test_solver.py::test_solver_with_simple_wing` |
+| Forces | the two differ | both as VSM 2.3.0, which moves 6.3.1's by 0.6 to 2.8 % | `vsm/test/solver/test_python_reference.jl::"The solver gives the Python package's answers"`, `vsm/tests/BodyAerodynamics/test_panel_kernels.py::test_solve_outputs_match_reference_commit` |
+| Circulation by fixed point, Anderson, Newton | not all in each | all in both | `vsm/tests/Solver/test_gamma_loop_casadi_newton.py::test_casadi_newton_matches_base_attached`, `vsm/test/solver/test_solver.jl::"NONLIN solve! re-runs across calls"` |
+| Derivatives of a solve, first and second, also by core radius and viscosity | `ForwardDiff` in Julia | `ForwardDiff` in Julia, exact in C | `vsm/test/solver/test_forwarddiff.jl::"first and second derivatives by $field match central differences"` |
+| Solves without allocation | Julia, 912 to 3544 bytes a solve | Julia, 0 bytes | `vsm/test/solver/test_solver.jl::"solve! viscosity: attached no-op, allocation-free; post-stall finite"`, `::"calc_forces! is zero-alloc"` |
+| Time of a warm `solve!` in Julia | 65 to 1357 µs on four wings of 20 to 100 panels | 48 to 547 µs: 0.74, 0.84, 0.34 and 0.40 of the time of 6.3.1 by the least of 6 alternating rounds (rectangle of 20 panels inviscid, swept wing of 40 panels with polars, the same by Newton, swept wing of 100 panels), 0.75, 0.59, 0.38 and 0.53 by the medians, on a loaded machine | no timing in the suite; `vsm/examples/bench_solve.jl` repeats the comparison. What makes it faster is held by `vsm/test/body_aerodynamics/test_legs.jl::"the drag of the far wake is found when it is read, as the solve left it"` |
+| Time of a `solve!` from a cold start | 6.3.1 | 0.28 to 0.57 of its time in four cases | `vsm/examples/bench_solve.jl`, as above |
+| Time of a solve of the V3 kite in Python | 94 to 102 ms in 2.3.0 | 12.4 to 12.9 ms | none; `vsm/examples/python/TUDELFT_V3_KITE/benchmark_runtime.py` measures it |
+| A plate spaced by the cosine, tip panels far narrower than the chord | NaN forces in 6.3.1 | a default loop that fails tries again with a relaxation that is stable, and converges | `vsm/test/solver/test_solver.jl::"tip panels far narrower than the chord converge in the default loop"` |
+| Settings files | Julia | every field | `vsm/test/settings/test_settings.jl::"the documented settings file loads"` |
+| Wings: refinement, billowing, deformation | both | both | `vsm/test/wing_geometry/test_billowing.jl::"Billowing"`, `vsm/tests/WingGeometry/test_WingGeometry.py::test_wing_initialization` |
+| Wings from YAML, `.obj` and Surfplan | Julia | Julia; `.obj` slicing in the library, 15 to 22 times faster | `vsm/test/yaml_geometry/test_wing_constructor.jl::"Wing Constructor Tests"`, `vsm/test/obj_adapter/test_obj_adapter.jl::"ObjAdapter"`, `vsm/test/surfplan/test_surfplan.jl::"SurfplanAdapter"` |
+| Section polars: inviscid, Breukels, tables | both | both | `vsm/tests/AirfoilAerodynamics/test_airfoil_aerodynamics.py::test_breukels_regression` |
+| Masure's regression | Python | Python | `vsm/tests/AirfoilAerodynamics/test_masure.py::test_masure_regression_basic_creation` |
+| NeuralFoil, class-shape fits, shrink wrap, live polars | Julia | in the library, for both | `vsm/test/airfoil_aero/test_live_polar.jl::"Kulfan deformation"`, `tests/test_mesh.py::test_a_neuralfoil_airfoil_has_the_lift_of_its_contour` |
+| Section polars by XFoil | Julia | Julia, when Xfoil.jl is in the environment | `vsm/test/solver/test_backend_comparison.jl::"NeuralFoil vs XFoil agree on a flat wing (matched settings)"` |
+| Unsteady terms: flow curvature, attached trailed force, viscous drag correction | Julia | Julia | `vsm/test/solver/test_flow_curvature.jl::"thin-airfoil moment relation behind flow_curvature_cm"` |
+| Stability derivatives, trim angle, linearize | both | both | `vsm/test/solver/test_stability.jl::"stability_derivatives match central differences of solve!"` |
+| Trefftz drag, bridle line drag, leg directions, curved bound vortex | Python | both; in Julia the Trefftz drag is found when `drag_induced_trefftz` of a solution is read | `vsm/test/body_aerodynamics/test_legs.jl::"Trailed legs, and several wings"`, `vsm/tests/BodyAerodynamics/test_leg_direction.py::test_perpendicular_legs_equal_ribs_where_ribs_are_perpendicular`, `vsm/tests/BodyAerodynamics/test_curved_bound_vortex.py::test_correction_vanishes_on_a_straight_wing` |
+| Plots | both | both | `vsm/test/plotting/test_plotting.jl::"Plotting (Makie)"`, `vsm/tests/plotting/test_tube_geometry.py::test_circle_points_radius_and_orthogonality` |
+| Examples | 15 Julia, 29 Python files | the 15 Julia ones and `bench_solve.jl`, 22 Python; those left out do not run with 2.3.0 itself | `vsm/tests/examples/test_examples.py::test_example_runs_without_error` |
+
+## Missing or weaker
+
+What a user of a predecessor still cannot do here, or does worse. The first three are the subject of work that is still running; they are listed as the code has them now.
+
+In work:
+
+- `correct_aoa: true` in the `solver_settings` of a kite's VortexStepMethod settings is refused: a kite's forces turn by the angle of attack at the control points only. The solver package itself has the option.
+- Of the solver's keys only those of `VortexSettings` reach a kite's solve. `stagnation_patience` and the `anderson_*` and `newton_*` numbers keep the library's defaults whatever the file says, the artificial damping (`artificial_damping`, `k2`, `k4`) is not read, and the artificial viscosity is refused for polars over a flap's deflection.
+- `simulate` cannot be gone on with in the middle of a run: the holding torque it filters is not saved. A flight of `start`, `step` and `fly` can, with `save_flight` and `load_flight`.
+
+Files and installing:
+
+- Binaries are built for Linux on x86_64 and aarch64 only; the predecessors, being Julia and Python alone, also ran on macOS and Windows.
+- The files that KiteGeometry.jl places a kite from (`variables`, `n_segments`, `transforms` in the file) are not read: KiteGeometry.jl stays the tool for them, and the document it writes is what is read here.
+- A log is a JSON file of the library's own, not the Arrow `SysLog` of KiteUtils.jl, so the viewers of KiteUtils.jl do not read it.
+- `scripts/convert_settings.py` is in the repository only, not in the wheel or the Julia package.
+- For the kite library there is one example, `examples/own_laws`; SAM has about twenty to start from.
+
+Models:
+
+- Without an `aero_mode` a wing flies `continuous`, where SAM has `AeroDirect` for a wing of points and `AeroLinearized` for a rigid one, so a file that is to fly as there must name its mode.
+- `direct` holds the forces of the `continuous` model, where `AeroDirect` takes the wind at the middle of the nearest strut and the air's density at the wing's origin: equal at rest, 6 to 31 % of the wing's force apart on a pitching kite of two plates.
+- `p.wing_drag_frac` on a rigid wing in `direct` mode acts per strut along that strut's inflow, so the moment changes with it, where SAM scales the wing's whole force: the same force at rest, the moment 25 % apart.
+- The forces of a model's own circulation act on the sections as laid on the present struts, where SAM keeps the offsets of the kite as built: 0.16 to 0.90 % of the V3 kite's force, 3.2 m after 20 s of flight.
+- A law of one's own is a CasADi kernel compiled with CMake into a library, not a Julia function or model written in the session. A `panel` law has no states, and the `pressure` mode takes none.
+- The tube laws are named in the document and are no functions to call, as `tube_bending_law` or `breukels_tip_force` of SAM are; `frame_quaternion` and `create_plate_interpolations` have no counterpart.
+- `reposition` leaves fixed points where they are.
+- `live_offsets` holds at most 9 angles, and Python has no XFoil for `check_live_polar`: its `reference` must be given.
+- With several wings, `VortexSettings(of=system)` reads the settings of the first wing that has a mesh, and the warning of a wing solved outside the sampled angles does not say which wing it is of.
+
+Agreement not shown:
+
+- `aero_mode: plate` and rigid wings (no aerodynamics, `direct`, `linearized`) are not compared with SAM: the recordings made of them do not reproduce SAM's run, and the cause is not found.
+- In pressure mode the wing's moment differs from SAM's by its force on 0.33 to 0.75 mm, of which only a part is traced.
+- Lines of a law of strain, softening tubes and live polars are not recorded from SAM, so they are tested against their equations only.
+
+Plots:
+
+- Plots are in the Julia package only, as functions of their own: `MakieControlPlots.plot(model)` is not extended.
+- Of SAM's plots these have no counterpart: hover labels, a click that zooms on a segment or body, the camera that follows the body, the live redraw during a flight, play, pause and speed of a replay, a replay of several models at once, the lofted skin of the airfoils, and tubes drawn as curved beams; tubes are drawn straight between their anchors.
+
+Solver package:
+
+- In `VSM` the functions `assemble_curved_bound_correction_AIC` and `thin_airfoil_strips` of `VSM.core.utils` are gone; the correction itself is in the solver.
+- Forces of `VortexStepMethod` follow VSM 2.3.0, so those of 6.3.1 move by 0.6 to 2.8 %; `vsm/README.md` lists the numbers.
