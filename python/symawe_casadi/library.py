@@ -208,7 +208,8 @@ def cmake_dir():
 def load_laws(path):
     """Let the structure documents read from now on name the laws of the library at `path`, one
     built as `examples/own_laws` is: a winch's under `model` of its `dynamics`, a line's as the
-    `law` of its material, a tube's as its `model`, a rigid wing's as its `aero_mode`."""
+    `law` of its material, a tube's as its `model`, a rigid wing's as its `aero_mode`, that of a
+    wing's panels as the `panel_law` of that."""
     laws = ctypes.CDLL(str(path))
     library.symawe_add_laws(ctypes.addressof(ctypes.c_char.in_dll(laws, "symawe_laws")))
     law_libraries.append(laws)
