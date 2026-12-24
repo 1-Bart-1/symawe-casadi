@@ -8,44 +8,47 @@
 namespace vsm {
 namespace {
 
-/// One number of a kernel's quantities and the array it lies in.
+/// A quantity of a kernel, the first of its numbers among all of them and the array it lies in.
 template <typename Array>
 struct Slot {
     const Array *array;
-    int number;
+    int first, size;
 };
+
+int numbers_of(const kernel_quantity *quantities, int n_quantities) {
+    int numbers = 0;
+    for (int k = 0; k < n_quantities; k++) numbers += quantities[k].size;
+    return numbers;
+}
 
 template <typename Array>
 std::vector<Slot<Array>> slots_of(const compiled_kernel &kernel, const kernel_quantity *quantities,
                                   int n_quantities, const std::map<std::string, Array> &given,
                                   bool all_needed) {
     std::vector<Slot<Array>> slots;
-    size_t used = 0;
-    for (int k = 0; k < n_quantities; k++) {
+    for (int k = 0, first = 0; k < n_quantities; first += quantities[k++].size) {
         auto found = given.find(quantities[k].name);
         bool is_given = found != given.end();
         if (is_given ? found->second.size != quantities[k].size : all_needed)
             throw std::logic_error(std::string(kernel.name) + " does not get its "
                                    + quantities[k].name);
-        used += is_given;
-        for (int number = 0; number < quantities[k].size; number++)
-            slots.push_back({is_given ? &found->second : nullptr, number});
+        if (is_given) slots.push_back({&found->second, first, quantities[k].size});
     }
-    if (used != given.size())
+    if (slots.size() != given.size())
         throw std::logic_error(std::string(kernel.name) + " is given what it does not have");
     return slots;
 }
 
+/// The numbers of `instance` in `slab` of an array.
 template <typename Array>
-size_t place(const Slot<Array> &slot, int instance) {
-    const Indices &columns = slot.array->columns;
-    return size_t(columns.empty() ? instance : columns[instance]) * slot.array->size
-           + slot.number;
+auto numbers_at(const Array &array, int instance, int slab) {
+    size_t column = array.columns.empty() ? instance : array.columns[instance];
+    return array.data + (size_t(slab) * array.count + column) * array.size;
 }
 
 /// Evaluate `kernel` over `n` instances and in `n_directions`, whose slabs follow the values.
-void add_instances(const compiled_kernel &kernel, int n, int n_directions,
-                   const std::map<std::string, Given> &inputs,
+void add_instances(const compiled_kernel &kernel, const compiled_kernel *far, int n,
+                   int n_directions, const std::map<std::string, Given> &inputs,
                    const std::map<std::string, Constant> &constants,
                    const std::map<std::string, Added> &outputs) {
     auto reads = slots_of(kernel, kernel.inputs, kernel.n_inputs, inputs, true);
@@ -54,27 +57,32 @@ void add_instances(const compiled_kernel &kernel, int n, int n_directions,
     for (int k = 0; k < kernel.n_constants; k++)
         for (int number = 0; number < kernel.constants[k].size; number++)
             fixed.push_back({&constants.at(kernel.constants[k].name).columns, number});
+    int n_in = numbers_of(kernel.inputs, kernel.n_inputs);
+    int n_out = numbers_of(kernel.outputs, kernel.n_outputs);
+    if (far && (numbers_of(far->inputs, far->n_inputs) != n_in
+                || numbers_of(far->outputs, far->n_outputs) != n_out + 1))
+        throw std::logic_error(std::string(far->name) + " is not " + kernel.name + " from afar");
 
-    Numbers in(reads.size() * LANES), constant(fixed.size() * LANES), out(writes.size() * LANES);
-    Numbers change(in.size()), response(out.size()), jacobian(size_t(kernel.n_nonzeros) * LANES);
-    auto gather = [&](Numbers &to, int first, int direction) {
-        for (size_t k = 0; k < reads.size(); k++) {
-            const Given &array = *reads[k].array;
-            const double *from = array.data + size_t(direction) * array.size * array.count;
-            for (int lane = 0; lane < LANES; lane++)
-                to[k * LANES + lane] = from[place(reads[k], std::min(first + lane, n - 1))];
-        }
+    Numbers in(size_t(n_in) * LANES), constant(fixed.size() * LANES);
+    Numbers out(size_t(n_out + 1) * LANES), change(in.size()), response(out.size());
+    Numbers jacobian(size_t(kernel.n_nonzeros) * LANES);
+    auto gather = [&](Numbers &to, int first, int slab) {
+        for (const Slot<Given> &slot : reads)
+            for (int lane = 0; lane < LANES; lane++) {
+                const double *from = numbers_at(*slot.array, std::min(first + lane, n - 1), slab);
+                for (int number = 0; number < slot.size; number++)
+                    to[size_t(slot.first + number) * LANES + lane] = from[number];
+            }
     };
-    auto scatter = [&](const Numbers &from, int first, int direction) {
-        for (size_t k = 0; k < writes.size(); k++) {
-            if (!writes[k].array) continue;
-            const Added &array = *writes[k].array;
-            double *to = array.data + size_t(direction) * array.size * array.count;
-            for (int instance = first; instance < std::min(first + LANES, n); instance++)
-                to[place(writes[k], instance)] +=
-                    array.weights[array.weights.size() > 1 ? instance : 0]
-                    * from[k * LANES + instance - first];
-        }
+    auto scatter = [&](const Numbers &from, int first, int slab) {
+        for (const Slot<Added> &slot : writes)
+            for (int lane = 0; lane < std::min(LANES, n - first); lane++) {
+                const Added &array = *slot.array;
+                double *to = numbers_at(array, first + lane, slab);
+                double weight = array.weights[array.weights.size() > 1 ? first + lane : 0];
+                for (int number = 0; number < slot.size; number++)
+                    to[number] += weight * from[size_t(slot.first + number) * LANES + lane];
+            }
     };
     for (int first = 0; first < n; first += LANES) {
         gather(in, first, 0);
@@ -84,7 +92,10 @@ void add_instances(const compiled_kernel &kernel, int n, int n_directions,
                 constant[k * LANES + lane] = columns(
                     fixed[k].second, std::min<int>(first + lane, columns.cols() - 1));
         }
-        kernel.values(in.data(), constant.data(), out.data());
+        const double *is_far = &out[size_t(n_out) * LANES];
+        if (far) far->values(in.data(), constant.data(), out.data());
+        if (!far || std::find(is_far, is_far + LANES, 0.0) != is_far + LANES)
+            kernel.values(in.data(), constant.data(), out.data());
         scatter(out, first, 0);
         if (!n_directions) continue;
         kernel.jacobian(in.data(), constant.data(), jacobian.data());
@@ -108,7 +119,7 @@ void add_kernel(const DifferentiableKernel &kernel, int n, Directions directions
                 const std::map<std::string, Given> &inputs,
                 const std::map<std::string, Constant> &constants,
                 const std::map<std::string, Added> &outputs) {
-    add_instances(kernel.values, n, directions.first, inputs, constants, outputs);
+    add_instances(kernel.values, kernel.far, n, directions.first, inputs, constants, outputs);
     if (!directions.second) return;
     size_t inner = 1 + directions.first;
     std::map<std::string, Given> with_direction = inputs;
@@ -118,7 +129,8 @@ void add_kernel(const DifferentiableKernel &kernel, int n, Directions directions
         for (const auto &[name, array] : inputs)
             with_direction.at("d_" + name).data += inner * array.size * array.count;
         for (auto &[name, array] : response) array.data += inner * array.size * array.count;
-        add_instances(kernel.tangent, n, directions.first, with_direction, constants, response);
+        add_instances(kernel.tangent, nullptr, n, directions.first, with_direction, constants,
+                      response);
     }
 }
 

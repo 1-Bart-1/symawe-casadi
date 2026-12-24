@@ -14,6 +14,9 @@ using casadi::SX;
 
 constexpr double OSEEN = 1.25643;
 constexpr double AIR_VISCOSITY = 1.48e-5; // [m^2/s] kinematic, sets the wake's viscous core
+constexpr double CORE_GROWTH = 4 * OSEEN * AIR_VISCOSITY; // [m^2/s] a wake core's radius squared
+                                                          // per distance over speed
+constexpr double CLEAR = 1.01; // times a core's radius squared a point is clear of it beyond
 constexpr double TINY = 1e-300;           // keeps a division by a zero distance finite
 
 inline SX norm(const SX &v) { return sqrt(sumsqr(v)); }
@@ -48,7 +51,7 @@ inline SX bound_filament(const SX &point, const SX &start, const SX &end,
 
 /// Viscous core radius [m] of a wake filament `dist` [m] downstream at `speed` [m/s].
 inline SX oseen_core(const SX &dist, const SX &speed) {
-    return sqrt(4 * OSEEN * AIR_VISCOSITY * dist / speed);
+    return sqrt(CORE_GROWTH * dist / speed);
 }
 
 /// `straight_filament` with the Lamb-Oseen core a wake at `speed` [m/s] has grown; zero on
@@ -59,17 +62,65 @@ inline SX trailing_filament(const SX &point, const SX &start, const SX &end, con
     return if_else(on_line, 0, straight_filament(point, start, end, oseen_core(dist, speed)));
 }
 
+/// Velocity at `seen_from` of a unit-circulation vortex from the origin to infinity along the
+/// unit `direction`, circulating with `sign`.
+inline SX semi_infinite(const SX &seen_from, const SX &direction, double sign) {
+    SX r1xd = cross(seen_from, direction);
+    return -sign * r1xd / (4 * casadi::pi * sumsqr(r1xd))
+           * (1 + dot(seen_from, direction) / norm(seen_from));
+}
+
 /// Velocity at `point` of a unit-circulation vortex from `start` to infinity along the unit
-/// `direction`, circulating with `sign`.
+/// `direction`, circulating with `sign`, with the Lamb-Oseen core of `trailing_filament`.
 inline SX wake_filament(const SX &point, const SX &start, const SX &direction, const SX &speed,
                         double sign) {
     SX r1 = point - start, radial = across(r1, direction), dist = norm(radial);
     SX core = oseen_core(dist, speed);
     SX on_core = r1 - radial + core * radial / fmax(dist, TINY);
-    SX seen_from = if_else(dist > core, r1, on_core), r1xd = cross(seen_from, direction);
-    SX velocity = -sign * r1xd / (4 * casadi::pi * sumsqr(r1xd))
-                  * (1 + dot(seen_from, direction) / norm(seen_from));
+    SX velocity = semi_infinite(if_else(dist > core, r1, on_core), direction, sign);
     return if_else(dist < 1e-16, 0, if_else(dist < 1e-12 * core, 0, velocity));
+}
+
+/// A velocity that holds where `is_far`: the point is clear of the cores of all its filaments,
+/// on whose surface and inside which the filaments above take other formulas.
+struct Far {
+    SX velocity, is_far;
+};
+
+inline Far operator+(const Far &one, const Far &other) {
+    return {one.velocity + other.velocity, one.is_far * other.is_far};
+}
+
+/// `straight_filament` at a distance from its line whose square is above `core_sq` and
+/// `least_sq` [m^2]: outside its core and off its line.
+inline Far far_filament(const SX &point, const SX &start, const SX &end, const SX &core_sq,
+                        const SX &least_sq) {
+    SX r0 = end - start, r1 = point - start;
+    SX offset_sq = sumsqr(cross(r1, r0)), length_sq = sumsqr(r0);
+    return {biot_savart(r0, r1, point - end),
+            (offset_sq > CLEAR * core_sq * length_sq) * (offset_sq > CLEAR * least_sq * length_sq)};
+}
+
+/// `bound_filament` outside its core.
+inline Far far_bound_filament(const SX &point, const SX &start, const SX &end,
+                              const SX &core_fraction) {
+    return far_filament(point, start, end, sq(core_fraction) * sumsqr(end - start), 0);
+}
+
+/// `trailing_filament` outside its core, which is as wide as the distance where that is
+/// `CORE_GROWTH / speed`.
+inline Far far_trailing_filament(const SX &point, const SX &start, const SX &end,
+                                 const SX &speed) {
+    SX longest_sq = fmax(sumsqr(point - start), sumsqr(end - start));
+    return far_filament(point, start, end, sq(CORE_GROWTH / speed), 1e-20 * longest_sq);
+}
+
+/// `wake_filament` outside its core.
+inline Far far_wake_filament(const SX &point, const SX &start, const SX &direction,
+                             const SX &speed, double sign) {
+    SX r1 = point - start, dist_sq = sumsqr(across(r1, direction));
+    return {semi_infinite(r1, direction, sign),
+            (dist_sq > CLEAR * sq(CORE_GROWTH / speed)) * (dist_sq > CLEAR * 1e-32)};
 }
 
 /// The four corners a panel's horseshoe vortex runs through: the ends of its bound filament
@@ -86,6 +137,15 @@ inline SX trailed_system(const SX &point, const Corners &ring, const SX &wake_di
            + trailing_filament(point, ring.te_2, ring.bound_2, speed)
            + wake_filament(point, ring.te_1, wake_dir, speed, 1)
            + wake_filament(point, ring.te_2, wake_dir, speed, -1);
+}
+
+/// `trailed_system` outside the cores of its filaments.
+inline Far far_trailed_system(const SX &point, const Corners &ring, const SX &wake_dir,
+                              const SX &speed) {
+    return far_trailing_filament(point, ring.bound_1, ring.te_1, speed)
+           + far_trailing_filament(point, ring.te_2, ring.bound_2, speed)
+           + far_wake_filament(point, ring.te_1, wake_dir, speed, 1)
+           + far_wake_filament(point, ring.te_2, wake_dir, speed, -1);
 }
 
 /// Velocity at `point` of a panel's whole unit-circulation horseshoe.

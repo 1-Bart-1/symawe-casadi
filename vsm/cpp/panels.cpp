@@ -255,8 +255,9 @@ int vsm_induction(int rings, int n_points, int n, vsm_directions directions, con
         Given points = {point, 3, n_points, pairs.point},
               bound_1 = {panels->bound_1, 3, n, pairs.ring},
               bound_2 = {panels->bound_2, 3, n, pairs.ring};
-        add_kernel({kernel_trailed_velocity, kernel_trailed_velocity_tangent}, pairs.count(),
-                   directions,
+        add_kernel({kernel_trailed_velocity, kernel_trailed_velocity_tangent,
+                    &kernel_trailed_velocity_far},
+                   pairs.count(), directions,
                    {{"point", points}, {"bound_1", bound_1}, {"bound_2", bound_2},
                     {"te_1", {panels->te_1, 3, n, pairs.ring}},
                     {"te_2", {panels->te_2, 3, n, pairs.ring}},
@@ -264,8 +265,9 @@ int vsm_induction(int rings, int n_points, int n, vsm_directions directions, con
                     {"speed", {wakes.speed.data(), 1, n, pairs.ring}}},
                    {}, sum);
         if (rings != VSM_WITHOUT_BOUND)
-            add_kernel({kernel_bound_velocity, kernel_bound_velocity_tangent}, pairs.count(),
-                       directions,
+            add_kernel({kernel_bound_velocity, kernel_bound_velocity_tangent,
+                        &kernel_bound_velocity_far},
+                       pairs.count(), directions,
                        {{"point", points}, {"start", bound_2}, {"end", bound_1},
                         {"shape", {core_fraction, 1, 1, Indices(pairs.count(), 0)}}},
                        {}, sum);
