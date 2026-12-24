@@ -7,6 +7,7 @@
 #pragma once
 
 #include <Eigen/Core>
+#include <array>
 #include <cmath>
 #include <vector>
 
@@ -64,6 +65,8 @@ public:
     /// The derivatives of the weights at the angles `alpha` to the panel's width and to the
     /// wing's area, one after the other.
     std::vector<double> weight_slopes_to_size(const double *alpha) const;
+    /// Those to the lift `REACH` above the angles and to that below them, one after the other.
+    std::vector<double> weight_slopes_to_lift(const double *alpha) const;
 
     static constexpr double REACH = 0.5 * M_PI / 180; ///< [rad] the lift's slope is taken over
     std::vector<double> weight;
@@ -71,6 +74,9 @@ public:
 private:
     /// What the kernel of the weight reads for the block of panels from `first` on.
     void gather(const double *alpha, int first, double *inputs) const;
+    /// The derivatives of the weights at the angles `alpha` to two `inputs` of the kernel, one
+    /// after the other.
+    std::vector<double> weight_slopes_to(const double *alpha, std::array<int, 2> inputs) const;
 
     const WingInFlow &wing;
     double area;
@@ -87,5 +93,24 @@ Eigen::MatrixXd balance_jacobian(const WingInFlow &wing, const double *circulati
 /// The largest relaxation the relaxed loop converges with in attached flow (Li et al., Eq. 11),
 /// for control points on the bound vortex or, half of it, well behind.
 double relaxation_limit(const WingInFlow &wing, bool at_aero_centre);
+
+/// A strip of the bound vorticity of a thin airfoil: where along the chord it lies, as a share
+/// of it, and its share of the whole.
+struct ChordStrip {
+    double chordwise, share;
+};
+/// The strips that a curved bound vortex is spread over.
+inline std::vector<ChordStrip> chord_strips() {
+    constexpr int STRIPS = 24;
+    std::vector<ChordStrip> strips;
+    double whole = 0;
+    for (int strip = 0; strip < STRIPS; strip++) {
+        double phi = (strip + 0.5) * M_PI / 2 / STRIPS;
+        strips.push_back({std::pow(std::sin(phi), 2), std::pow(std::cos(phi), 2)});
+        whole += strips.back().share;
+    }
+    for (ChordStrip &strip : strips) strip.share /= whole;
+    return strips;
+}
 
 } // namespace vsm

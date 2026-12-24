@@ -78,9 +78,9 @@ SYMAWE_API int symawe_split_lines(symawe_system *system, int n_parts);
 SYMAWE_API int symawe_split_tubes(symawe_system *system, int n_parts);
 /* Take the wing's frame and aerodynamics off, leaving its points and lines. */
 SYMAWE_API int symawe_remove_wing(symawe_system *system);
-/* Fly the wing, one of `aero_mode` pressure, by polars and pressures that NeuralFoil's network of
- * `model_size`, "xxsmall" to "xxxlarge", gives as its ribs bend, in place of the mesh's tables.
- * `directory` holds the networks' files. */
+/* Fly the wings of `aero_mode` pressure by polars and pressures that NeuralFoil's network of
+ * `model_size`, "xxsmall" to "xxxlarge", gives as their ribs bend, in place of their meshes'
+ * tables. `directory` holds the networks' files. */
 SYMAWE_API int symawe_use_live_polars(symawe_system *system, const char *directory,
                                       const char *model_size);
 /* Turn the system about its base to where the `transforms` put it, a YAML or JSON map of a list
@@ -93,7 +93,7 @@ SYMAWE_API int symawe_place(symawe_system *system, const char *transforms);
 
 /* How many components of a `kind` the system has: "points", "segments", "pulleys", "tethers",
  * "winches", "bodies", "tubes", "stations", those of a wing that turn or carry a plate, "flaps"
- * or "wing", of which there is one at most. */
+ * or "wing". */
 SYMAWE_API int symawe_count(const symawe_system *system, const char *kind);
 /* The name of component `index` of a `kind`, valid until the system is changed. */
 SYMAWE_API const char *symawe_name(const symawe_system *system, const char *kind, int index);
@@ -137,31 +137,45 @@ typedef struct symawe_model symawe_model;
  * method. */
 typedef enum { SYMAWE_LOOP_RELAXED, SYMAWE_LOOP_ANDERSON, SYMAWE_LOOP_NEWTON } symawe_loop;
 
-/* How the wing's circulation is solved. */
+/* How the wing's circulation is solved. A relaxed loop that does not converge runs once more
+ * from where it began, with half the relaxation or, where that is less, 0.8 of the largest that
+ * is stable in attached flow. */
 typedef struct {
-    double relaxation;    /* factor of each update */
+    double relaxation;    /* factor of each update, or 0 for 0.8 of the largest that is stable in
+                             attached flow */
     double rtol;          /* unrelaxed change to stop at, over the largest circulation */
-    int max_iterations;
+    int max_iterations;   /* of the relaxed and the accelerated loop */
     double core_fraction; /* core radius of a bound vortex over its length */
     int loop;             /* a `symawe_loop` */
     double viscosity;     /* factor of the artificial viscosity along the span where a panel is
-                             past stall, 0 for none; not for polars over a deflection */
+                             past stall, 0 for none */
     int elliptic_start;   /* whether a solve from no circulation starts from an elliptic one */
     int lifting_line;     /* whether the panels see the flow at their aerodynamic centres, of the
                              trailed vortices alone (LLT), in place of at their control points */
+    int correct_aoa;      /* whether the forces turn by the angle of attack at the aerodynamic
+                             centres, in the flow of the curved bound vortex as well */
+    double smallest_circulation; /* [m^2/s] the least that the change is compared with */
+    int patience;         /* iterations without improvement to stop at, 0 for never */
+    double improvement;   /* the share by which the change must fall in them */
+    int anderson_depth;   /* updates that the accelerated loop mixes */
+    double anderson_mixing; /* share of the mixed update that is taken */
+    int anderson_falls_back; /* whether the relaxed loop follows where the accelerated fails */
+    int newton_iterations;
+    double pseudo_time_step; /* of Newton's method where it stalls */
+    int newton_falls_back; /* whether the relaxed loop follows where Newton's method fails */
+    int from_last;        /* whether a solve starts from the circulation of the last one */
 } symawe_vortex_settings;
 
 SYMAWE_API symawe_vortex_settings symawe_default_vortex_settings(void);
-/* Those of the `solver_settings` of the VortexStepMethod settings that the system's wings got their
- * meshes with: `relaxation_factor`, `rtol`, `max_iterations`, `core_radius_fraction`, `solver_type`
- * LOOP, ANDERSON or NONLIN, `is_with_artificial_viscosity` and `artificial_viscosity_factor`,
- * `type_initial_gamma_distribution` ZEROS or ELLIPTIC and `aerodynamic_model_type` VSM or LLT.
- * The defaults where it got none. */
+/* Those that the `solver_settings` of the VortexStepMethod settings say, with which the system's
+ * wings got their meshes, as the solver package reads that block: every key of it acts or is
+ * refused where the settings are read. The defaults where it got none. */
 SYMAWE_API symawe_vortex_settings symawe_vortex_settings_of(const symawe_system *system);
 
 /* The model of a system, which it does not refer to afterwards. With `vortex`, the wing's
  * circulation is solved wherever the model is evaluated and at the start of every step;
- * without it, NULL, the parameters `p.induced_vel` and `p.chord_weight` give its effect. */
+ * without it, NULL, the parameters `p.induced_vel`, `p.chord_weight` and `p.induced_gap` give its
+ * effect. */
 SYMAWE_API symawe_model *symawe_build_model(const symawe_system *system,
                                             const symawe_vortex_settings *vortex);
 /* Another model of the same system, sharing what does not change. */
@@ -193,6 +207,11 @@ SYMAWE_API int symawe_field_shape(const symawe_model *model, const char *name, i
  * field is of the wing, its panels or its struts. */
 SYMAWE_API const char *symawe_column_name(const symawe_model *model, const char *name,
                                           int column);
+/* How many columns the wing number `wing` has, from `first` on, in the fields of a `part` of all
+ * wings, which hold those of one wing after the other: "panels", "sections", the edges between and
+ * beside the panels, "struts" or "pairs", of a panel and a point that its surface loads. */
+SYMAWE_API int symawe_wing_columns(const symawe_model *model, int wing, const char *part,
+                                   int *first);
 /* The points that the columns of `x.pos` and `x.vel` belong to. */
 SYMAWE_API int symawe_free_points(const symawe_model *model, int *points);
 
@@ -232,8 +251,10 @@ SYMAWE_API int symawe_jacobian(symawe_model *model, const double *x, int solved,
 
 /* What state `symawe_find_equilibrium` finds and how. */
 typedef struct {
-    /* Hold the kite's pose, its elevation, azimuth and heading, about the point named `base_point`,
-     * or the one the wing flies about where that is NULL. Without, everything is in balance. */
+    /* Hold the pose of every wing's kite, its elevation, azimuth and heading, about the point
+     * named `base_point`, or the one its wing flies about where that is NULL. Without, everything
+     * is in balance. What moves belongs to the kite of the wing nearest to it along segments,
+     * bodies and tubes. */
     int hold_pose;
     const char *base_point;
     /* Fly at the velocity that keeps the kite from speeding up, instead of resting, while it turns
@@ -252,32 +273,32 @@ typedef struct {
 /* Those of a kite at rest, its pose held. */
 SYMAWE_API symawe_equilibrium_settings symawe_default_equilibrium_settings(void);
 
-/* How `symawe_find_equilibrium` went. */
+/* How `symawe_find_equilibrium` went, and what holds one kite there. */
 typedef struct {
     int converged, iterations;
-    double residual;        /* the largest load left unbalanced [N], [N m] */
+    double residual;        /* the largest load left unbalanced [N], [N m], of all kites */
     double moment[3];       /* about the base [N m], world frame, that the pose is held against */
     double velocity[3];     /* of the kite's centre of mass [m/s] */
     double steering_moment; /* about the tether [N m] that steering has to supply */
     double sideslip;        /* from where a flying wing's nose points to its course [rad], or NaN */
 } symawe_equilibrium;
 
-/* The quasi-steady state `x` near `x_guess`: at rest, or moving as one piece about the base with the
- * centripetal load of that on every part. The tethers keep their lengths, so winches need their
- * brakes on for a pose to be held; damping against the ground and the wing's lag take no part. A
- * flying kite starts from its velocity in `x_guess`. Where the steps do not suffice `x` is the
- * last of them. */
+/* The quasi-steady state `x` near `x_guess`: at rest, or each kite moving as one piece about its
+ * base with the centripetal load of that on every part. The tethers keep their lengths, so winches
+ * need their brakes on for a pose to be held; damping against the ground and the wing's lag take
+ * no part. A flying kite starts from its velocity in `x_guess`. Where the steps do not suffice `x`
+ * is the last of them. `found` holds an equilibrium for each wing, or one without a wing. */
 SYMAWE_API int symawe_find_equilibrium(symawe_model *model, const double *x_guess,
                                        const double *p,
                                        const symawe_equilibrium_settings *settings, double *x,
                                        symawe_equilibrium *found);
 
-/* Add external loads to the parameters `p` that turn the kite about the line from `base_point`, or
- * from the point the wing flies about where that is NULL, to its centre of mass in the state `x`
- * with the `moment` [N m], shared by inertia. The `steering_moment` of an equilibrium, applied
- * anew at every step, flies the kite along its path. */
+/* Add external loads to the parameters `p` that turn the kite of the wing number `wing` about the
+ * line from `base_point`, or from the point the wing flies about where that is NULL, to its centre
+ * of mass in the state `x` with the `moment` [N m], shared by inertia. The `steering_moment` of an
+ * equilibrium, applied anew at every step, flies the kite along its path. */
 SYMAWE_API int symawe_steer(symawe_model *model, const double *x, const char *base_point,
-                            double moment, double *p);
+                            int wing, double moment, double *p);
 
 /* The state `x` after flying `duration` [s] in steps of `dt` from `x_start`, every winch braked
  * and a rigid wing held on its sphere about the world's origin. */
@@ -297,8 +318,9 @@ SYMAWE_API int symawe_reposition(symawe_model *model, const char *transforms, in
  * A step solves what it holds of the wing's aerodynamics, the circulation above all, where it is
  * the first of its flight or `aero_interval` steps after the last that did, 0 for never again;
  * others go by the numbers of that last solve. So does, with `aero_keep_last` not 0, a step whose
- * solve fails, of which `symawe_warnings` tells once a flight. In an apparent wind of less than
- * `min_wind` [m/s] a wing has no wake, and no forces where it holds them. */
+ * solve fails, of which `symawe_warnings` tells once a flight. From a mean apparent wind
+ * of `min_wind` [m/s] on a wing has all of its wake, below half of it none, and no forces where
+ * it holds them, and in between a share that rises smoothly. */
 typedef struct {
     double abs_tol, rel_tol;
     double sample_freq, sim_time;
@@ -320,13 +342,17 @@ SYMAWE_API int symawe_fly(symawe_model *model, int n_steps, double duration,
                           const double *parameters, double *states);
 
 /* Fly for `n_steps` steps of `dt` [s] from the state `x`, as a flight begun there, and store the
- * state after each in the columns of `states`, as `symawe_fly` does. Every winch gets the torque that holds it, of which the share
- * `torque_damp` is that of the step before, and its row of `torque` [N m], (winches, steps).
- * After every `reposition_every` steps, unless that is 0, the kite is put back where the
- * document `transforms` says, as by `symawe_reposition`. */
+ * state after each in the columns of `states`, as `symawe_fly` does. Every winch gets the torque
+ * that holds it, of which the share `torque_damp` is that of the step before, and its row of
+ * `torque` [N m], (winches, steps). After every `reposition_every` steps of the flight, unless
+ * that is 0, the kite is put back where the document `transforms` says, as by
+ * `symawe_reposition`. With `go_on` not 0 it is the model's flight that is gone on with, one that
+ * an earlier call flew or that `symawe_read_flight` put there, as that call would have with more
+ * steps: `x` is not read and the run not checked. */
 SYMAWE_API int symawe_simulate(symawe_model *model, const double *x, const double *p,
                                int n_steps, double dt, const double *torque, double torque_damp,
-                               int reposition_every, const char *transforms, double *states);
+                               int reposition_every, const char *transforms, int go_on,
+                               double *states);
 
 /* How many states the last call of `symawe_fly` or `symawe_simulate` stored. */
 SYMAWE_API int symawe_n_stored(const symawe_model *model);

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <ranges>
 #include <stdexcept>
 
 #include "airfoil/surface_pressure.hpp"
@@ -45,22 +46,28 @@ Eigen::RowVector3d LivePanel::coefficients(double alpha) const {
 
 void use_live_polars(KiteSystem &system, const std::string &directory,
                      const std::string &model_size) {
-    if (system.wings.size() != 1 || !system.wings[0].panels()
-        || system.wings[0].aero_mode != AeroMode::PRESSURE)
+    auto is_pressed = [](const Wing &wing) {
+        return wing.panels() && wing.aero_mode == AeroMode::PRESSURE;
+    };
+    if (std::ranges::none_of(system.wings, is_pressed))
         throw std::invalid_argument(
-            "live polars need one wing that flies by the pressure on its surface");
-    AeroMesh &mesh = *system.wings[0].mesh;
-    mesh.network = std::make_shared<NeuralFoil>(directory, model_size);
-    mesh.alpha_grid.clear(), mesh.deflections.clear();
-    mesh.cl = mesh.cd = mesh.cm = MatrixXd(mesh.n_panels(), 0);
+            "live polars need a wing that flies by the pressure on its surface");
+    auto network = std::make_shared<NeuralFoil>(directory, model_size);
+    for (Wing &wing : system.wings | std::views::filter(is_pressed)) {
+        AeroMesh &mesh = *wing.mesh;
+        mesh.network = network;
+        mesh.alpha_grid.clear(), mesh.deflections.clear();
+        mesh.cl = mesh.cd = mesh.cm = MatrixXd(mesh.n_panels(), 0);
+    }
 }
 
-LiveSections::LiveSections(const KiteSystem &system)
-    : map(std::make_shared<SurfaceMap>(system, PlacedPanels(system, 0))), ribs(ribs_of(system)),
-      rest(contours_of(map->sections)), flow(system.wings[0].mesh->live),
-      polars(system.wings[0].mesh->network, fitted(rest), flow.offsets, flow.n_crit, 60,
+LiveSections::LiveSections(const KiteSystem &system, int wing)
+    : map(std::make_shared<SurfaceMap>(system, wing, PlacedPanels(system, wing))),
+      ribs(ribs_of(system, wing)), rest(contours_of(map->sections)),
+      flow(system.wings[wing].mesh->live),
+      polars(system.wings[wing].mesh->network, fitted(rest), flow.offsets, flow.n_crit, 60,
              flow.xtr_upper, flow.xtr_lower) {
-    const AeroMesh &mesh = *system.wings[0].mesh;
+    const AeroMesh &mesh = *system.wings[wing].mesh;
     for (int k = 0; k < mesh.n_panels(); k++) places.push_back(place_among_struts(mesh, k));
     for (int rib = 0; rib < int(ribs.size()); rib++) {
         auto distance = [&](const StrutPlace &place) {
@@ -68,7 +75,7 @@ LiveSections::LiveSections(const KiteSystem &system)
         };
         panel_of.push_back(std::ranges::min_element(places, {}, distance) - places.begin());
     }
-    PlacedPanels placed(system, 0);
+    PlacedPanels placed(system, wing);
     Eigen::Matrix3Xd pos_b(3, system.points.size());
     for (size_t k = 0; k < system.points.size(); k++)
         pos_b.col(k) = placed.seen(system.points[k].pos);

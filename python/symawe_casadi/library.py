@@ -23,20 +23,33 @@ class FlightFailed(LibraryError):
 class VortexSettings(ctypes.Structure):
     """How a wing's circulation is solved.
 
-    `relaxation` is the factor of each update, `rtol` the unrelaxed change to stop at over the
-    largest circulation, and `core_fraction` the core radius of a bound vortex over its length.
-    `loop` is 0 for relaxed fixed-point iteration, 1 for the same accelerated (Anderson) and 2
-    for Newton's method. `viscosity` is the factor of the artificial viscosity along the span
-    where a panel is past stall, 0 for none. With `elliptic_start` a solve from no circulation
-    starts from an elliptic one, and with `lifting_line` the panels see the flow at their
-    aerodynamic centres, of the trailed vortices alone. What is not given takes the library's
-    default, or with `of` a system what the `solver_settings` of its wing's VortexStepMethod
-    settings say.
+    `relaxation` is the factor of each update, 0 for 0.8 of the largest that is stable in
+    attached flow, `rtol` the unrelaxed change to stop at over the largest circulation or
+    `smallest_circulation` [m^2/s], and `core_fraction` the core radius of a bound vortex over
+    its length. `loop` is 0 for relaxed fixed-point iteration, 1 for the same accelerated
+    (Anderson, mixing `anderson_depth` updates and taking the share `anderson_mixing` of that)
+    and 2 for Newton's method (of `newton_iterations` and a `pseudo_time_step` where it
+    stalls); with `anderson_falls_back` or `newton_falls_back` the relaxed loop follows where
+    they fail, and a relaxed loop that fails runs once more with half the relaxation or the
+    stable one. A loop stops where the change has not fallen by the share `improvement` in
+    `patience` iterations, 0 for never. `viscosity` is the factor of the artificial viscosity
+    along the span where a panel is past stall, 0 for none. A solve starts from the circulation
+    of the last one unless `from_last` is 0, and with `elliptic_start` one from no circulation
+    starts from an elliptic one. With `lifting_line` the panels see the flow at their
+    aerodynamic centres, of the trailed vortices alone, and with `correct_aoa` the forces turn
+    by the angle of attack at the aerodynamic centres, in the flow of the curved bound vortex as
+    well. What is not given takes the library's default, or with `of` a system what the
+    `solver_settings` of its wing's VortexStepMethod settings say.
     """
 
     _fields_ = [("relaxation", c_double), ("rtol", c_double), ("max_iterations", c_int),
                 ("core_fraction", c_double), ("loop", c_int), ("viscosity", c_double),
-                ("elliptic_start", c_int), ("lifting_line", c_int)]
+                ("elliptic_start", c_int), ("lifting_line", c_int), ("correct_aoa", c_int),
+                ("smallest_circulation", c_double), ("patience", c_int),
+                ("improvement", c_double), ("anderson_depth", c_int),
+                ("anderson_mixing", c_double), ("anderson_falls_back", c_int),
+                ("newton_iterations", c_int), ("pseudo_time_step", c_double),
+                ("newton_falls_back", c_int), ("from_last", c_int)]
 
     def __init__(self, of=None, **given):
         defaults = (library.symawe_vortex_settings_of(of.handle) if of
@@ -55,7 +68,7 @@ class EquilibriumSettings(ctypes.Structure):
 
 class Equilibrium(ctypes.Structure):
     """How `Model.find_equilibrium` went: whether it `converged`, its Newton `iterations` and the
-    largest load left unbalanced, `residual` [N], [N m].
+    largest load left unbalanced, `residual` [N], [N m]; and what holds one kite there.
 
     The pose is held against the `moment` [N m] about the base point, of which steering has to
     supply the `steering_moment` about the tether. The kite's centre of mass has the `velocity`
@@ -81,8 +94,9 @@ class RunSettings(ctypes.Structure):
     A step solves what it holds of the wing's aerodynamics where it is the first of its flight
     or `aero_interval` steps after the last that did, 0 for never again; others go by that last
     solve. So does, with `aero_keep_last`, a step whose solve fails, with a `FlightWarning` once
-    a flight. In an apparent wind of less than `min_wind` [m/s] a wing has no wake, and no forces
-    where it holds them."""
+    a flight. From a mean apparent wind of `min_wind` [m/s] on a wing has all of its wake, below
+    half of it none, and no forces where it holds them, and in between a share that rises
+    smoothly."""
 
     _fields_ = [(name, c_double) for name in ("abs_tol", "rel_tol", "sample_freq", "sim_time",
                                               "aero_interval", "aero_keep_last", "min_wind")]
@@ -187,6 +201,7 @@ def load():
         "field_name": (c_char_p, handle, c_int),
         "field_shape": (c_int, handle, c_char_p, *[POINTER(c_int)] * 3),
         "column_name": (c_char_p, handle, c_char_p, c_int),
+        "wing_columns": (c_int, handle, c_int, c_char_p, POINTER(c_int)),
         "free_points": (c_int, handle, ints),
         "evaluate": (c_int, handle, doubles, doubles),
         "read_field": (c_int, handle, c_char_p, doubles),
@@ -199,11 +214,11 @@ def load():
         "jacobian": (c_int, handle, doubles, c_int, doubles),
         "find_equilibrium": (c_int, handle, doubles, doubles, POINTER(EquilibriumSettings),
                              doubles, POINTER(Equilibrium)),
-        "steer": (c_int, handle, doubles, c_char_p, c_double, doubles),
+        "steer": (c_int, handle, doubles, c_char_p, c_int, c_double, doubles),
         "find_steady_state": (c_int, handle, doubles, doubles, c_double, c_double, doubles),
         "reposition": (c_int, handle, c_char_p, c_int, doubles),
         "simulate": (c_int, handle, doubles, doubles, c_int, c_double, doubles, c_double, c_int,
-                     c_char_p, doubles),
+                     c_char_p, c_int, doubles),
         "check_run": (c_void_p, handle, doubles, doubles),
         "segment_stretch_stats": (c_int, handle, doubles, doubles, doubles, ints),
         "write_state": (c_void_p, handle, doubles, doubles),

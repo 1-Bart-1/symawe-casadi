@@ -56,66 +56,85 @@ const GEOMETRY_FIELDS = ["pos", "tension", "wing_pos", "axes", "le_b", "te_b",
 
 middles(edge) = (edge[:, 1:end-1] + edge[:, 2:end]) / 2
 
-"""The `model`, refused where its system has more wings than the one that is drawn."""
-function of_one_wing(model)
-    n_wings = length(model.system.wings)
-    n_wings > 1 && throw(ArgumentError("one wing is drawn, and the system has $n_wings"))
-    return model
+wing_names(model) = [wing.name for wing in model.system.wings]
+
+"""The numbers of the wings that `wing` chooses: all for `nothing`, else that of this name."""
+function chosen_wings(model, wing)
+    names = wing_names(model)
+    isnothing(wing) && return collect(eachindex(names))
+    index = wing isa Integer ? wing : findfirst(==(String(wing)), names)
+    index in eachindex(names) || throw(KeyError(wing))
+    return [index]
 end
 
 """
-What is drawn of a kite at a state, in the world's frame: its `points`; the two ends of
+What is drawn of a system at a state, in the world's frame: its `points`; the two ends of
 every segment and of every tube, one after the other; the `tension` of every segment; the
-wing's edges at the sides of its panels; from the middle of every panel a line along the
-force on it, the longest of the length `reach`; the x, y and z axes of the wing and of
-every body, as long; and the `centre` of the panels, else the wing's origin, else that of
-the points.
+wings' edges at the sides of their panels, and the sections of each wing among them, its
+`strips`; from the middle of every panel a line along the force on it, the longest of the
+length `reach`; the x, y and z axes of every wing and body, as long; and the `centre` of the
+panels, else the first wing's origin, else that of the points.
 """
 function geometry(model::Model, x, p)
-    found = evaluate(of_one_wing(model), x, p, intersect(GEOMETRY_FIELDS, fields(model))...)
+    found = evaluate(model, x, p, intersect(GEOMETRY_FIELDS, fields(model))...)
     pos, system = found["pos"], model.system
-    origins = [Vector(origin) for origin in eachcol(found["x.body_pos"])]
-    turns = [rotation(quat) for quat in eachcol(found["x.body_quat"])]
-    bodies = ends(system, "tubes")
+    wings = eachindex(system.wings)
+    origins = [[found["wing_pos"][:, k] for k in wings];
+               [Vector(origin) for origin in eachcol(found["x.body_pos"])]]
+    turns = [[reshape(found["axes"][:, k], 3, 3) for k in wings];
+             [rotation(quat) for quat in eachcol(found["x.body_quat"])]]
+    of_bodies = length(wings) .+ ends(system, "tubes")
     anchors = (found["c.tube_anchor_a"], found["c.tube_anchor_b"])
-    tubes = [Point3d(origins[bodies[side, tube]] +
-                     turns[bodies[side, tube]] * anchors[side][:, tube])
-             for tube in axes(bodies, 2) for side in 1:2]
-    wing = (; leading_edge=Point3d[], trailing_edge=Point3d[], forces=Point3d[], reach=1.0,
-            centre=middle(pos))
-    if !isnothing(system.wing)
-        origin, turn = vec(found["wing_pos"]), reshape(found["axes"], 3, 3)
-        pushfirst!(origins, origin)
-        pushfirst!(turns, turn)
-        wing = haskey(found, "le_b") ? panels(found, origin, turn) :
-               (; wing..., centre=origin)
-    end
+    tubes = [Point3d(origins[of_bodies[side, tube]] +
+                     turns[of_bodies[side, tube]] * anchors[side][:, tube])
+             for tube in axes(of_bodies, 2) for side in 1:2]
+    drawn = haskey(found, "le_b") ? panels(model, found, origins, turns) :
+            (; leading_edge=Point3d[], trailing_edge=Point3d[], strips=UnitRange{Int}[],
+             forces=Point3d[], reach=1.0, centre=isempty(wings) ? middle(pos) : origins[1])
     frame_axes = ntuple(3) do axis
-        [Point3d(origin + far * wing.reach * turn[:, axis])
+        [Point3d(origin + far * drawn.reach * turn[:, axis])
          for (origin, turn) in zip(origins, turns) for far in 0:1]
     end
     segments = points_of(pos[:, vec(ends(system, "segments"))])
     return (; points=points_of(pos), segments, tension=vec(found["tension"]), tubes,
-            frame_axes, wing...)
+            frame_axes, drawn...)
 end
 
 middle(columns) = vec(sum(columns; dims=2)) / size(columns, 2)
 
-"""What [`geometry`](@ref) has of a wing with panels, whose frame is at the `origin`."""
-function panels(found, origin, turn)
-    le, te = (origin .+ turn * found[edge] for edge in ("le_b", "te_b"))
+"""
+What [`geometry`](@ref) has of the wings with panels, the first of the `origins` and `turns`
+being the wings' frames.
+"""
+function panels(model, found, origins, turns)
+    strips, le, te, force = UnitRange{Int}[], Matrix{Float64}[], Matrix{Float64}[],
+                            Matrix{Float64}[]
+    load = found["panel_force_le"] + found["panel_force_te"]
+    for wing in eachindex(model.system.wings)
+        sections = wing_columns(model, wing, "sections")
+        isempty(sections) && continue
+        push!(strips, sections)
+        push!(le, origins[wing] .+ turns[wing] * found["le_b"][:, sections])
+        push!(te, origins[wing] .+ turns[wing] * found["te_b"][:, sections])
+        push!(force, turns[wing] * load[:, wing_columns(model, wing, "panels")])
+    end
+    from = reduce(hcat, middles((front + back) / 2) for (front, back) in zip(le, te))
+    le, te, force = reduce(hcat, le), reduce(hcat, te), reduce(hcat, force)
     reach = sum(norm, eachcol(te - le)) / size(le, 2)
-    force = turn * (found["panel_force_le"] + found["panel_force_te"])
     largest = maximum(norm, eachcol(force))
-    from = middles((le + te) / 2)
     to = from + force * (largest > 0 ? reach / largest : 0.0)
-    return (; leading_edge=points_of(le), trailing_edge=points_of(te),
+    return (; leading_edge=points_of(le), trailing_edge=points_of(te), strips,
             forces=points_of(reshape([from; to], 3, :)), reach, centre=middle([le te]))
 end
 
-"""The two triangles of every panel between `n_sections`, the edges one after the other."""
-function panel_faces(n_sections)
-    faces = [(k, n_sections + k, n_sections + k + 1, k + 1) for k in 1:n_sections-1]
+"""
+The two triangles of every panel between the sections of each of the `strips`, the leading
+edges of all sections before their trailing ones.
+"""
+function panel_faces(strips)
+    n_sections = sum(length, strips)
+    faces = [(k, n_sections + k, n_sections + k + 1, k + 1)
+             for strip in strips for k in strip[1:end-1]]
     return reduce(vcat, [a b c; a c d] for (a, b, c, d) in faces; init=zeros(Int, 0, 3))
 end
 
@@ -152,16 +171,17 @@ function geometry_figure(geometries, frame; tension=false, forces=true, frames=f
     isempty(geometries[1].tubes) ||
         linesegments!(ax, of(:tubes); color=STYLE.ink, linewidth=STYLE.tube, label="tubes")
     scatter!(ax, of(:points); color=STYLE.ink, markersize=STYLE.point, label="points")
-    n_sections = length(geometries[1].leading_edge)
-    if n_sections > 0
+    strips = geometries[1].strips
+    if !isempty(strips)
         mesh!(ax, lift(now -> [now.leading_edge; now.trailing_edge], drawn),
-              panel_faces(n_sections); color=STYLE.panel, transparency=true, label="panels")
+              panel_faces(strips); color=STYLE.panel, transparency=true, label="panels")
         chords = lift(drawn) do now
             collect(Iterators.flatten(zip(now.leading_edge, now.trailing_edge)))
         end
         linesegments!(ax, chords; color=STYLE.ink, linewidth=STYLE.hairline)
-        for edge in (:leading_edge, :trailing_edge)
-            lines!(ax, of(edge); color=STYLE.ink, linewidth=STYLE.hairline)
+        for edge in (:leading_edge, :trailing_edge), strip in strips
+            lines!(ax, lift(now -> getproperty(now, edge)[strip], drawn); color=STYLE.ink,
+                   linewidth=STYLE.hairline)
         end
         forces && linesegments!(ax, of(:forces); color=STYLE.force, linewidth=STYLE.line,
                                 label="force of the air")
@@ -196,8 +216,7 @@ held(p, k) = p isa AbstractMatrix ? p[:, k] : p
 
 """The fields of these `names` in each of the `states`, as arrays whose last index is it."""
 function along(model, states, p, names)
-    found = [evaluate(of_one_wing(model), states[:, k], held(p, k), names...)
-             for k in axes(states, 2)]
+    found = [evaluate(model, states[:, k], held(p, k), names...) for k in axes(states, 2)]
     return Dict(name => stack(at[name] for at in found) for name in names)
 end
 
@@ -232,14 +251,15 @@ function lines_of(model, output, values)
     return lines
 end
 
-"""The field and the column of it that hold the path of the kite, or of a `point`."""
+"""The field and its columns that hold the paths of the wings, or that of a `point`."""
 function path_source(model, point)
-    isnothing(point) && !isnothing(model.system.wing) && return "wing_pos", 1
+    isnothing(point) && !isnothing(model.system.wing) &&
+        return "wing_pos", eachindex(model.system.wings)
     names = component_names(model.system, "points")
-    isnothing(point) && return "pos", length(names)
+    isnothing(point) && return "pos", [length(names)]
     index = findfirst(==(point), names)
     isnothing(index) && throw(KeyError(point))
-    return "pos", index
+    return "pos", [index]
 end
 
 path_axis(fig) = only(filter(block -> block isa Axis3, fig.content))
@@ -275,11 +295,13 @@ end
 function plot_flight!(fig::Figure, model::Model, states, p=nothing;
                       outputs=default_outputs(model), dt=1 / model.run.sample_freq,
                       point=nothing, label=nothing)
-    source, column = path_source(model, point)
+    source, columns = path_source(model, point)
     found = along(model, states, p, unique([source; field_of.(outputs)]))
     time = dt .* axes(states, 2)
     path = path_axis(fig)
-    lines!(path, points_of(found[source][:, column, :]); linewidth=STYLE.line)
+    for column in columns
+        lines!(path, points_of(found[source][:, column, :]); linewidth=STYLE.line)
+    end
     flown = [place for plot in path.scene.plots for place in plot[1][]]
     limits!(path, limits_around(flown)...)
     for (ax, output) in zip(flat_axes(fig), outputs)
@@ -338,6 +360,8 @@ function plot_sphere_trajectory(model::Model, flights::AbstractVector;
     return sphere_figure(model, flights, nothing, labels, size)
 end
 
+const ANGLES_SEEN = ["elevation", "azimuth"]
+
 function sphere_figure(model, flights, p, labels, size)
     with_theme(THEME) do
         fig = Figure(; size)
@@ -351,22 +375,33 @@ function sphere_figure(model, flights, p, labels, size)
             lines!(ax, [zero(tip), tip]; color=STYLE.ink, linewidth=STYLE.hairline)
             text!(ax, tip; text=string(name), color=STYLE.ink)
         end
+        names = wing_names(model)
         for (states, label) in zip(flights, labels)
-            found = along(model, states, p, ["elevation", "azimuth"])
-            lines!(ax, direction.(vec(found["elevation"]), vec(found["azimuth"]));
-                   linewidth=STYLE.line, label)
+            found = along(model, states, p, ANGLES_SEEN)
+            for (wing, name) in enumerate(names)
+                named = length(names) == 1 ? label :
+                        join(filter(!isnothing, [label, name]), ", ")
+                elevation, azimuth = (found[angle][1, wing, :] for angle in ANGLES_SEEN)
+                lines!(ax, direction.(elevation, azimuth); linewidth=STYLE.line,
+                       label=named)
+            end
         end
-        any(!isnothing, labels) && Legend(fig[1, 2], ax)
+        (any(!isnothing, labels) || length(names) > 1) && Legend(fig[1, 2], ax)
         return fig
     end
 end
 
 # ---- the wing ----
 
-"""The fields of the wing's panels, refused where it has none."""
-function panel_fields(model, x, p, names...)
-    "le_b" in fields(model) || throw(ArgumentError("the wing has no panels"))
-    return evaluate(of_one_wing(model), x, p, "le_b", "te_b", names...)
+"""
+The fields `names` of a wing's panels, sections or struts as a function of the field and the
+`part` its columns are of; refused where the wing has no panels.
+"""
+function wing_fields(model, x, p, wing, names...)
+    isempty(wing_columns(model, wing, "panels")) &&
+        throw(ArgumentError("the wing $(wing_names(model)[wing]) has no panels"))
+    found = evaluate(model, x, p, names...)
+    return (name, part) -> found[name][:, wing_columns(model, wing, part)]
 end
 
 const WING_LABELS = (angle_of_attack="angle of attack [deg]",
@@ -374,37 +409,44 @@ const WING_LABELS = (angle_of_attack="angle of attack [deg]",
                      force="force [N]")
 
 """
-For every panel of the wing, where its middle lies along the wing's `y` [m] and what
-[`plot_wing`](@ref) draws over it.
+For every panel of the wing number `wing`, where its middle lies along the wing's `y` [m]
+and what [`plot_wing`](@ref) draws over it.
 """
-function wing_solution(model::Model, x, p)
-    lagged = filter(in(fields(model)), ["effective_alpha"])
-    found = panel_fields(model, x, p, "alpha", "polar_lines", "inflow_b", "p.induced_vel",
-                         "panel_force_le", "panel_force_te", lagged...)
-    le, te = middles(found["le_b"]), middles(found["te_b"])
-    alpha = vec(found["alpha"])
-    read_at = isempty(lagged) ? alpha : vec(found["effective_alpha"])
-    lift_coefficient = found["polar_lines"][1, :] + found["polar_lines"][2, :] .* read_at
-    speed = norm.(eachcol(found["inflow_b"] + found["p.induced_vel"]))
+function wing_solution(model::Model, x, p, wing)
+    read_at = "effective_alpha" in fields(model) ? "effective_alpha" : "alpha"
+    of = wing_fields(model, x, p, wing, "le_b", "te_b", "alpha", "polar_lines", "inflow_b",
+                     "p.induced_vel", "panel_force_le", "panel_force_te", read_at)
+    le, te = middles(of("le_b", "sections")), middles(of("te_b", "sections"))
+    lines = of("polar_lines", "panels")
+    lift_coefficient = lines[1, :] + lines[2, :] .* vec(of(read_at, "panels"))
+    speed = norm.(eachcol(of("inflow_b", "panels") + of("p.induced_vel", "panels")))
     chord = norm.(eachcol(te - le))
-    return (; y=(le[2, :] + te[2, :]) / 2, angle_of_attack=rad2deg.(alpha),
-            lift_coefficient, circulation=speed .* chord .* lift_coefficient / 2,
-            force=norm.(eachcol(found["panel_force_le"] + found["panel_force_te"])))
+    force = of("panel_force_le", "panels") + of("panel_force_te", "panels")
+    return (; y=(le[2, :] + te[2, :]) / 2,
+            angle_of_attack=rad2deg.(vec(of("alpha", "panels"))), lift_coefficient,
+            circulation=speed .* chord .* lift_coefficient / 2, force=norm.(eachcol(force)))
 end
 
-function plot_wing(model::Model, x=nothing, p=nothing; size=(800, 900))
-    solution = wing_solution(model, x, p)
+function plot_wing(model::Model, x=nothing, p=nothing; wing=nothing, size=(800, 900))
+    wings = chosen_wings(model, wing)
+    isnothing(wing) && filter!(k -> !isempty(wing_columns(model, k, "panels")), wings)
+    isempty(wings) && throw(ArgumentError("no wing has panels"))
+    solutions = [wing_solution(model, x, p, k) for k in wings]
+    names = length(wings) == 1 ? [nothing] : wing_names(model)[wings]
     with_theme(THEME) do
         fig = Figure(; size)
         for (row, (name, label)) in enumerate(pairs(WING_LABELS))
             ax = Axis(fig[row, 1]; ylabel=label)
-            scatterlines!(ax, solution.y, getproperty(solution, name);
-                          linewidth=STYLE.line, markersize=STYLE.point)
+            for (solution, of_wing) in zip(solutions, names)
+                scatterlines!(ax, solution.y, getproperty(solution, name);
+                              linewidth=STYLE.line, markersize=STYLE.point, label=of_wing)
+            end
         end
         panels = flat_axes(fig)
         linkxaxes!(panels...)
         hidexdecorations!.(panels[1:end-1]; grid=false)
         panels[end].xlabel = "along the span, y [m]"
+        length(wings) > 1 && Legend(fig[1, 2], panels[1])
         return fig
     end
 end
@@ -412,10 +454,11 @@ end
 """The coordinates across and up the figure, of x, y and z, as the wing is seen."""
 const VIEWS = (front=(2, 3), side=(1, 3), top=(2, 1))
 
-function plot_body_frame(model::Model, x=nothing, p=nothing; dir=:front,
+function plot_body_frame(model::Model, x=nothing, p=nothing; wing=1, dir=:front,
                          extra_points=nothing, size=(800, 600))
     haskey(VIEWS, dir) || throw(ArgumentError("dir is one of $(keys(VIEWS))"))
-    found = panel_fields(model, x, p, "strut_le", "strut_te")
+    of = wing_fields(model, x, p, only(chosen_wings(model, wing)), "le_b", "te_b",
+                     "strut_le", "strut_te")
     across, up = VIEWS[dir]
     seen(columns) = Point2d.(columns[across, :], columns[up, :])
     with_theme(THEME) do
@@ -423,10 +466,10 @@ function plot_body_frame(model::Model, x=nothing, p=nothing; dir=:front,
         ax = Axis(fig[1, 1]; aspect=DataAspect(), xlabel="$("xyz"[across]) [m]",
                   ylabel="$("xyz"[up]) [m]")
         for (edge, name) in (("le", "leading edge"), ("te", "trailing edge"))
-            lines!(ax, seen(found["$(edge)_b"]); linewidth=STYLE.line, label=name)
+            lines!(ax, seen(of("$(edge)_b", "sections")); linewidth=STYLE.line, label=name)
         end
-        scatter!(ax, seen([found["strut_le"] found["strut_te"]]); color=STYLE.ink,
-                 markersize=STYLE.marker, label="ends of the struts")
+        scatter!(ax, seen([of("strut_le", "struts") of("strut_te", "struts")]);
+                 color=STYLE.ink, markersize=STYLE.marker, label="ends of the struts")
         isnothing(extra_points) ||
             scatter!(ax, seen(extra_points); color=STYLE.ink, marker=:xcross,
                      markersize=STYLE.marker + 4, label="extra points")

@@ -24,8 +24,8 @@ class Model:
     """The model of a `System`, which later changes of the system do not reach.
 
     With `VortexSettings` the wing's circulation is solved wherever the model is evaluated and
-    at the start of every step; without, the parameters `p.induced_vel` and `p.chord_weight`
-    give its effect.
+    at the start of every step; without, the parameters `p.induced_vel`, `p.chord_weight` and
+    `p.induced_gap` give its effect.
 
     The model's quantities are fields by name, listed in `fields`: `x.*` make up the state, `p.*`
     the parameters, `c.*` further constants and `d.*` the state's rate. A model is used by one
@@ -108,6 +108,14 @@ class Model:
         return [library.symawe_column_name(self.handle, field.encode(), k).decode()
                 for k in range(self.shape(field)[0])]
 
+    def wing_columns(self, wing, part):
+        """The rows that the wing number `wing` has in the fields of a `part` of all wings, which
+        hold those of one wing after the other: `panels`, `sections`, the edges between and
+        beside the panels, `struts` or `pairs`, of a panel and a point its surface loads."""
+        first = c_int()
+        count = library.symawe_wing_columns(self.handle, wing, part.encode(), byref(first))
+        return range(first.value, first.value + count)
+
     def row(self, vector, field, name):
         """As `part`, the one row of the component `name`."""
         return self.part(vector, field)[..., self.names(field).index(name), :]
@@ -167,14 +175,17 @@ class Model:
 
     def find_equilibrium(self, x_guess, p, base_point=None, hold_pose=True, flying=False,
                          turn_rate=0.0, branch=None, rtol=1e-4, max_iterations=200):
-        """The quasi-steady state near `x_guess` and an `Equilibrium` that says how it went.
+        """The quasi-steady state near `x_guess` and an `Equilibrium` that says how it went, or
+        with several wings a list of one for each wing's kite.
 
-        The kite's pose, its elevation, azimuth and heading, is held about the `base_point`, by
-        default the one the wing flies about; without `hold_pose` everything is in balance. The
-        kite is at rest or, `flying`, moves as one piece at the velocity that keeps it from
-        speeding up, starting from that in `x_guess`, while it turns about its tether at
-        `turn_rate` [rad/s], 0 on a great circle. The tethers keep their lengths, so a held pose
-        needs the winches' brakes on; damping against the ground and the wing's lag take no part.
+        The pose of every kite, its elevation, azimuth and heading, is held about the
+        `base_point`, by default the one its wing flies about; without `hold_pose` everything is
+        in balance. What moves belongs to the kite of the wing nearest to it along segments,
+        bodies and tubes. A kite is at rest or, `flying`, moves as one piece at the velocity that
+        keeps it from speeding up, starting from that in `x_guess`, while it turns about its
+        tether at `turn_rate` [rad/s], 0 on a great circle. The tethers keep their lengths, so a
+        held pose needs the winches' brakes on; damping against the ground and the wing's lag
+        take no part.
 
         Where the wing's circulation has several solutions, `branch` `attached` or `stalled`
         starts the search from that of the wing as given at 5 or 20 degrees angle of attack, and
@@ -184,22 +195,22 @@ class Model:
         settings = EquilibriumSettings(hold_pose, base_point and base_point.encode(), flying,
                                        turn_rate, branch and branch.encode(), rtol,
                                        max_iterations)
-        x, found = np.zeros(self.n_states), Equilibrium()
+        n_kites = max(len(self.system.wings), 1)
+        x, found = np.zeros(self.n_states), (Equilibrium * n_kites)()
         library.symawe_find_equilibrium(self.handle, self.checked_state(x_guess),
-                                        self.checked_parameters(p), byref(settings), x,
-                                        byref(found))
-        return x, found
+                                        self.checked_parameters(p), byref(settings), x, found)
+        return x, found[0] if n_kites == 1 else list(found)
 
-    def steer(self, x, p, moment, base_point=None):
-        """The parameters `p` with external loads added that turn the kite with the `moment`
-        [N m] about the line from the `base_point`, by default the one the wing flies about, to
-        its centre of mass in the state `x`, shared by inertia.
+    def steer(self, x, p, moment, base_point=None, wing=0):
+        """The parameters `p` with external loads added that turn the kite of the wing number
+        `wing` with the `moment` [N m] about the line from the `base_point`, by default the one
+        the wing flies about, to its centre of mass in the state `x`, shared by inertia.
 
         The `steering_moment` of an `Equilibrium`, applied anew at every step, flies the kite
         along its path."""
         steered = np.array(self.checked_parameters(p))
         library.symawe_steer(self.handle, self.checked_state(x),
-                             base_point and base_point.encode(), moment, steered)
+                             base_point and base_point.encode(), wing, moment, steered)
         return steered
 
     def find_steady_state(self, x, p, duration=2.0, dt=None):
@@ -221,13 +232,15 @@ class Model:
         return turned
 
     def simulate(self, x, p, torque=None, dt=None, torque_damp=0.9, reposition_every=0,
-                 transforms=()):
+                 transforms=(), go_on=False):
         """The states after each step of `dt` [s] from `x`, a row each. Every winch gets the
         torque that holds it, of which the share `torque_damp` is that of the step before, and
         its number of the step's row of `torque` [N m]. After every `reposition_every` steps,
         unless that is 0, the kite is put back where the `transforms` say, as by
         `reposition`. It is a flight begun at `x`, with a log of its own where one is kept, and
-        checked first as by `check_run`, whose lines it warns of.
+        checked first as by `check_run`, whose lines it warns of. With `go_on` it is the model's
+        flight that is gone on with, one that `simulate` flew or `load_flight` put there, as that
+        call would have with more steps: `x` is not read and the run not checked.
 
         By default `dt` is that of the `sample_freq` of `run` and `torque` nothing for its
         `sim_time`."""
@@ -241,7 +254,7 @@ class Model:
         states = np.zeros((len(torque), self.n_states))
         return self.flown(states, library.symawe_simulate, self.checked_state(x),
                           self.checked_parameters(p), len(torque), dt, torque, torque_damp,
-                          reposition_every, transform_text(transforms), states)
+                          reposition_every, transform_text(transforms), go_on, states)
 
     def flown(self, states, fly, *arguments):
         """The `states` that the library's `fly` stores, those of a flight that fails raised

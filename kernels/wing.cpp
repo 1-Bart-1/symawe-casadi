@@ -245,6 +245,7 @@ const Define flap_of_bodies{{
 
 const std::vector<Quantity> PANEL_WIND = [] {
     std::vector<Quantity> inputs = PANEL_FLOW;
+    inputs.push_back({"induced_gap", 3});
     inputs.push_back({"rho"});
     inputs.push_back({"polar_lines", 6});
     return inputs;
@@ -252,7 +253,8 @@ const std::vector<Quantity> PANEL_WIND = [] {
 const std::vector<Quantity> PANEL_CONSTANTS = {{"force_scale"}};
 
 /// The panel's forces with its polars read where its angle of attack lacks `deficiency` [rad],
-/// and the moment coefficient `more_cm` on top.
+/// turned by the angle of attack in the flow `induced_gap` further, and the moment coefficient
+/// `more_cm` on top.
 std::vector<Output> panel_load_of(const Symbols &q, const SX &deficiency,
                                   const std::function<SX(const PanelAxes &)> &more_cm) {
     PanelAxes panel = axes_of(q);
@@ -261,8 +263,9 @@ std::vector<Output> panel_load_of(const Symbols &q, const SX &deficiency,
     auto coefficient = [&](int k) {
         return lines(2 * k) + lines(2 * k + 1) * (alpha - deficiency);
     };
+    SX direction = panel_angle_of_attack(panel, inflow + q["induced_gap"]);
     auto [force_le, force_te] =
-        panel_forces(panel, inflow, q["rho"], alpha, coefficient(0), coefficient(1),
+        panel_forces(panel, inflow, q["rho"], direction, coefficient(0), coefficient(1),
                      coefficient(2) + more_cm(panel), q["force_scale"]);
     return {{"force_le", force_le}, {"force_te", force_te}};
 }

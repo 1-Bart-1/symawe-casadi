@@ -14,7 +14,7 @@ export System, read_system, read_project, project_file, write_system, component_
     property_names, ends, add_mesh!, split_lines!, split_tubes!, remove_wing!,
     use_live_polars!, place!, load_laws, cmake_dir
 export Model, VortexSettings, fields, free_points, state, present_state, parameters, part,
-    column_names
+    column_names, wing_columns
 export evaluate, rate, linearize, find_equilibrium, steer, find_steady_state, Equilibrium,
     reposition, start!, step!, fly!, set_timed!, statistics
 export rate!, jacobian!, jacobian_prototype, refresh!, holds_anything
@@ -276,8 +276,8 @@ end
 """
     use_live_polars!(system; model_size="xlarge")
 
-Fly the wing, one of `aero_mode` pressure, by polars and pressures that NeuralFoil's network
-of `model_size`, "xxsmall" to "xxxlarge", gives as its ribs bend, in place of the mesh's
+Fly the wings of `aero_mode` pressure by polars and pressures that NeuralFoil's network of
+`model_size`, "xxsmall" to "xxxlarge", gives as their ribs bend, in place of their meshes'
 tables.
 """
 function use_live_polars!(system::System; model_size="xlarge")
@@ -323,21 +323,39 @@ struct VortexOptions
     viscosity::Cdouble
     elliptic_start::Cint
     lifting_line::Cint
+    correct_aoa::Cint
+    smallest_circulation::Cdouble
+    patience::Cint
+    improvement::Cdouble
+    anderson_depth::Cint
+    anderson_mixing::Cdouble
+    anderson_falls_back::Cint
+    newton_iterations::Cint
+    pseudo_time_step::Cdouble
+    newton_falls_back::Cint
+    from_last::Cint
 end
 
 """
-    VortexSettings(system=nothing; relaxation, rtol, max_iterations, core_fraction, loop,
-                   viscosity, elliptic_start, lifting_line)
+    VortexSettings(system=nothing; settings...)
 
-How a wing's circulation is solved: the factor of each update, the unrelaxed change to stop
-at over the largest circulation, the iterations allowed and the core radius of a bound
-vortex over its length; the `loop`, 0 for relaxed fixed-point iteration, 1 for the same
-accelerated (Anderson) and 2 for Newton's method; the factor `viscosity` of the artificial
-viscosity along the span where a panel is past stall, 0 for none; whether a solve from no
-circulation starts from an elliptic one; and whether the panels see the flow at their
-aerodynamic centres, of the trailed vortices alone (`lifting_line`). What is not given takes
-the library's default, or with a `system` what the `solver_settings` of its wing's
-VortexStepMethod settings say.
+How a wing's circulation is solved. `relaxation` is the factor of each update, 0 for 0.8 of
+the largest that is stable in attached flow, `rtol` the unrelaxed change to stop at over the
+largest circulation or `smallest_circulation` [m^2/s], `max_iterations` those allowed and
+`core_fraction` the core radius of a bound vortex over its length. `loop` is 0 for relaxed
+fixed-point iteration, 1 for the same accelerated (Anderson, mixing `anderson_depth` updates
+and taking the share `anderson_mixing` of that) and 2 for Newton's method (of
+`newton_iterations` and a `pseudo_time_step` where it stalls); with `anderson_falls_back` or
+`newton_falls_back` the relaxed loop follows where they fail, and a relaxed loop that fails
+runs once more with half the relaxation or the stable one. A loop stops where the change has
+not fallen by the share `improvement` in `patience` iterations, 0 for never. `viscosity` is
+the factor of the artificial viscosity along the span where a panel is past stall, 0 for
+none. A solve starts from the circulation of the last one unless `from_last` is 0, and with
+`elliptic_start` one from no circulation starts from an elliptic one. With `lifting_line`
+the panels see the flow at their aerodynamic centres, of the trailed vortices alone, and
+with `correct_aoa` the forces turn by the angle of attack at the aerodynamic centres, in the
+flow of the curved bound vortex as well. What is not given takes the library's default, or
+with a `system` what the `solver_settings` of its wing's VortexStepMethod settings say.
 """
 struct VortexSettings
     options::VortexOptions
@@ -358,8 +376,8 @@ The model x' = f(x, p) of a [`System`](@ref), which later changes of the system 
 reach.
 
 With [`VortexSettings`](@ref) as `vortex` the wing's circulation is solved wherever the
-model is evaluated and at the start of every step; without, the parameters `p.induced_vel`
-and `p.chord_weight` give its effect.
+model is evaluated and at the start of every step; without, the parameters `p.induced_vel`,
+`p.chord_weight` and `p.induced_gap` give its effect.
 
 The model's quantities are [`fields`](@ref) by name: `x.*` make up the state, `p.*` the
 parameters, `c.*` further constants and `d.*` the state's rate. A model is used by one task
@@ -432,8 +450,9 @@ the bounds `abs_tol` and `rel_tol` of the local error of every state, the steps 
 A step solves what it holds of the wing's aerodynamics where it is the first of its flight
 or `aero_interval` steps after the last that did, 0 for never again; others go by that last
 solve. So does, with `aero_keep_last` not 0, a step whose solve fails, with a warning once a
-flight. In an apparent wind of less than `min_wind` [m/s] a wing has no wake, and no forces
-where it holds them.
+flight. From a mean apparent wind of `min_wind` [m/s] on a wing has all of its wake, below
+half of it none, and no forces where it holds them, and in between a share that rises
+smoothly.
 """
 struct RunSettings
     model::Model
@@ -526,6 +545,20 @@ function column_names(model::Model, field)
     name(k) = @ccall library.symawe_column_name(model::Ptr{Cvoid}, field::Cstring,
                                                 k::Cint)::Cstring
     return [unsafe_string(checked(name(k))) for k in 0:layout(model, field)[2]-1]
+end
+
+"""
+    wing_columns(model, wing, part)
+
+The columns that the wing number `wing` has in the fields of a `part` of all wings, which
+hold those of one wing after the other: `"panels"`, `"sections"`, the edges between and
+beside the panels, `"struts"` or `"pairs"`, of a panel and a point that its surface loads.
+"""
+function wing_columns(model::Model, wing, part)
+    first = Ref{Cint}()
+    count = checked(@ccall library.symawe_wing_columns(
+        model::Ptr{Cvoid}, (wing - 1)::Cint, part::Cstring, first::Ref{Cint})::Cint)
+    return first[]+1:first[]+count
 end
 
 function with_parts(model, vector, prefix, parts)
@@ -750,7 +783,7 @@ end
 
 """
 How [`find_equilibrium`](@ref) went: whether it `converged`, its Newton `iterations` and the
-largest load left unbalanced, `residual` [N], [N m].
+largest load left unbalanced, `residual` [N], [N m]; and what holds one kite there.
 
 The pose is held against the `moment` [N m] about the base point, of which steering has to
 supply the `steering_moment` about the tether. The kite's centre of mass has the `velocity`
@@ -781,10 +814,12 @@ end
     find_equilibrium(model, x_guess, p; base_point=nothing, hold_pose=true, flying=false,
                      turn_rate=0, branch=nothing, rtol=1e-4, max_iterations=200)
 
-The quasi-steady state near `x_guess` and an [`Equilibrium`](@ref) that says how it went.
+The quasi-steady state near `x_guess` and an [`Equilibrium`](@ref) that says how it went, or
+with several wings a vector of one for each wing's kite.
 
-The kite's pose, its elevation, azimuth and heading, is held about the `base_point`, by
-default the one the wing flies about; without `hold_pose` everything is in balance. The kite
+The pose of every kite, its elevation, azimuth and heading, is held about the `base_point`,
+by default the one its wing flies about; without `hold_pose` everything is in balance. What
+moves belongs to the kite of the wing nearest to it along segments, bodies and tubes. A kite
 is at rest or, `flying`, moves as one piece at the velocity that keeps it from speeding up,
 starting from that in `x_guess`, while it turns about its tether at `turn_rate` [rad/s], 0 on
 a great circle. The tethers keep their lengths, so a held pose needs the winches' brakes on;
@@ -799,7 +834,8 @@ times the kite's weight, the air's load and the external loads.
 function find_equilibrium(model::Model, x_guess, p; base_point=nothing, hold_pose=true,
                           flying=false, turn_rate=0, branch=nothing, rtol=1e-4,
                           max_iterations=200)
-    x, found = zeros(model.n_states), Ref{Equilibrium}()
+    x = zeros(model.n_states)
+    found = Vector{Equilibrium}(undef, max(length(model.system.wings), 1))
     names = map(name -> isnothing(name) ? nothing : String(name), (base_point, branch))
     x_guess, p = given_state(model, x_guess), given_parameters(model, p)
     GC.@preserve names begin
@@ -811,27 +847,27 @@ function find_equilibrium(model::Model, x_guess, p; base_point=nothing, hold_pos
         checked(@ccall library.symawe_find_equilibrium(
             model::Ptr{Cvoid}, x_guess::Ptr{Cdouble}, p::Ptr{Cdouble},
             settings::Ref{EquilibriumSettings}, x::Ptr{Cdouble},
-            found::Ref{Equilibrium})::Cint)
+            found::Ptr{Equilibrium})::Cint)
     end
-    return x, found[]
+    return x, length(found) == 1 ? only(found) : found
 end
 
 """
-    steer(model, x, p, moment; base_point=nothing)
+    steer(model, x, p, moment; base_point=nothing, wing=1)
 
-The parameters `p` with external loads added that turn the kite with the `moment` [N m]
-about the line from the `base_point`, by default the one the wing flies about, to its centre
-of mass in the state `x`, shared by inertia.
+The parameters `p` with external loads added that turn the kite of the wing number `wing`
+with the `moment` [N m] about the line from the `base_point`, by default the one the wing
+flies about, to its centre of mass in the state `x`, shared by inertia.
 
 The `steering_moment` of an [`Equilibrium`](@ref), applied anew at every step, flies the kite
 along its path.
 """
-function steer(model::Model, x, p, moment; base_point=nothing)
+function steer(model::Model, x, p, moment; base_point=nothing, wing=1)
     steered = copy(given_parameters(model, p))
     name = isnothing(base_point) ? C_NULL : String(base_point)
     checked(@ccall library.symawe_steer(
         model::Ptr{Cvoid}, given_state(model, x)::Ptr{Cdouble}, name::Cstring,
-        moment::Cdouble, steered::Ptr{Cdouble})::Cint)
+        (wing - 1)::Cint, moment::Cdouble, steered::Ptr{Cdouble})::Cint)
     return steered
 end
 
@@ -866,17 +902,19 @@ end
 
 """
     simulate!(model, x, p, torque=nothing, dt=1 / model.run.sample_freq; torque_damp=0.9,
-              reposition_every=0, transforms=())
+              reposition_every=0, transforms=(), go_on=false)
 
 The states after each step of `dt` [s] from `x`, a column each. Every winch gets the torque
 that holds it, of which the share `torque_damp` is that of the step before, and its number
 of the step's column of `torque` [N m]. After every `reposition_every` steps, unless that is
 0, the kite is put back where the `transforms` say, as by [`reposition`](@ref). Without a
 `torque`, it is nothing for the `sim_time` of `model.run`. The run is checked first as by
-[`check_run`](@ref), whose lines it warns of.
+[`check_run`](@ref), whose lines it warns of. With `go_on` it is the model's flight that is
+gone on with, one that `simulate!` flew or [`load_flight!`](@ref) put there, as that call
+would have with more steps: `x` is not read and the run not checked.
 """
 function simulate!(model::Model, x, p, torque=nothing, dt=1 / model.run.sample_freq;
-                   torque_damp=0.9, reposition_every=0, transforms=())
+                   torque_damp=0.9, reposition_every=0, transforms=(), go_on=false)
     n_winches = layout(model, "p.torque")[2]
     torque = @something torque zeros(n_winches, round(Int, model.run.sim_time / dt))
     n_steps = size(torque, 2)
@@ -886,7 +924,7 @@ function simulate!(model::Model, x, p, torque=nothing, dt=1 / model.run.sample_f
         model::Ptr{Cvoid}, given_state(model, x)::Ptr{Cdouble},
         given_parameters(model, p)::Ptr{Cdouble}, n_steps::Cint, dt::Cdouble,
         torque::Ptr{Cdouble}, torque_damp::Cdouble, reposition_every::Cint,
-        transform_text(transforms)::Cstring, states::Ptr{Cdouble})::Cint)
+        transform_text(transforms)::Cstring, go_on::Cint, states::Ptr{Cdouble})::Cint)
 end
 
 """

@@ -196,6 +196,36 @@ def test_a_flight_resumed_from_a_file_equals_the_uninterrupted_one_to_the_last_b
         Model(hanging_line(5)).load_flight(tmp_path / "flight.json")
 
 
+@pytest.mark.parametrize("aero_solve", Model.AERO_SOLVES)
+def test_a_simulation_gone_on_with_from_a_file_equals_the_uninterrupted_one_to_the_last_bit(
+        tmp_path, aero_solve):
+    def kite():
+        model = Model(ribbed_wing(TURNED, ribbed_mesh()), VortexSettings(), aero_solve=aero_solve)
+        model.keep_log("p.torque", "p.induced_vel")
+        return model
+
+    aside = dict(base_point="ground", rot_point="rib1_0", elevation=60.0, azimuth=5.0, heading=0.0)
+    torque = np.linspace(0.0, 0.2, 9)[:, None]
+    options = dict(dt=0.01, torque_damp=0.5, reposition_every=3, transforms=[aside])
+    whole, first, resumed, restarted = kite(), kite(), kite(), kite()
+    p = whole.parameters()
+    whole.part(p, "p.winch_brake")[:] = 0
+    states = whole.simulate(None, p, torque, **options)
+    first.simulate(None, p, torque[:5], **options)
+    first.save_flight(tmp_path / "flight.json")
+    resumed.load_flight(tmp_path / "flight.json")
+    assert np.array_equal(resumed.simulate(None, p, torque[5:], go_on=True, **options),
+                          states[5:])
+    for field in ("p.torque", "p.induced_vel"):
+        assert np.array_equal(resumed.log[field], whole.log[field][5:])
+    assert resumed.flight_time == whole.flight_time
+    assert np.ptp(whole.part(states, "x.tether_len")) > 1e-6
+    restarted.load_flight(tmp_path / "flight.json")
+    assert not np.array_equal(restarted.simulate(None, p, torque[5:], **options), states[5:])
+    with pytest.raises(LibraryError, match="is not that of a simulation"):
+        kite().simulate(None, p, torque[5:], go_on=True, **options)
+
+
 @pytest.mark.parametrize("simulated", [False, True])
 def test_the_steps_flown_before_one_fails_are_kept_and_the_failure_raised(simulated):
     model = Model(reeled_line())

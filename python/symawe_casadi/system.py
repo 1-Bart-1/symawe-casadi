@@ -131,9 +131,9 @@ class System:
         library.symawe_remove_wing(self.whole())
 
     def use_live_polars(self, model_size="xlarge"):
-        """Fly the wing, one of `aero_mode` pressure, by polars and pressures that NeuralFoil's
-        network of `model_size`, "xxsmall" to "xxxlarge", gives as its ribs bend, in place of the
-        mesh's tables."""
+        """Fly the wings of `aero_mode` pressure by polars and pressures that NeuralFoil's
+        network of `model_size`, "xxsmall" to "xxxlarge", gives as their ribs bend, in place of
+        their meshes' tables."""
         with networks() as directory:
             library.symawe_use_live_polars(self.whole(), bytes(directory), model_size.encode())
 
