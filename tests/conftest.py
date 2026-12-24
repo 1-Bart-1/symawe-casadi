@@ -96,6 +96,7 @@ def ribbed_mesh(n_panels=6, alpha=np.radians(np.arange(-30.0, 31.0, 2.0)), delta
     tables = coefficients(over) if delta is None else coefficients(*over)
     mesh = dict(alpha=alpha.tolist(), strut_left=left.tolist(),
                 strut_weight=(left + 1 - place).tolist(), spanwise_b=[0, 1, 0], force_scale=1.0,
+                spanwise_panel_distribution="UNCHANGED",
                 inflow_le_frac=0.25, chord_weight=[0.5] * n_panels,
                 le_offset_b=np.zeros((n_panels + 1, 3)).tolist(),
                 te_offset_b=np.zeros((n_panels + 1, 3)).tolist(),

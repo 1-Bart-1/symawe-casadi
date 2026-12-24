@@ -6,6 +6,7 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <map>
 #include <stdexcept>
 
 #include "airfoil/polar_files.hpp"
@@ -62,9 +63,8 @@ VectorXd angles(double first, double last, double step) {
 /// How the settings of a wing lay panels over it and find its polars.
 struct Settings {
     std::string geometry, obj; ///< files they name
-    std::string distribution = "LINEAR";
+    std::optional<SectionLaw> law = SectionLaw{VSM_UNIFORM, 0};
     int n_panels = 40;
-    double billowing = 0;
     bool keeps_polars = false; ///< of the aerodynamic geometry, where the struts are others
     std::string model_size = "large";
     double reynolds = 1e6;
@@ -127,21 +127,13 @@ Settings read_settings(const std::string &path) {
     if (!settings.geometry.empty() && !settings.obj.empty())
         wing["obj_file"].refuse("is given with a geometry_file");
     if (wing["n_panels"].given()) settings.n_panels = wing["n_panels"].integer();
-    if (Value name = wing["spanwise_panel_distribution"]; name.given()) {
-        settings.distribution = name.text();
-        constexpr const char *KNOWN[] = {"LINEAR", "COSINE", "SPLIT_PROVIDED", "UNCHANGED",
-                                         "BILLOWING"};
-        if (std::ranges::count(KNOWN, settings.distribution) == 0)
-            name.refuse("is " + name.text()
-                        + ", none of LINEAR, COSINE, SPLIT_PROVIDED, UNCHANGED, BILLOWING");
-    }
+    if (wing["spanwise_panel_distribution"].given()) settings.law = section_law(wing);
     if (Value along = wing["spanwise_direction"];
         along.given() && along.numbers() != std::vector<double>{0, 1, 0})
         along.refuse("must be [0, 1, 0]");
     if (!wing["remove_nan"].truth(true))
         wing["remove_nan"].refuse("is false, but no wing flies by polars with gaps");
     settings.keeps_polars = wing["use_prior_polar"].truth(false);
-    settings.billowing = wing["billowing_percentage"].number(0) / 100;
     double &crease = settings.sweep.deflection.crease_frac;
     crease = wing["crease_frac"].number(crease);
     if (wing["airfoil"].given())
@@ -383,8 +375,7 @@ Laid lay(const Matrix3Xd &le, const Matrix3Xd &te, int n_panels,
 /// The law by which `settings` lay panels over `n` sections, none where each panel lies between
 /// two of them.
 std::optional<SectionLaw> law_of(const Settings &settings, int n) {
-    if (settings.distribution == "UNCHANGED" || n == settings.n_panels + 1) return {};
-    return section_law(settings.distribution, settings.billowing);
+    return n == settings.n_panels + 1 ? std::nullopt : settings.law;
 }
 
 /// How far the edges of the sections `laid` over the struts of `mesh` are from the lines between
@@ -595,11 +586,19 @@ Path named_geometry(const Settings &settings, const Path &settings_path) {
 
 } // namespace
 
-SectionLaw section_law(const std::string &distribution, double billowing) {
-    int spacing = distribution == "LINEAR"   ? VSM_UNIFORM
-                  : distribution == "COSINE" ? VSM_COSINE
-                                             : VSM_SPLIT;
-    return {spacing, distribution == "BILLOWING" ? billowing : 0};
+std::optional<SectionLaw> section_law(const Value &named) {
+    Value name = named["spanwise_panel_distribution"];
+    const std::map<std::string, int> spacings = {{"LINEAR", VSM_UNIFORM},
+                                                 {"COSINE", VSM_COSINE},
+                                                 {"SPLIT_PROVIDED", VSM_SPLIT},
+                                                 {"BILLOWING", VSM_SPLIT}};
+    std::string distribution = name.text();
+    if (distribution == "UNCHANGED") return {};
+    if (!spacings.contains(distribution))
+        name.refuse("is " + distribution
+                    + ", none of LINEAR, COSINE, SPLIT_PROVIDED, UNCHANGED, BILLOWING");
+    double billowing = named["billowing_percentage"].number(0) / 100;
+    return SectionLaw{spacings.at(distribution), distribution == "BILLOWING" ? billowing : 0};
 }
 
 std::array<Matrix3Xd, 2> lay_offsets(const AeroMesh &mesh, const Matrix3Xd &strut_le,

@@ -750,7 +750,9 @@ std::vector<std::shared_ptr<const vsm::SectionAero>> read_surfaces(const Value &
     return surfaces;
 }
 
-AeroMesh read_mesh(const Value &mesh, const std::vector<Point> &points) {
+/// The mesh that the conditions give a wing, which lays its sections again by the law the mesh
+/// names if it is `of_points`.
+AeroMesh read_mesh(const Value &mesh, const std::vector<Point> &points, bool of_points) {
     Index index;
     for (const Point &point : points) index.emplace(point.name, index.size());
     AeroMesh read{.strut_le = find_all(index, mesh["strut_le"]),
@@ -773,8 +775,7 @@ AeroMesh read_mesh(const Value &mesh, const std::vector<Point> &points) {
                                std::pair("cm", &read.cm)})
         *table = read_polar(mesh[name], read.alpha_grid.size(), read.deflections.size());
     if (Value surface = mesh["surface"]; surface.given()) read.surfaces = read_surfaces(surface);
-    if (Value distribution = mesh["spanwise_panel_distribution"]; distribution.given())
-        read.law = section_law(distribution.text(), mesh["billowing_percentage"].number(0) / 100);
+    if (of_points) read.law = section_law(mesh);
     size_t n_struts = read.strut_le.size(), n_sections = read.n_panels() + 1;
     bool fits = n_struts == read.strut_te.size()
                 && (read.surfaces.empty() || read.surfaces.size() == n_struts)
@@ -838,7 +839,7 @@ void apply_conditions(KiteSystem &system, const Document &conditions) {
     }
     if (Value mesh = conditions["mesh"]; mesh.given()) {
         if (!system.wing) mesh.refuse("is given for a structure without a wing");
-        system.wing->mesh = read_mesh(mesh, system.points);
+        system.wing->mesh = read_mesh(mesh, system.points, system.wing->body < 0);
     }
     if (system.wing) check_mesh(*system.wing);
 }

@@ -99,8 +99,7 @@ def test_a_linearization_follows_the_sections_as_they_are_laid(v3):
     by_state, by_parameters = model.linearize(x, p, *loads)
     error = np.abs(by_state @ moving - change(model)).max()
     assert error < 1e-7 * np.abs(change(model)).max()
-    mesh = {key: value for key, value in v3["conditions"]["mesh"].items()
-            if key not in ("spanwise_panel_distribution", "billowing_percentage")}
+    mesh = {**v3["conditions"]["mesh"], "spanwise_panel_distribution": "UNCHANGED"}
     as_built = recorded_model({**recording, "conditions": {**v3["conditions"], "mesh": mesh}})
     assert np.abs(change(as_built) - change(model)).max() > 1e5 * error
     found = np.concatenate([model.part(np.arange(model.n_parameters), f"p.{name}").ravel()

@@ -2,11 +2,14 @@
 #pragma once
 
 #include <array>
+#include <optional>
 #include <string>
 
 #include "system.hpp"
 
 namespace symawe {
+
+class Value;
 
 /// Give the wing of `system` the mesh of its aerodynamic geometry, unless it has one or flies
 /// without panels. No file is read that nothing needs.
@@ -29,9 +32,9 @@ void add_mesh(KiteSystem &system, const std::string &geometry, const std::string
 void add_project_mesh(KiteSystem &system, const std::string &project,
                       const std::string &networks);
 
-/// The law of a `distribution` of panels that VortexStepMethod's settings name, `billowing` a
-/// share of the trailing edge's length.
-SectionLaw section_law(const std::string &distribution, double billowing);
+/// The law that the `spanwise_panel_distribution` and `billowing_percentage` of a wing's
+/// VortexStepMethod settings or of a mesh name, none where its sections stay as they are given.
+std::optional<SectionLaw> section_law(const Value &named);
 
 /// The offsets [m] of the leading and trailing edges of a mesh's sections from the lines between
 /// its struts, whose edges are at `strut_le` and `strut_te`, as its law lays them there.

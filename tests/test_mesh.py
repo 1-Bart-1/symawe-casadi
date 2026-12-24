@@ -453,6 +453,15 @@ def test_files_that_cannot_be_flown_are_refused_by_name(airfoil, settings, messa
                          write_settings(tmp_path, **settings))
 
 
+@pytest.mark.parametrize("law, message", [
+    ({}, "spanwise_panel_distribution"), (dict(spanwise_panel_distribution="GUESS"), "GUESS")])
+def test_a_mesh_in_the_conditions_must_name_how_its_sections_are_laid(law, message):
+    mesh = {key: value for key, value in ribbed_mesh().items()
+            if key != "spanwise_panel_distribution"}
+    with pytest.raises(LibraryError, match=message):
+        flown({**mesh, **law})
+
+
 def test_a_geometry_of_other_sections_needs_the_settings_to_lay_its_airfoils(tmp_path):
     geometry = write_geometry(tmp_path, [("inviscid", {})], ys=[1.0, 0.5, 0.0, -0.5, -1.0])
     with pytest.raises(LibraryError, match="use_prior_polar"):

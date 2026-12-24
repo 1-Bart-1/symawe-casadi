@@ -26,7 +26,7 @@ function aero_mesh(sam, alpha=nothing)
     polar(coefficient) = [[coefficient(panel, a) for a in alpha] for panel in panels]
     strut_le, strut_te = strut_points(sam, mode)
     wing = mode.vsm_wing
-    return merge(section_maps(maps...), section_law(sam, wing), Dict{String, Any}(
+    return merge(section_maps(maps...), section_law(wing), Dict{String, Any}(
         "strut_le" => strut_le, "strut_te" => strut_te,
         "inflow_le_frac" => 1 - SymbolicAWEModels.COLLOCATION_CHORD_FRAC,
         "chord_weight" => SymbolicAWEModels.corner_chord_weights(mode),
@@ -37,17 +37,10 @@ function aero_mesh(sam, alpha=nothing)
         "cm" => polar(VortexStepMethod.calculate_cm)))
 end
 
-"""How the sections of the VortexStepMethod `wing` are laid over its struts whenever the
-circulation is solved, which is so where the first wing of `sam` is one of points."""
-function section_law(sam, wing)
-    body = SymbolicAWEModels.wing_body(sam, 1)
-    of_points = SymbolicAWEModels.body_dynamics_type(sam, body) ==
-        SymbolicAWEModels.PARTICLE_DYNAMICS
-    of_points || return Dict{String, Any}()
-    return Dict{String, Any}(
-        "spanwise_panel_distribution" => string(wing.spanwise_distribution),
-        "billowing_percentage" => wing.billowing_percentage)
-end
+"The law by which the sections of the VortexStepMethod `wing` are laid over its struts."
+section_law(wing) = Dict{String, Any}(
+    "spanwise_panel_distribution" => string(wing.spanwise_distribution),
+    "billowing_percentage" => wing.billowing_percentage)
 
 """Where the refined sections of a wing are between its struts, as the mesh holds it: the
 strut to the `left` of each, the `weight` of that strut, and the offsets of its edges from
