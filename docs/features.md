@@ -84,7 +84,7 @@ What the packages here offer beside those they replace: SymbolicAWEModels.jl (SA
 | Fly on with the last solve where one fails | `vsm_warn_on_fail` | `run.aero_keep_last`, with a `FlightWarning` once | `tests/test_aero_solve.py::test_a_wing_keeps_its_last_solve_when_one_fails_and_warns_of_it_once` |
 | Least wind in which a wing has a wake | `vsm_min_wind`, a switch at 0.5 m/s | `run.min_wind`, 0.5 m/s: no wake below half of it, all of it from it on, a share that rises smoothly in between | `tests/test_aero_solve.py::test_a_wing_that_holds_its_forces_has_none_below_the_least_wind`, `tests/test_wings.py::test_the_wake_of_a_wing_comes_in_with_its_inflow_without_a_jump_or_a_kink`, `::test_in_a_light_wind_a_wing_is_loaded_by_its_polars_alone` |
 | Still air | loads without a wake | in no flow at all the loads and their derivatives are zero, not NaN; `find_equilibrium` balances a kite hanging in still air | `tests/test_wings.py::test_in_no_flow_a_wing_has_no_load_and_its_derivatives_are_none`, `::test_a_kite_hanging_in_still_air_carries_its_weight` |
-| Options of the wing's solve: loop, artificial viscosity, first circulation, lifting line | `solver_settings` of the solver's settings file | `VortexSettings` with `loop`, `viscosity`, `elliptic_start`, `lifting_line` beside `relaxation`, `rtol`, `max_iterations`, `core_fraction`; `VortexSettings(of=system)` reads them from that block | `tests/test_aero_solve.py::test_a_kite_solves_its_circulation_as_its_vsm_settings_say` |
+| Options of the wing's solve: loop and its numbers, fallback to the relaxed loop, artificial viscosity, first circulation, lifting line, forces turned at the aerodynamic centres | `solver_settings` of the solver's settings file | `VortexSettings`; `VortexSettings(of=system)` reads it from that block by the solver package's own reader, every key of which acts on the kite's solve or is refused by name | `tests/test_aero_solve.py::test_a_kite_solves_its_circulation_as_its_vsm_settings_say`, `::test_with_correct_aoa_the_forces_turn_by_the_angle_at_the_aerodynamic_centres`, `::test_a_wing_that_does_not_start_from_its_last_solve_has_no_memory_of_it`, `vsm/tests/cpp/test_vortex_wing.cpp` |
 | Aerodynamic and drag force of each point, moments of each station | per point and per station | the fields `aero_force` and `drag_force` per point, `station_aero_moment` and `station_tether_moment` per station, and the properties `aero_force`, `drag_force`, `aero_moment`, `tether_moment` | `tests/test_properties.py::test_the_drag_of_a_point_is_apart_from_its_other_loads`, `::test_the_aerodynamic_forces_of_the_points_of_a_wing_add_up_to_the_wings`, `::test_the_moment_of_a_station_is_that_of_the_air_and_that_of_its_other_loads` |
 | Aerodynamics solved on a second core | none | `aero_solve="threaded"`, or `snapshot_aero`, `solve_aero`, `use_aero` | `tests/test_aero_solve.py::test_the_thread_leaves_the_v3_flight_as_it_is_to_the_last_bit` |
 
@@ -108,7 +108,7 @@ What the packages here offer beside those they replace: SymbolicAWEModels.jl (SA
 | Check numbers before a run | at every `init!` | `Model.check_run`, which `Model.simulate` runs itself, warning of what is suspicious; and the reader's checks | `tests/test_run.py::test_all_that_would_break_a_run_is_in_one_message`, `::test_a_simulation_checks_its_run_itself`, `::test_a_rigid_wing_without_stations_is_suspicious` |
 | Save and load a state | `SysState` in an Arrow log | `save_state`, `load_state`, one state as JSON | `tests/test_run.py::test_a_state_is_saved_and_read_back_to_the_last_bit` |
 | Log of a flight: time, states and outputs after every step, saved and loaded | `Logger`, `SysLog`, `save_log`, `load_log` | `Model.keep_log`, `Log`, `Log.save`, `load_log` (`keep_log!`, `save_log`, `load_log` in Julia), one JSON file that both packages read | `tests/test_run.py::test_a_log_keeps_the_time_the_state_and_the_fields_named_after_every_step`, `::test_a_log_of_no_fields_named_keeps_what_the_model_works_out` |
-| Go on with a flight from a file | from a `SysState` of the log | `Model.save_flight`, `Model.load_flight`: the flight goes on to the last bit as it would have, the circulation and a lagged solve included | `tests/test_run.py::test_a_flight_resumed_from_a_file_equals_the_uninterrupted_one_to_the_last_bit` |
+| Go on with a flight from a file | from a `SysState` of the log | `Model.save_flight`, `Model.load_flight`: the flight goes on to the last bit as it would have, the circulation and a lagged solve included, and so does a simulation with `simulate(go_on=True)`, its filtered holding torque in the file | `tests/test_run.py::test_a_flight_resumed_from_a_file_equals_the_uninterrupted_one_to_the_last_bit`, `::test_a_simulation_gone_on_with_from_a_file_equals_the_uninterrupted_one_to_the_last_bit` |
 | The flight until a step fails | `sim!` warns and returns the log so far | `fly` and `simulate` raise `FlightFailed`, which holds the states flown until then; the log keeps them | `tests/test_run.py::test_the_steps_flown_before_one_fails_are_kept_and_the_failure_raised` |
 | Copies of a model in threads | one model per thread | `copy` | `tests/test_model.py::test_copies_of_a_model_fly_apart_in_threads` |
 | Draw a kite in three dimensions | `plot` | `plot_geometry` of a model at a state or of a system, in Julia with MakieControlPlots loaded | `test/plots.jl::"the geometry is drawn where the model has its parts"`, `::"a system is drawn as it is given, its tubes between their bodies"` |
@@ -171,13 +171,12 @@ Recorded again from SymbolicAWEModels.jl on its main branch, flown on the solver
 
 ## Missing or weaker
 
-What a user of a predecessor still cannot do here, or does worse. The first three are the subject of work that is still running; they are listed as the code has them now.
+What a user of a predecessor still cannot do here, or does worse.
 
-In work:
+The wing's solve in a kite:
 
-- `correct_aoa: true` in the `solver_settings` of a kite's VortexStepMethod settings is refused: a kite's forces turn by the angle of attack at the control points only. The solver package itself has the option.
-- Of the solver's keys only those of `VortexSettings` reach a kite's solve. `stagnation_patience` and the `anderson_*` and `newton_*` numbers keep the library's defaults whatever the file says, the artificial damping (`artificial_damping`, `k2`, `k4`) is not read, and the artificial viscosity is refused for polars over a flap's deflection.
-- `simulate` cannot be gone on with in the middle of a run: the holding torque it filters is not saved. A flight of `start`, `step` and `fly` can, with `save_flight` and `load_flight`.
+- `is_with_viscous_drag_correction: true` and `is_with_attached_trailed_force: true` in the `solver_settings` of a kite's VortexStepMethod settings are refused: a kite's panels have neither force. The solver package itself has both.
+- The accelerated loop and Newton's method run with the `relaxation_factor` of the file in a kite; VortexStepMethod.jl runs them with 0.03 whatever the file says. Its check that a root is physical, the induced speed below the onset speed, is not made in a kite's solve.
 
 Files and installing:
 
