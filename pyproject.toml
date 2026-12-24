@@ -13,11 +13,8 @@ requires-python = ">=3.11"
 dependencies = ["numpy", "scipy"]
 
 [project.optional-dependencies]
-test = ["pytest", "pytest-xdist", "pyyaml"]
+test = ["pytest", "pytest-xdist", "pyyaml", "awesio"]
 figures = ["matplotlib"]
-
-[dependency-groups]
-dev = ["awesio"] # whose validator tests/test_documents.py compares with
 
 [tool.scikit-build]
 minimum-version = "build-system.requires"

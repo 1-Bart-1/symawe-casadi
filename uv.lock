@@ -1731,18 +1731,15 @@ figures = [
     { name = "matplotlib" },
 ]
 test = [
+    { name = "awesio" },
     { name = "pytest" },
     { name = "pytest-xdist" },
     { name = "pyyaml" },
 ]
 
-[package.dev-dependencies]
-dev = [
-    { name = "awesio" },
-]
-
 [package.metadata]
 requires-dist = [
+    { name = "awesio", marker = "extra == 'test'", git = "https://github.com/1-Bart-1/awesIO?rev=b2ec826a45a1a9fa72f117cfe7303488d9a87012" },
     { name = "matplotlib", marker = "extra == 'figures'" },
     { name = "numpy" },
     { name = "pytest", marker = "extra == 'test'" },
@@ -1751,9 +1748,6 @@ requires-dist = [
     { name = "scipy" },
 ]
 provides-extras = ["test", "figures"]
-
-[package.metadata.requires-dev]
-dev = [{ name = "awesio", git = "https://github.com/1-Bart-1/awesIO?rev=b2ec826a45a1a9fa72f117cfe7303488d9a87012" }]
 
 [[package]]
 name = "threadpoolctl"
