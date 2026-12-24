@@ -46,6 +46,7 @@ Laid split(int n_given, int n) {
         throw std::invalid_argument(std::to_string(n) + " panels are not a multiple of the "
                                     + std::to_string(pairs) + " given");
     Laid laid;
+    laid.left.reserve(n + 1), laid.weight.reserve(n + 1);
     for (int i = 0; i <= n; i++) {
         int left = std::min(i / parts, pairs - 1);
         laid.left.push_back(left);
@@ -80,13 +81,15 @@ void billow(const Edge &le, const Edge &te, int left, double billowing, int firs
     double wanted = straight / (1 - billowing);
     double amplitude = 2 * std::sqrt(billowing / (1 - billowing));
     for (int iteration = 0; iteration < 50; iteration++) {
-        double excess = arc(amplitude) - wanted, step = 1e-8 * std::max(1.0, amplitude);
+        double length = arc(amplitude), step = 1e-8 * std::max(1.0, amplitude);
+        double excess = length - wanted;
         if (std::fabs(excess) < 1e-12 * wanted) break;
-        double slope = (arc(amplitude + step) - arc(amplitude)) / step;
+        double slope = (arc(amplitude + step) - length) / step;
         if (std::fabs(slope) < 1e-30) break;
         amplitude = std::max(0.0, amplitude - excess / slope);
     }
     std::vector<Vector3d> found;
+    found.reserve(last - first + 1);
     for (int section = first; section <= last; section++)
         found.push_back(turned(section, amplitude));
     for (int section = first; section <= last; section++)

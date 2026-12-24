@@ -36,7 +36,11 @@ struct PanelFlow {
     explicit PanelFlow(int n);
     Numbers chordwise, normal, alpha, speed;
     Numbers target; ///< the circulation that carries the lift
-    std::vector<int> cells; ///< of the polars, where the next search starts
+    /// The line the lift of each lane follows, held while its angle stays in a cell of its table:
+    /// at or above `from` and below `to`.
+    Numbers lift_at, lift_slope, from, to;
+    std::vector<const double *> tables;
+    std::vector<int> cells;
 };
 
 /// The flow `circulation` gives, in whole lanes, and the circulation asked for, unsmoothed.

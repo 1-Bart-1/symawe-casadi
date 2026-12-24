@@ -333,6 +333,7 @@ void VortexWing::solve(const WingFlow &flow, const LiftSampler &sample) {
     WingInFlow wing{n, at("per_ring.chordwise"), at("per_ring.normal"), at("far.chordwise"),
                     at("far.normal"), at("chord"), at("width"), {}, settings.viscosity};
     PanelFlow panels(n);
+    wing.polars.reserve(n);
     if (settings.elliptic_start && circulation.isZero(0))
         circulation = elliptic(flow.le, read("control_point"));
     Numbers gamma(circulation.begin(), circulation.end());
