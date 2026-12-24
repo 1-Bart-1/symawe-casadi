@@ -6,7 +6,7 @@ It reads the awesIO structure document KiteGeometry.jl writes and SymbolicAWEMod
 
 ## Install
 
-Installing builds the library, which takes one to three minutes and needs a C++20 compiler; it is tested with GCC 12 and 14 on x86_64 Linux, the only system it is known to run on. CMake downloads everything else on x86_64 and aarch64 Linux; on another processor, install CasADi's C++ library first. CasADi is only used during this build.
+Installing builds the library, which takes one to three minutes and needs a C++20 compiler; it is tested with GCC 12 to 14 on x86_64 Linux, the only system it is known to run on. Red Hat's GCC 14.2.1 crashes on it; take their GCC 13 there. CMake downloads everything else on x86_64 and aarch64 Linux; on another processor, install CasADi's C++ library first. CasADi is only used during this build.
 
 ```bash
 pip install git+https://github.com/1-Bart-1/symawe-casadi

@@ -40,6 +40,8 @@ test-command = 'python -c "import symawe_casadi"'
 
 [tool.cibuildwheel.linux]
 environment-pass = ["VSM_ARCH"]
+before-all = "dnf install -y gcc-toolset-13-gcc-c++" # 14.2.1, the image's own, crashes on a kernel
+environment = { CC = "/opt/rh/gcc-toolset-13/root/usr/bin/gcc", CXX = "/opt/rh/gcc-toolset-13/root/usr/bin/g++" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
