@@ -51,9 +51,12 @@ def cores():
     return list(kinds.values()) if len(kinds) > 1 else [None, None]
 
 
+def begun_on(core):
+    """What a new process calls first to run on the `core` alone, or None for any core."""
+    return None if core is None else lambda: os.sched_setaffinity(0, {core})
+
+
 def test_calls_give_the_same_bits_in_every_process_on_every_kind_of_core():
-    def begun_on(core):
-        return None if core is None else lambda: os.sched_setaffinity(0, {core})
     runs = [subprocess.Popen([sys.executable, __file__], stdout=subprocess.PIPE, text=True,
                              env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
                              preexec_fn=begun_on(core)) for core in cores()]
