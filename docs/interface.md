@@ -16,6 +16,7 @@ A call gives the same bits whenever it is repeated with the same build of the li
 | write it, with its wing or without | `symawe_write_system`, `symawe_remove_wing` | `System.document`, `write`, `remove_wing` | `write_system`, `remove_wing!` |
 | names of its components | `symawe_count`, `symawe_name` | `System.names` | `component_names` |
 | what its segments and tubes join | `symawe_ends` | `System.ends` | `ends` |
+| the centre line of every tube between its bodies | `symawe_tube_lines` | `System.tube_lines` | `tube_lines` |
 | numbers of a system or of a model, read and changed where they are | `symawe_find_property`, `symawe_property_name`, `symawe_model_system` | `System.segments[...]`, `Model.system` | `system.segments[...]`, `model.system`, `property_names` |
 | assemble a model, copy it | `symawe_build_model`, `symawe_copy_model` | `Model`, `Model.copy` | `Model`, `copy` |
 | how a model is flown | `symawe_run` | `Model.run` | `model.run` |

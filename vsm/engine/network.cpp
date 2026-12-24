@@ -200,21 +200,28 @@ void Network::look_up(const std::string &target, const std::vector<std::string> 
 }
 
 MatrixXd evaluate(const compiled_kernel &kernel, const std::vector<MatrixXd> &inputs) {
-    int n_in = 0, n_out = 0, count = inputs.at(0).cols();
-    for (const MatrixXd &input : inputs) n_in += input.rows();
+    int n_out = 0, count = inputs.at(0).cols();
     for (int k = 0; k < kernel.n_outputs; k++) n_out += kernel.outputs[k].size;
-    MatrixXd stacked(n_in, count), result(n_out, count);
-    for (int first = 0; const MatrixXd &input : inputs) {
-        stacked.middleRows(first, input.rows()) = input;
-        first += input.rows();
-    }
+    auto stacked = [&](size_t from, size_t to) {
+        int n = 0;
+        for (size_t k = from; k < to; k++) n += inputs[k].rows();
+        MatrixXd all(n, count);
+        for (int first = 0; from < to; first += inputs[from++].rows())
+            all.middleRows(first, inputs[from].rows()) = inputs[from];
+        return all;
+    };
+    MatrixXd taken = stacked(0, kernel.n_inputs), held = stacked(kernel.n_inputs, inputs.size());
+    MatrixXd result(n_out, count);
     using Lanes = Eigen::Matrix<double, LANES, Eigen::Dynamic>;
-    Lanes in(LANES, n_in), out(LANES, n_out);
+    Lanes in(LANES, taken.rows()), constants(LANES, held.rows()), out(LANES, n_out);
     for (int first = 0; first < count; first += LANES) {
         int used = std::min(LANES, count - first);
-        for (int lane = 0; lane < LANES; lane++)
-            in.row(lane) = stacked.col(first + std::min(lane, used - 1)).transpose();
-        kernel.values(in.data(), nullptr, out.data());
+        for (int lane = 0; lane < LANES; lane++) {
+            int column = first + std::min(lane, used - 1);
+            in.row(lane) = taken.col(column).transpose();
+            constants.row(lane) = held.col(column).transpose();
+        }
+        kernel.values(in.data(), constants.data(), out.data());
         result.middleCols(first, used) = out.topRows(used).transpose();
     }
     return result;

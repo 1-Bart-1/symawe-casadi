@@ -11,7 +11,7 @@ using symawe_casadi_jll: libsymawe_casadi, libsymawe_casadi_path
 import CommonSolve: step! # the one of SciML's solvers, so that both can be used together
 
 export System, read_system, read_project, project_file, write_system, component_names,
-    property_names, ends, add_mesh!, split_lines!, split_tubes!, remove_wing!,
+    property_names, ends, tube_lines, add_mesh!, split_lines!, split_tubes!, remove_wing!,
     use_live_polars!, place!, load_laws, cmake_dir
 export Model, VortexSettings, fields, free_points, state, present_state, parameters, part,
     column_names, wing_columns
@@ -236,6 +236,23 @@ function ends(system::Handle, kind)
                                            view(joined, :, index)::Ptr{Cint})::Cint)
     end
     return Int.(joined) .+ 1
+end
+
+"""
+    tube_lines(system, body_pos, body_quat; parts=12)
+
+The centre line of every tube of a system whose bodies are at `body_pos` [m] and
+`body_quat`, a column per body: where a point riding the tube is at each of `parts` equal
+parts of its chord, their ends included, 3 by `parts + 1` by the number of tubes.
+"""
+function tube_lines(system::Handle, body_pos, body_quat; parts=12)
+    n_bodies = count_of(system, "bodies")
+    places = zeros(3, parts + 1, count_of(system, "tubes"))
+    checked(@ccall library.symawe_tube_lines(
+        system::Ptr{Cvoid}, doubles(body_pos, (3, n_bodies), "positions")::Ptr{Cdouble},
+        doubles(body_quat, (4, n_bodies), "quaternions")::Ptr{Cdouble}, parts::Cint,
+        places::Ptr{Cdouble})::Cint)
+    return places
 end
 
 """
