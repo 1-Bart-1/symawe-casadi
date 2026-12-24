@@ -218,8 +218,8 @@ function lines_of(model, output, values)
     for name in chosen, row in 1:n_rows
         column = findfirst(==(name), names)
         isnothing(column) && throw(KeyError(name))
-        part = n_rows == 1 ? "" : n_rows == 3 ? string("xyz"[row]) : string(row)
-        push!(lines, strip("$name $part") => shown(field, values[row, column, :]))
+        axis = n_rows == 1 ? "" : n_rows == 3 ? string("xyz"[row]) : string(row)
+        push!(lines, strip("$name $axis") => shown(field, values[row, column, :]))
     end
     return lines
 end
@@ -272,8 +272,8 @@ function plot_flight!(fig::Figure, model::Model, states, p=nothing;
     time = dt .* axes(states, 2)
     path = path_axis(fig)
     lines!(path, points_of(found[source][:, column, :]); linewidth=STYLE.line)
-    drawn = [point for plot in path.scene.plots for point in plot[1][]]
-    limits!(path, limits_around(drawn)...)
+    flown = [place for plot in path.scene.plots for place in plot[1][]]
+    limits!(path, limits_around(flown)...)
     for (ax, output) in zip(flat_axes(fig), outputs)
         for (name, values) in lines_of(model, output, found[field_of(output)])
             named = join(filter(!isempty, [something(label, ""), name]), ", ")
