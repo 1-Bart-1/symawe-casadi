@@ -1,10 +1,11 @@
 #include <charconv>
-#include <map>
-#include <tuple>
+#include <functional>
+#include <set>
 #include <stdexcept>
 
-#include "sha256.hpp"
+#include "schema.hpp"
 #include "structure.hpp"
+#include "transforms.hpp"
 
 namespace symawe {
 namespace {
@@ -19,17 +20,7 @@ std::string yaml(double number) {
 }
 
 std::string yaml(bool truth) { return truth ? "true" : "false"; }
-
-std::string yaml(const std::string &text) {
-    std::string quoted = "\"";
-    for (char character : text) {
-        if (character == '"' || character == '\\') quoted += '\\';
-        quoted += character;
-    }
-    return quoted + "\"";
-}
-
-std::string yaml(const char *text) { return yaml(std::string(text)); }
+std::string yaml(const std::string &text) { return quoted(text); }
 
 std::string list(const std::vector<std::string> &items) {
     std::string text = "[";
@@ -44,230 +35,300 @@ std::string yaml(const Eigen::MatrixBase<Derived> &vector) {
     return list(numbers);
 }
 
-std::string yaml(const std::vector<double> &numbers) {
-    return yaml(Eigen::Map<const Eigen::VectorXd>(numbers.data(), numbers.size()));
-}
+const char *const UNSET = "null";
 
-struct Column {
-    const char *header, *unit;
+/// The cells of a row by their headers, and the row of the document that has its others.
+struct Row {
+    int origin = -1;
+    std::vector<std::pair<std::string, std::string>> cells;
+};
+using Rows = std::vector<Row>;
+
+/// A turn and a shift of the world.
+struct Motion {
+    Quaternion turn;
+    Vector3d shift;
+    Vector3d operator()(const Vector3d &pos) const { return turn * pos + shift; }
 };
 
-using Rows = std::vector<std::vector<std::string>>;
+/// Writes the document a system was read from as the system is now.
+class Writer {
+public:
+    explicit Writer(const KiteSystem &system) : system(system), source(*system.document) {}
 
-std::string table(const char *block, const std::vector<Column> &columns, const Rows &rows) {
-    std::vector<std::string> headers, units;
-    for (const Column &column : columns) {
-        headers.push_back(yaml(column.header));
-        units.push_back(yaml(column.unit));
-    }
-    std::string text = std::string(block) + ":\n  headers: " + list(headers) + "\n  units: "
-                       + list(units) + (rows.empty() ? "\n  data: []\n" : "\n  data:\n");
-    for (const std::vector<std::string> &row : rows) text += "    - " + list(row) + "\n";
-    return text;
-}
-
-std::string yaml(const SofteningLaw &law) {
-    static const std::map<Softening, const char *> NAMES = {
-        {Softening::NONE, "none"}, {Softening::ARCTANGENT, "arctangent"},
-        {Softening::EXPONENTIAL, "exponential"}, {Softening::POWER, "power"}};
-    return "{\"softening\": " + yaml(NAMES.at(law.softening)) + ", \"limit\": " + yaml(law.limit)
-           + ", \"knee\": " + yaml(law.knee) + ", \"exponent\": " + yaml(law.exponent)
-           + ", \"knee_slope\": " + yaml(law.knee_slope) + "}";
-}
-
-/// The row of a `tube` between the bodies of the names `bodies`: a Timoshenko tube's own columns
-/// and those of a tube of springs come one after the other, the others' left unset.
-std::vector<std::string> tube_row(const Tube &tube, const std::vector<std::string> &bodies) {
-    static const std::map<TubeModel, const char *> NAMES = {
-        {TubeModel::TIMOSHENKO, "timoshenko"},
-        {TubeModel::TIMOSHENKO_ENERGY, "timoshenko_energy"},
-        {TubeModel::ELASTIC, "elastic"},
-        {TubeModel::ELASTIC_ENERGY, "elastic_energy"}};
-    bool of_springs = tube.model == TubeModel::ELASTIC || tube.model == TubeModel::ELASTIC_ENERGY;
-    std::vector<std::string> row = {yaml(tube.name), list(bodies), yaml(NAMES.at(tube.model)),
-                                    yaml(tube.anchor_a), yaml(tube.anchor_b), yaml(tube.damping)};
-    std::vector<std::string> stiffness = {yaml(tube.axial_stiffness), yaml(tube.shear_stiffness),
-                                          yaml(tube.torsion_stiffness),
-                                          yaml(tube.bending_stiffness_y)};
-    std::vector<std::string> timoshenko(8, "null"), springs(4, "null");
-    if (of_springs) springs = stiffness;
-    if (!of_springs) {
-        timoshenko = stiffness;
-        for (const std::string &more : {yaml(tube.bending_stiffness_z), yaml(tube.shear_coeff),
-                                        yaml(tube.torsion_law), yaml(tube.bending_law)})
-            timoshenko.push_back(more);
-    }
-    row.insert(row.end(), timoshenko.begin(), timoshenko.end());
-    row.insert(row.end(), springs.begin(), springs.end());
-    return row;
-}
-
-/// KiteGeometry's hash of a document's connectivity: for points, bodies and canopy faces in
-/// turn, their count and the one-based rows each segment, tube or face joins.
-std::string connectivity_sha(const KiteSystem &system) {
-    auto joined = [](int a, int b) {
-        return std::to_string(a + 1) + "," + std::to_string(b + 1) + ";";
-    };
-    std::string connectivity = std::to_string(system.points.size()) + ";";
-    for (const Segment &segment : system.segments)
-        connectivity += joined(segment.src, segment.dst);
-    connectivity += std::to_string(system.bodies.size()) + ";";
-    for (const Tube &tube : system.tubes) connectivity += joined(tube.body_a, tube.body_b);
-    return sha256(connectivity + "0;");
-}
-
-/// The points at the start and the end of a chain of segments.
-std::pair<int, int> ends_of(const KiteSystem &system, const Tether &tether) {
-    std::map<int, int> times_met;
-    std::vector<int> met;
-    for (int Segment::*end : {&Segment::src, &Segment::dst})
-        for (int k : tether.segments) {
-            met.push_back(system.segments[k].*end);
-            times_met[met.back()]++;
+    std::string write(const std::string &name) {
+        std::map<std::string, Rows> blocks = {
+            {"materials", as_read("materials")}, {"points", points()},
+            {"segments", segments()},            {"pulleys", as_read("pulleys")},
+            {"tethers", tethers()},              {"winches", winches()},
+            {"bodies", bodies()},                {"tubes", tubes()}};
+        if (system.wing) {
+            blocks["wings"] = wings();
+            for (const char *block : {"spanwise_stations", "canopy_faces"})
+                blocks[block] = as_read(block);
         }
-    std::erase_if(met, [&](int point) { return times_met[point] > 1; });
-    if (met.empty()) throw std::invalid_argument("the tether " + tether.name + " has no ends");
-    return {met.front(), met.back()};
-}
+        for (const Block &block : structure_blocks()) {
+            Table table(source, block.name);
+            std::set<std::string> &of_block = names[block.name];
+            for (const Row &row : blocks[block.name])
+                of_block.insert(cell(block, table, row, "name"));
+        }
+        std::string text;
+        for (const Block &block : structure_blocks())
+            if (const Rows &rows = blocks[block.name]; block.required || !rows.empty())
+                text += table_of(block, rows);
+        for (Node other : source.root().raw().children())
+            if (key_of(other) != "metadata" && !blocks.contains(key_of(other))
+                && !is_block(key_of(other)))
+                text += quoted(key_of(other)) + ": " + flow_text(other) + "\n";
+        Value metadata = source["metadata"];
+        std::string sha = connectivity_sha(Document(text, "the structure"));
+        return "metadata:\n  name: " + yaml(name) + "\n  description: "
+               + yaml(metadata["description"].text()) + "\n  note: "
+               + yaml(metadata["note"].text()) + "\n  awesIO_version: " + yaml(awesio_version())
+               + "\n  schema: \"structure_schema.yml\"\n  n_points: "
+               + std::to_string(system.points.size()) + "\n  connectivity_sha: " + yaml(sha) + "\n"
+               + text;
+    }
+
+private:
+    static bool is_block(const std::string &name) {
+        for (const Block &block : structure_blocks())
+            if (block.name == name) return true;
+        return false;
+    }
+
+    Rows as_read(const char *block) const {
+        Rows rows(Table(source, block).size());
+        for (size_t k = 0; k < rows.size(); k++) rows[k].origin = k;
+        return rows;
+    }
+
+    /// A row per component of `components`, continuing the row of the document that `origin`
+    /// finds for it, with the cells that `cells_of` gives it.
+    template <typename Component, typename Cells>
+    Rows rows_of(const char *block, const std::vector<Component> &components, Cells cells_of) {
+        std::map<std::string, int> index = Table(source, block).index();
+        Rows rows;
+        for (const Component &one : components) {
+            const std::string &name = [&]() -> const std::string & {
+                if constexpr (requires { one.part_of; })
+                    if (!one.part_of.empty()) return one.part_of;
+                return one.name;
+            }();
+            auto found = index.find(name);
+            Row row{found == index.end() ? -1 : found->second, cells_of(one)};
+            row.cells.insert(row.cells.begin(), {"name", yaml(one.name)});
+            rows.push_back(std::move(row));
+        }
+        return rows;
+    }
+
+    using Cells = std::vector<std::pair<std::string, std::string>>;
+
+    Rows points() {
+        return rows_of("points", system.points, [&](const Point &point) {
+            Cells cells = {{"fixed", yaml(point.fixed)}, {"pos_ENU", yaml(point.pos)}};
+            if (point.body >= 0) cells.emplace_back("body", yaml(system.bodies[point.body].name));
+            if (point.tube >= 0) cells.emplace_back("tube", yaml(system.tubes[point.tube].name));
+            if (!point.damping_b.isZero(0))
+                cells.emplace_back("body_frame_damping", yaml(point.damping_b));
+            return cells;
+        });
+    }
+
+    Rows segments() {
+        return rows_of("segments", system.segments, [&](const Segment &segment) {
+            Cells cells = {{"points", list({yaml(system.points[segment.src].name),
+                                            yaml(system.points[segment.dst].name)})},
+                           {"rest_length", yaml(segment.rest_length)}};
+            if (segment.depower_lengths)
+                cells.emplace_back("depower_lengths", yaml(*segment.depower_lengths));
+            return cells;
+        });
+    }
+
+    /// Tethers where they are placed; the damping of their points stands with the points.
+    Rows tethers() {
+        return rows_of("tethers", system.tethers, [&](const Tether &tether) {
+            std::vector<std::string> members;
+            for (int k : tether.segments) members.push_back(yaml(system.segments[k].name));
+            return Cells{{"segments", list(members)},      {"init_stretched_length", UNSET},
+                         {"init_tether_force", UNSET},     {"init_stretch_frac", UNSET},
+                         {"body_frame_damping", UNSET}};
+        });
+    }
+
+    Rows winches() {
+        return rows_of("winches", system.winches, [](const Winch &winch) {
+            return Cells{{"init_vel", yaml(winch.initial_vel)}, {"brake", yaml(winch.brake)}};
+        });
+    }
+
+    Rows tubes() {
+        return rows_of("tubes", system.tubes, [&](const Tube &tube) {
+            return Cells{{"bodies", list({yaml(system.bodies[tube.body_a].name),
+                                          yaml(system.bodies[tube.body_b].name)})},
+                         {"damping", yaml(tube.damping)},
+                         {"anchor_a", yaml(tube.anchor_a)},
+                         {"anchor_b", yaml(tube.anchor_b)}};
+        });
+    }
+
+    /// The bodies, and that which follows the points of the wing.
+    Rows bodies() {
+        Rows rows = rows_of("bodies", system.bodies, [&](const Body &body) {
+            const Symmetric &inertia = body.inertia;
+            Cells cells = {
+                {"pos_ENU", yaml(body.pos + rotated(body.quat, body.com_offset))},
+                {"Q_KA2ENU", yaml(body.quat)},
+                {"extra_mass", yaml(body.mass)},
+                {"extra_inertia_KA",
+                 list({yaml(Vector3d(inertia[0], inertia[3], inertia[4])),
+                       yaml(Vector3d(inertia[3], inertia[1], inertia[5])),
+                       yaml(Vector3d(inertia[4], inertia[5], inertia[2]))})}};
+            if (!body.angular_damping.isZero(0))
+                cells.emplace_back("angular_damping", yaml(body.angular_damping));
+            return cells;
+        });
+        Table table(source, "bodies");
+        if (!system.wing || system.wing->body >= 0) return rows;
+        Value follower = Table(source, "wings").at(0, "body");
+        if (!follower.given()) return rows;
+        int row = find(table.index(), follower);
+        rows.push_back({row, moved(table, row)});
+        return rows;
+    }
+
+    Rows wings() {
+        Table table(source, "wings");
+        static const std::map<AeroMode, std::string> MODES = {
+            {AeroMode::NONE, "none"},         {AeroMode::CONTINUOUS, "continuous"},
+            {AeroMode::DIRECT, "direct"},     {AeroMode::PRESSURE, "pressure"},
+            {AeroMode::LINEARIZED, "linearized"}, {AeroMode::PLATE, "plate"}};
+        Cells cells = moved(table, 0);
+        cells.emplace_back("aero_mode", yaml(MODES.at(system.wing->aero_mode)));
+        return {{0, cells}};
+    }
+
+    /// The pose of a `row` that moves with the wing.
+    Cells moved(const Table &table, int row) const {
+        std::vector<double> pos = table.at(row, "pos_ENU").numbers();
+        std::vector<double> quat = table.at(row, "Q_KA2ENU").numbers();
+        Motion motion = motion_of_wing();
+        Quaternion turned =
+            motion.turn * quaternion_of(Eigen::Map<const Vector4d>(quat.data()));
+        return {{"pos_ENU", yaml(motion(Eigen::Map<const Vector3d>(pos.data())))},
+                {"Q_KA2ENU", yaml(scalar_first(turned))}};
+    }
+
+    /// How the wing moved since the document.
+    Motion motion_of_wing() const {
+        const Wing &wing = *system.wing;
+        auto vector_at = [&](const char *block, const std::string &name, const char *header) {
+            Table table(source, block);
+            return table.at(table.index().at(name), header).numbers();
+        };
+        Quaternion before, now;
+        Vector3d from, to;
+        if (wing.body >= 0) {
+            const Body &body = system.bodies[wing.body];
+            before = quaternion_of(
+                Eigen::Map<const Vector4d>(vector_at("bodies", body.name, "Q_KA2ENU").data()));
+            now = quaternion_of(body.quat);
+            from = Eigen::Map<const Vector3d>(vector_at("bodies", body.name, "pos_ENU").data());
+            to = body.pos + now * body.com_offset;
+        } else {
+            std::vector<Vector3d> places = column(system.points, &Point::pos);
+            auto origin = [&] {
+                Vector3d mean = Vector3d::Zero();
+                for (auto [point, weight] : wing.origin) mean += weight * places[point];
+                return mean;
+            };
+            now = Quaternion(fitted_axes(wing, places)), to = origin();
+            Table table(source, "points");
+            for (int row = 0; row < table.size(); row++) // which stand first in the system too
+                places[row] =
+                    Eigen::Map<const Vector3d>(table.at(row, "pos_ENU").numbers().data());
+            before = Quaternion(fitted_axes(wing, places)), from = origin();
+        }
+        Quaternion turn = (now * before.conjugate()).normalized();
+        return {turn, to - turn * from};
+    }
+
+    /// What stands in a `row` under a `header`; a name of a row that is no longer there is unset.
+    std::string cell(const Block &block, const Table &table, const Row &row,
+                     const std::string &header) const {
+        for (const auto &[one, text] : row.cells)
+            if (one == header) return text;
+        size_t column = std::ranges::find(table.headers, header) - table.headers.begin();
+        if (row.origin < 0 || column == table.headers.size()) return UNSET;
+        Node kept = table.cell(row.origin, column).raw();
+        auto defined = block.columns.find(header);
+        if (defined != block.columns.end() && !defined->second.reference.empty()
+            && !all_there(kept, names.at(defined->second.reference)))
+            return UNSET;
+        return flow_text(kept);
+    }
+
+    static bool all_there(Node node, const std::set<std::string> &names) {
+        if (kind_of(node) == Kind::STRING) return names.contains(flow_text(node));
+        if (kind_of(node) == Kind::LIST)
+            for (Node child : node.children())
+                if (!all_there(child, names)) return false;
+        return true;
+    }
+
+    /// The columns of a block that have a value in some row, those it must have first. A cell
+    /// without one has the column's default, since awesIO's validator refuses an empty one.
+    std::string table_of(const Block &block, const Rows &rows) const {
+        Table table(source, block.name);
+        std::vector<std::string> headers = block.leading, units, shown;
+        auto add = [&](const std::string &header) {
+            if (std::ranges::find(headers, header) == headers.end()
+                && std::ranges::any_of(rows, [&](const Row &row) {
+                       return cell(block, table, row, header) != UNSET;
+                   }))
+                headers.push_back(header);
+        };
+        for (const std::string &header : table.headers) add(header);
+        for (const Row &row : rows)
+            for (const auto &[header, text] : row.cells) add(header);
+        for (const std::string &header : headers) {
+            auto defined = block.columns.find(header);
+            size_t column = std::ranges::find(table.headers, header) - table.headers.begin();
+            shown.push_back(yaml(header));
+            units.push_back(yaml(defined != block.columns.end() ? defined->second.unit
+                                                                : table.units[column]));
+        }
+        std::string text = block.name + ":\n  headers: " + list(shown) + "\n  units: "
+                           + list(units) + (rows.empty() ? "\n  data: []\n" : "\n  data:\n");
+        for (const Row &row : rows) {
+            std::vector<std::string> cells;
+            for (const std::string &header : headers) {
+                std::string text_of_cell = cell(block, table, row, header);
+                auto defined = block.columns.find(header);
+                if (text_of_cell == UNSET && defined != block.columns.end())
+                    text_of_cell = flow_text(Value({}, header, defined->second.rule).raw());
+                cells.push_back(text_of_cell);
+            }
+            text += "    - " + list(cells) + "\n";
+        }
+        return text;
+    }
+
+    const KiteSystem &system;
+    const Document &source;
+    std::map<std::string, std::set<std::string>> names; ///< of the rows written, in quotes
+};
 
 } // namespace
 
 std::string write_system(const KiteSystem &given, const std::string &name) {
+    if (!given.document) throw std::invalid_argument("only a system that was read is written");
     KiteSystem system = given;
     settle_rest_lengths(system);
-    using Law = std::tuple<double, double, ForceLaw>; // density, Young's modulus or force law
-    std::map<Law, std::string> materials;
-    auto law_of = [](const Segment &segment) {
-        return Law(segment.density,
-                   segment.law ? 0 : segment.unit_stiffness / segment.cross_section(),
-                   segment.law.value_or(ForceLaw()));
-    };
-    for (const Segment &segment : system.segments) {
-        if (!segment.has_drag)
-            throw std::invalid_argument(
-                "a structure document without a wing gives every segment line drag");
-        materials[law_of(segment)];
-    }
-    if (system.wing) throw std::invalid_argument("a wing is not written; remove it first");
-    Rows material_rows, points, bodies, tubes, segments, pulleys, tethers, winches;
-    for (auto &[law, material] : materials) {
-        material = "line_" + std::to_string(material_rows.size() + 1);
-        const auto &[density, youngs_modulus, by_strain] = law;
-        std::string numbers = by_strain.strain.empty()
-                                  ? "\"youngs_modulus\": " + yaml(youngs_modulus)
-                                  : "\"strain\": " + yaml(by_strain.strain)
-                                        + ", \"force\": " + yaml(by_strain.force);
-        material_rows.push_back({yaml(material),
-                                 yaml(by_strain.strain.empty() ? "linear" : "force_over_strain"),
-                                 "{\"density\": " + yaml(density) + ", " + numbers + "}"});
-    }
-    auto point_name = [&](int k) { return yaml(system.points[k].name); };
-    auto body_name = [&](int k) { return k < 0 ? "null" : yaml(system.bodies[k].name); };
-    auto segment_name = [&](int k) { return yaml(system.segments[k].name); };
-    for (const Point &point : system.points)
-        points.push_back({yaml(point.name), yaml(point.fixed), body_name(point.body),
-                          yaml(point.pos), point.tube < 0 ? "null"
-                                                          : yaml(system.tubes[point.tube].name),
-                          yaml(point.extra_mass), yaml(point.apparent_mass), yaml(point.area),
-                          yaml(point.drag_coeff), yaml(point.damping_b), yaml(point.damping_w),
-                          yaml(point.fix_static), yaml(point.fix_sphere)});
-    for (const Body &body : system.bodies) {
-        const Symmetric &inertia = body.inertia;
-        bodies.push_back(
-            {yaml(body.name), yaml(body.pos + rotated(body.quat, body.com_offset)),
-             yaml(body.quat), yaml(body.mass),
-             list({yaml(Vector3d(inertia[0], inertia[3], inertia[4])),
-                   yaml(Vector3d(inertia[3], inertia[1], inertia[5])),
-                   yaml(Vector3d(inertia[4], inertia[5], inertia[2]))}),
-             yaml(body.com_offset), yaml(body.fixed), yaml(body.apparent_mass),
-             yaml(body.external_force), yaml(body.external_force_b),
-             yaml(body.external_moment_b), yaml(body.angular_damping), yaml(body.damping_b),
-             yaml(body.damping_w), yaml(body.fix_static), yaml(body.fix_sphere)});
-    }
-    for (const Tube &tube : system.tubes)
-        tubes.push_back(tube_row(tube, {body_name(tube.body_a), body_name(tube.body_b)}));
-    for (const Segment &segment : system.segments)
-        segments.push_back({yaml(segment.name),
-                            list({point_name(segment.src), point_name(segment.dst)}),
-                            yaml(segment.rest_length), yaml(segment.diameter),
-                            yaml(materials.at(law_of(segment))), yaml(segment.unit_damping),
-                            yaml(segment.compression_frac),
-                            yaml(segment.compression_damping_frac)});
-    for (const Pulley &pulley : system.pulleys)
-        pulleys.push_back({yaml(pulley.name),
-                           list({segment_name(pulley.first), segment_name(pulley.second)}),
-                           yaml("DYNAMIC"), yaml(pulley.efficiency), yaml(pulley.damping),
-                           yaml(pulley.friction_epsilon), yaml(pulley.brake)});
-    for (const Tether &tether : system.tethers) {
-        std::vector<std::string> members;
-        for (int k : tether.segments) members.push_back(segment_name(k));
-        auto [start, end] = ends_of(system, tether);
-        tethers.push_back({yaml(tether.name), point_name(start), point_name(end),
-                           list(members)});
-    }
-    for (const Winch &winch : system.winches) {
-        std::vector<std::string> reeled;
-        for (int tether : winch.tethers) reeled.push_back(yaml(system.tethers[tether].name));
-        std::string dynamics = "{\"model\": \"TorqueWinch\"";
-        if (winch.model == WinchModel::CASCADED_LENGTH)
-            dynamics = "{\"model\": \"CascadedLengthWinch\", \"v_max\": " + yaml(winch.max_vel)
-                       + ", \"position_gain\": " + yaml(winch.position_gain)
-                       + ", \"velocity_gain\": " + yaml(winch.velocity_gain);
-        winches.push_back({yaml(winch.name), list(reeled), point_name(winch.point),
-                           yaml(winch.drum_radius), yaml(winch.gear_ratio), yaml(winch.inertia),
-                           yaml(winch.coulomb_friction), yaml(winch.viscous_friction),
-                           dynamics + ", \"friction_epsilon\": " + yaml(winch.friction_epsilon)
-                               + "}",
-                           yaml(winch.initial_vel), yaml(winch.brake),
-                           yaml(winch.speed_controlled)});
-    }
-    return "metadata:\n  name: " + yaml(name)
-           + "\n  description: \"\"\n  note: \"\"\n  awesIO_version: \"0.1.0\"\n"
-             "  schema: \"structure_schema.yml\"\n  n_points: "
-           + std::to_string(system.points.size()) + "\n  connectivity_sha: "
-           + yaml(connectivity_sha(system)) + "\n"
-           + table("materials", {{"name", "-"}, {"law", "-"}, {"parameters", "-"}},
-                   material_rows)
-           + table("points",
-                   {{"name", "-"}, {"fixed", "-"}, {"body", "-"}, {"pos_ENU", "m"},
-                    {"tube", "-"}, {"extra_mass", "kg"}, {"apparent_mass", "kg"}, {"area", "m^2"},
-                    {"drag_coeff", "-"}, {"body_frame_damping", "1/s"},
-                    {"world_frame_damping", "1/s"}, {"fix_static", "-"}, {"fix_sphere", "-"}},
-                   points)
-           + table("bodies",
-                   {{"name", "-"}, {"pos_ENU", "m"}, {"Q_KA2ENU", "-"}, {"extra_mass", "kg"},
-                    {"extra_inertia_KA", "kg*m^2"}, {"com_offset_b", "m"}, {"fixed", "-"},
-                    {"apparent_mass", "kg"}, {"ext_force_w", "N"}, {"ext_force_b", "N"},
-                    {"ext_moment_b", "N*m"}, {"angular_damping", "1/s"},
-                    {"body_frame_damping", "1/s"}, {"world_frame_damping", "1/s"},
-                    {"fix_static", "-"}, {"fix_sphere", "-"}},
-                   bodies)
-           + table("tubes",
-                   {{"name", "-"}, {"bodies", "-"}, {"model", "-"}, {"anchor_a", "m"},
-                    {"anchor_b", "m"}, {"damping", "s"}, {"EA", "N"}, {"GA", "N"},
-                    {"GJ", "N*m^2"}, {"EIy", "N*m^2"}, {"EIz", "N*m^2"}, {"shear_coeff", "-"},
-                    {"torsion_law", "-"}, {"bending_law", "-"}, {"stiffness_axial", "N/m"},
-                    {"stiffness_shear", "N/m"}, {"stiffness_torsion", "N*m/rad"},
-                    {"stiffness_bending", "N*m/rad"}},
-                   tubes)
-           + table("segments",
-                   {{"name", "-"}, {"points", "-"}, {"rest_length", "m"}, {"diameter", "m"},
-                    {"material", "-"}, {"unit_damping", "N*s"}, {"compression_frac", "-"},
-                    {"compression_damping_frac", "-"}},
-                   segments)
-           + table("pulleys",
-                   {{"name", "-"}, {"segments", "-"}, {"type", "-"}, {"efficiency", "-"},
-                    {"damping", "N*s/m"}, {"friction_epsilon", "m/s"}, {"brake", "-"}},
-                   pulleys)
-           + table("tethers",
-                   {{"name", "-"}, {"start_point", "-"}, {"end_point", "-"}, {"segments", "-"}},
-                   tethers)
-           + table("winches",
-                   {{"name", "-"}, {"tethers", "-"}, {"winch_point", "-"}, {"drum_radius", "m"},
-                    {"gear_ratio", "-"}, {"inertia_total", "kg*m^2"}, {"coulomb_friction", "N"},
-                    {"viscous_coefficient", "N*s/m"}, {"dynamics", "-"}, {"init_vel", "m/s"},
-                    {"brake", "-"}, {"speed_controlled", "-"}},
-                   winches);
+    return Writer(system).write(name);
 }
 
 } // namespace symawe

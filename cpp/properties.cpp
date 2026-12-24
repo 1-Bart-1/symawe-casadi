@@ -189,7 +189,12 @@ const std::map<std::string, Rows> &table() {
          with_held<Wing>(joined(
              {{"wind", in(&Wing::wind), {"p.wing_wind", "wing_air"},
                "it follows the environment's wind_ground, but in a wind_field per_point"},
-              {"force_scale", in_mesh(&AeroMesh::force_scale), {"c.wing_force_scale"}},
+              {"force_scale",
+               [](KiteSystem &system, int) {
+                   Wing &wing = system.wing.value(); // its mesh takes the number as it is laid
+                   return place_of(wing.mesh ? wing.mesh->force_scale : wing.force_scale);
+               },
+               {"c.wing_force_scale"}},
               {"inflow_le_frac", in_mesh(&AeroMesh::inflow_le_frac), {"c.wing_inflow_le_frac"}},
               {"chord_weight",
                [](KiteSystem &system, int) {
@@ -223,7 +228,8 @@ const std::set<std::string> STRUCTURE = {
     "name", "fixed", "body", "tube", "station", "wind_field", "src", "dst", "law", "first",
     "second", "segments", "tethers", "point", "points", "model", "body_a", "body_b",
     "torsion_law", "bending_law", "turns", "aero_mode", "mesh", "chords", "plate", "origin",
-    "base_point", "wagner", "flow_curvature", "apparent_mass_share"};
+    "base_point", "wagner", "flow_curvature", "apparent_mass_share", "depower_lengths",
+    "aero_z_offset", "geometry_axes_b", "geometry_pos_b"};
 
 const Row &row_of(const std::string &kind, const std::string &name) {
     const Rows &rows = rows_of_kind(kind);

@@ -56,6 +56,13 @@ class Model:
         """The `System` whose numbers are the model's own."""
         return System.of_model(self)
 
+    @property
+    def run(self):
+        """How the model is flown, `RunSettings` of its own that a copy starts with."""
+        run = library.symawe_run(self.handle).contents
+        run.model = self  # whose memory it is
+        return run
+
     def layout(self, field):
         """Rows and columns of a `field`, and where in the state or parameters it starts."""
         size, count, first = c_int(), c_int(), c_int()
@@ -178,14 +185,21 @@ class Model:
         library.symawe_reposition(self.handle, transform_text(transforms), update_vel, turned)
         return turned
 
-    def simulate(self, x, p, torque, dt, torque_damp=0.9, reposition_every=0, transforms=()):
+    def simulate(self, x, p, torque=None, dt=None, torque_damp=0.9, reposition_every=0,
+                 transforms=()):
         """The states after each step of `dt` [s] from `x`, a row each. Every winch gets the
         torque that holds it, of which the share `torque_damp` is that of the step before, and
         its number of the step's row of `torque` [N m]. After every `reposition_every` steps,
         unless that is 0, the kite is put back where the `transforms` say, as by
-        `reposition`."""
-        torque = np.ascontiguousarray(torque, float)
+        `reposition`.
+
+        By default `dt` is that of the `sample_freq` of `run` and `torque` nothing for its
+        `sim_time`."""
         n_winches = self.shape("p.torque")[0]
+        dt = 1 / self.run.sample_freq if dt is None else dt
+        if torque is None:
+            torque = np.zeros((round(self.run.sim_time / dt), n_winches))
+        torque = np.ascontiguousarray(torque, float)
         if torque.ndim != 2 or torque.shape[1] != n_winches:
             raise ValueError(f"each step takes {n_winches} torques")
         states = np.zeros((len(torque), self.n_states))
@@ -212,21 +226,25 @@ class Model:
         library.symawe_read_state(self.handle, Path(path).read_bytes(), x, p)
         return x, p
 
-    def start(self, x=None, abstol=1e-6, reltol=1e-6):
+    def start(self, x=None, abstol=None, reltol=None):
         """Begin a flight at the state `x`, by default the one the model is at; the tolerances
-        bound the local error of every state."""
-        library.symawe_start(self.handle, self.checked_state(x), abstol, reltol)
+        bound the local error of every state and are by default those of `run`."""
+        library.symawe_start(self.handle, self.checked_state(x),
+                             self.run.abs_tol if abstol is None else abstol,
+                             self.run.rel_tol if reltol is None else reltol)
 
     def step(self, *p_and_duration):
-        """`step(duration)` or `step(p, duration)`: the state after `duration` [s] more, the
-        parameters `p` held, by default the model's own."""
-        *p, duration = p_and_duration
-        return self.fly(p or 1, duration)[0]
+        """`step()`, `step(duration)`, `step(p)` or `step(p, duration)`: the state after
+        `duration` [s] more, by default a step of the `sample_freq` of `run`, the parameters `p`
+        held, by default the model's own."""
+        own = not p_and_duration or np.ndim(p_and_duration[0]) == 0
+        return self.fly(*((1,) if own else ([p_and_duration[0]],)), *p_and_duration[not own:])[0]
 
-    def fly(self, parameters, duration):
+    def fly(self, parameters, duration=None):
         """The state after each further step of `duration` [s], a row each, step k with
         `parameters[k]` held; or of that many steps with the model's own, where `parameters` is
-        their number."""
+        their number. By default a step is one of the `sample_freq` of `run`."""
+        duration = 1 / self.run.sample_freq if duration is None else duration
         if np.ndim(parameters) == 0:
             n_steps, parameters = parameters, None
         else:

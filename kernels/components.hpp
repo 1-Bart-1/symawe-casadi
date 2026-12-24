@@ -79,8 +79,8 @@ inline SX segment_tension(const SX &length, const SX &rest_length, const SX &ext
                           const SX &unit_stiffness, const SX &unit_damping,
                           const SX &compression_frac, const SX &compression_damping_frac) {
     SX taut = length > rest_length;
-    SX stiffness = if_else(taut, 1, compression_frac) * unit_stiffness / length;
-    SX damping = if_else(taut, 1, compression_damping_frac) * unit_damping / length;
+    SX stiffness = if_else(taut, 1, compression_frac) * unit_stiffness / rest_length;
+    SX damping = if_else(taut, 1, compression_damping_frac) * unit_damping / rest_length;
     return stiffness * (length - rest_length) + damping * extension_rate;
 }
 

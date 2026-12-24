@@ -71,10 +71,13 @@ VectorXd couple_shares(const Contour &contour) {
     return scale * (shape - shape.mean());
 }
 
-/// The section of every panel, a mean of those of its ends, each a blend of its struts'.
+/// The section of every panel, a mean of those of its ends, each a blend of its struts' where
+/// the mesh has only these.
 std::vector<SectionAero> sections_of(const AeroMesh &mesh) {
+    bool is_refined = int(mesh.surfaces.size()) == mesh.n_panels() + 1;
     auto at = [&](int section) {
         const auto &surfaces = mesh.surfaces;
+        if (is_refined) return *surfaces[section];
         int left = mesh.strut_left[section];
         return surfaces[left]->blended(*surfaces[left + 1], mesh.strut_weight[section]);
     };

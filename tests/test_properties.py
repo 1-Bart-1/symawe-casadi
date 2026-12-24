@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from conftest import HIGH, SETTINGS, ribbed_mesh, ribbed_wing, system_of
+from conftest import HIGH, ribbed_mesh, ribbed_wing, system_of
 from symawe_casadi import LibraryError, Model
 from symawe_casadi.components import property_names
 from test_flaps import CIRCULATION, DELTAS, FLAPS
@@ -125,9 +125,9 @@ def controlled(set_length):
 
 
 def plates():
-    polar = dict(mass=1.0, alpha_cl=ALPHA.tolist(), cl_list=CL.tolist(),
-                 alpha_cd=ALPHA.tolist(), cd_list=CD.tolist())
-    return wing_of(settings={**SETTINGS, "kite": polar}, wind=(11.0, 2.0, 1.0),
+    polar = dict(alpha_cl=ALPHA.tolist(), cl=CL.tolist(), alpha_cd=ALPHA.tolist(),
+                 cd=CD.tolist())
+    return wing_of(plate_polar=polar, wind=(11.0, 2.0, 1.0),
                    station=dict(points=["le"], type="STATIC", twist=0.1, chord=[2.0, 0, 0],
                                 y_airf=[0, 1.0, 0], area=3.0),
                    drag_corr=0.9, aero_mode="AeroPlate")

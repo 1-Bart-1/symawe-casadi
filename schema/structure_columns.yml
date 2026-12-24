@@ -1,0 +1,553 @@
+# What this library reads of a structure document beyond awesIO's structure_schema.yml, in the
+# same language. `reference` is the block a column names rows of, `read: false` a column that is
+# kept but changes nothing here.
+
+# where structure_schema.yml is from, unchanged, and the version it is
+awesIO:
+  repository: https://github.com/1-Bart-1/awesIO
+  commit: b2ec826a45a1a9fa72f117cfe7303488d9a87012
+  version: 0.1.0
+
+# the blocks that the schema's own columns refer to
+references:
+  points: {body: bodies, tube: tubes}
+  segments: {points: points, material: materials}
+  spanwise_stations: {wing: wings, points: points}
+  pulleys: {segments: segments}
+  tethers: {start_point: points, end_point: points, segments: segments}
+  winches: {tethers: tethers, winch_point: points}
+  wings: {canopy_material: materials, body: bodies}
+  canopy_faces: {wing: wings, points: points}
+  tubes: {bodies: bodies, material: materials}
+
+# what a column of the schema's own is where it is left out
+defaults:
+  points:
+    extra_mass: {default: 0}
+  bodies:
+    extra_mass: {default: 0}
+    extra_inertia_KA: {default: [[0, 0, 0], [0, 0, 0], [0, 0, 0]]}
+    fixed: {default: false}
+
+columns:
+  materials: {}
+
+  points:
+    area:
+      description: Drag area.
+      unit: m^2
+      value: {$ref: "#/definitions/non_negative", default: 0}
+    drag_coeff:
+      description: Drag coefficient of `area`.
+      unit: "-"
+      value: {$ref: "#/definitions/non_negative", default: 0}
+    apparent_mass:
+      description: Mass of the air carried along, which has no weight.
+      unit: kg
+      value: {$ref: "#/definitions/non_negative", default: 0}
+    body_frame_damping:
+      description: >
+        Damping per mass against the frame that follows the wing, one value or one per axis of
+        the wing.
+      unit: 1/s
+      value: {$ref: "#/definitions/per_axis", default: 0}
+    world_frame_damping:
+      description: Damping per mass against the world, one value or one per axis.
+      unit: 1/s
+      value: {$ref: "#/definitions/per_axis", default: 0}
+    fix_static:
+      description: Whether the point is held where it is.
+      unit: "-"
+      value: {type: boolean, default: false}
+    fix_sphere:
+      description: Whether the point keeps to the sphere about the world's origin that it is on.
+      unit: "-"
+      value: {type: boolean, default: false}
+    wing_idx:
+      description: The wing whose frame damps the point. A model has one wing.
+      unit: "-"
+      value: {$ref: "#/definitions/name"}
+      reference: wings
+      read: false
+    anchor_b:
+      description: Place of the point in its body's frame, which its position gives here.
+      unit: m
+      value: {$ref: "#/definitions/vec3"}
+      read: false
+
+  segments:
+    drag_coeff:
+      description: Drag coefficient of the line, on its diameter times its length.
+      unit: "-"
+      value: {$ref: "#/definitions/non_negative", default: 1.1}
+    unit_damping:
+      description: Damping force per rate of strain; where unset, `damping_per_stiffness` gives it.
+      unit: N*s
+      value: {$ref: "#/definitions/non_negative"}
+    damping_per_stiffness:
+      description: Damping over stiffness, for a segment without `unit_damping`.
+      unit: s
+      value: {$ref: "#/definitions/non_negative", default: 0}
+    compression_frac:
+      description: Share of the stiffness that a slack segment keeps.
+      unit: "-"
+      value: {$ref: "#/definitions/non_negative", default: 0.1}
+    compression_damping_frac:
+      description: Share of the damping that a slack segment keeps.
+      unit: "-"
+      value: {$ref: "#/definitions/non_negative", default: 1}
+    depower_lengths:
+      description: >
+        Rest lengths of a depower tape at 0 % and at 100 % depower, between which the settings'
+        `depowers` sets it.
+      unit: m
+      value:
+        type: array
+        items: {$ref: "#/definitions/non_negative"}
+        minItems: 2
+        maxItems: 2
+
+  spanwise_stations:
+    type:
+      description: >
+        `STATIC` for a station that keeps its `twist`, `DYNAMIC` for one that its loads turn,
+        `KINEMATIC` for a flap.
+      unit: "-"
+      value: {enum: [STATIC, DYNAMIC, KINEMATIC], default: STATIC}
+    twist:
+      description: Angle the station is turned by, nose up; that of a `DYNAMIC` one at the start.
+      unit: rad
+      value: {type: number, default: 0}
+    moment_frac:
+      description: Place along the chord that the moment of the station's loads is taken about.
+      unit: "-"
+      value: {type: number, default: 0}
+    damping:
+      description: >
+        Rate [1/s] at which the turning of a `DYNAMIC` station dies out. The unit is the one
+        SymbolicAWEModels.jl gives the column.
+      unit: N*m*s/rad
+      value: {$ref: "#/definitions/non_negative", default: 50}
+    stiffness:
+      description: Moment per angle against the turning of a `DYNAMIC` station.
+      unit: N*m/rad
+      value: {$ref: "#/definitions/non_negative", default: 0}
+    chord:
+      description: >
+        Vector to the trailing edge in the wing's frame, for a station whose points do not give
+        it.
+      unit: m
+      value: {$ref: "#/definitions/vec3"}
+    y_airf:
+      description: Direction of the span in the wing's frame.
+      unit: "-"
+      value: {$ref: "#/definitions/vec3", default: [0, 1, 0]}
+    area:
+      description: Area of the station's flat plate.
+      unit: m^2
+      value: {$ref: "#/definitions/non_negative", default: 0}
+    flap_points:
+      description: Three points along the chord, the hinge in the middle, that a flap bends.
+      unit: "-"
+      value: {$ref: "#/definitions/name_list", minItems: 3, maxItems: 3}
+      reference: points
+    flap_bodies:
+      description: The bodies ahead of and behind a flap's hinge.
+      unit: "-"
+      value: {$ref: "#/definitions/name_list", minItems: 2, maxItems: 2}
+      reference: bodies
+    flap_axis:
+      description: Direction of a flap's hinge, in the frame of the wing or of its first body.
+      unit: "-"
+      value: {$ref: "#/definitions/vec3", default: [0, 1, 0]}
+    flap_chord_refs:
+      description: Direction of the chord in the frame of each of `flap_bodies`.
+      unit: "-"
+      value:
+        type: array
+        items: {$ref: "#/definitions/vec3"}
+        minItems: 2
+        maxItems: 2
+        default: [[1, 0, 0], [1, 0, 0]]
+    bodies:
+      description: The bodies the station turns with. Its wing's body carries it here.
+      unit: "-"
+      value: {$ref: "#/definitions/name_list"}
+      reference: bodies
+      read: false
+
+  pulleys:
+    type:
+      description: Every pulley lets its rope run.
+      unit: "-"
+      value: {enum: [DYNAMIC], default: DYNAMIC}
+    efficiency:
+      description: Share of the rope's tension that the sheave passes on.
+      unit: "-"
+      value: {$ref: "#/definitions/non_negative", maximum: 1, default: 0.95}
+    damping:
+      description: Damping of the rope's travel.
+      unit: N*s/m
+      value: {$ref: "#/definitions/non_negative", default: 0}
+    friction_epsilon:
+      description: Speed of the rope over which its friction changes sign.
+      unit: m/s
+      value: {$ref: "#/definitions/non_negative", default: 0.1}
+    brake:
+      description: Whether the rope is held.
+      unit: "-"
+      value: {type: boolean, default: false}
+
+  tethers:
+    body_frame_damping:
+      description: The points' column of this name, for the inner points that give none.
+      unit: 1/s
+      value: {$ref: "#/definitions/per_axis", default: 0}
+
+  winches:
+    inertia_total:
+      description: Inertia of the motor, gears and drum, seen from the motor.
+      unit: kg*m^2
+      value: {$ref: "#/definitions/non_negative"}
+    coulomb_friction:
+      description: Friction force on the tether at any speed.
+      unit: N
+      value: {$ref: "#/definitions/non_negative"}
+    viscous_coefficient:
+      description: Friction force on the tether per speed.
+      unit: N*s/m
+      value: {$ref: "#/definitions/non_negative"}
+    friction_epsilon:
+      description: >
+        Speed of the motor [rad/s] over which the friction changes sign; where unset, that of
+        `dynamics`. The unit is the one SymbolicAWEModels.jl gives the column.
+      unit: m/s
+      value: {$ref: "#/definitions/non_negative"}
+    init_vel:
+      description: Reel-out speed at the start, unless the settings' `v_reel_outs` gives it.
+      unit: m/s
+      value: {type: number, default: 0}
+    brake:
+      description: Whether the winch is held, as a number where it is above 0.5.
+      unit: "-"
+      value: {type: [boolean, number], default: false}
+    speed_controlled:
+      description: Whether the winch keeps its speed whatever pulls.
+      unit: "-"
+      value: {type: boolean, default: false}
+    dynamics:
+      description: What the winch follows, its motor's torque or a length set to it.
+      unit: "-"
+      value:
+        type: object
+        properties:
+          model:
+            enum: [TorqueWinch, CascadedLengthWinch]
+            default: TorqueWinch
+          friction_epsilon: {$ref: "#/definitions/non_negative", default: 6}
+          v_max:
+            description: Speed [m/s] that the length controller asks for at most.
+            $ref: "#/definitions/non_negative"
+          position_gain:
+            description: Speed asked for per error of length [1/s].
+            type: number
+          velocity_gain:
+            description: Motor torque per error of speed [N*s].
+            type: number
+        additionalProperties: false
+
+  wings:
+    dynamics_type:
+      description: >
+        `PARTICLE_DYNAMICS` for a wing of points, `RIGID_DYNAMICS` for one that is its `body`, as
+        in SymbolicAWEModels.jl where it is left out.
+      unit: "-"
+      value: {enum: [PARTICLE_DYNAMICS, RIGID_DYNAMICS], default: RIGID_DYNAMICS}
+    aero_mode:
+      description: >
+        How the air loads the wing: none, continuous, direct, pressure, linearized or plate, or
+        SymbolicAWEModels.jl's name of it.
+      unit: "-"
+      value: {$ref: "#/definitions/name", default: continuous}
+    origin_idx:
+      description: The points, weighted, at the origin of the frame of a wing of points.
+      unit: "-"
+      value: {$ref: "#/definitions/weighted_names"}
+      reference: points
+    z_ref_points:
+      description: The points, weighted, that its z axis runs from and to.
+      unit: "-"
+      value: {$ref: "#/definitions/weighted_pair"}
+      reference: points
+    y_ref_points:
+      description: The points, weighted, that its y axis runs from and to.
+      unit: "-"
+      value: {$ref: "#/definitions/weighted_pair"}
+      reference: points
+    angular_damping:
+      description: >
+        Damping per inertia of a rigid wing's spin against the frame that follows it, one value
+        or one per axis of the wing.
+      unit: 1/s
+      value: {$ref: "#/definitions/per_axis", default: [0, 150, 0]}
+    group_points_moment:
+      description: Whether the loads on the points of its stations turn a rigid wing.
+      unit: "-"
+      value: {type: boolean, default: true}
+    drag_corr:
+      description: Factor on the drag of a wing of flat plates.
+      unit: "-"
+      value: {$ref: "#/definitions/non_negative", default: 0.93}
+    plate_polar:
+      description: >
+        Lift and drag coefficients of the stations' flat plates, `cl` at the rising angles
+        `alpha_cl` [deg] and `cd` at `alpha_cd`, with splines in between.
+      unit: "-"
+      value:
+        type: object
+        required: [alpha_cl, cl, alpha_cd, cd]
+        properties:
+          alpha_cl: {$ref: "#/definitions/numbers"}
+          cl: {$ref: "#/definitions/numbers"}
+          alpha_cd: {$ref: "#/definitions/numbers"}
+          cd: {$ref: "#/definitions/numbers"}
+        additionalProperties: false
+    aero_scale_chord:
+      description: The panels' forces are 1 plus this times as large.
+      unit: "-"
+      value: {type: number, default: 0}
+    aero_z_offset:
+      description: >
+        How far the panels of a rigid wing lie above its aerodynamic geometry, along the z axis
+        of its body.
+      unit: m
+      value: {type: number, default: 0}
+    principal_frame_method:
+      description: How principal axes are found, which this library does not need.
+      unit: "-"
+      value: {enum: [EIGEN_DECOMP, Y_ROTATION]}
+      read: false
+    com:
+      description: >
+        Centre of a rigid wing's mass in the frame of its `pos_ENU` and `Q_KA2ENU`, by default
+        that of its body's row.
+      unit: m
+      value: {$ref: "#/definitions/vec3"}
+    unit_inertia:
+      description: >
+        Inertia of a rigid wing about that centre for each kilogram of its mass, in the same
+        frame, as three rows or as xx, yy, zz, xy, xz and yz. By default that of its body's row,
+        then of the surface of an .obj file, then of the masses of its points.
+      unit: m^2
+      value:
+        anyOf:
+          - type: array
+            items: {$ref: "#/definitions/vec3"}
+            minItems: 3
+            maxItems: 3
+          - type: array
+            items: {type: number}
+            minItems: 6
+            maxItems: 6
+
+  canopy_faces: {}
+
+  bodies:
+    com_offset_b:
+      description: Centre of the body's own mass from the origin of its frame.
+      unit: m
+      value: {$ref: "#/definitions/vec3", default: [0, 0, 0]}
+    apparent_mass:
+      description: Mass of the air carried along, which has no weight.
+      unit: kg
+      value: {$ref: "#/definitions/non_negative", default: 0}
+    ext_force_w:
+      description: Force at the centre of mass, world frame.
+      unit: N
+      value: {$ref: "#/definitions/vec3", default: [0, 0, 0]}
+    ext_force_b:
+      description: Force at the centre of mass, body frame.
+      unit: N
+      value: {$ref: "#/definitions/vec3", default: [0, 0, 0]}
+    ext_moment_b:
+      description: Moment, body frame.
+      unit: N*m
+      value: {$ref: "#/definitions/vec3", default: [0, 0, 0]}
+    angular_damping:
+      description: >
+        Damping per inertia of the spin against the frame that follows the wing, one value or
+        one per axis of the body.
+      unit: 1/s
+      value: {$ref: "#/definitions/per_axis", default: 0}
+    body_frame_damping:
+      description: >
+        Damping per mass against the frame that follows the wing, one value or one per axis of
+        the wing.
+      unit: 1/s
+      value: {$ref: "#/definitions/per_axis", default: 0}
+    world_frame_damping:
+      description: Damping per mass against the world, one value or one per axis.
+      unit: 1/s
+      value: {$ref: "#/definitions/per_axis", default: 0}
+    fix_static:
+      description: Whether the body is held where it is.
+      unit: "-"
+      value: {type: boolean, default: false}
+    fix_sphere:
+      description: Whether the body keeps to the sphere about the world's origin that it is on.
+      unit: "-"
+      value: {type: boolean, default: false}
+    wing:
+      description: The wing whose frame damps the body. A model has one wing.
+      unit: "-"
+      value: {$ref: "#/definitions/name"}
+      reference: wings
+      read: false
+    principal_frame_method:
+      description: How principal axes are found, which this library does not need.
+      unit: "-"
+      value: {type: string}
+      read: false
+
+  tubes:
+    model:
+      description: >
+        Timoshenko's beam or springs between the ends, each as force laws or as the gradient of
+        a strain energy.
+      unit: "-"
+      value:
+        enum: [timoshenko, timoshenko_energy, elastic, elastic_energy]
+        default: timoshenko
+    anchor_a:
+      description: The tube's end in the frame of its first body.
+      unit: m
+      value: {$ref: "#/definitions/vec3", default: [0, 0, 0]}
+    anchor_b:
+      description: The tube's end in the frame of its second body.
+      unit: m
+      value: {$ref: "#/definitions/vec3", default: [0, 0, 0]}
+    damping:
+      description: Damping over stiffness.
+      unit: s
+      value: {$ref: "#/definitions/non_negative", default: 0}
+    EA:
+      description: Axial rigidity of a beam; where unset, this and the next follow from `material`.
+      unit: N
+      value: {type: number}
+    GA:
+      description: Shear rigidity.
+      unit: N
+      value: {type: number}
+    GJ:
+      description: Torsional rigidity.
+      unit: N*m^2
+      value: {type: number}
+    EIy:
+      description: Bending rigidity about the y axis.
+      unit: N*m^2
+      value: {type: number}
+    EIz:
+      description: Bending rigidity about the z axis.
+      unit: N*m^2
+      value: {type: number}
+    shear_coeff:
+      description: Shear correction of a beam's section.
+      unit: "-"
+      value: {$ref: "#/definitions/non_negative", default: 0.8333333333333334}
+    membrane_stiffness:
+      description: >
+        Young's modulus times thickness of the fabric, for rigidities of the section it makes
+        instead of Breukels' fits.
+      unit: N/m
+      value: {$ref: "#/definitions/non_negative"}
+    torsion_law:
+      description: How a beam softens in torsion.
+      unit: "-"
+      value: {$ref: "#/definitions/softening", default: linear}
+    bending_law:
+      description: How a beam softens in bending.
+      unit: "-"
+      value: {$ref: "#/definitions/softening", default: linear}
+    stiffness_axial:
+      description: Axial stiffness of a tube of springs.
+      unit: N/m
+      value: {type: number}
+    stiffness_shear:
+      description: Shear stiffness of a tube of springs.
+      unit: N/m
+      value: {type: number}
+    stiffness_torsion:
+      description: Torsional stiffness of a tube of springs.
+      unit: N*m/rad
+      value: {type: number}
+    stiffness_bending:
+      description: Bending stiffness of a tube of springs.
+      unit: N*m/rad
+      value: {type: number}
+
+# the laws of `materials` beyond the schema's
+laws:
+  force_over_strain:
+    description: >
+      Force [N] of a line at each of two or more rising strains, linear between and beyond them,
+      and its density [kg/m^3].
+    type: object
+    required: [density, strain, force]
+    properties:
+      density: {$ref: "#/definitions/non_negative"}
+      strain: {$ref: "#/definitions/numbers"}
+      force: {$ref: "#/definitions/numbers"}
+    additionalProperties: false
+
+definitions:
+  name: {type: string, minLength: 1}
+  name_list:
+    type: array
+    items: {$ref: "#/definitions/name"}
+  numbers:
+    type: array
+    items: {type: number}
+    minItems: 2
+  non_negative: {type: number, minimum: 0}
+  vec3:
+    type: array
+    items: {type: number}
+    minItems: 3
+    maxItems: 3
+  per_axis:
+    description: One value, or one per axis.
+    anyOf:
+      - {$ref: "#/definitions/non_negative"}
+      - $ref: "#/definitions/vec3"
+        items: {$ref: "#/definitions/non_negative"}
+  weighted_names:
+    description: A point, a list of points, or a list of points each with its weight.
+    anyOf:
+      - {$ref: "#/definitions/name"}
+      - type: array
+        minItems: 1
+        items:
+          anyOf:
+            - {$ref: "#/definitions/name"}
+            - type: array
+              items: [{$ref: "#/definitions/name"}, {type: number}]
+              minItems: 2
+              maxItems: 2
+  weighted_pair:
+    type: array
+    items: {$ref: "#/definitions/weighted_names"}
+    minItems: 2
+    maxItems: 2
+  softening:
+    description: The name of a law, or its numbers.
+    anyOf:
+      - {$ref: "#/definitions/name"}
+      - type: object
+        required: [softening, limit]
+        properties:
+          softening: {enum: [none, arctangent, exponential, power]}
+          limit: {type: number}
+          knee: {type: number, default: 1}
+          exponent: {type: number, default: 1}
+          knee_slope: {type: number, default: 1}
+        additionalProperties: false

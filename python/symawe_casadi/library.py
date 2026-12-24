@@ -45,6 +45,14 @@ class Property(ctypes.Structure):
                 ("kind", c_int), ("refusal", c_char_p)]
 
 
+class RunSettings(ctypes.Structure):
+    """How a model is flown, from the settings until it is changed: the bounds `abs_tol` and
+    `rel_tol` of the local error of every state, the steps per second `sample_freq` [Hz] and the
+    time `sim_time` [s] of a simulation."""
+
+    _fields_ = [(name, c_double) for name in ("abs_tol", "rel_tol", "sample_freq", "sim_time")]
+
+
 class SparseMatrix(ctypes.Structure):
     _fields_ = [("n_rows", c_int), ("n_columns", c_int), ("column_start", POINTER(c_int)),
                 ("row", POINTER(c_int)), ("value", POINTER(c_double))]
@@ -98,10 +106,12 @@ def load():
     handle, settings = c_void_p, POINTER(VortexSettings)
     signatures = {
         "last_error": (c_char_p,),
-        "read_system": (handle, c_char_p, c_char_p, c_char_p),
+        "read_system": (handle, c_char_p, c_char_p, c_char_p, c_int),
         "free_system": (None, handle),
         "write_system": (c_void_p, handle, c_char_p),
         "free_text": (None, c_void_p),
+        "add_mesh": (c_int, handle, c_char_p, c_char_p, c_char_p),
+        "add_project_mesh": (c_int, handle, c_char_p, c_char_p),
         "split_lines": (c_int, handle, c_int),
         "split_tubes": (c_int, handle, c_int),
         "remove_wing": (c_int, handle),
@@ -147,6 +157,7 @@ def load():
         "write_state": (c_void_p, handle, doubles, doubles),
         "read_state": (c_int, handle, c_char_p, doubles, doubles),
         "project_file": (c_void_p, c_char_p, c_char_p),
+        "run": (POINTER(RunSettings), handle),
         "start": (c_int, handle, doubles, c_double, c_double),
         "fly": (c_int, handle, c_int, c_double, doubles, doubles),
         "set_timed": (None, handle, c_int),

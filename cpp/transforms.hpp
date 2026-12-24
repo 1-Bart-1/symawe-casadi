@@ -53,6 +53,10 @@ std::vector<Transform> read_transforms(std::string_view text, const KiteSystem &
 /// turn the system, transform by transform.
 void place(KiteSystem &system, const std::vector<Transform> &transforms);
 
+/// Turn the system in the vertical plane it stands in, until its wing, or the end of the first
+/// winch's first tether where it has none, is at an `elevation` [rad] seen from the winch.
+void raise(KiteSystem &system, double elevation);
+
 /// Turn the `pose` of a system, transform by transform, each about its base where it stands,
 /// velocities included.
 void reposition(Pose &pose, const KiteSystem &system, const std::vector<Transform> &transforms);

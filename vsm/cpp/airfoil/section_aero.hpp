@@ -9,6 +9,15 @@
 
 namespace vsm {
 
+/// Where a value lies on a grid: from node `low` on by `share` of the way to the next.
+struct GridPlace {
+    int low;
+    double share;
+};
+
+/// The place of `value` in ascending `grid`, extrapolated beyond its ends.
+GridPlace place_in(const VectorXd &grid, double value);
+
 /// The contour of an airfoil with the pressure and friction coefficient at its nodes.
 struct SurfaceState {
     Contour contour;

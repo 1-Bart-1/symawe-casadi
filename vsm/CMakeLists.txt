@@ -10,15 +10,24 @@ set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
 set(VSM_ARCH native CACHE STRING "Processor to compile for, as the compiler's -march takes it")
 
+set(VORTEX_STEP_METHOD_LIBRARY "" CACHE FILEPATH "The library compiled before, to package as it is")
+if(VORTEX_STEP_METHOD_LIBRARY)
+  add_custom_target(vortex_step_method)
+  install(FILES ${VORTEX_STEP_METHOD_LIBRARY} DESTINATION VSM COMPONENT vsm_python)
+  install(DIRECTORY data/neuralfoil DESTINATION VSM COMPONENT vsm_python)
+  return()
+endif()
+
 include(cmake/dependencies.cmake)
 include(cmake/kernels.cmake)
 
 add_library(vsm_core STATIC
   engine/compiled_network.cpp engine/elimination.cpp engine/network.cpp cpp/circulation.cpp
-  cpp/instances.cpp cpp/loads.cpp cpp/panels.cpp cpp/sections.cpp cpp/vortex_wing.cpp
-  cpp/airfoil/interface.cpp cpp/airfoil/kulfan.cpp cpp/airfoil/live_polars.cpp
-  cpp/airfoil/neuralfoil.cpp cpp/airfoil/npz.cpp cpp/airfoil/section_aero.cpp
-  cpp/airfoil/shrink_wrap.cpp cpp/airfoil/surface_pressure.cpp)
+  cpp/instances.cpp cpp/loads.cpp cpp/panels.cpp cpp/sections.cpp cpp/surface_mesh.cpp
+  cpp/vortex_wing.cpp cpp/airfoil/arrow.cpp cpp/airfoil/interface.cpp cpp/airfoil/kulfan.cpp
+  cpp/airfoil/live_polars.cpp cpp/airfoil/neuralfoil.cpp cpp/airfoil/npz.cpp
+  cpp/airfoil/polar_files.cpp cpp/airfoil/section_aero.cpp cpp/airfoil/shrink_wrap.cpp
+  cpp/airfoil/surface_pressure.cpp)
 target_include_directories(vsm_core PUBLIC engine cpp include)
 target_compile_definitions(vsm_core PRIVATE VSM_VERSION="${vortex_step_method_VERSION}")
 target_compile_features(vsm_core PUBLIC cxx_std_20 c_std_11)
@@ -34,13 +43,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     -static-libstdc++ -static-libgcc LINKER:--exclude-libs,ALL LINKER:--no-undefined)
 endif()
 
-if(PROJECT_IS_TOP_LEVEL)
-  install(TARGETS vortex_step_method LIBRARY DESTINATION VSM COMPONENT python)
-  install(DIRECTORY data/neuralfoil DESTINATION VSM COMPONENT python)
-  install(TARGETS vortex_step_method LIBRARY DESTINATION lib COMPONENT library)
-  install(DIRECTORY data/neuralfoil DESTINATION share/vortex_step_method COMPONENT library)
-  install(FILES include/vortex_step_method.h include/vsm_airfoil.h DESTINATION include COMPONENT library)
-endif()
+install(TARGETS vortex_step_method LIBRARY DESTINATION VSM COMPONENT vsm_python)
+install(DIRECTORY data/neuralfoil DESTINATION VSM COMPONENT vsm_python)
+install(TARGETS vortex_step_method LIBRARY DESTINATION lib COMPONENT vsm_library)
+install(DIRECTORY data/neuralfoil DESTINATION share/vortex_step_method COMPONENT vsm_library)
+install(FILES include/vortex_step_method.h include/vsm_airfoil.h
+  DESTINATION include COMPONENT vsm_library)
 
 option(VSM_TESTS "Build the tests" OFF)
 if(VSM_TESTS)

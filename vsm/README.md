@@ -16,7 +16,7 @@ pip install "VSM @ git+https://github.com/1-Bart-1/symawe-casadi#subdirectory=vs
 using Pkg; Pkg.add(url="https://github.com/1-Bart-1/symawe-casadi", subdir="vsm")
 ```
 
-The library is built for the processor it is built on. For another one, set the environment variable `VSM_ARCH` to what GCC's `-march` should be, such as `x86-64-v3`.
+A release carries the library already compiled for x86-64-v3 and ARMv8 Linux, in the wheels and as a download for the Julia package; the README of the repository says how it is made. From other sources or on another system, the library is compiled for the processor it is compiled on. For another one, set the environment variable `VSM_ARCH` to what GCC's `-march` should be, such as `x86-64-v3`.
 
 ## Use
 

@@ -51,14 +51,15 @@ Model::Plan::Plan(const KiteSystem &system, std::optional<VortexSettings> settin
 }
 
 Model::Model(const KiteSystem &system, std::optional<VortexSettings> vortex)
-    : plan(std::make_shared<Plan>(system, vortex)), flight(plan->stepping) {
+    : run_settings(system.run), plan(std::make_shared<Plan>(system, vortex)),
+      flight(plan->stepping) {
     if (plan->vortex) {
         vortex_wing.emplace(plan->vortex);
         flown_circulation = vortex_wing->circulation;
     }
     if (plan->live) live.emplace(*plan->live);
     std::ranges::copy(plan->initial.parameters, flight.own_numbers());
-    start(Eigen::Map<const VectorXd>(initial_state().data(), n_states()), {});
+    start(Eigen::Map<const VectorXd>(initial_state().data(), n_states()));
 }
 
 void Model::check_state(const VectorXd &x) const {

@@ -35,7 +35,7 @@ private:
 enum class Part { RIGHT_HAND_SIDE, JACOBIAN, FACTORIZATION, SOLVE, CIRCULATION, FLIGHT, COUNT };
 
 struct Tolerances {
-    double absolute = 1e-6, relative = 1e-6; ///< bound the local error of every state
+    double absolute, relative; ///< bound the local error of every state
 };
 
 struct Evaluations {

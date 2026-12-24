@@ -36,19 +36,27 @@ using Choice = Stored<int>;
 /// its own at every point.
 enum class WindField { PROFILE, PER_POINT };
 
+class Document;
+
 /// Gravity, atmosphere and wind.
 struct Environment {
-    double g = 9.81;
-    Vector3d wind_ground = Vector3d::Zero(); ///< wind vector [m/s] at the reference height
-    WindField wind_field = WindField::PROFILE;
-    Choice profile_law = 0; ///< 0 constant, 1 exponential, 2 logarithmic, 3 exponential-logarithmic
-    double h_ref = 6.0;         ///< reference height [m] of the wind profile
-    double alpha = 0.08163;     ///< exponent of the exponential wind profile
-    double z0 = 0.0002;         ///< surface roughness [m]
-    double rho_0 = 1.225;       ///< air density [kg/m^3] at ground level and 15 degC
-    double temp_ref = 15.0;     ///< temperature [degC] at the reference height
-    double height_ground = 0.0; ///< height [m] of the ground station above sea level
-    double cd_tether = 1.1;     ///< drag coefficient of every line
+    double g;
+    Vector3d wind_ground; ///< wind vector [m/s] at the reference height
+    WindField wind_field;
+    Choice profile_law; ///< 0 constant, 1 exponential, 2 logarithmic, 3 exponential-logarithmic
+    double h_ref;         ///< reference height [m] of the wind profile
+    double alpha;         ///< exponent of the exponential wind profile
+    double z0;            ///< surface roughness [m]
+    double rho_0;         ///< air density [kg/m^3] at ground level and 15 degC
+    double temp_ref;      ///< temperature [degC] at the reference height
+    double height_ground; ///< height [m] of the ground station above sea level
+};
+
+/// How a system is flown, unless a call says otherwise.
+struct RunSettings {
+    double abs_tol, rel_tol; ///< bounds of the local error of every state
+    double sample_freq;      ///< steps per second [Hz]
+    double sim_time;         ///< time of a simulation [s]
 };
 
 /// Refuse the number of a wind profile that there is none of.
@@ -90,6 +98,7 @@ struct ForceLaw {
 /// A straight spring-damper line between two points.
 struct Segment {
     std::string name;
+    std::string part_of; ///< the line it was split from, if any
     int src, dst;
     double rest_length; ///< [m]; replaced by the pulley or tether the segment belongs to
     double diameter;    ///< [m]
@@ -97,6 +106,8 @@ struct Segment {
     double unit_stiffness; ///< EA [N]
     double unit_damping;   ///< [N s]
     double compression_frac, compression_damping_frac; ///< of both, where it is slack
+    double cd_tether;    ///< drag coefficient, on the diameter times the length
+    std::optional<Vector2d> depower_lengths; ///< rest lengths [m] at 0 and 100 % depower
     Flag has_drag = true;
     std::optional<ForceLaw> law; ///< instead of the stiffness and what is left of it in slack
 
@@ -118,6 +129,7 @@ struct Pulley {
 /// A chain of equal segments whose total rest length is a state.
 struct Tether {
     std::string name;
+    int start, end; ///< points
     std::vector<int> segments;
     double length; ///< initial rest length [m]
 };
@@ -165,7 +177,8 @@ struct AeroMesh {
     Eigen::MatrixXd cl, cd, cm;       ///< (panels, angles), all angles per deflection in turn
     Vector3d spanwise_b;
     double force_scale;
-    /// of the section of each strut, where the wing flies by the pressure on them
+    /// of the section of each strut or of each refined one, where the wing flies by the pressure
+    /// on them
     std::vector<std::shared_ptr<const vsm::SectionAero>> surfaces;
     /// that gives the polars as the wing flies, in place of tables, where they are live
     std::shared_ptr<const vsm::NeuralFoil> network;
@@ -200,7 +213,7 @@ struct Station {
     double twist = 0;       ///< [rad], nose up; where it turns, at the start
     double twist_vel = 0;   ///< [rad/s] at the start, where it turns
     double moment_frac = 0; ///< place along the chord that its loads' moment is taken about
-    double damping = 50;    ///< [1/s] of its turning
+    double damping;         ///< [1/s] of its turning
     double stiffness = 0;   ///< [N m/rad] against its turning
     double mass = 0;        ///< [kg] that turns with it besides its points'
     double area = 0;        ///< [m^2] of its plate
@@ -231,6 +244,13 @@ struct Wing {
     std::optional<PlatePolar> plate;
     double drag_corr = 1; ///< factor on the drag of its plates
     double drag_frac = 1; ///< factor on its drag where that is linearized
+    double force_scale = 1;   ///< on the forces of panels laid from its aerodynamic geometry
+    double aero_z_offset = 0; ///< [m] of those panels up from there, of a rigid wing
+    Eigen::Matrix3d geometry_axes_b = Eigen::Matrix3d::Identity(); ///< of the frame that geometry
+    Vector3d geometry_pos_b = Vector3d::Zero(); ///< is drawn in, in the frame of a rigid wing's
+                                                ///< body, and its origin [m]
+    bool has_centre = true;  ///< whether the structure gives the centre of a rigid wing's mass
+    bool has_inertia = true; ///< and its inertia
     Flag turned_by_stations = true; ///< whether the loads on its stations' points turn it
     bool wagner = false; ///< whether its circulation lags its angle of attack, by Wagner's law
     Vector2d wagner_gains{0.165, 0.335}, wagner_rates{0.0455, 0.3};
@@ -238,10 +258,12 @@ struct Wing {
                                     ///< that its points do
     bool flow_curvature = false; ///< whether a pitching section has the moment of a curved flow
 
+    bool flies_by_panels() const {
+        return aero_mode != AeroMode::NONE && aero_mode != AeroMode::PLATE;
+    }
     /// The mesh where the wing flies by its panels, else null.
     const AeroMesh *panels() const {
-        bool by_panels = aero_mode != AeroMode::NONE && aero_mode != AeroMode::PLATE;
-        return mesh && by_panels ? &*mesh : nullptr;
+        return mesh && flies_by_panels() ? &*mesh : nullptr;
     }
 };
 
@@ -297,12 +319,13 @@ enum class TubeModel { TIMOSHENKO, TIMOSHENKO_ENERGY, ELASTIC, ELASTIC_ENERGY };
 /// [N/m] and [N m/rad].
 struct Tube {
     std::string name;
+    std::string part_of; ///< the tube it was split from, if any
     int body_a, body_b;
     TubeModel model = TubeModel::TIMOSHENKO;
     double axial_stiffness, shear_stiffness, torsion_stiffness;
     double bending_stiffness_y, bending_stiffness_z;
     double rest_length = NAN; ///< [m], or NaN that of the bodies' initial pose
-    double shear_coeff = 1;
+    double shear_coeff;
     double damping = 0; ///< Rayleigh stiffness-proportional damping [s]
     Vector3d anchor_a = Vector3d::Zero(), anchor_b = Vector3d::Zero(); ///< of its ends from the
                                                                        ///< bodies' origins [m],
@@ -323,6 +346,9 @@ struct KiteSystem {
     std::optional<Wing> wing;
     std::vector<Station> stations; ///< of the wing, those that turn or carry a plate
     std::vector<Flap> flaps;       ///< of the wing
+    RunSettings run;
+    /// The structure document it was read from, for what of it is not here.
+    std::shared_ptr<const Document> document;
 };
 
 /// The member `member` of every one of `list`.
@@ -337,6 +363,14 @@ auto column(const std::vector<Component> &list, Value Component::*member) {
 /// The unit quaternion along the scalar-first `quat`, and back.
 Eigen::Quaterniond quaternion_of(const Vector4d &quat);
 Vector4d scalar_first(const Eigen::Quaterniond &quat);
+
+/// The numbers of a symmetric matrix, and back.
+inline Symmetric symmetric(const Eigen::Matrix3d &matrix) {
+    return {matrix(0, 0), matrix(1, 1), matrix(2, 2), matrix(0, 1), matrix(0, 2), matrix(1, 2)};
+}
+inline Eigen::Matrix3d matrix_of(const Symmetric &i) {
+    return Eigen::Matrix3d{{i[0], i[3], i[4]}, {i[3], i[1], i[5]}, {i[4], i[5], i[2]}};
+}
 
 /// `vector` turned by the scalar-first quaternion `quat`.
 Vector3d rotated(const Vector4d &quat, const Vector3d &vector);

@@ -97,7 +97,10 @@ public:
                         bool update_vel);
     const KiteSystem &system() const { return plan->system; }
 
-    /// Begin a flight at the state `x`.
+    /// How the model is flown, as the system's settings have it until it is changed.
+    RunSettings run_settings;
+    /// Begin a flight at the state `x`, with the tolerances of `run_settings` or others.
+    void start(const VectorXd &x) { start(x, {run_settings.abs_tol, run_settings.rel_tol}); }
     void start(const VectorXd &x, Tolerances tolerances);
     /// Fly on for `duration` [s] with the parameters `p` held, by default the model's own, and
     /// return the state.
