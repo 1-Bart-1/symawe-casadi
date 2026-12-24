@@ -139,7 +139,7 @@ Every export of SymbolicAWEModels.jl 0.20.0 and what answers it here, in the Jul
 | `Settings`, `load_settings`, `se` | the settings document that `System` and `read_system` take, `read_project`, `model.run`, `model.system.environment` |
 | `project_file` | `project_file` |
 | `get_data_path`, `set_data_path` | none: files are named by their paths, and a project file names the others beside it |
-| `init_module` | none: there is no folder of data and examples to copy; `examples/own_laws` is in the repository |
+| `init_module` | none: there is no folder of data and examples to copy; `examples/` is in the repository |
 | `PointModel`, `SegmentSpring`, `TetherModel`, `PulleyModel`, `WinchModel`, `BodyModel`, `StationModel`, `WingModel` | the columns of the tables `points`, `segments`, `tethers`, `pulleys`, `winches`, `bodies`, `spanwise_stations` and `wings` that `schema/structure_columns.yml` declares |
 | `DynamicsType`, `DYNAMIC`, `STATIC`, `KINEMATIC`, `BODY_STATIC` | the first three as words of the `type` columns of the document; a point with a `body` rides it, which is `BODY_STATIC` there |
 | `WingType`, `RIGID_DYNAMICS`, `PARTICLE_DYNAMICS`, `QUATERNION`, `REFINE` | `dynamics_type` of a wing: `RIGID_DYNAMICS`, `PARTICLE_DYNAMICS`; the two older words are not read |
@@ -175,7 +175,7 @@ Every export of SymbolicAWEModels.jl 0.20.0 and what answers it here, in the Jul
 | `find_equilibrium!`, `find_steady_state!`, `linearize!` | `find_equilibrium`, `find_steady_state`, `linearize` |
 | `segment_stretch_stats` | `segment_stretch_stats` |
 | `check_live_polar` | `check_live_polar` |
-| `Logger`, `SysLog`, `SysState`, `log!`, `save_log`, `load_log` | `keep_log!`, `Log`, `save_log`, `load_log`; a state is a vector, `save_state`, `load_state` |
+| `Logger`, `SysLog`, `SysState`, `log!`, `save_log`, `load_log` | `keep_log!`, `Log`, `save_log`, `load_log`; with KiteUtils loaded `SysLog(model, log)` and its Arrow file; a state is a vector, `save_state`, `load_state` |
 | `update_from_sysstate!` | `start!(model, x)` with a state of a log or of `load_state`; `load_flight!` |
 | `position_slots` | none: a `Log` holds its fields by name, each with a column per component |
 | `plot_aoa`, `plot_body_frame`, `plot_sphere_trajectory`, `replay`, `record` | `plot_wing`, `plot_body_frame`, `plot_sphere_trajectory`, `replay`, `record_flight` |
