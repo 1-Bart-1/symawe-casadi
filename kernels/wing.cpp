@@ -450,6 +450,16 @@ const Define placed_panel{{
     },
     Derivatives::NEVER_TAKEN}};
 
+/// A force with the share `drag_frac` of its drag, the part along the `inflow`.
+const Define drag_share{{
+    "drag_share",
+    {{"force_b", 3}, {"inflow", 3}, {"drag_frac"}},
+    {},
+    [](const Symbols &q) -> std::vector<Output> {
+        SX along = unit(q["inflow"]);
+        return {{"force", q["force_b"] - (1 - q["drag_frac"]) * dot(q["force_b"], along) * along}};
+    }}};
+
 const Define to_world{{
     "to_world",
     {{"axes", 9}, {"force_b", 3}},

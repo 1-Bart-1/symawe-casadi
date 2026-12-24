@@ -4,9 +4,10 @@
         <new_structure.yml> [<depower tape> <length at 0 %> <length at 100 %>]
 
 What the settings say of the structure goes into it, where it does not say so itself: the
-kite's mass, spread over the points of its stations; the drag coefficient and damping of its
-lines; the drum and drive of its winches; the polar of a wing of flat plates. The depower
-needs the lengths [m] of the segment that sets it. All that was moved or dropped is told.
+kite's mass, spread over the points of a wing that has no mass of its own; the drag coefficient
+and damping of its lines; the drum and drive of its winches; the polar of a wing of flat
+plates. The depower needs the lengths [m] of the segment that sets it. All that was moved or
+dropped is told.
 """
 
 import sys
@@ -64,6 +65,36 @@ class Structure:
         return with_metadata({**self.document, **changed})
 
 
+def mass_shares(blocks, wing, mass):
+    """The share [kg] of a kite's `mass` that each point of the frame of a `wing` takes, as
+    KiteGeometry.jl's `wing_mass_shares` has it: equal ones, or none where the wing has a mass
+    of its own, which a wing of points has in the points of its stations and in the bodies that
+    those ride or that tubes join to them, a rigid one in its body and the points of its frame."""
+    points = {row["name"]: row for row in blocks["points"]}
+    bodies = {row["name"]: row for row in blocks.get("bodies", ())}
+    tubes = {row["name"]: row["bodies"] for row in blocks.get("tubes", ())}
+    stations = [row for row in blocks.get("spanwise_stations", ()) if row["wing"] == wing["name"]]
+    on_stations = [name for row in stations for name in row["points"]]
+    body = wing.get("body")
+    frame = list(dict.fromkeys(on_stations + [name for name, row in points.items()
+                                              if body is not None and row.get("body") == body]))
+    if wing.get("dynamics_type") == "PARTICLE_DYNAMICS":
+        of_wings = {row.get("body") for row in blocks["wings"]}
+        carried = {name for row in stations for name in row.get("flap_bodies") or ()}
+        for point in (points[name] for name in on_stations or frame):
+            carried |= {point.get("body"), *tubes.get(point.get("tube"), ())}
+        carried -= of_wings | {None}
+        while joined := {name for pair in tubes.values() if carried & set(pair)
+                         for name in pair} - carried - of_wings:
+            carried |= joined
+        heavy = [points[name] for name in on_stations or frame] + [bodies[b] for b in carried]
+    else:
+        heavy = [points[name] for name in frame] + ([bodies[body]] if body is not None else [])
+    if not frame or any(row.get("extra_mass") for row in heavy):
+        return {}
+    return {name: mass / len(frame) for name in frame}
+
+
 def move(settings, structure):
     """Put what `settings` say of the structure into it; what became of each key of them."""
     told = {}
@@ -75,18 +106,15 @@ def move(settings, structure):
 
     kite, tether = settings.get("kite", {}), settings.get("tether", {})
     if "mass" in kite:
-        on_wing = [name for row in structure.blocks.get("spanwise_stations", ())
-                   for name in row["points"]]
-        points = {row["name"]: row for row in structure.blocks["points"]}
-        weighs = any(points[name].get("extra_mass") for name in on_wing)
-        if weighs or not on_wing or any(row.get("extra_mass")
-                                        for row in structure.blocks.get("bodies", ())):
-            told["kite", "mass"] = "dropped, since the structure has its masses"
-        else:
-            for name in set(on_wing):
-                points[name]["extra_mass"] = kite["mass"] * on_wing.count(name) / len(on_wing)
+        shares = [mass_shares(structure.blocks, wing, kite["mass"])
+                  for wing in structure.blocks.get("wings", ())]
+        for row in structure.blocks["points"]:
+            for share in shares:
+                row["extra_mass"] = share.get(row["name"], row.get("extra_mass"))
+        if any(shares):
             structure.changed.add("points")
-            told["kite", "mass"] = "to the column extra_mass of the wing's points"
+        told["kite", "mass"] = "to the column extra_mass of the wing's points" if any(shares) \
+            else "dropped, since the structure has its masses"
     if "cd_tether" in tether:
         fill("tether", "cd_tether", "segments", "drag_coeff", tether["cd_tether"])
     if "rel_damping" in tether:

@@ -4,6 +4,7 @@
 
 ### Added
 
+- `p.wing_drag_frac` scales the drag of a rigid wing that holds its forces (`aero_mode: direct`) too. `scripts/convert_settings.py` shares the kite's mass out as KiteGeometry.jl does, also where the file has bodies that are not the wing's.
 - No wind: in no flow at all a wing's loads and their derivatives are zero, not NaN, and below 0.5 m/s a wing of any mode has no wake, as in SymbolicAWEModels.jl. `find_equilibrium` balances a kite hanging in still air.
 - Several wings in one system, each with its own frame, aerodynamics, circulation, outputs and damping frame: `system.wings`, a `mesh` for each in the conditions, the columns `wing_idx` of points and `wing` of bodies. A wing needs no winch: its outputs are taken about the winch its lines lead to, else a fixed point, else the origin.
 - A C++ library with a C interface, `include/symawe_casadi.h`, and a Python (`symawe_casadi`) and a Julia (`SymAWECasADi`) package on it. The component equations are written in CasADi and compiled with their Jacobians when the library is built; opening a structure document then needs neither CasADi nor a compiler.

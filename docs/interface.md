@@ -76,7 +76,7 @@ The parameters `p`, held over each step, are the model's inputs. They start at w
 | `p.body_fix_static`, `p.body_fix_sphere` | body | as of a point |
 | `p.tube_axial_stiffness`, `p.tube_shear_stiffness`, `p.tube_torsion_stiffness`, `p.tube_bending_stiffness_y`, `p.tube_bending_stiffness_z`, `p.tube_damping` | tube | rigidities (EA, GA, GJ, EIy, EIz) or spring stiffnesses, and damping [s] over stiffness |
 | `p.station_twist`, `p.station_moment_frac`, `p.station_damping`, `p.station_stiffness`, `p.station_mass`, `p.station_area` | station | twist [rad] of one that does not turn, place along the chord its moment is taken about, damping [1/s] and stiffness [N m/rad] of its turning, mass [kg] that turns besides its points', and area [m²] of its plate |
-| `p.wing_drag_corr`, `p.wing_drag_frac` | wing | factors on the drag of its plates and on that of a linearized wing |
+| `p.wing_drag_corr`, `p.wing_drag_frac` | wing | factors on the drag of its plates and on that of a rigid wing that is linearized or holds its forces |
 | `p.flap_rest_angle` | flap | angle [rad] its deflection is counted from, at first the one the system is placed at |
 | `p.wing_wind_disturbance` | wing | wind [m/s] on top of that at its origin, in its outputs |
 | `p.wing_wagner_gains`, `p.wing_wagner_rates`, `p.mean_chordwise`, `p.mean_normal`, `p.mean_chord` | wing, with Wagner's lag | A and b of the indicial function, and the mean axes and chord [m] its angle of attack is taken with |

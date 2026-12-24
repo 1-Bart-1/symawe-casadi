@@ -911,7 +911,7 @@ private:
     void add_panel_fields() {
         int n_sections = count_of(&WingPart::sections);
         for (const char *name : {"strut_le", "strut_te", "strut_inflow", "strut_force_le",
-                                 "strut_force_te"})
+                                 "strut_force_te", "whole_drag_force_le", "whole_drag_force_te"})
             net.add_field(name, 3, n_struts);
         net.add_field("strut_rho", 1, n_struts);
         for (const char *name : {"inflow_b", "panel_force_le", "panel_force_te"})
@@ -1025,8 +1025,18 @@ private:
                   {{"force_le", {{"panel_force_le", panels}}},
                    {"force_te", {{"panel_force_te", panels}}}});
         if (flies_by(wing, AeroMode::PRESSURE)) return add_surface_loads(panel);
-        net.combine("strut_force_le", "panel_force_le", spread.to_struts);
-        net.combine("strut_force_te", "panel_force_te", spread.to_struts);
+        // a rigid wing that holds its forces holds its share of their drag, as its inflow has it
+        bool shares_drag = flies_by(wing, AeroMode::DIRECT) && system.wings[wing].body >= 0;
+        for (std::string edge : {"le", "te"}) {
+            std::string whole = (shares_drag ? "whole_drag_force_" : "strut_force_") + edge;
+            net.combine(whole, "panel_force_" + edge, spread.to_struts);
+            if (shares_drag)
+                net.apply(kernel_drag_share, n_struts,
+                          {{"force_b", {whole, own.struts}},
+                           {"inflow", {"strut_inflow", own.struts}},
+                           {"drag_frac", {"p.wing_drag_frac", the_wing}}},
+                          {}, {{"force", {{"strut_force_" + edge, own.struts}}}});
+        }
         if (flies_by(wing, AeroMode::LINEARIZED)) return;
         std::string held = flies_by(wing, AeroMode::DIRECT) ? "p.held" : "strut";
         for (auto [edge, points] : {std::pair("_force_le", &mesh.strut_le),
