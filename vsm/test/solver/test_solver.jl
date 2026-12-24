@@ -534,3 +534,16 @@ end
         end
     end
 end
+
+@testset "tip panels far narrower than the chord converge in the default loop" begin
+    wing = Wing(40; spanwise_distribution=COSINE)
+    add_section!(wing, [0.0, 4.0, 0.0], [1.0, 4.0, 0.0], INVISCID)
+    add_section!(wing, [0.0, -4.0, 0.0], [1.0, -4.0, 0.0], INVISCID)
+    refine!(wing)
+    body_aero = BodyAerodynamics([wing])
+    set_va!(body_aero, [10cosd(5), 0.0, 10sind(5)])
+    solve_with(; options...) = copy(solve!(Solver(40, wing.n_unrefined_sections; options...),
+        body_aero; throw_on_fail=true).force)
+    # the default relaxation is unstable for panels 80 times narrower than the chord
+    @test solve_with() ≈ solve_with(; solver_type=NONLIN) rtol = 1e-4
+end

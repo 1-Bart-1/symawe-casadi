@@ -798,7 +798,8 @@ end
 Converge the circulation distribution and leave it in `solver.lr.gamma_new`, without
 turning it into forces. Builds the AIC matrices, starts from `gamma_distribution` (or an
 elliptical/zero guess when it is `nothing`) and iterates as `solver.solver_type` says. A
-`LOOP` that fails to converge retries once with half the relaxation factor; `NONLIN` and
+`LOOP` that fails to converge retries once with half the relaxation factor, or with 0.8
+times the largest that is stable in attached flow where that is less; `NONLIN` and
 `ANDERSON` hand over to it where their `_fallback_to_base` is set. The circulation half of
 [`solve!`](@ref), paired with [`calc_forces!`](@ref). Returns `nothing`.
 """
@@ -846,9 +847,10 @@ function solve_base!(solver::Solver{P, U, T}, body_aero::BodyAerodynamics,
             plain_value(solver.relaxation_factor)
         gamma_loop!(solver, body_aero, flow, start, LOOP; relaxation_factor, log)
         if !solver.lr.converged && relaxation_factor > 1e-3
-            log && @warn "Running again with half the relaxation_factor"
-            gamma_loop!(solver, body_aero, flow, start, LOOP;
-                relaxation_factor=relaxation_factor / 2, log)
+            log && @warn "Running again with half the relaxation_factor or the stable one"
+            gamma_loop!(solver, body_aero, flow, start, LOOP; log,
+                relaxation_factor=min(relaxation_factor / 2, 0.8 * relaxation_limit(flow,
+                    solver.aerodynamic_model_type == LLT)))
         end
     end
     return nothing
