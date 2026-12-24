@@ -57,7 +57,7 @@ function build_library(arguments, name, root, sources; component, licences, opti
     dependencies = [HostBuildDependency("CMake_jll"), HostBuildDependency("CasADi_jll"),
         HostBuildDependency(eigen), BuildDependency(eigen)]
     platforms = [Platform("x86_64", "linux"), Platform("aarch64", "linux")]
-    BinaryBuilder.devdir[] = joinpath(root, "jll") # else fixed when BinaryBuilder was compiled
+    BinaryBuilder.devdir[] = joinpath(root, "jll") # else as when BinaryBuilder was compiled
     build_tarballs(arguments, name, version, sources, script, platforms, products,
         dependencies; preferred_gcc_version=v"13", lock_microarchitecture=false,
         allow_unsafe_flags=true, julia_compat="1.10")

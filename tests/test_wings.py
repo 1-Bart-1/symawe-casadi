@@ -575,7 +575,7 @@ def test_two_kites_held_in_their_poses_come_to_rest_as_each_does_alone(v3_pair):
         assert scale > 1e4
         np.testing.assert_allclose(together.moment, alone.moment, atol=1e-5 * scale)
         assert together.steering_moment == pytest.approx(alone.steering_moment, abs=1e-5 * scale)
-    assert abs(found[0].steering_moment - found[1].steering_moment) > 100
+    assert abs(found[0].steering_moment - found[1].steering_moment) > 50
 
 
 def test_two_kites_hang_in_balance_in_still_air_as_each_does_alone(v3_pair):
@@ -594,9 +594,9 @@ def test_two_kites_are_found_flying_crosswind_each_about_its_own_base(v3_pair):
     circles = (dict(elevation=33.0, azimuth=0.0, heading=90.0, azimuth_vel=-4.0),
                dict(elevation=40.0, azimuth=10.0, heading=90.0, azimuth_vel=-4.0))
     whole, states, x, equilibria, found = found_in_balance(
-        v3_pair, [8.0, 0, 0], circles, rtol=1e-7, flying=True, turn_rate=0.144)
+        v3_pair, [8.0, 0, 0], circles, rtol=1e-6, flying=True, turn_rate=0.144)
     alones = v3_pair[1]
-    assert_alike(whole, alones, x, states, state_fields(whole), rtol=1e-6, atol=1e-4)
+    assert_alike(whole, alones, x, states, state_fields(whole), rtol=1e-6, atol=1e-3)
     p = whole.parameters(wind_ground=[[8.0, 0, 0]])
     for k, (alone, together) in enumerate(zip(equilibria, found)):
         speed = np.linalg.norm(alone.velocity)

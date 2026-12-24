@@ -677,6 +677,37 @@ void refuse_what_moves(Model &model, const EquilibriumSettings &settings) {
         throw std::invalid_argument("what is held on its sphere cannot fly");
 }
 
+/// Move the states of the laws in `x` to where their rates are zero, all else as it is, and
+/// return how far they went, as a share of their size or of one.
+double settle_law_states(Model &model, VectorXd &x, const VectorXd &p) {
+    constexpr int MAX_STEPS = 20;
+    constexpr double TOLERANCE = 1e-12;
+    std::vector<std::string> rates;
+    Indices places;
+    for (const std::string &name : model.network().law_states) {
+        rates.push_back("d." + name);
+        const Field &field = model.network().field("x." + name);
+        for (int column = 0; column < field.count; column++)
+            for (int number = 0; number < field.size; number++)
+                places.push_back(field.at(number, column));
+    }
+    if (places.empty()) return 0;
+    VectorXd start = x(places);
+    for (int k = 0; k < MAX_STEPS; k++) {
+        MatrixXd by_state = MatrixXd(model.linearize(x, p, rates).by_state)(Eigen::all, places);
+        VectorXd rate(places.size());
+        for (int first = 0; const std::string &name : rates) {
+            MatrixXd values = model.read(name);
+            rate.segment(first, values.size()) = values.reshaped();
+            first += values.size();
+        }
+        VectorXd step = by_state.colPivHouseholderQr().solve(-rate);
+        x(places) += step;
+        if (step.norm() <= TOLERANCE * std::max(1.0, x(places).norm())) break;
+    }
+    return (x(places) - start).norm() / std::max(1.0, start.norm());
+}
+
 } // namespace
 
 Equilibrium find_equilibrium(Model &model, const VectorXd &x, const VectorXd &p,
@@ -718,6 +749,13 @@ Equilibrium find_equilibrium(Model &model, const VectorXd &x, const VectorXd &p,
         search.look_again();
         model.solve_from_last();
         converged = search.run();
+    }
+    constexpr int MAX_ROUNDS = 10;
+    for (int round = 0; converged && !model.network().law_states.empty(); round++) {
+        // the pose is found for the states of the laws as they are, and they for the pose
+        if (settle_law_states(model, search.here.x, p) <= settings.rtol) break;
+        search.look_again();
+        converged = round < MAX_ROUNDS && search.run();
     }
     Search::Place &found = search.here;
     model.evaluate(found.x, p);

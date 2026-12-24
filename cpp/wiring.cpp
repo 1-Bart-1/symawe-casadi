@@ -33,15 +33,16 @@ MatrixXd columns_at(const MatrixXd &matrix, const Indices &indices) {
     return matrix(Eigen::all, indices);
 }
 
-/// Those of `sources` that are inputs of `kernel`.
-std::map<std::string, Source> read_by(const compiled_kernel &kernel,
-                                      std::map<std::string, Source> sources) {
+/// Those of `given` that are among the `count` `quantities` of a kernel.
+template <typename Given>
+std::map<std::string, Given> read_of(const kernel_quantity *quantities, int count,
+                                     std::map<std::string, Given> given) {
     auto is_read = [&](const std::string &name) {
-        return std::any_of(kernel.inputs, kernel.inputs + kernel.n_inputs,
-                           [&](const kernel_quantity &input) { return name == input.name; });
+        return std::any_of(quantities, quantities + count,
+                           [&](const kernel_quantity &one) { return name == one.name; });
     };
-    std::erase_if(sources, [&](const auto &source) { return !is_read(source.first); });
-    return sources;
+    std::erase_if(given, [&](const auto &one) { return !is_read(one.first); });
+    return given;
 }
 
 /// Call `with(kernel, members)` for the kernel of every `kind` of law that some of the components
@@ -326,6 +327,9 @@ private:
                 add_fields(pick(names_of(system.wings), lagging), {{name, size}}, Order::COLUMNS);
                 net.owners[name] = lagging;
             }
+        if (!paneled.empty())
+            for (const char *name : {"p.le_offset", "p.te_offset"})
+                net.add_field(name, 3, count_of(&WingPart::sections), {}, Order::COLUMNS);
         add_held_fields();
         if (!wings_where([&](int wing) { return is_live(wing); }).empty())
             for (auto [name, size, count] :
@@ -418,6 +422,48 @@ private:
             net.owners[prefix + name] = turning;
         add(names_of(system.bodies),
             {{"body_pos", 3}, {"body_vel", 3}, {"body_quat", 4}, {"body_omega", 3}});
+        auto add_law_states = [&]<typename Component>(const std::vector<Component> &list) {
+            for (const auto &[name, state] : law_states(list)) {
+                std::string field = Parameters<Component>::PREFIX + name;
+                add_fields(pick(names_of(list), state.owners),
+                           {{prefix + field, int(state.initial.rows())}}, Order::COLUMNS);
+                net.owners[prefix + field] = state.owners;
+                if (prefix == "x.") net.law_states.push_back(field);
+            }
+        };
+        add_law_states(system.segments);
+        add_law_states(system.winches);
+        add_law_states(system.tubes);
+        add_law_states(system.wings);
+    }
+
+    /// Apply the `kernel` of a law to the components `which` of a kind: it reads what of
+    /// `given` and the `constants` it declares and its states, whose rates it gives besides the
+    /// `outputs`.
+    template <typename Component>
+    void apply_law(const compiled_kernel &kernel, const Indices &which,
+                   const std::map<std::string, Source> &given,
+                   const std::map<std::string, Constant> &constants,
+                   std::map<std::string, std::vector<Target>> outputs) {
+        std::map<std::string, Source> inputs = read_of(kernel.inputs, kernel.n_inputs, given);
+        for (int k = 0; k < kernel.n_inputs; k++) {
+            std::string name = kernel.inputs[k].name;
+            std::string field = Parameters<Component>::PREFIX + name;
+            auto owners = net.owners.find("x." + field);
+            if (!output_of(kernel, rate_of(name)) || owners == net.owners.end()) continue;
+            Indices columns;
+            for (int one : which)
+                columns.push_back(std::ranges::find(owners->second, one) - owners->second.begin());
+            inputs.insert({name, {"x." + field, columns}});
+            outputs.insert({rate_of(name), {{"d." + field, columns}}});
+        }
+        apply<Component>(kernel, which, inputs,
+                         read_of(kernel.constants, kernel.n_constants, constants), outputs);
+    }
+
+    static bool output_of(const compiled_kernel &kernel, const std::string &name) {
+        return std::any_of(kernel.outputs, kernel.outputs + kernel.n_outputs,
+                           [&](const kernel_quantity &output) { return name == output.name; });
     }
 
     /// How far each station has turned and how fast.
@@ -655,12 +701,11 @@ private:
         for_each_law("line", segments, by_law,
                      [&](const compiled_kernel &kernel, const Indices &members) {
                          Indices following = pick(by_law, members);
-                         apply<Segment>(kernel, following,
-                                        read_by(kernel,
-                                                {{"strain", {"strain", members}},
-                                                 {"force_line", {"force_line", members}},
-                                                 {"rest_length", {"rest_length", following}}}),
-                                        {}, {{"force", {{"line_force", members}}}});
+                         apply_law<Segment>(kernel, following,
+                                            {{"strain", {"strain", members}},
+                                             {"force_line", {"force_line", members}},
+                                             {"rest_length", {"rest_length", following}}},
+                                            {}, {{"force", {{"line_force", members}}}});
                      });
         pull(kernel_segment_of_law, by_law, {{"force", "line_force"}});
     }
@@ -751,8 +796,8 @@ private:
                                std::pair("friction", "winch_friction"),
                                std::pair("holding_torque", "holding_torque")})
                              given.insert({name, {field, which}});
-                         apply<Winch>(kernel, which, read_by(kernel, given), {},
-                                      {{"acc", {{"d.winch_vel", which}}}});
+                         apply_law<Winch>(kernel, which, given, {},
+                                          {{"acc", {{"d.winch_vel", which}}}});
                      });
     }
 
@@ -984,16 +1029,13 @@ private:
         net.add_field("panel_rho", 1, n_panels);
         net.add_field("alpha", 1, n_panels);
         net.add_field("polar_lines", 6, n_panels);
-        MatrixXd le_offset(3, n_sections), te_offset(3, n_sections);
         bool lags = !lagging.empty(), curved = false, deflected = false;
         for (int wing : paneled) {
-            le_offset(Eigen::all, part(wing).sections) = mesh(wing)->le_offset_b;
-            te_offset(Eigen::all, part(wing).sections) = mesh(wing)->te_offset_b;
             curved |= system.wings[wing].flow_curvature;
             deflected |= !mesh(wing)->deflections.empty();
         }
-        net.add_field("le_b", 3, n_sections, le_offset);
-        net.add_field("te_b", 3, n_sections, te_offset);
+        net.add_field("le_b", 3, n_sections);
+        net.add_field("te_b", 3, n_sections);
         net.eliminate_first = {"panel_rho", "inflow_b", "le_b", "te_b", "panel_force_le",
                                "panel_force_te"};
         if (deflected || n_pairs) net.add_field("panel_deflection", 1, n_panels);
@@ -1024,6 +1066,10 @@ private:
                    {"inflow", {{"strut_inflow", struts}}}, {"rho", {{"strut_rho", struts}}}});
         net.combine("le_b", "strut_le", spread.blend);
         net.combine("te_b", "strut_te", spread.blend);
+        Combination each;
+        for (int section : part(wing).sections) each.push_back({section, section, 1});
+        net.combine("le_b", "p.le_offset", each);
+        net.combine("te_b", "p.te_offset", each);
         net.combine("inflow_b", "strut_inflow", spread.to_panels);
         net.combine("panel_rho", "strut_rho", spread.to_panels);
     }
@@ -1091,11 +1137,17 @@ private:
             panel.insert({"deficiency", {"wake_deficiency", of_panels}});
             panel.insert({"inflow_gap", {"inflow_gap", panels}});
         }
-        net.apply(unsteady ? kernel_unsteady_panel_load : kernel_panel_load, n, panel,
-                  {{"spanwise", mesh.spanwise_b},
-                   {"force_scale", Source("c.wing_force_scale", of_panels)}},
-                  {{"force_le", {{"panel_force_le", panels}}},
-                   {"force_te", {{"panel_force_te", panels}}}});
+        std::map<std::string, Constant> constants = {
+            {"force_scale", Source("c.wing_force_scale", of_panels)}};
+        std::map<std::string, std::vector<Target>> loads = {
+            {"force_le", {{"panel_force_le", panels}}}, {"force_te", {{"panel_force_te", panels}}}};
+        if (const std::string &own = system.wings[wing].law.name; !own.empty()) {
+            panel.insert({"alpha", {"alpha", panels}});
+            apply_law<Wing>(law("panel", own), of_panels, panel, constants, loads);
+        } else {
+            net.apply(unsteady ? kernel_unsteady_panel_load : kernel_panel_load, n, panel,
+                      constants, loads);
+        }
         if (flies_by(wing, AeroMode::PRESSURE)) return add_surface_loads(wing, panel);
         // a rigid wing that holds its forces holds its share of their drag, as its inflow has it
         bool shares_drag = flies_by(wing, AeroMode::DIRECT) && system.wings[wing].body >= 0;
@@ -1141,9 +1193,9 @@ private:
                                std::pair("omega_b", "omega_b"), std::pair("axes", "axes"),
                                std::pair("alpha", "wing_alpha"), std::pair("beta", "wing_beta")})
                              given.insert({name, {field, which}});
-                         apply<Wing>(kernel, which, read_by(kernel, given), {},
-                                     {{"force_b", {{"law_force_b", which}}},
-                                      {"moment_b", {{"law_moment_b", which}}}});
+                         apply_law<Wing>(kernel, which, given, {},
+                                         {{"force_b", {{"law_force_b", which}}},
+                                          {"moment_b", {{"law_moment_b", which}}}});
                      });
     }
 
@@ -1473,8 +1525,7 @@ private:
         for (size_t k = 0; k < tubes.size(); k++)
             by_kernel[&tube_kernel(tubes[k])].push_back(k);
         for (const auto &[kernel, which] : by_kernel)
-            apply<Tube>(*kernel, which, read_by(*kernel, tube_ends(which)),
-                        riders.tubes.of(*kernel, which),
+            apply_law<Tube>(*kernel, which, tube_ends(which), riders.tubes.of(*kernel, which),
                         {{"force_a", {{"body_force", pick(body_a, which)}}},
                          {"moment_a", {{"body_moment", pick(body_a, which)}}},
                          {"force_b", {{"body_force", pick(body_b, which)}}},
@@ -1736,6 +1787,14 @@ Initial initial_values(const KiteSystem &system, const Network &network) {
             twist.push_back(station.twist), twist_vel.push_back(station.twist_vel);
     set("x.station_twist", Constant(twist).columns);
     set("x.station_twist_vel", Constant(twist_vel).columns);
+    auto set_law_states = [&]<typename Component>(const std::vector<Component> &list) {
+        for (const auto &[name, state] : law_states(list))
+            set(std::string("x.") + Parameters<Component>::PREFIX + name, state.initial);
+    };
+    set_law_states(system.segments);
+    set_law_states(system.winches);
+    set_law_states(system.tubes);
+    set_law_states(system.wings);
     for_each_held(system, false, [&](const std::string &field, const MatrixXd &columns,
                                    const auto &) { set(field, columns); });
     set("p.torque", Constant(column(system.winches, &Winch::torque)).columns);
@@ -1757,10 +1816,17 @@ Initial initial_values(const KiteSystem &system, const Network &network) {
     }
     std::vector<double> chord_weights;
     Indices lagging;
+    std::vector<WingPart> parts = parts_of(system);
     for (size_t wing = 0; wing < system.wings.size(); wing++)
         if (const AeroMesh *panels = system.wings[wing].panels()) {
             chord_weights.insert(chord_weights.end(), panels->chord_weight.begin(),
                                  panels->chord_weight.end());
+            for (auto [name, offsets] : {std::pair("p.le_offset", &panels->le_offset_b),
+                                         std::pair("p.te_offset", &panels->te_offset_b)}) {
+                MatrixXd all = network.field(name).read(values.data());
+                all(Eigen::all, parts[wing].sections) = *offsets;
+                set(name, all);
+            }
             if (system.wings[wing].wagner) lagging.push_back(wing);
         }
     if (!chord_weights.empty()) {

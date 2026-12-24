@@ -95,10 +95,12 @@ Each kind of component is one short function of CasADi symbols in `kernels/compo
 
 ## Laws of your own
 
-A winch, a line, a tube and the air on a rigid wing follow the law that the structure document names, and that law may be yours: a kernel written in CasADi in a folder of your own, compiled with `add_compiled_kernels` into a library of your own and loaded beside this one, which is neither rebuilt nor changed. `examples/own_laws` holds two winch laws, two line laws, a tube law and an aero law to start from, and `docs/interface.md` says what each kind is given and returns.
+A winch, a line, a tube and the air on a rigid wing follow the law that the structure document names, and that law may be yours: a kernel written in CasADi in a folder of your own, compiled with `add_compiled_kernels` into a library of your own and loaded beside this one, which is neither rebuilt nor changed. `examples/own_laws` holds winch laws, one with a state of its own, line laws, a tube law, an aero law of a rigid wing and one of a wing's panels to start from, and `docs/interface.md` says what each kind is given and returns.
 
 ```bash
-cmake -S examples/own_laws -B build/own_laws && cmake --build build/own_laws
+cmake -S examples/own_laws -B build/own_laws \
+    -Dsymawe_casadi_DIR=$(python -c "import symawe_casadi; print(symawe_casadi.cmake_dir())")
+cmake --build build/own_laws
 ```
 
 ```python
@@ -139,6 +141,7 @@ The Julia flight, structure documents and kernel-backend tables come from the sc
 
 - `scripts/scaling.py` and `reference/julia/scaling.jl`: build time and time per step against model size, here and on SymbolicAWEModels.jl's kernel backend, on the same documents. `scripts/plot_scaling.py` draws the figure.
 - `reference/julia/fly_v3.jl` and `scripts/fly_v3.py`: the V3 kite flown on both sides on the same manoeuvre. `reference/julia/beam_structure.jl` writes the placed V3 beam kite.
+- `reference/julia/agreement`: SymbolicAWEModels.jl, at the commit its `Project.toml` pins, on this repository's `vsm/`, so that both sides fly on the same aerodynamics; what it records into `tests/data/agreement` is what `tests/test_agreement.py` holds this library to. `record_v3.jl <data folder of V3Kite.jl>` flies the V3 kite of `tests/data/v3` again, `record_modes.jl [out_dir] [case ...]` a kite of two plates in its aerodynamic modes, winches, tubes and the finder at rest. `record_predecessor.jl <data folder of V3Kite.jl> [out_dir]`, run with SymbolicAWEModels.jl at the head of its pull request 510, prints the tether forces its finder converges to on the V3 kite at rest, which `tests/test_crosswind.py` holds, and records a state past stall and its kite of two plates at rest and flying. It loads the library as the Julia packages do; one built by CMake needs the `LocalPreferences.toml` above beside its `Project.toml`.
 - `scripts/profile_v3.py` and `reference/julia/profile_v3.jl`: the CPU time of a V3 step split by what it is spent on, on both sides. `scripts/plot_profile.py` draws them. `scripts/timing_table.py` prints both sides' times as one table.
 - `scripts/trim_v3_wing.py`: the V3 wing trimmed with the VSM inside the Newton solve, against a trim on frozen aerodynamics.
 - `scripts/count_lines.py`: lines of code here and in the packages with the same features.

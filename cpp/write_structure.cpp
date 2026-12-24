@@ -35,15 +35,17 @@ std::string yaml(const Eigen::MatrixBase<Derived> &vector) {
     return list(numbers);
 }
 
-/// A law as a document names it, in a map under `key` with the numbers of its own.
-std::string yaml(const LawChoice &law, const char *key) {
-    std::string text = std::string("{") + key + ": " + yaml(law.name);
-    for (const auto &[name, numbers] : law.numbers) {
-        std::vector<std::string> each;
-        for (double number : numbers) each.push_back(yaml(number));
-        text += ", " + name + ": " + (each.size() == 1 ? each[0] : list(each));
-    }
-    return text + "}";
+/// A law as a document names it, under `key` and followed by the numbers and states of its
+/// own, as the entries of a map.
+std::string entries(const LawChoice &law, const std::string &key) {
+    std::string text = key + ": " + yaml(law.name);
+    for (const auto *given : law.all())
+        for (const auto &[name, numbers] : *given) {
+            std::vector<std::string> each;
+            for (double number : numbers) each.push_back(yaml(number));
+            text += ", " + name + ": " + (each.size() == 1 ? each[0] : list(each));
+        }
+    return text;
 }
 
 const char *const UNSET = "null";
@@ -230,9 +232,12 @@ private:
         for (size_t k = 0; k < system.wings.size(); k++) {
             const Wing &wing = system.wings[k];
             Cells cells = moved(table, k, k);
-            cells.emplace_back("aero_mode", wing.aero_mode == AeroMode::LAW
-                                                ? yaml(wing.law, "mode")
-                                                : yaml(MODES.at(wing.aero_mode)));
+            std::string mode = wing.aero_mode == AeroMode::LAW
+                                   ? "{" + entries(wing.law, "mode") + "}"
+                                   : yaml(MODES.at(wing.aero_mode));
+            if (wing.aero_mode != AeroMode::LAW && !wing.law.name.empty())
+                mode = "{mode: " + mode + ", " + entries(wing.law, "panel_law") + "}";
+            cells.emplace_back("aero_mode", mode);
             rows.push_back({int(k), cells});
         }
         return rows;

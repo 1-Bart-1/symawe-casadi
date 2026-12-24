@@ -20,7 +20,7 @@ end
 airfoil(p::KulfanParameters) =
     [p.upper_weights; p.lower_weights; p.leading_edge_weight; p.TE_thickness]
 
-# The outline of an inflated leading edge and the canopy behind it, open at the trailing edge.
+# The outline of an inflated leading edge and its canopy, open at the trailing edge.
 function inflatable_cloud()
     around = range(0.2pi, 1.9pi, 30)
     along = range(0.09, 1.0, 40)
@@ -47,7 +47,8 @@ function add_contours!(reference)
     end
     x, y, _ = normalize_airfoil(clouds["loop"]...)
     nodes = densify_contour(collect(zip(x, y)), 0.01)
-    reference["loop_outline"] = hcat(pivot_contour(first.(nodes), last.(nodes), 0.02, 0.006)...)
+    reference["loop_outline"] =
+        hcat(pivot_contour(first.(nodes), last.(nodes), 0.02, 0.006)...)
     return base
 end
 

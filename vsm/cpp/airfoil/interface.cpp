@@ -314,8 +314,9 @@ int vsm_resample_deflection(int n, vsm_directions directions, const double *frac
 int vsm_load_neuralfoil(const char *directory, const char *model_size,
                         vsm_neuralfoil **network) {
     return guarded([&] {
-        checked(network, "place for the network") = new vsm_neuralfoil{std::make_shared<const NeuralFoil>(
-            &checked(directory, "directory"), &checked(model_size, "model size"))};
+        auto loaded = std::make_shared<const NeuralFoil>(&checked(directory, "directory"),
+                                                         &checked(model_size, "model size"));
+        checked(network, "place for the network") = new vsm_neuralfoil{std::move(loaded)};
     });
 }
 

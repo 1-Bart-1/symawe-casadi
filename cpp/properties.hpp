@@ -23,6 +23,11 @@ struct Property {
 /// system by its name. Throws where there is no such kind.
 std::vector<std::string> property_names(const std::string &kind);
 
+/// The names of the properties that component `index` of a `kind` in the `system` has besides
+/// those of its kind: the numbers and states of the own of the law that it follows.
+std::vector<std::string> own_property_names(const KiteSystem &system, const std::string &kind,
+                                            int index);
+
 /// The fields of a `network` that are properties a model works out.
 std::vector<std::string> worked_out_fields(const KiteNetwork &network);
 

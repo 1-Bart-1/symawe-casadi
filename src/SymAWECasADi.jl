@@ -7,12 +7,12 @@ Arrays hold one column per point, segment, panel or other component.
 module SymAWECasADi
 
 using SparseArrays
-using symawe_casadi_jll: libsymawe_casadi
+using symawe_casadi_jll: libsymawe_casadi, libsymawe_casadi_path
 import CommonSolve: step! # the one of SciML's solvers, so that both can be used together
 
 export System, read_system, read_project, project_file, write_system, component_names,
     property_names, ends, add_mesh!, split_lines!, split_tubes!, remove_wing!,
-    use_live_polars!, place!, load_laws
+    use_live_polars!, place!, load_laws, cmake_dir
 export Model, VortexSettings, fields, free_points, state, present_state, parameters, part,
     column_names, wing_columns
 export evaluate, rate, linearize, find_equilibrium, steer, find_steady_state, Equilibrium,
@@ -50,13 +50,23 @@ Base.unsafe_convert(::Type{Ptr{Cvoid}}, object::Handle) = object.handle
 
 Let the structure documents read from now on name the laws of the library at `path`, one
 built as `examples/own_laws` is: a winch's under `model` of its `dynamics`, a line's as the
-`law` of its material, a tube's as its `model`, a rigid wing's as its `aero_mode`.
+`law` of its material, a tube's as its `model`, a rigid wing's as its `aero_mode`, that of
+a wing's panels as the `panel_law` of that.
 """
 function load_laws(path)
     laws = Base.Libc.Libdl.dlsym(Base.Libc.Libdl.dlopen(path), :symawe_laws)
     checked(@ccall library.symawe_add_laws(laws::Ptr{Cvoid})::Cint)
     return nothing
 end
+
+"""
+    cmake_dir()
+
+The folder of the CMake package that a library of laws of one's own is built with:
+`cmake -Dsymawe_casadi_DIR=<folder>` lets its `find_package(symawe_casadi)` find it.
+"""
+cmake_dir() =
+    joinpath(dirname(dirname(libsymawe_casadi_path)), "share", "symawe_casadi", "cmake")
 
 include("components.jl")
 include("plots.jl")

@@ -249,7 +249,7 @@ const std::vector<Quantity> PANEL_WIND = [] {
     inputs.push_back({"polar_lines", 6});
     return inputs;
 }();
-const std::vector<Quantity> PANEL_CONSTANTS = {{"spanwise", 3}, {"force_scale"}};
+const std::vector<Quantity> PANEL_CONSTANTS = {{"force_scale"}};
 
 /// The panel's forces with its polars read where its angle of attack lacks `deficiency` [rad],
 /// and the moment coefficient `more_cm` on top.
@@ -263,7 +263,7 @@ std::vector<Output> panel_load_of(const Symbols &q, const SX &deficiency,
     };
     auto [force_le, force_te] =
         panel_forces(panel, inflow, q["rho"], alpha, coefficient(0), coefficient(1),
-                     coefficient(2) + more_cm(panel), q["spanwise"], q["force_scale"]);
+                     coefficient(2) + more_cm(panel), q["force_scale"]);
     return {{"force_le", force_le}, {"force_te", force_te}};
 }
 

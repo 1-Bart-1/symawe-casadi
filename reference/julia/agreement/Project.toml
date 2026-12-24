@@ -8,6 +8,9 @@ SymbolicAWEModels = "9c9a347c-5289-41db-a9b9-25ccc76c3360"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 VortexStepMethod = "ed3cd733-9f0f-46a9-93e0-89b8d4998dd9"
 
+[extras]
+vortex_step_method_jll = "0fc75a40-6f17-5007-b4d9-6bb8dc4abad5"
+
 [sources]
 SymbolicAWEModels = {url = "https://github.com/OpenSourceAWE/SymbolicAWEModels.jl", rev = "92fa5bdb45bd31685d34020c2fc25dfc9bce00b4"}
 VortexStepMethod = {path = "../../../vsm"}

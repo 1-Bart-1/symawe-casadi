@@ -170,6 +170,8 @@ def load():
         "ends": (c_int, handle, c_char_p, c_int, ints),
         "n_properties": (c_int, c_char_p),
         "property_name": (c_void_p, c_char_p, c_int),
+        "n_own_properties": (c_int, c_void_p, c_char_p, c_int),
+        "own_property_name": (c_void_p, c_void_p, c_char_p, c_int, c_int),
         "find_property": (c_int, handle, c_char_p, c_int, c_char_p, POINTER(Property)),
         "default_vortex_settings": (VortexSettings,),
         "vortex_settings_of": (VortexSettings, handle),
@@ -256,10 +258,17 @@ library = load()
 law_libraries = []
 
 
+def cmake_dir():
+    """The folder of the CMake package that a library of laws of one's own is built with:
+    `cmake -Dsymawe_casadi_DIR=<folder>` lets its `find_package(symawe_casadi)` find it."""
+    return str(resources.files(__package__).joinpath("cmake"))
+
+
 def load_laws(path):
     """Let the structure documents read from now on name the laws of the library at `path`, one
     built as `examples/own_laws` is: a winch's under `model` of its `dynamics`, a line's as the
-    `law` of its material, a tube's as its `model`, a rigid wing's as its `aero_mode`."""
+    `law` of its material, a tube's as its `model`, a rigid wing's as its `aero_mode`, that of a
+    wing's panels as the `panel_law` of that."""
     laws = ctypes.CDLL(str(path))
     library.symawe_add_laws(ctypes.addressof(ctypes.c_char.in_dll(laws, "symawe_laws")))
     law_libraries.append(laws)
