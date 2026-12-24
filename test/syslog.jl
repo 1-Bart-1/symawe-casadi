@@ -3,6 +3,8 @@
 import KiteUtils
 using KiteUtils: SysLog
 
+const EXAMPLES = joinpath(@__DIR__, "..", "examples")
+
 """The columns `names` of a `SysState`, a row each, at the `slots`."""
 columns_of(logged, names, slots) =
     reduce(vcat, (getfield(logged, name)[slots]' for name in names))
@@ -116,6 +118,45 @@ columns_of(logged, names, slots) =
         @test all(getproperty(read, column) == getproperty(written, column)
                   for column in propertynames(written))
         @test_throws "not an .arrow file" save_log(joinpath(mktempdir(), "v3.json"), syslog)
+    end
+
+    @testset "a rigid wing has its frame, its body's and its stations' twists" begin
+        project = joinpath(EXAMPLES, "data", "2plate_kite", "rigid_system.yaml")
+        system = read_project(project)
+        rigid = Model(system; vortex=VortexSettings(system))
+        rigid_log = keep_log!(rigid, SysLog)
+        start!(rigid)
+        flown = fly!(rigid, 5)
+        there = SysLog(rigid, rigid_log).syslog[end]
+        found = evaluate(rigid, flown[:, end], parameters(rigid), "pos", "wing_pos",
+                         "x.body_pos", "x.body_quat", "x.body_omega", "x.station_twist",
+                         "x.station_twist_vel", "omega_b")
+        n_points, n_panels = size(found["pos"], 2), 10
+        @test there isa KiteUtils.SysState{n_points + 4 * n_panels + 2,2,1,3}
+        frames = n_points + 4 * n_panels .+ (1:2)
+        @test columns_of(there, (:X, :Y, :Z), frames) ≈
+              [found["wing_pos"] found["x.body_pos"]] rtol = 1e-6
+        @test columns_of(there, (:Qw, :Qx, :Qy, :Qz), 2) ≈ found["x.body_quat"] rtol = 1e-6
+        turn_rate = (:turn_rate_x, :turn_rate_y, :turn_rate_z)
+        @test columns_of(there, turn_rate, 1:2) ≈
+              [found["omega_b"] found["x.body_omega"]] atol = 1e-6
+        @test there.twist_angles ≈ vec(found["x.station_twist"]) atol = 1e-7
+        @test there.twist_vel ≈ vec(found["x.station_twist_vel"]) atol = 1e-6
+    end
+
+    @testset "a system without a wing has its points and one empty frame" begin
+        data(name) = joinpath(EXAMPLES, "data", name)
+        mass = Model(read_system(data("hanging_mass.yml"), data("settings.yml")))
+        mass_log = keep_log!(mass, SysLog)
+        start!(mass)
+        fly!(mass, 30)
+        there = SysLog(mass, mass_log).syslog[end]
+        @test there isa KiteUtils.SysState{3,1,0}
+        @test columns_of(there, (:X, :Y, :Z), 1:2) ≈ mass_log["pos"][:, :, end] rtol = 1e-6
+        @test there.spring_force ≈ vec(mass_log["tension"][:, :, end]) rtol = 1e-6
+        weight = (1 + 724 * π / 4 * 0.005^2 * 4 / 2) * 9.81
+        @test only(there.spring_force) ≈ weight rtol = 0.01
+        @test there.Z[3] == 0
     end
 
     @testset "a log without the fields is refused with how to begin one" begin

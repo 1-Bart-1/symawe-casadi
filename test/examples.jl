@@ -3,8 +3,6 @@ using CairoMakie, MakieControlPlots
 using Statistics: mean
 CairoMakie.activate!()
 
-const EXAMPLES = joinpath(@__DIR__, "..", "examples")
-
 """The names of the scripts of the examples."""
 example_scripts() =
     [first(splitext(file)) for file in readdir(EXAMPLES) if endswith(file, ".jl")]

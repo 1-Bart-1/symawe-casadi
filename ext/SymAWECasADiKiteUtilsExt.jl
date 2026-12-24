@@ -50,6 +50,7 @@ keep_log!(model::Model, ::Type{SysLog}) = keep_log!(model, kept_fields(model)...
 
 """Write the rows of `vectors`, a column for each of `slots`, to `columns` of `state`."""
 function put!(state, columns, slots, vectors)
+    isempty(slots) && return state
     for (row, column) in enumerate(columns)
         view(getfield(state, column), slots) .= view(vectors, row, :)
     end

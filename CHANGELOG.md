@@ -4,7 +4,7 @@
 
 ### Added
 
-- Examples of the kite library: the twenty of SymbolicAWEModels.jl under the same names in Julia, seven of them in Python, each run by a test; `examples/README.md` lists them side by side.
+- Examples of the kite library: the nineteen of SymbolicAWEModels.jl under the same names in Julia, seven of them in Python, each run by a test; `examples/README.md` lists them side by side.
 - A flight log as the `SysLog` of KiteUtils.jl, in Julia with KiteUtils loaded: `keep_log!(model, SysLog)`, `SysLog(model, log)`, `save_log(path, syslog)` and `load_log(SysLog, path)` for its Arrow file.
 - `segment_stretch_stats`: the largest and mean stretch of the segments in tension, a pulley's two as one line. `tube_mass`: the mass of a tube's fabric from its areal density.
 - Tubes of springs: `torsion_law` and `bending_law` as a map of numbers soften the springs about the axes with their angles, and `split_tubes` makes a row of stiffer springs of one.
