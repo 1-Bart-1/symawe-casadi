@@ -121,9 +121,10 @@ def flight_gap(recording, flight, first):
     return np.array(steps), np.array(place), np.array(tension)
 
 
-def given_parameters(model, recording, entry=None):
+def given_parameters(model, recording, entry=None, air=True):
     """The parameters of `model` with the winch control and the loads that a recording was made
-    under and, with an `entry` of its log that holds one, the wake logged there."""
+    under and, with an `entry` of its log that holds them, the wake logged there and the `air`
+    its points carried along."""
     p = model.parameters()
     if "control" in recording:
         cascaded = "cascaded" in recording["structure"]["metadata"]["name"]
@@ -134,6 +135,8 @@ def given_parameters(model, recording, entry=None):
     if entry and "induced_vel" in entry:
         model.part(p, "p.induced_vel")[:] = entry["induced_vel"]
         model.part(p, "p.chord_weight")[:, 0] = entry["chord_weight"]
+    if entry and air and "carried_air" in entry:
+        model.part(p, "p.apparent_mass")[:, 0] = entry["carried_air"]
     return p
 
 

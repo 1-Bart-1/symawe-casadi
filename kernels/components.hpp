@@ -247,8 +247,9 @@ struct PanelEdges {
     SX le_1, te_1, le_2, te_2, chord_weight;
 };
 
-/// Chordwise, spanwise and normal unit vectors, width [m] and chord [m] of a panel: the mean
-/// length of its sections' chords across its span, as the vortex step method has it.
+/// Chordwise, spanwise and normal unit vectors, width [m] and chord [m] of a panel, as the vortex
+/// step method has them: the span along the quarter chord line, the chordwise axis the part of
+/// the chord square to it, the chord the mean length of its sections' chords across the span.
 struct PanelAxes {
     SX x, y, z, width, chord;
 
@@ -257,10 +258,10 @@ struct PanelAxes {
                        + (p.chord_weight - 0.5) * ((p.te_1 - p.te_2) - (p.le_1 - p.le_2));
         SX span_vec = (0.75 * p.le_1 + 0.25 * p.te_1) - (0.75 * p.le_2 + 0.25 * p.te_2);
         width = smooth_norm(span_vec);
-        x = unit(chord_vec);
         y = span_vec / width;
-        z = unit(cross(x, span_vec));
         auto across = [&](const SX &chord_of) { return chord_of - dot(chord_of, y) * y; };
+        x = unit(across(chord_vec));
+        z = cross(x, y);
         chord = 0.5 * (smooth_norm(across(p.te_1 - p.le_1)) + smooth_norm(across(p.te_2 - p.le_2)));
     }
 };

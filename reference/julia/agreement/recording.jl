@@ -95,6 +95,8 @@ function response(sam)
             outputs[string(quantity)] = values_of(sam, :wings, quantity)
         end
         rates["station_twist_vel"] = rates_of(sam, "twist_ω")
+        air = values_of(sam, :points, :apparent_mass)
+        any(!iszero, air) && (found["carried_air"] = air)
         lags(sam) && (rates["wake_lag"] = rates_of(sam, string(WAKE_LAG)))
     end
     return found
@@ -113,6 +115,11 @@ function halt!(sam)
         set_run_value!(sam, :bodies, wing_body(sam, wing), :vel_w, zeros(3))
     end
     SAM.reinit!(sam, sam.prob, sam.integrator.alg; prn=false)
+    return solve!(sam)
+end
+
+"Solve what `sam` holds of its aerodynamics again at the state it is at."
+function solve!(sam)
     SAM.update_run_state!(sam.prob, sam.integrator, sam)
     SAM.refresh_aero!(sam)
     SAM.sync_aero_params!(sam.prob.param_sync, sam.integrator, sam)

@@ -25,6 +25,7 @@ function two_plate_kite(aero; rigid=false, billowing=true, curvature=false, more
     cp(joinpath(pkgdir(SymbolicAWEModels), "data", "2plate_kite"), data)
     chmod(data, 0o755; recursive=true)
     write_pressure_fixture(data)
+    untie_contour(joinpath(data, "airfoils", "1.dat"))
     set_data_path(data)
     set = Settings("system.yaml")
     set.use_wind_vec = true
@@ -43,6 +44,10 @@ function two_plate_kite(aero; rigid=false, billowing=true, curvature=false, more
     return SymbolicAWEModel(set, system; transforms, vsm_set, aero=Dict(:main_wing => aero),
                             more...)
 end
+
+"""Move the two nodes of the contour at `path` that lie at mid-chord a hundredth of the chord
+forward: midway between the two points of a strut, rounding says which one such a node loads."""
+untie_contour(path) = write(path, replace(read(path, String), "\n0.5 " => "\n0.49 "))
 
 "Bring `sam` to a state in motion, at the tolerance of the recording."
 function started(sam)
@@ -182,7 +187,6 @@ recording_of(sam, log, conditions; more...) = Dict(
 function record_kite(case)
     sam, given = KITES[case]()
     conditions = Dict{String, Any}(given)
-    started(sam)
     more = Dict{Symbol, Any}()
     if sam.aero[1] isa SAM.AbstractVSMAero
         conditions["mesh"] = aero_mesh(sam)
@@ -192,9 +196,11 @@ function record_kite(case)
             "core_fraction" => solver.core_radius_fraction,
             "max_iterations" => solver.max_iterations)
     end
+    started(sam) # the mesh above is the one of the kite as built, as its structure is
     log = recorded_flight(sam, N_STEPS, DT)
-    # held loads follow the motion at the last solve only: at rest they are the panels' own
-    sam.aero[1] isa AeroDirect && (more[:halted] = merge(state(halt!(sam)), response(sam)))
+    # what is held follows the motion at the last solve only: at rest it is the panels' own
+    sam.aero[1] isa Union{AeroDirect, AeroPressure} &&
+        (more[:halted] = merge(state(halt!(sam)), response(sam)))
     return recording_of(sam, log, conditions; more...)
 end
 

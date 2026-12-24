@@ -114,9 +114,11 @@ def ends(recording):
 
 @pytest.mark.parametrize("case, bound", [("none", 1e-9), ("torque_winch", 1e-9),
                                          ("cascaded_winch", 1e-9), ("continuous", 1e-8),
-                                         ("flow_curvature", 1e-8)])
+                                         ("flow_curvature", 1e-8), ("wagner", 1e-8),
+                                         ("apparent_mass", 1e-8)])
 def test_a_system_responds_as_symbolicawemodels_does(case, bound):
-    """Kites on the wake logged with the state; pulleys by the difference of two tensions."""
+    """Kites on the wake logged with the state, and with the air logged there as carried along;
+    pulleys by the difference of two tensions."""
     recording = read_recording(case)
     model = recorded_model(recording, vortex=False)
     for entry in ends(recording):
@@ -129,6 +131,44 @@ def test_a_system_responds_as_symbolicawemodels_does(case, bound):
                     given_parameters(model, recording, entry), expected)
         assert found.pop("d.pulley_vel", 0) < 1e-6
         assert max(found.values()) < bound
+
+
+def test_the_air_carried_along_is_that_of_the_kite_as_built():
+    """SymbolicAWEModels.jl gives its points the air of its panels again at every step, by the
+    mesh of its circulation as last laid and the density at the wing's origin; a model here
+    carries that of the panels as built. On the air logged, the accelerations are equal."""
+    recording = read_recording("apparent_mass")
+    model = recorded_model(recording, vortex=False)
+    for entry in ends(recording):
+        x = recorded_state(model, recording, entry)
+        built = given_parameters(model, recording, entry, air=False)
+        carried, logged = model.part(built, "p.apparent_mass")[:, 0], entry["carried_air"]
+        assert 1e-4 * max(logged) < np.abs(carried - logged).max() < 4e-3 * max(logged)
+        rates = {"d.vel": recorded_rates(model, recording, entry)["d.vel"]}
+        assert 1e-4 < gap(model, x, built, rates)["d.vel"] < 1e-3
+        assert gap(model, x, given_parameters(model, recording, entry), rates)["d.vel"] < 1e-9
+
+
+def test_a_surface_takes_its_panels_forces_as_symbolicawemodels_spreads_them():
+    """`AeroPressure` on the logged wake, in flight and brought to rest: each panel's force is
+    the same, and so the wing's; the wing's moment differs as that force 1 mm along a chord
+    of 1.04 m would make it. SymbolicAWEModels.jl lays its pattern on the mesh of its
+    circulation, up to 0.24 mm from the sections its forces act on, at the density at the
+    wing's origin, 2 m below, and its friction at the nose points to either side."""
+    recording = read_recording("pressure")
+    model = recorded_model(recording, vortex=False)
+    for entry in (*ends(recording), recording["halted"]):
+        x, p = recorded_state(model, recording, entry), given_parameters(model, recording, entry)
+        found = model.evaluate(x, p, "aero_force_b", "aero_moment_b")
+        force, moment = (np.ravel(entry["outputs"][name])
+                         for name in ("aero_force_b", "aero_moment_b"))
+        size = np.linalg.norm(force)
+        assert np.linalg.norm(found["aero_force_b"].ravel() - force) < 1e-12 * size
+        assert np.linalg.norm(found["aero_moment_b"].ravel() - moment) < 1e-3 * size
+        rates = {"d.vel": recorded_rates(model, recording, entry)["d.vel"],
+                 "tension": np.reshape(entry["outputs"]["tension"], (-1, 1))}
+        found = gap(model, x, p, rates)
+        assert found["tension"] < 1e-12 and found["d.vel"] < 0.04
 
 
 @pytest.mark.parametrize("case", ["none", "torque_winch", "cascaded_winch"])
