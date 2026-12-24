@@ -203,6 +203,8 @@ const std::map<std::string, Rows> &table() {
                },
                {"p.chord_weight"}, "it is found with the circulation", true},
               {"induced_vel", {}, {"p.induced_vel"}, "it is found with the circulation", true},
+              {"le_offset", {}, {"p.le_offset"}, "it is found with the circulation", true},
+              {"te_offset", {}, {"p.te_offset"}, "it is found with the circulation", true},
               {"wake_lag", {}, {"x.wake_lag"}},
               {"panel_alpha", {}, {"alpha"}, FOLLOWS_WING, true},
               {"pos", {}, {"wing_pos"}, FOLLOWS_WING},

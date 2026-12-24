@@ -773,6 +773,8 @@ AeroMesh read_mesh(const Value &mesh, const std::vector<Point> &points) {
                                std::pair("cm", &read.cm)})
         *table = read_polar(mesh[name], read.alpha_grid.size(), read.deflections.size());
     if (Value surface = mesh["surface"]; surface.given()) read.surfaces = read_surfaces(surface);
+    if (Value distribution = mesh["spanwise_panel_distribution"]; distribution.given())
+        read.law = section_law(distribution.text(), mesh["billowing_percentage"].number(0) / 100);
     size_t n_struts = read.strut_le.size(), n_sections = read.n_panels() + 1;
     bool fits = n_struts == read.strut_te.size()
                 && (read.surfaces.empty() || read.surfaces.size() == n_struts)

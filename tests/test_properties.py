@@ -247,8 +247,8 @@ def rebuilt(make, model, kind, index, name, value):
         if owner in model.names(field):
             model.row(x, field, owner)[:] = value
             return model, x, p
-    if name == "induced_vel":
-        model.part(p, "p.induced_vel")[:] = value
+    if name in ("induced_vel", "le_offset", "te_offset"):
+        model.part(p, f"p.{name}")[:] = value
         return model, x, p
     system = make()
     here = one_of(system, kind, index)

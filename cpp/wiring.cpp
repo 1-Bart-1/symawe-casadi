@@ -242,6 +242,9 @@ private:
             add_fields({system.wing->name}, {{"p.mean_chordwise", 3}, {"p.mean_normal", 3},
                                              {"p.mean_chord", 1}}, Order::COLUMNS);
         int n_panels = mesh() ? mesh()->n_panels() : 0;
+        if (mesh())
+            for (const char *name : {"p.le_offset", "p.te_offset"})
+                net.add_field(name, 3, n_panels + 1, {}, Order::COLUMNS);
         add_held_fields(n_panels);
         if (is_live())
             for (auto [name, size, count] :
@@ -834,8 +837,8 @@ private:
         net.add_field("panel_rho", 1, n_panels);
         net.add_field("alpha", 1, n_panels);
         net.add_field("polar_lines", 6, n_panels);
-        net.add_field("le_b", 3, n_panels + 1, mesh.le_offset_b);
-        net.add_field("te_b", 3, n_panels + 1, mesh.te_offset_b);
+        net.add_field("le_b", 3, n_panels + 1);
+        net.add_field("te_b", 3, n_panels + 1);
         Indices the_wing(n_struts, 0);
         net.apply(kernel_strut, n_struts,
                   {{"pos_le", {"pos", mesh.strut_le}}, {"pos_te", {"pos", mesh.strut_te}},
@@ -848,6 +851,10 @@ private:
                    {"rho", {"strut_rho"}}});
         net.combine("le_b", "strut_le", spread.blend);
         net.combine("te_b", "strut_te", spread.blend);
+        Combination each;
+        for (int section = 0; section <= n_panels; section++) each.push_back({section, section, 1});
+        net.combine("le_b", "p.le_offset", each);
+        net.combine("te_b", "p.te_offset", each);
         net.combine("inflow_b", "strut_inflow", spread.to_panels);
         net.combine("panel_rho", "strut_rho", spread.to_panels);
     }
@@ -1416,6 +1423,8 @@ Initial initial_values(const KiteSystem &system, const Network &network) {
     const AeroMesh *panels = system.wing ? system.wing->panels() : nullptr;
     if (panels) {
         set("p.chord_weight", Constant(panels->chord_weight).columns);
+        set("p.le_offset", panels->le_offset_b);
+        set("p.te_offset", panels->te_offset_b);
         set_by_placed_panels(*system.wing, network, values);
     }
     if (panels && system.wing->wagner) {

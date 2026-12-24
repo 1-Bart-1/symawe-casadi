@@ -362,25 +362,43 @@ struct Laid {
     int size() const { return left.size(); }
 };
 
-Laid lay(const Matrix3Xd &le, const Matrix3Xd &te, const Settings &settings) {
+/// The sections of `n_panels` laid by `law` over those given, or with none these themselves.
+Laid lay(const Matrix3Xd &le, const Matrix3Xd &te, int n_panels,
+         const std::optional<SectionLaw> &law) {
     int n = le.cols();
-    if (settings.distribution == "UNCHANGED" || n == settings.n_panels + 1) {
+    if (!law) {
         Laid laid{le, te, {}, {}};
         for (int k = 0; k < n; k++)
             laid.left.push_back(std::min(k, n - 2)), laid.weight.push_back(k < n - 1 ? 1 : 0);
         return laid;
     }
-    int n_sections = settings.n_panels + 1;
+    int n_sections = n_panels + 1;
     Laid laid{Matrix3Xd(3, n_sections), Matrix3Xd(3, n_sections), std::vector<int>(n_sections),
               std::vector<double>(n_sections)};
-    bool billows = settings.distribution == "BILLOWING";
-    int spacing = settings.distribution == "LINEAR"   ? VSM_UNIFORM
-                  : settings.distribution == "COSINE" ? VSM_COSINE
-                                                      : VSM_SPLIT;
-    check(vsm_refine(n, le.data(), te.data(), settings.n_panels, spacing,
-                     billows ? settings.billowing : 0, laid.le.data(), laid.te.data(),
-                     laid.left.data(), laid.weight.data()));
+    check(vsm_refine(n, le.data(), te.data(), n_panels, law->spacing, law->billowing,
+                     laid.le.data(), laid.te.data(), laid.left.data(), laid.weight.data()));
     return laid;
+}
+
+/// The law by which `settings` lay panels over `n` sections, none where each panel lies between
+/// two of them.
+std::optional<SectionLaw> law_of(const Settings &settings, int n) {
+    if (settings.distribution == "UNCHANGED" || n == settings.n_panels + 1) return {};
+    return section_law(settings.distribution, settings.billowing);
+}
+
+/// How far the edges of the sections `laid` over the struts of `mesh` are from the lines between
+/// these.
+std::array<Matrix3Xd, 2> off_struts(const AeroMesh &mesh, const Laid &laid,
+                                    const Matrix3Xd &strut_le, const Matrix3Xd &strut_te) {
+    std::array<Matrix3Xd, 2> offsets = {laid.le, laid.te};
+    for (int k = 0; k < laid.size(); k++) {
+        int left = mesh.strut_left[k];
+        double weight = mesh.strut_weight[k];
+        offsets[0].col(k) -= weight * strut_le.col(left) + (1 - weight) * strut_le.col(left + 1);
+        offsets[1].col(k) -= weight * strut_te.col(left) + (1 - weight) * strut_te.col(left + 1);
+    }
+    return offsets;
 }
 
 /// The different ones of the values that `of` finds in the polars, rising.
@@ -529,11 +547,13 @@ AeroMesh lay_mesh(KiteSystem &system, Sections sections, const Settings &setting
             "the wing " + wing.name + " has " + std::to_string(n_struts) + " struts and its "
             "aerodynamic geometry " + std::to_string(sections.size()) + " sections; "
             "use_prior_polar: true lays the airfoils of these over the span");
-    Laid shape = rigid ? lay(sections.le, sections.te, settings)
-                       : lay(strut_le, strut_te, settings);
+    auto laid_over = [&](const Matrix3Xd &le, const Matrix3Xd &te) {
+        return lay(le, te, settings.n_panels, law_of(settings, le.cols()));
+    };
+    Laid shape = rigid ? laid_over(sections.le, sections.te) : laid_over(strut_le, strut_te);
     Laid airfoils = rigid || (alike && !settings.keeps_polars)
                         ? shape
-                        : lay(sections.le, sections.te, settings);
+                        : laid_over(sections.le, sections.te);
     if (airfoils.size() != shape.size())
         throw std::invalid_argument("UNCHANGED panels need as many struts as sections");
     add_airfoils(mesh, sections, airfoils);
@@ -542,14 +562,9 @@ AeroMesh lay_mesh(KiteSystem &system, Sections sections, const Settings &setting
     check(vsm_follow_sections(n_struts, strut_le.data(), strut_te.data(), shape.size(),
                               shape.le.data(), shape.te.data(), mesh.strut_left.data(),
                               mesh.strut_weight.data()));
-    mesh.le_offset_b = shape.le, mesh.te_offset_b = shape.te;
-    for (int k = 0; k < shape.size(); k++) {
-        int left = mesh.strut_left[k];
-        double weight = mesh.strut_weight[k];
-        for (auto [offset, edge] : {std::pair(&mesh.le_offset_b, &strut_le),
-                                    std::pair(&mesh.te_offset_b, &strut_te)})
-            offset->col(k) -= weight * edge->col(left) + (1 - weight) * edge->col(left + 1);
-    }
+    std::array<Matrix3Xd, 2> offsets = off_struts(mesh, shape, strut_le, strut_te);
+    mesh.le_offset_b = offsets[0], mesh.te_offset_b = offsets[1];
+    if (!rigid) mesh.law = law_of(settings, n_struts);
     return mesh;
 }
 
@@ -579,6 +594,19 @@ Path named_geometry(const Settings &settings, const Path &settings_path) {
 }
 
 } // namespace
+
+SectionLaw section_law(const std::string &distribution, double billowing) {
+    int spacing = distribution == "LINEAR"   ? VSM_UNIFORM
+                  : distribution == "COSINE" ? VSM_COSINE
+                                             : VSM_SPLIT;
+    return {spacing, distribution == "BILLOWING" ? billowing : 0};
+}
+
+std::array<Matrix3Xd, 2> lay_offsets(const AeroMesh &mesh, const Matrix3Xd &strut_le,
+                                     const Matrix3Xd &strut_te) {
+    return off_struts(mesh, lay(strut_le, strut_te, mesh.n_panels(), mesh.law), strut_le,
+                      strut_te);
+}
 
 void check_mesh(const Wing &wing) {
     if (wing.aero_mode == AeroMode::PRESSURE && wing.mesh

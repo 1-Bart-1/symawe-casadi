@@ -23,6 +23,7 @@ one with twisting stations."""
 function two_plate_kite(aero; rigid=false, billowing=true, curvature=false)
     data = joinpath(mktempdir(), "2plate_kite")
     cp(joinpath(pkgdir(SymbolicAWEModels), "data", "2plate_kite"), data)
+    chmod(data, 0o755; recursive=true)
     write_pressure_fixture(data)
     set_data_path(data)
     set = Settings("system.yaml")

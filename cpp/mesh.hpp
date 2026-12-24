@@ -1,6 +1,7 @@
 /// The aerodynamic mesh of a wing from the files that give its shape and its airfoils.
 #pragma once
 
+#include <array>
 #include <string>
 
 #include "system.hpp"
@@ -27,6 +28,15 @@ void add_mesh(KiteSystem &system, const std::string &geometry, const std::string
 /// names, if any.
 void add_project_mesh(KiteSystem &system, const std::string &project,
                       const std::string &networks);
+
+/// The law of a `distribution` of panels that VortexStepMethod's settings name, `billowing` a
+/// share of the trailing edge's length.
+SectionLaw section_law(const std::string &distribution, double billowing);
+
+/// The offsets [m] of the leading and trailing edges of a mesh's sections from the lines between
+/// its struts, whose edges are at `strut_le` and `strut_te`, as its law lays them there.
+std::array<Eigen::Matrix3Xd, 2> lay_offsets(const AeroMesh &mesh, const Eigen::Matrix3Xd &strut_le,
+                                            const Eigen::Matrix3Xd &strut_te);
 
 /// Throws where the wing cannot fly by its panels as its aero mode says.
 void check_mesh(const Wing &wing);

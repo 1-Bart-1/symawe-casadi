@@ -4,6 +4,7 @@ __pycache__/
 .pytest_cache/
 reference/julia/Manifest*.toml
 reference/julia/agreement/Manifest*.toml
+reference/julia/agreement/LocalPreferences.toml
 scripts/kernel_mwe/Manifest*.toml
 reference/julia/data/
 results/
