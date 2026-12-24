@@ -80,6 +80,13 @@ public:
         }
     }
 
+    void look_at_wing() {
+        const std::optional<Wing> &wing = system.wing;
+        if (wing && wing->body >= 0 && wing->panels() && system.stations.empty())
+            warnings += (warnings.empty() ? "" : "\n") + std::string("the wing ") + wing->name
+                        + " is a rigid body without stations";
+    }
+
 private:
     bool has(const std::string &field) const {
         return std::ranges::count(model.network().names_of(field), field) > 0;
@@ -125,6 +132,7 @@ std::string check_run(Model &model, const VectorXd &x, const VectorXd &p) {
         model.evaluate_only(fields, x, p);
         inspection.look_at_masses();
         inspection.look_at_lines();
+        inspection.look_at_wing();
     }
     if (!inspection.errors.empty())
         throw std::invalid_argument("the model cannot run:\n" + inspection.errors);
@@ -137,12 +145,17 @@ void simulate(Model &model, const VectorXd &x_start, VectorXd p, const Simulatio
     if (simulation.torque.rows() != torque.count)
         throw std::invalid_argument("a simulation needs a torque for every winch");
     if (!(simulation.dt > 0)) throw std::invalid_argument("a simulation needs a positive step");
+    std::string suspicious = check_run(model, x_start, p);
     VectorXd x = x_start;
     auto holding = [&]() -> VectorXd {
         model.evaluate(x, p);
         return model.read("holding_torque").row(0).transpose();
     };
     model.start(x);
+    for (size_t line = 0, end; line < suspicious.size(); line = end + 1) {
+        end = std::min(suspicious.find('\n', line), suspicious.size());
+        model.warn_once(suspicious.substr(line, end - line), suspicious.substr(line, end - line));
+    }
     VectorXd held = holding();
     for (int step = 0; step < simulation.torque.cols(); step++) {
         if (simulation.reposition_every && step && step % simulation.reposition_every == 0) {
@@ -246,12 +259,15 @@ std::string write_flight(const Model &model) {
             + text_of(at.step_size) + ", \"aero_solve\": "
             + quoted(AERO_SOLVES[int(at.aero_solve)]) + ",\n  \"circulation\": "
             + list_of(at.circulation) + ",\n  \"branch\": " + list_of(at.branch);
+    text += ",\n  \"steps_since_solve\": " + std::to_string(at.steps_since_solve);
     if (at.given_aero) text += ",\n  \"given_aero\": " + list_of(*at.given_aero);
+    if (at.last_solved) text += ",\n  \"last_solved\": " + list_of(*at.last_solved);
     if (at.awaited)
         text += ",\n  \"awaited\": {\"state\": " + list_of(at.awaited->state) + ", \"numbers\": "
                 + list_of(at.awaited->numbers) + ", \"circulation\": "
                 + list_of(at.awaited->circulation) + ", \"branch\": "
-                + list_of(at.awaited->branch) + "}";
+                + list_of(at.awaited->branch) + ", \"min_wind\": "
+                + text_of(at.awaited->min_wind) + "}";
     return text + "}}\n";
 }
 
@@ -273,12 +289,16 @@ void read_flight(Model &model, std::string_view text) {
     at.aero_solve = AeroSolve(solve - AERO_SOLVES);
     at.circulation = vector_of(flight["circulation"]);
     at.branch = vector_of(flight["branch"]);
+    at.steps_since_solve = flight["steps_since_solve"].number();
     at.given_aero.reset();
+    at.last_solved.reset();
     at.awaited.reset();
     if (Value given = flight["given_aero"]; given.given()) at.given_aero = vector_of(given);
+    if (Value last = flight["last_solved"]; last.given()) at.last_solved = vector_of(last);
     if (Value awaited = flight["awaited"]; awaited.given())
         at.awaited = {vector_of(awaited["state"]), vector_of(awaited["numbers"]),
-                      vector_of(awaited["circulation"]), vector_of(awaited["branch"])};
+                      vector_of(awaited["circulation"]), vector_of(awaited["branch"]),
+                      awaited["min_wind"].number()};
     model.resume(at);
 }
 

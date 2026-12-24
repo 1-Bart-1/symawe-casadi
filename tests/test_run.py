@@ -1,14 +1,15 @@
 """Runs: checked before they start, simulated under winch control, saved and named by a project."""
 
 import json
+import warnings
 
 import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
 from conftest import SETTINGS, at_rest, hanging_line, ribbed_mesh, ribbed_wing
-from symawe_casadi import (FlightFailed, LibraryError, Model, VortexSettings, load_log,
-                           project_file, read_project)
+from symawe_casadi import (FlightFailed, FlightWarning, LibraryError, Model, VortexSettings,
+                           load_log, project_file, read_project)
 
 TURNED = Rotation.from_euler("xyz", [0.2, -0.1, 0.6])
 
@@ -51,6 +52,38 @@ def test_a_suspicious_number_is_told_of_but_not_refused():
     assert "p.diameter of 2 is not between 0 and 1 m" in told
     with pytest.raises(LibraryError, match="p.winch_gear_ratio of winch must be positive"):
         model.check_run(model.state(), model.parameters(winch_gear_ratio=0.0))
+
+
+def test_a_simulation_checks_its_run_itself():
+    model = Model(reeled_line())
+    x = at_rest(model, model.parameters())
+    torques = np.zeros((2, 1))
+    with pytest.raises(LibraryError, match="p.winch_gear_ratio of winch must be positive"):
+        model.simulate(x, model.parameters(winch_gear_ratio=0.0), torques, 0.05)
+    p = model.parameters(winch_inertia=1e-9, diameter=0.004)
+    told = model.check_run(x, p)
+    assert told == ["p.winch_inertia of winch is very small"]
+    with pytest.warns(FlightWarning) as warned:
+        model.simulate(x, p, torques, 0.05)
+    assert [str(warning.message) for warning in warned] == told
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        model.simulate(x, model.parameters(), torques, 0.05)
+
+
+def test_a_rigid_wing_without_stations_is_suspicious():
+    kite = dict(name="kite", pos_ENU=[0.3, 0, 49.8], Q_KA2ENU=[1.0, 0, 0, 0], extra_mass=5.0,
+                extra_inertia_KA=np.diag([4.0, 2.0, 5.0]).tolist())
+    ribs = [dict(name=f"rib{k}", wing="wing", type="STATIC",
+                 points=[f"rib{k}_0", f"rib{k}_1", f"rib{k}_te"]) for k in range(3)]
+
+    def told(stations):
+        model = Model(ribbed_wing(TURNED, ribbed_mesh(), stations=stations, bodies=[kite],
+                                  body="kite", dynamics_type="RIGID_DYNAMICS"), VortexSettings())
+        return model.check_run(model.state(), model.parameters())
+
+    assert told(()) == ["the wing wing is a rigid body without stations"]
+    assert told(ribs) == []
 
 
 def test_a_winch_under_its_holding_torque_keeps_the_line_at_rest():

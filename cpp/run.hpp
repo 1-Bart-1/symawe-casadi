@@ -23,7 +23,8 @@ struct Simulation {
 };
 
 /// Fly from `x`, every winch under the torque that holds it and the simulation's own, and `keep`
-/// the state after each step as it is flown.
+/// the state after each step as it is flown. The run is checked first as by `check_run`, and the
+/// model warns of what that finds suspicious.
 void simulate(Model &model, const VectorXd &x, VectorXd p, const Simulation &simulation,
               const std::function<void(const VectorXd &)> &keep);
 

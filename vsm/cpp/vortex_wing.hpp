@@ -15,12 +15,20 @@ namespace vsm {
 
 using Eigen::Matrix3Xd;
 
-/// How the circulation is solved.
+/// How the circulation is solved, by default by relaxed fixed-point iteration.
 struct VortexSettings {
     double relaxation = 0.03; ///< fixed under-relaxation factor of the circulation update [-]
     double rtol = 1e-5; ///< unrelaxed change over max(max |circulation|, 1e-3) to stop at [-]
     int max_iterations = 5000;
     double core_fraction = 0.05; ///< bound filament core radius over its length [-]
+    int loop = 0; ///< VSM_RELAXED, VSM_ANDERSON, the same accelerated, or VSM_NEWTON
+    /// Factor of the artificial viscosity along the span where a panel is past stall, 0 for
+    /// none [-]; not for a lift over deflections.
+    double viscosity = 0;
+    bool elliptic_start = false; ///< whether a solve from no circulation starts from an ellipse
+    /// Whether the panels see the flow at their aerodynamic centres, of the trailed vortices
+    /// alone: the lifting line theory, in place of the flow at their control points.
+    bool lifting_line = false;
 };
 
 /// Lift coefficient of every panel, (panels, angles), on angles of attack [rad]; level beyond
@@ -65,6 +73,8 @@ public:
     /// of the induced velocity, the chord weights and the circulation's balance to the
     /// section edges, the inflow, the deflection and the circulation
     const Derivative derivative;
+    /// with an artificial viscosity, of the angle of attack, the width and the chord to the same
+    std::vector<std::unique_ptr<const Derivative>> of_weights;
 };
 
 /// A wing whose circulation is solved flow after flow, each from the last one's.
@@ -95,6 +105,10 @@ private:
     MatrixXd lift_at(const VectorXd &deflection) const;
 
     Numbers values, pool;
+    /// The artificial viscosity where the circulation was last solved, empty where it is past
+    /// no stall: its weight per panel and the derivatives of that to the panel's angle of attack
+    /// and width and to the wing's area.
+    VectorXd weight, weight_by_alpha, weight_by_width, weight_by_area;
 };
 
 } // namespace vsm

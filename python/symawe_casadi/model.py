@@ -1,17 +1,23 @@
 """The model of a kite system, x' = f(x, p): evaluated, flown, linearized and put in
 balance."""
 
+import warnings
 import weakref
+from collections import namedtuple
 from ctypes import byref, c_char_p, c_int
 from pathlib import Path
 
 import numpy as np
 import scipy.sparse as sp
 
-from .library import (Equilibrium, EquilibriumSettings, FlightFailed, LibraryError, SparseMatrix,
-                      library, taken)
+from .library import (Equilibrium, EquilibriumSettings, FlightFailed, FlightWarning,
+                      LibraryError, LivePanel, SparseMatrix, library, taken)
 from .log import Log
 from .system import System, transform_text
+
+LiveSection = namedtuple("LiveSection", "x y reynolds n_crit xtr_upper xtr_lower")
+LivePolarCheck = namedtuple("LivePolarCheck",
+                            "panel alpha requested reynolds confidence cl cd cm")
 
 
 class Model:
@@ -37,6 +43,7 @@ class Model:
     is an attribute that can be set between steps.
 
     A flight of several steps that fails raises `FlightFailed` with the states flown until then.
+    What a flight warns of, once for each kind of thing, is a `FlightWarning`.
     """
 
     AERO_SOLVES = ("now", "lagged", "threaded")
@@ -219,7 +226,8 @@ class Model:
         torque that holds it, of which the share `torque_damp` is that of the step before, and
         its number of the step's row of `torque` [N m]. After every `reposition_every` steps,
         unless that is 0, the kite is put back where the `transforms` say, as by
-        `reposition`. It is a flight begun at `x`, with a log of its own where one is kept.
+        `reposition`. It is a flight begun at `x`, with a log of its own where one is kept, and
+        checked first as by `check_run`, whose lines it warns of.
 
         By default `dt` is that of the `sample_freq` of `run` and `torque` nothing for its
         `sim_time`."""
@@ -243,6 +251,9 @@ class Model:
         except LibraryError as failure:
             flown = states[:library.symawe_n_stored(self.handle)]
             raise FlightFailed(str(failure), flown) from None
+        finally:
+            for warning in taken(library.symawe_warnings(self.handle)).splitlines():
+                warnings.warn(warning, FlightWarning, stacklevel=4)
         return states
 
     def check_run(self, x, p):
@@ -250,6 +261,36 @@ class Model:
         one message; return a line for each number that is only suspicious."""
         return taken(library.symawe_check_run(self.handle, self.checked_state(x),
                                               self.checked_parameters(p))).splitlines()
+
+    def check_live_polar(self, reference, panel=None, ramp_step=np.radians(1.0)):
+        """Another solver against the live polar that one panel flies by in the model's own
+        state: the `panel` given, or the one whose polar the network trusts least.
+
+        `reference(section, angles)` solves the panel's section as it is bent, a `LiveSection`
+        of `x` and `y` in chords from the trailing edge over the upper side and back, with its
+        `reynolds`, `n_crit`, `xtr_upper` and `xtr_lower`, and returns a row of lift, drag and
+        moment coefficient for each of the `angles` [rad], NaN where it found none. The angles go
+        from zero to the panel's in steps of `ramp_step`, as a viscous solver is marched, and the
+        polars are compared at the nearest it solved.
+
+        Returns a `LivePolarCheck`: the `panel`, the `alpha` [rad] compared at and the one
+        `requested`, `reynolds`, the network's `confidence`, and `cl`, `cd` and `cm`, each the
+        live polar's and the reference's."""
+        found = LivePanel()
+        library.symawe_check_live_polar(self.handle, -1 if panel is None else panel, byref(found))
+        x, y = np.zeros(found.n_nodes), np.zeros(found.n_nodes)
+        library.symawe_live_contour(self.handle, x, y)
+        section = LiveSection(x, y, found.reynolds, found.n_crit, found.xtr_upper,
+                              found.xtr_lower)
+        ramp = np.sign(found.alpha) * np.arange(0, abs(found.alpha), abs(ramp_step))
+        angles = np.append(ramp, found.alpha)
+        solved = np.reshape(reference(section, angles), (len(angles), 3))
+        usable = np.flatnonzero(~np.isnan(solved[:, 0]))
+        at = usable[abs(angles[usable] - found.alpha).argmin()] if len(usable) else -1
+        live = np.zeros(3)
+        library.symawe_live_coefficients(self.handle, angles[[at]], 1, live)
+        return LivePolarCheck(found.panel, angles[at], found.alpha, found.reynolds,
+                              found.confidence, *zip(live, solved[at]))
 
     def save_state(self, path, x, p):
         """Write a state and parameters as a JSON file that names whose each number is."""

@@ -51,6 +51,7 @@ struct symawe_model {
     symawe_system system;
     symawe_log log;
     int n_stored = 0; ///< states that the last flight of several steps stored
+    std::optional<LivePanel> live_panel; ///< that `symawe_check_live_polar` last looked at
 };
 
 namespace {
@@ -91,7 +92,13 @@ void store(const Matrix &matrix, double *to) {
 }
 
 VortexSettings settings_of(const symawe_vortex_settings &given) {
-    return {given.relaxation, given.rtol, given.max_iterations, given.core_fraction};
+    return {given.relaxation, given.rtol, given.max_iterations, given.core_fraction, given.loop,
+            given.viscosity, bool(given.elliptic_start), bool(given.lifting_line)};
+}
+
+symawe_vortex_settings given_as(const VortexSettings &settings) {
+    return {settings.relaxation, settings.rtol, settings.max_iterations, settings.core_fraction,
+            settings.loop, settings.viscosity, settings.elliptic_start, settings.lifting_line};
 }
 
 /// Call `with` the system's list of the components of a `kind`.
@@ -247,9 +254,11 @@ int symawe_find_property(symawe_system *system, const char *kind, int index, con
     });
 }
 
-symawe_vortex_settings symawe_default_vortex_settings(void) {
-    VortexSettings settings;
-    return {settings.relaxation, settings.rtol, settings.max_iterations, settings.core_fraction};
+symawe_vortex_settings symawe_default_vortex_settings(void) { return given_as({}); }
+
+symawe_vortex_settings symawe_vortex_settings_of(const symawe_system *system) {
+    const std::optional<Wing> &wing = system->system().wing;
+    return given_as(wing && wing->mesh ? wing->mesh->solver : VortexSettings());
 }
 
 symawe_model *symawe_build_model(const symawe_system *system,
@@ -489,6 +498,46 @@ int symawe_fly(symawe_model *model, int n_steps, double duration, const double *
                              : of.step(duration),
                   states + long(k) * of.n_states());
         }
+    });
+}
+
+char *symawe_warnings(symawe_model *model) {
+    return strdup(model->model.take_warnings().c_str());
+}
+
+int symawe_check_live_polar(symawe_model *model, int panel, symawe_live_panel *found) {
+    return succeeds([&] {
+        const LivePanel &live = model->live_panel.emplace(model->model.live_panel(panel));
+        *found = {live.panel, live.alpha, live.reynolds, live.confidence, live.flow.n_crit,
+                  live.flow.xtr_upper, live.flow.xtr_lower, live.contour.size(),
+                  int(live.sampled.size())};
+    });
+}
+
+namespace {
+
+const LivePanel &live_panel_of(const symawe_model *model) {
+    if (!model->live_panel) throw std::logic_error("no panel was looked at");
+    return *model->live_panel;
+}
+
+} // namespace
+
+int symawe_live_contour(const symawe_model *model, double *x, double *y) {
+    return succeeds([&] {
+        const Contour &contour = live_panel_of(model).contour;
+        std::ranges::copy(contour.x, x);
+        std::ranges::copy(contour.y, y);
+    });
+}
+
+int symawe_live_coefficients(const symawe_model *model, const double *alpha, int n,
+                             double *coefficients) {
+    return succeeds([&] {
+        const LivePanel &live = live_panel_of(model);
+        Eigen::Map<Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>> rows(coefficients,
+                                                                                    n, 3);
+        for (int k = 0; k < n; k++) rows.row(k) = live.coefficients(alpha[k]);
     });
 }
 

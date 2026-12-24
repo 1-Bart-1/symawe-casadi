@@ -47,6 +47,20 @@ properties:
         type: number
         exclusiveMinimum: 0
         default: 1.0e-6
+      aero_interval:
+        description: Steps from one solve of the wing's aerodynamics to the next; 0 for none after the first [-].
+        type: integer
+        minimum: 0
+        default: 1
+      aero_keep_last:
+        description: Whether a step whose solve of the wing's aerodynamics fails goes by the last that did not, with a warning.
+        type: boolean
+        default: false
+      min_wind:
+        description: Apparent wind below which a wing that holds its forces over a step has none [m/s].
+        type: number
+        minimum: 0
+        default: 0.5
     movedKeys:
       solver: "is dropped: the library steps with Rodas5P"
       linear_solver: "is dropped: the library solves by sparse blocks"

@@ -72,6 +72,7 @@ struct FlightLog {
 /// circulation before and that of a branch, if any.
 struct AeroSnapshot {
     VectorXd state, numbers, circulation, branch;
+    double min_wind; ///< [m/s] below which a wing that holds its forces has none
 };
 
 /// Where a flight is: all that going on with it depends on.
@@ -84,6 +85,8 @@ struct FlightState {
     VectorXd state, numbers, circulation, branch; ///< the numbers are the model's own
     std::optional<AeroSnapshot> awaited;
     std::optional<VectorXd> given_aero;
+    std::optional<VectorXd> last_solved;
+    long steps_since_solve;
 };
 
 /// The model of a system. Copies share what does not change, so that each thread can cheaply
@@ -174,6 +177,14 @@ public:
     /// every step: each as it is at the new state with what the step held.
     void keep_log(const std::vector<std::string> &fields);
     const FlightLog &log() const { return kept; }
+    /// What the model warned of since this was last asked, a line each.
+    std::string take_warnings() { return std::exchange(warnings, {}); }
+    /// Warn, unless the flight has warned of this `kind` of thing before.
+    void warn_once(const std::string &kind, const std::string &warning);
+    /// A panel of a wing on live polars, solved in the model's own state and with its own
+    /// numbers, which stay as they are; with a `panel` of -1 the one whose polar the network
+    /// trusts least.
+    LivePanel live_panel(int panel) const;
     /// Where the flight is, and going on from there as the flight that was there would.
     FlightState flight_state() const;
     void resume(const FlightState &from);
@@ -250,7 +261,9 @@ private:
     Snapshot snapshot();
     void solve_at(const Snapshot &from, double *solved);
     void take(const double *solved);
-    void take_lagged();
+    void take_lagged(bool due);
+    void solve_for_step(const double *p);
+    void gather(const VectorXd &circulation, double *solved) const;
     Solver &own_solver();
     /// Where everything is and how it moves in the state `x`.
     Pose pose_at(const VectorXd &x);
@@ -263,6 +276,7 @@ private:
     void solve_circulation();
     void solve(const WingFlow &flow);
     void solve_live(const WingFlow &flow);
+    void look_at_live_polars();
     void hold(const double *x);
     void record();
     MatrixXd coefficient_slopes();
@@ -280,6 +294,10 @@ private:
     VectorXd state, step_start, flown_circulation;
     double flown_time = 0;
     long flown_steps = 0;
+    std::optional<VectorXd> last_solved; ///< the numbers of the last solve of what a step holds
+    long steps_since_solve = 0;
+    std::string warnings;
+    std::vector<std::string> warned; ///< the kinds of things this flight has warned of
     FlightLog kept;
     Indices kept_stages; ///< those the log's fields depend on
     AeroSolve when_solved = AeroSolve::NOW;

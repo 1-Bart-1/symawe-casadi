@@ -19,7 +19,7 @@ export evaluate, rate, linearize, find_equilibrium, steer, find_steady_state, Eq
     reposition, start!, step!, fly!, set_timed!, statistics
 export rate!, jacobian!, jacobian_prototype, refresh!, holds_anything
 export snapshot_aero!, solve_aero!, use_aero!
-export check_run, simulate!, save_state, load_state
+export check_run, simulate!, save_state, load_state, check_live_polar
 export FlightFailed, Log, keep_log!, save_log, load_log, save_flight, load_flight!
 
 const library = libsymawe_casadi
@@ -264,20 +264,32 @@ struct VortexOptions
     rtol::Cdouble
     max_iterations::Cint
     core_fraction::Cdouble
+    loop::Cint
+    viscosity::Cdouble
+    elliptic_start::Cint
+    lifting_line::Cint
 end
 
 """
-    VortexSettings(; relaxation, rtol, max_iterations, core_fraction)
+    VortexSettings(system=nothing; relaxation, rtol, max_iterations, core_fraction, loop,
+                   viscosity, elliptic_start, lifting_line)
 
-How a wing's circulation is solved, by relaxed fixed-point iteration: the factor of each
-update, the unrelaxed change to stop at over the largest circulation, the iterations allowed
-and the core radius of a bound vortex over its length. What is not given takes the library's
-default.
+How a wing's circulation is solved: the factor of each update, the unrelaxed change to stop
+at over the largest circulation, the iterations allowed and the core radius of a bound
+vortex over its length; the `loop`, 0 for relaxed fixed-point iteration, 1 for the same
+accelerated (Anderson) and 2 for Newton's method; the factor `viscosity` of the artificial
+viscosity along the span where a panel is past stall, 0 for none; whether a solve from no
+circulation starts from an elliptic one; and whether the panels see the flow at their
+aerodynamic centres, of the trailed vortices alone (`lifting_line`). What is not given takes
+the library's default, or with a `system` what the `solver_settings` of its wing's
+VortexStepMethod settings say.
 """
 struct VortexSettings
     options::VortexOptions
-    function VortexSettings(; given...)
-        defaults = @ccall library.symawe_default_vortex_settings()::VortexOptions
+    function VortexSettings(system=nothing; given...)
+        defaults = isnothing(system) ?
+            (@ccall library.symawe_default_vortex_settings()::VortexOptions) :
+            @ccall library.symawe_vortex_settings_of(system::Ptr{Cvoid})::VortexOptions
         names = fieldnames(VortexOptions)
         issubset(keys(given), names) || throw(ArgumentError("the settings are $names"))
         return new(VortexOptions((get(given, n, getfield(defaults, n)) for n in names)...))
@@ -361,12 +373,19 @@ Base.copy(model::Model) =
 How a [`Model`](@ref) is flown, as `model.run` has it from the settings until it is changed:
 the bounds `abs_tol` and `rel_tol` of the local error of every state, the steps per second
 `sample_freq` [Hz] and the time `sim_time` [s] of a simulation.
+
+A step solves what it holds of the wing's aerodynamics where it is the first of its flight
+or `aero_interval` steps after the last that did, 0 for never again; others go by that last
+solve. So does, with `aero_keep_last` not 0, a step whose solve fails, with a warning once a
+flight. In an apparent wind of less than `min_wind` [m/s] a wing that holds its forces has
+none.
 """
 struct RunSettings
     model::Model
 end
 
-const RUN_SETTINGS = (:abs_tol, :rel_tol, :sample_freq, :sim_time)
+const RUN_SETTINGS = (:abs_tol, :rel_tol, :sample_freq, :sim_time, :aero_interval,
+                      :aero_keep_last, :min_wind)
 Base.propertynames(::RunSettings) = RUN_SETTINGS
 
 function run_setting(run, name)
@@ -798,7 +817,8 @@ The states after each step of `dt` [s] from `x`, a column each. Every winch gets
 that holds it, of which the share `torque_damp` is that of the step before, and its number
 of the step's column of `torque` [N m]. After every `reposition_every` steps, unless that is
 0, the kite is put back where the `transforms` say, as by [`reposition`](@ref). Without a
-`torque`, it is nothing for the `sim_time` of `model.run`.
+`torque`, it is nothing for the `sim_time` of `model.run`. The run is checked first as by
+[`check_run`](@ref), whose lines it warns of.
 """
 function simulate!(model::Model, x, p, torque=nothing, dt=1 / model.run.sample_freq;
                    torque_damp=0.9, reposition_every=0, transforms=())
@@ -829,6 +849,8 @@ Base.showerror(io::IO, failure::FlightFailed) = print(
 
 """The `states` that a flight stored, those of one that failed thrown with why it did."""
 function flown(model, states, result)
+    told = taken(@ccall library.symawe_warnings(model::Ptr{Cvoid})::Ptr{UInt8})
+    foreach(warning -> (@warn warning), eachsplit(told, '\n'; keepempty=false))
     result == -1 || return states
     stored = @ccall library.symawe_n_stored(model::Ptr{Cvoid})::Cint
     throw(FlightFailed(last_error(), states[:, 1:stored]))
@@ -845,6 +867,70 @@ function check_run(model::Model, x, p)
         model::Ptr{Cvoid}, given_state(model, x)::Ptr{Cdouble},
         given_parameters(model, p)::Ptr{Cdouble})::Ptr{UInt8})
     return split(told, '\n'; keepempty=false)
+end
+
+struct LivePanel
+    panel::Cint
+    alpha::Cdouble
+    reynolds::Cdouble
+    confidence::Cdouble
+    n_crit::Cdouble
+    xtr_upper::Cdouble
+    xtr_lower::Cdouble
+    n_nodes::Cint
+    n_samples::Cint
+end
+
+"""
+    xfoil(section, angles)
+
+XFoil's lift, drag and moment coefficient of a `section` of `check_live_polar`, a row for
+each of the `angles` [rad] and NaN where it did not converge. It is there once Xfoil is
+loaded.
+"""
+function xfoil end
+
+"""
+    check_live_polar(model; panel=nothing, reference=xfoil, ramp_step=deg2rad(1))
+
+Another solver against the live polar that one panel flies by in the model's own state: the
+`panel` given, or the one whose polar the network trusts least. Returns the `panel`, the
+`alpha` [rad] compared at and the one `requested`, `reynolds`, the network's `confidence`,
+and `cl`, `cd` and `cm`, each the live polar's and the reference's.
+
+`reference(section, angles)` solves the panel's section as it is bent, with `x` and `y` in
+chords from the trailing edge over the upper side and back, `reynolds`, `n_crit`,
+`xtr_upper` and `xtr_lower`, and returns a row of lift, drag and moment coefficient for each
+of the `angles` [rad], NaN where it found none: XFoil after `using Xfoil`. The angles go
+from zero to the panel's in steps of `ramp_step`, as a viscous solver is marched, and the
+polars are compared at the nearest it solved.
+"""
+function check_live_polar(model::Model; panel=nothing, reference=xfoil,
+                          ramp_step=deg2rad(1.0))
+    reference === xfoil && isempty(methods(xfoil)) &&
+        error("check_live_polar compares with XFoil after `using Xfoil`, or with a " *
+              "`reference` that is given")
+    found = Ref{LivePanel}()
+    checked(@ccall library.symawe_check_live_polar(
+        model::Ptr{Cvoid}, (isnothing(panel) ? -1 : panel - 1)::Cint,
+        found::Ptr{LivePanel})::Cint)
+    live = found[]
+    x, y = zeros(live.n_nodes), zeros(live.n_nodes)
+    checked(@ccall library.symawe_live_contour(model::Ptr{Cvoid}, x::Ptr{Cdouble},
+                                               y::Ptr{Cdouble})::Cint)
+    section = (; x, y, live.reynolds, live.n_crit, live.xtr_upper, live.xtr_lower)
+    ramp = sign(live.alpha) .* (0:abs(ramp_step):abs(live.alpha))
+    angles = unique!([ramp; live.alpha])
+    solved = reference(section, angles)
+    usable = findall(!isnan, solved[:, 1])
+    at = isempty(usable) ? length(angles) :
+        usable[argmin(abs.(angles[usable] .- live.alpha))]
+    flown = zeros(3)
+    checked(@ccall library.symawe_live_coefficients(
+        model::Ptr{Cvoid}, angles[at:at]::Ptr{Cdouble}, 1::Cint, flown::Ptr{Cdouble})::Cint)
+    cl, cd, cm = tuple.(flown, solved[at, :])
+    return (; panel=live.panel + 1, alpha=angles[at], requested=live.alpha, live.reynolds,
+            live.confidence, cl, cd, cm)
 end
 
 """

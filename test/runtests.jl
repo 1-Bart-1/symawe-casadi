@@ -1,4 +1,4 @@
-using JSON, OrdinaryDiffEqRosenbrock, SparseArrays, SymAWECasADi, Test
+using JSON, OrdinaryDiffEqRosenbrock, SparseArrays, SymAWECasADi, Test, Xfoil
 
 const V3 = joinpath(@__DIR__, "..", "tests", "data", "v3")
 unzipped(name) = read(`gzip -dc $(joinpath(V3, name))`, String)
@@ -150,6 +150,17 @@ const HANGING_LINE = """
         @test flown(:threaded) == lagged
         @test flown(:now) != lagged
         @test flown(:now)[:, 1] == lagged[:, 1]
+        function frozen(when::Symbol)
+            held = copy(model)
+            held.aero_solve, held.run.aero_interval = when, 0
+            return fly!(start!(held, x), 8, dt)
+        end
+        @test frozen(:now) == frozen(:lagged)
+        @test frozen(:now)[:, 1] == flown(:now)[:, 1] && frozen(:now) != flown(:now)
+        from_file = VortexSettings(v3_system()).options
+        @test from_file == VortexSettings().options
+        @test (from_file.loop, from_file.viscosity, from_file.lifting_line) == (0, 0, 0)
+        @test VortexSettings(v3_system(); viscosity=0.035).options.viscosity == 0.035
         @test Model(v3_system(); aero_solve=:threaded).aero_solve === :threaded
         @test_throws ArgumentError model.aero_solve = :later
 
@@ -224,7 +235,9 @@ const HANGING_LINE = """
         @test_throws "flies by the pressure" use_live_polars!(v3_system())
         conditions = JSON.parse(unzipped("v3_conditions.json.gz"))
         around = range(0, 2pi, 41)[1:end-1]
-        x, y = (1 .+ cos.(around)) ./ 2, 0.06 .* sin.(around)
+        x = (1 .+ cos.(around)) ./ 2
+        half = @. 0.6 * (0.2969sqrt(x) - 0.126x - 0.3516x^2 + 0.2843x^3 - 0.1036x^4)
+        y = sign.(sin.(around)) .* half # the NACA 0012 with a closed trailing edge
         per_strut(value) = fill(value, length(conditions["mesh"]["strut_le"]))
         conditions["aero_mode"] = "pressure"
         conditions["mesh"]["surface"] = Dict(
@@ -238,6 +251,26 @@ const HANGING_LINE = """
         polars = out["p.live_polars"]
         @test size(polars, 1) == 27
         @test all(polars[9, :] .> polars[1, :])
+
+        start!(model)
+        @test_logs step!(model, 0.01)
+        asked = []
+        function given(section, angles)
+            push!(asked, (section, angles))
+            return [6angles 0angles 0angles]
+        end
+        check = check_live_polar(model; panel=3, reference=given)
+        section, angles = only(asked)
+        @test check.panel == 3 && check.alpha == check.requested == angles[end]
+        @test angles[1] == 0 && all(diff(angles) .<= deg2rad(1) + 1e-12)
+        @test check.cl[2] == 6check.alpha && 0.1 < check.confidence <= 1
+        @test length(section.x) == length(section.y) == 40 && section.reynolds > 1e5
+        by_xfoil = check_live_polar(model; panel=3)
+        @test by_xfoil.requested == check.requested
+        @test abs(by_xfoil.alpha - by_xfoil.requested) <= deg2rad(1)
+        @test by_xfoil.cl[1] ≈ by_xfoil.cl[2] atol = 0.1
+        @test_throws "does not fly by live polars" check_live_polar(
+            Model(v3_system(); vortex=VortexSettings()))
     end
 
     @testset "a beam kite is refined and written" begin
@@ -371,7 +404,8 @@ const HANGING_LINE = """
     @testset "the settings give the run and the air their numbers" begin
         settings = replace(document("v3_settings.yml"),
                            "abs_tol: 1.0e-6" => "abs_tol: 1.0e-4",
-                           "rel_tol: 1.0e-6" => "rel_tol: 1.0e-3",
+                           "rel_tol: 1.0e-6" =>
+                               "rel_tol: 1.0e-3\n  aero_interval: 3\n  min_wind: 0.1",
                            "sim_time: 20.0" => "sim_time: 0.3",
                            "sample_freq: 20" => "sample_freq: 50",
                            "g_earth: 9.81" => "g_earth: 1.62")
@@ -380,6 +414,7 @@ const HANGING_LINE = """
         run = model.run
         @test (run.abs_tol, run.rel_tol) == (1e-4, 1e-3)
         @test (run.sample_freq, run.sim_time) == (50, 0.3)
+        @test (run.aero_interval, run.aero_keep_last, run.min_wind) == (3, 0, 0.1)
         x, p = state(model), parameters(model)
         lighter = rate(model, x, p)[end] - rate(earth, x, parameters(earth))[end]
         @test lighter ≈ 9.81 - 1.62
@@ -387,6 +422,11 @@ const HANGING_LINE = """
         @test size(coarse, 2) == 15
         @test coarse == fly!(start!(model, x; abstol=1e-4, reltol=1e-3), 15, 0.02)
         @test coarse != fly!(start!(earth, x), 15, 0.02)
+        thick = parameters(model; diameter=4.0)
+        told = check_run(model, x, thick)
+        @test occursin("p.diameter", only(told))
+        @test_logs (:warn, only(told)) simulate!(model, x, thick)
+        @test_throws "p.rest_length" simulate!(model, x, parameters(model; rest_length=0.0))
     end
 
     @testset "what others put in a document is written back" begin

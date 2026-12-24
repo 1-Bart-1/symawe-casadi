@@ -107,15 +107,31 @@ SYMAWE_API int symawe_find_property(symawe_system *system, const char *kind, int
 
 typedef struct symawe_model symawe_model;
 
-/* How the wing's circulation is solved, by relaxed fixed-point iteration. */
+/* How the circulation is iterated: relaxed, the same accelerated (Anderson), or by Newton's
+ * method. */
+typedef enum { SYMAWE_LOOP_RELAXED, SYMAWE_LOOP_ANDERSON, SYMAWE_LOOP_NEWTON } symawe_loop;
+
+/* How the wing's circulation is solved. */
 typedef struct {
     double relaxation;    /* factor of each update */
     double rtol;          /* unrelaxed change to stop at, over the largest circulation */
     int max_iterations;
     double core_fraction; /* core radius of a bound vortex over its length */
+    int loop;             /* a `symawe_loop` */
+    double viscosity;     /* factor of the artificial viscosity along the span where a panel is
+                             past stall, 0 for none; not for polars over a deflection */
+    int elliptic_start;   /* whether a solve from no circulation starts from an elliptic one */
+    int lifting_line;     /* whether the panels see the flow at their aerodynamic centres, of the
+                             trailed vortices alone (LLT), in place of at their control points */
 } symawe_vortex_settings;
 
 SYMAWE_API symawe_vortex_settings symawe_default_vortex_settings(void);
+/* Those of the `solver_settings` of the VortexStepMethod settings that the system's wing got its
+ * mesh with: `relaxation_factor`, `rtol`, `max_iterations`, `core_radius_fraction`, `solver_type`
+ * LOOP, ANDERSON or NONLIN, `is_with_artificial_viscosity` and `artificial_viscosity_factor`,
+ * `type_initial_gamma_distribution` ZEROS or ELLIPTIC and `aerodynamic_model_type` VSM or LLT.
+ * The defaults where it got none. */
+SYMAWE_API symawe_vortex_settings symawe_vortex_settings_of(const symawe_system *system);
 
 /* The model of a system, which it does not refer to afterwards. With `vortex`, the wing's
  * circulation is solved wherever the model is evaluated and at the start of every step;
@@ -250,10 +266,17 @@ SYMAWE_API int symawe_reposition(symawe_model *model, const char *transforms, in
 
 /* How a model is flown, from the settings until it is changed: the bounds of the local error of
  * every state, the steps per second [Hz] and the time of a simulation [s]. `symawe_simulate`
- * takes the first two; the others are for the caller, who gives each call its steps. */
+ * takes the first two; the others are for the caller, who gives each call its steps.
+ *
+ * A step solves what it holds of the wing's aerodynamics, the circulation above all, where it is
+ * the first of its flight or `aero_interval` steps after the last that did, 0 for never again;
+ * others go by the numbers of that last solve. So does, with `aero_keep_last` not 0, a step whose
+ * solve fails, of which `symawe_warnings` tells once a flight. In an apparent wind of less than
+ * `min_wind` [m/s] a wing that holds its forces has none. */
 typedef struct {
     double abs_tol, rel_tol;
     double sample_freq, sim_time;
+    double aero_interval, aero_keep_last, min_wind;
 } symawe_run_settings;
 /* The model's own, which last as long as it. */
 SYMAWE_API symawe_run_settings *symawe_run(symawe_model *model);
@@ -322,9 +345,36 @@ SYMAWE_API char *symawe_write_log(const symawe_log *log);
 SYMAWE_API symawe_log *symawe_read_log(const char *text);
 SYMAWE_API void symawe_free_log(symawe_log *log);
 
+/* What the model warned of since this was last asked, a line each, to be freed by
+ * `symawe_free_text`. A flight warns of a thing once. */
+SYMAWE_API char *symawe_warnings(symawe_model *model);
+
+/* A panel of a wing on live polars as it flies in the model's own state: the angle of attack
+ * [rad] that its circulation gives it, its Reynolds number, how far the network trusts its polar,
+ * from 0 to 1, the transition the polar is sampled with, and the counts of the nodes of its bent
+ * contour and of the angles its polar is sampled at. */
+typedef struct {
+    int panel;
+    double alpha, reynolds, confidence, n_crit, xtr_upper, xtr_lower;
+    int n_nodes, n_samples;
+} symawe_live_panel;
+
+/* Solve the wing in the model's own state, which stays as it is, and look at `panel`, or with -1
+ * at the one whose polar the network trusts least: what `symawe_live_contour` and
+ * `symawe_live_coefficients` then tell of. */
+SYMAWE_API int symawe_check_live_polar(symawe_model *model, int panel, symawe_live_panel *found);
+/* The nodes of that panel's contour, `n_nodes` each of x and y in chords, from the trailing edge
+ * over the upper side and back. */
+SYMAWE_API int symawe_live_contour(const symawe_model *model, double *x, double *y);
+/* Lift, drag and moment coefficient, a row each of `coefficients`, that the panel flies by at
+ * each of `n` angles of attack `alpha` [rad]. */
+SYMAWE_API int symawe_live_coefficients(const symawe_model *model, const double *alpha, int n,
+                                        double *coefficients);
+
 /* Refuse a state and parameters that would break a run, all that is wrong with them in one
  * message: numbers that are not finite, and masses, inertias, lengths and radii that are not
- * positive. Returns a line for each number that is only suspicious. */
+ * positive. Returns a line for each number that is only suspicious, and for a rigid wing with
+ * panels and no stations. `symawe_simulate` does the same first, and warns of those lines. */
 SYMAWE_API char *symawe_check_run(symawe_model *model, const double *x, const double *p);
 
 /* A state and parameters as a JSON document that gives, per field, the names of its components

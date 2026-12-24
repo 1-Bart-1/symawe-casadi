@@ -132,7 +132,7 @@ const std::map<std::string, Rows> &table() {
               {"anchor", {}, {"c.anchor"}, "the point rides no body"},
               {"tube_frac", {}, {"c.tube_frac"}, "the point rides no tube"},
               {"tube_offset", {}, {"c.tube_offset"}, "the point rides no tube"}},
-             worked_out("", {"acc", "force", "mass", "rho"})))},
+             worked_out("", {"acc", "force", "aero_force", "drag_force", "mass", "rho"})))},
         {"segments",
          with_held<Segment>(joined(
              {{"rest_length", {}, {"rest_length"}, "it follows the length of its tether or pulley"},
@@ -183,6 +183,8 @@ const std::map<std::string, Rows> &table() {
               {"angle", {}, {"station_angle"}},
               {"acc", {}, {"station_acc"}},
               {"moment", {}, {"station_moment"}},
+              {"aero_moment", {}, {"station_aero_moment"}},
+              {"tether_moment", {}, {"station_tether_moment"}},
               {"total_mass", {}, {"station_mass"}}})},
         {"flaps", with_held<Flap>({{"deflection", {}, {"flap_deflection"}}})},
         {"wing",

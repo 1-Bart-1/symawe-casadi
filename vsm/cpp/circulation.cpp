@@ -395,6 +395,22 @@ std::vector<double> Smoothing::weight_slopes(const double *alpha) const {
     return slopes;
 }
 
+std::vector<double> Smoothing::weight_slopes_to_size(const double *alpha) const {
+    int n = wing.n;
+    std::vector<double> slopes(2 * n);
+    double inputs[5 * LANES], reach[LANES], jacobian[5 * LANES];
+    std::fill_n(reach, LANES, REACH);
+    for (int first = 0; first < n; first += LANES) {
+        gather(alpha, first, inputs);
+        kernel_smoothing_weight.jacobian(inputs, reach, jacobian);
+        for (int i = first; i < std::min(first + LANES, n); i++) {
+            slopes[i] = jacobian[2 * LANES + i - first];
+            slopes[n + i] = jacobian[LANES + i - first];
+        }
+    }
+    return slopes;
+}
+
 void Smoothing::stencil(int n, int i, double factors[3]) {
     bool tip = i == 0 || i == n - 1;
     factors[0] = factors[2] = tip ? 4.0 / 3 : 1;
