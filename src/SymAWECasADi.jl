@@ -44,6 +44,7 @@ abstract type Handle end
 Base.unsafe_convert(::Type{Ptr{Cvoid}}, object::Handle) = object.handle
 
 include("components.jl")
+include("plots.jl")
 
 """`array` as doubles, refused unless it has the `shape`."""
 function doubles(array, shape, what)
