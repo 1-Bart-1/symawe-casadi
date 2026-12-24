@@ -152,8 +152,8 @@ std::map<std::string, Numbers> solve(const Case &wing, vsm_directions directions
     check(vsm_leg_forces(N, directions, leg, inflow,
                          moved(N + 1, at_legs, Numbers(3 * (N + 1) * n_slabs, 0.0)).data(),
                          circulation, rho, place("leg force", 3 * (N + 1))));
-    check(vsm_trefftz_drag(N, directions, &panels, uniform.data(), circulation, rho,
-                           place("Trefftz drag", 1)));
+    check(vsm_trefftz_drag(N, directions, panels.te_1, panels.te_2, uniform.data(), circulation,
+                           rho, place("Trefftz drag", 1)));
     Numbers cable_flow;
     for (int slab = 0; slab < n_slabs; slab++)
         for (int k = 0; k <= N; k++)

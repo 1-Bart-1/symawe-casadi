@@ -278,8 +278,8 @@ def leg_forces(leg, inflow, induced, circulation, rho):
 
 def trefftz_drag(panels, inflow, circulation, rho):
     drag = np.zeros(1)
-    call("vsm_trefftz_drag", panels.n, NO_DIRECTIONS, byref(panels), numbers(inflow),
-         numbers(circulation), numbers(rho), drag)
+    call("vsm_trefftz_drag", panels.n, NO_DIRECTIONS, panels["te_1"], panels["te_2"],
+         numbers(inflow), numbers(circulation), numbers(rho), drag)
     return float(drag[0])
 
 
