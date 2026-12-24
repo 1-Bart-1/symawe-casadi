@@ -1,0 +1,19 @@
+name = "SymAWECasADi"
+uuid = "8825b5f1-1523-4a40-a010-134de28e6172"
+version = "0.1.0"
+
+[deps]
+SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
+
+[compat]
+JSON = "0.21, 1"
+SparseArrays = "1"
+Test = "1"
+julia = "1.10"
+
+[extras]
+JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[targets]
+test = ["JSON", "Test"]
