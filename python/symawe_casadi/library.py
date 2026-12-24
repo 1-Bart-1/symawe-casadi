@@ -68,7 +68,7 @@ class EquilibriumSettings(ctypes.Structure):
 
 class Equilibrium(ctypes.Structure):
     """How `Model.find_equilibrium` went: whether it `converged`, its Newton `iterations` and the
-    largest load left unbalanced, `residual` [N], [N m].
+    largest load left unbalanced, `residual` [N], [N m]; and what holds one kite there.
 
     The pose is held against the `moment` [N m] about the base point, of which steering has to
     supply the `steering_moment` about the tether. The kite's centre of mass has the `velocity`
@@ -94,8 +94,9 @@ class RunSettings(ctypes.Structure):
     A step solves what it holds of the wing's aerodynamics where it is the first of its flight
     or `aero_interval` steps after the last that did, 0 for never again; others go by that last
     solve. So does, with `aero_keep_last`, a step whose solve fails, with a `FlightWarning` once
-    a flight. In an apparent wind of less than `min_wind` [m/s] a wing has no wake, and no forces
-    where it holds them."""
+    a flight. From a mean apparent wind of `min_wind` [m/s] on a wing has all of its wake, below
+    half of it none, and no forces where it holds them, and in between a share that rises
+    smoothly."""
 
     _fields_ = [(name, c_double) for name in ("abs_tol", "rel_tol", "sample_freq", "sim_time",
                                               "aero_interval", "aero_keep_last", "min_wind")]
@@ -200,6 +201,7 @@ def load():
         "field_name": (c_char_p, handle, c_int),
         "field_shape": (c_int, handle, c_char_p, *[POINTER(c_int)] * 3),
         "column_name": (c_char_p, handle, c_char_p, c_int),
+        "wing_columns": (c_int, handle, c_int, c_char_p, POINTER(c_int)),
         "free_points": (c_int, handle, ints),
         "evaluate": (c_int, handle, doubles, doubles),
         "read_field": (c_int, handle, c_char_p, doubles),
@@ -212,7 +214,7 @@ def load():
         "jacobian": (c_int, handle, doubles, c_int, doubles),
         "find_equilibrium": (c_int, handle, doubles, doubles, POINTER(EquilibriumSettings),
                              doubles, POINTER(Equilibrium)),
-        "steer": (c_int, handle, doubles, c_char_p, c_double, doubles),
+        "steer": (c_int, handle, doubles, c_char_p, c_int, c_double, doubles),
         "find_steady_state": (c_int, handle, doubles, doubles, c_double, c_double, doubles),
         "reposition": (c_int, handle, c_char_p, c_int, doubles),
         "simulate": (c_int, handle, doubles, doubles, c_int, c_double, doubles, c_double, c_int,

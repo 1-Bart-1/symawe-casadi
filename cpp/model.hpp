@@ -72,7 +72,7 @@ struct FlightLog {
 /// circulation before and that of a branch, if any.
 struct AeroSnapshot {
     VectorXd state, numbers, circulation, branch;
-    double min_wind; ///< [m/s] below which a wing has no wake
+    double min_wind; ///< [m/s] from which on a wing has all its wake, below half none
 };
 
 /// Where a flight is: all that going on with it depends on.
@@ -250,7 +250,7 @@ private:
         std::shared_ptr<const SteppingPlan> stepping;
         Indices paneled; ///< the wings that fly by panels
         std::vector<std::shared_ptr<const VortexPlan>> vortex; ///< of each of these, if solved
-        std::optional<const LiveSections> live;
+        std::vector<std::optional<LiveSections>> live; ///< of the paneled wings
         std::vector<std::string> held_fields, holding_parameters;
         std::vector<std::string> section_fields;
         /// the offsets of the sections from the struts, where they are laid with the circulation
@@ -291,9 +291,14 @@ private:
     void solve_circulation();
     void lay_sections();
     MatrixXd offset_slopes();
-    void solve(VortexWing &wing, const WingFlow &flow);
-    void solve_live(const WingFlow &flow);
+    void solve(int paneled, const WingFlow &flow);
+    void solve_live(int paneled, const WingFlow &flow);
+    bool flies_live() const {
+        return std::ranges::any_of(live, [](const auto &wing) { return wing.has_value(); });
+    }
     void look_at_live_polars();
+    Eigen::RowVectorXd given_weights(int wing) const;
+    MatrixXd wake_slopes() const;
     MatrixXd sensitivity();
     void hold(const double *x);
     void record();
@@ -308,8 +313,13 @@ private:
     std::shared_ptr<const Plan> plan;
     Integrator flight;
     std::vector<VortexWing> vortex_wings; ///< of the wings that fly by panels, where solved
-    std::optional<LiveSections> live;
-    std::vector<char> becalmed; ///< each wing in too little wind to have a wake
+    std::vector<std::optional<LiveSections>> live; ///< of the paneled wings
+    /// How much of its wake a wing has in its mean inflow, and how that follows each panel's.
+    struct Wake {
+        double share = 0;
+        Vector3d by_inflow = Vector3d::Zero();
+    };
+    std::vector<Wake> wakes; ///< of each wing
     VectorXd state, step_start, flown_circulation;
     double flown_time = 0;
     long flown_steps = 0;

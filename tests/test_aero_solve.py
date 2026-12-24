@@ -156,7 +156,7 @@ def test_a_wing_that_holds_its_forces_has_none_below_the_least_wind():
     log = model.keep_log("p.held_force_le", "p.induced_vel")
     model.step(DT)
     assert abs(log["p.held_force_le"]).max() > 1 and abs(log["p.induced_vel"]).max() > 1e-3
-    model.run.min_wind = 20.0  # above the wind of 12 m/s
+    model.run.min_wind = 30.0  # half of it above the wind of 12 m/s
     model.step(DT)
     assert not log["p.held_force_le"][1].any() and not log["p.induced_vel"][1].any()
 

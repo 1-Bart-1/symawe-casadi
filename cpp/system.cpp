@@ -241,6 +241,38 @@ std::vector<int> damping_wings_of_bodies(const KiteSystem &system) {
     return damping;
 }
 
+std::vector<int> kites_of(const KiteSystem &system) {
+    int n = system.points.size(), n_wings = system.wings.size();
+    std::vector<int> kite(n + system.bodies.size(), n_wings > 1 ? -1 : 0);
+    if (n_wings <= 1) return kite;
+    std::vector<std::vector<int>> joined(kite.size());
+    auto join = [&](int a, int b) { joined[a].push_back(b), joined[b].push_back(a); };
+    for (const Segment &segment : system.segments) join(segment.src, segment.dst);
+    for (const Tube &tube : system.tubes) join(n + tube.body_a, n + tube.body_b);
+    std::vector<char> held(kite.size(), 0);
+    for (const Winch &winch : system.winches) held[winch.point] = 1;
+    for (int k = 0; k < n; k++) {
+        const Point &point = system.points[k];
+        if (point.body >= 0) join(k, n + point.body);
+        if (point.tube >= 0) join(k, n + system.tubes[point.tube].body_a);
+        if (point.fixed) held[k] = 1;
+    }
+    for (size_t k = 0; k < system.bodies.size(); k++) held[n + k] = system.bodies[k].fixed;
+    std::vector<int> reached;
+    auto take = [&](int k, int wing) {
+        if (kite[k] < 0) kite[k] = wing, reached.push_back(k);
+    };
+    for (int wing = 0; wing < n_wings; wing++) {
+        for (int point : wing_points(system, wing)) take(point, wing);
+        if (int body = system.wings[wing].body; body >= 0) take(n + body, wing);
+    }
+    for (size_t at = 0; at < reached.size(); at++)
+        if (int from = reached[at]; !held[from])
+            for (int to : joined[from]) take(to, kite[from]);
+    std::ranges::replace(kite, -1, 0);
+    return kite;
+}
+
 int base_point_of(const KiteSystem &system, const std::vector<int> &members) {
     int n = system.points.size(), n_bodies = system.bodies.size();
     if (members.empty()) return -1;

@@ -14,7 +14,7 @@ export System, read_system, read_project, project_file, write_system, component_
     property_names, ends, add_mesh!, split_lines!, split_tubes!, remove_wing!,
     use_live_polars!, place!, load_laws, cmake_dir
 export Model, VortexSettings, fields, free_points, state, present_state, parameters, part,
-    column_names
+    column_names, wing_columns
 export evaluate, rate, linearize, find_equilibrium, steer, find_steady_state, Equilibrium,
     reposition, start!, step!, fly!, set_timed!, statistics
 export rate!, jacobian!, jacobian_prototype, refresh!, holds_anything
@@ -276,8 +276,8 @@ end
 """
     use_live_polars!(system; model_size="xlarge")
 
-Fly the wing, one of `aero_mode` pressure, by polars and pressures that NeuralFoil's network
-of `model_size`, "xxsmall" to "xxxlarge", gives as its ribs bend, in place of the mesh's
+Fly the wings of `aero_mode` pressure by polars and pressures that NeuralFoil's network of
+`model_size`, "xxsmall" to "xxxlarge", gives as their ribs bend, in place of their meshes'
 tables.
 """
 function use_live_polars!(system::System; model_size="xlarge")
@@ -450,8 +450,9 @@ the bounds `abs_tol` and `rel_tol` of the local error of every state, the steps 
 A step solves what it holds of the wing's aerodynamics where it is the first of its flight
 or `aero_interval` steps after the last that did, 0 for never again; others go by that last
 solve. So does, with `aero_keep_last` not 0, a step whose solve fails, with a warning once a
-flight. In an apparent wind of less than `min_wind` [m/s] a wing has no wake, and no forces
-where it holds them.
+flight. From a mean apparent wind of `min_wind` [m/s] on a wing has all of its wake, below
+half of it none, and no forces where it holds them, and in between a share that rises
+smoothly.
 """
 struct RunSettings
     model::Model
@@ -544,6 +545,20 @@ function column_names(model::Model, field)
     name(k) = @ccall library.symawe_column_name(model::Ptr{Cvoid}, field::Cstring,
                                                 k::Cint)::Cstring
     return [unsafe_string(checked(name(k))) for k in 0:layout(model, field)[2]-1]
+end
+
+"""
+    wing_columns(model, wing, part)
+
+The columns that the wing number `wing` has in the fields of a `part` of all wings, which
+hold those of one wing after the other: `"panels"`, `"sections"`, the edges between and
+beside the panels, `"struts"` or `"pairs"`, of a panel and a point that its surface loads.
+"""
+function wing_columns(model::Model, wing, part)
+    first = Ref{Cint}()
+    count = checked(@ccall library.symawe_wing_columns(
+        model::Ptr{Cvoid}, (wing - 1)::Cint, part::Cstring, first::Ref{Cint})::Cint)
+    return first[]+1:first[]+count
 end
 
 function with_parts(model, vector, prefix, parts)
@@ -768,7 +783,7 @@ end
 
 """
 How [`find_equilibrium`](@ref) went: whether it `converged`, its Newton `iterations` and the
-largest load left unbalanced, `residual` [N], [N m].
+largest load left unbalanced, `residual` [N], [N m]; and what holds one kite there.
 
 The pose is held against the `moment` [N m] about the base point, of which steering has to
 supply the `steering_moment` about the tether. The kite's centre of mass has the `velocity`
@@ -799,10 +814,12 @@ end
     find_equilibrium(model, x_guess, p; base_point=nothing, hold_pose=true, flying=false,
                      turn_rate=0, branch=nothing, rtol=1e-4, max_iterations=200)
 
-The quasi-steady state near `x_guess` and an [`Equilibrium`](@ref) that says how it went.
+The quasi-steady state near `x_guess` and an [`Equilibrium`](@ref) that says how it went, or
+with several wings a vector of one for each wing's kite.
 
-The kite's pose, its elevation, azimuth and heading, is held about the `base_point`, by
-default the one the wing flies about; without `hold_pose` everything is in balance. The kite
+The pose of every kite, its elevation, azimuth and heading, is held about the `base_point`,
+by default the one its wing flies about; without `hold_pose` everything is in balance. What
+moves belongs to the kite of the wing nearest to it along segments, bodies and tubes. A kite
 is at rest or, `flying`, moves as one piece at the velocity that keeps it from speeding up,
 starting from that in `x_guess`, while it turns about its tether at `turn_rate` [rad/s], 0 on
 a great circle. The tethers keep their lengths, so a held pose needs the winches' brakes on;
@@ -817,7 +834,8 @@ times the kite's weight, the air's load and the external loads.
 function find_equilibrium(model::Model, x_guess, p; base_point=nothing, hold_pose=true,
                           flying=false, turn_rate=0, branch=nothing, rtol=1e-4,
                           max_iterations=200)
-    x, found = zeros(model.n_states), Ref{Equilibrium}()
+    x = zeros(model.n_states)
+    found = Vector{Equilibrium}(undef, max(length(model.system.wings), 1))
     names = map(name -> isnothing(name) ? nothing : String(name), (base_point, branch))
     x_guess, p = given_state(model, x_guess), given_parameters(model, p)
     GC.@preserve names begin
@@ -829,27 +847,27 @@ function find_equilibrium(model::Model, x_guess, p; base_point=nothing, hold_pos
         checked(@ccall library.symawe_find_equilibrium(
             model::Ptr{Cvoid}, x_guess::Ptr{Cdouble}, p::Ptr{Cdouble},
             settings::Ref{EquilibriumSettings}, x::Ptr{Cdouble},
-            found::Ref{Equilibrium})::Cint)
+            found::Ptr{Equilibrium})::Cint)
     end
-    return x, found[]
+    return x, length(found) == 1 ? only(found) : found
 end
 
 """
-    steer(model, x, p, moment; base_point=nothing)
+    steer(model, x, p, moment; base_point=nothing, wing=1)
 
-The parameters `p` with external loads added that turn the kite with the `moment` [N m]
-about the line from the `base_point`, by default the one the wing flies about, to its centre
-of mass in the state `x`, shared by inertia.
+The parameters `p` with external loads added that turn the kite of the wing number `wing`
+with the `moment` [N m] about the line from the `base_point`, by default the one the wing
+flies about, to its centre of mass in the state `x`, shared by inertia.
 
 The `steering_moment` of an [`Equilibrium`](@ref), applied anew at every step, flies the kite
 along its path.
 """
-function steer(model::Model, x, p, moment; base_point=nothing)
+function steer(model::Model, x, p, moment; base_point=nothing, wing=1)
     steered = copy(given_parameters(model, p))
     name = isnothing(base_point) ? C_NULL : String(base_point)
     checked(@ccall library.symawe_steer(
         model::Ptr{Cvoid}, given_state(model, x)::Ptr{Cdouble}, name::Cstring,
-        moment::Cdouble, steered::Ptr{Cdouble})::Cint)
+        (wing - 1)::Cint, moment::Cdouble, steered::Ptr{Cdouble})::Cint)
     return steered
 end
 

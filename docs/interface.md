@@ -9,7 +9,7 @@ The C header `include/symawe_casadi.h` is the reference; the Python and Julia pa
 | read the one a project file names, or another of its files | `symawe_project_file` | `read_project`, `project_file` | `read_project`, `project_file` |
 | give its wing an aerodynamic mesh from files | `symawe_add_mesh`, `symawe_add_project_mesh` | `System.add_mesh`, `read_system`, `read_project` | `add_mesh!`, `read_system`, `read_project` |
 | refine it | `symawe_split_lines`, `symawe_split_tubes` | `System.split_lines`, `split_tubes` | `split_lines!`, `split_tubes!` |
-| fly its wing by live polars | `symawe_use_live_polars` | `System.use_live_polars` | `use_live_polars!` |
+| fly its wings by live polars | `symawe_use_live_polars` | `System.use_live_polars` | `use_live_polars!` |
 | turn it to an elevation, azimuth and heading | `symawe_place` | `System.place` | `place!` |
 | write it, with its wing or without | `symawe_write_system`, `symawe_remove_wing` | `System.document`, `write`, `remove_wing` | `write_system`, `remove_wing!` |
 | names of its components | `symawe_count`, `symawe_name` | `System.names` | `component_names` |
@@ -23,6 +23,7 @@ The C header `include/symawe_casadi.h` is the reference; the Python and Julia pa
 | state as given; state and parameters as they now are | `symawe_initial_state`; `symawe_present_state`, `symawe_parameters` | `Model.state`; `present_state`, `parameters` | `state`; `present_state`, `parameters` |
 | a part of either by name | `symawe_field_shape` | `Model.part`, `shape` | `part` |
 | the component of a column | `symawe_column_name` | `Model.names`, `row` | `column_names`, `part` with a name |
+| the columns of a wing's panels, sections, struts or pairs | `symawe_wing_columns` | `Model.wing_columns` | `wing_columns` |
 | the model's quantities | `symawe_field_name`, `symawe_free_points` | `Model.fields`, `free_points` | `fields`, `free_points` |
 | evaluate them | `symawe_evaluate`, `symawe_read_field` | `Model.evaluate`, `rate` | `evaluate`, `rate` |
 | linearize its rate, or other quantities | `symawe_linearize` | `Model.linearize` | `linearize` |
@@ -85,7 +86,7 @@ The parameters `p`, held over each step, are the model's inputs. They start at w
 | `p.body_fix_static`, `p.body_fix_sphere` | body | as of a point |
 | `p.tube_axial_stiffness`, `p.tube_shear_stiffness`, `p.tube_torsion_stiffness`, `p.tube_bending_stiffness_y`, `p.tube_bending_stiffness_z`, `p.tube_damping` | tube | rigidities (EA, GA, GJ, EIy, EIz) or spring stiffnesses, and damping [s] over stiffness |
 | `p.station_twist`, `p.station_moment_frac`, `p.station_damping`, `p.station_stiffness`, `p.station_mass`, `p.station_area` | station | twist [rad] of one that does not turn, place along the chord its moment is taken about, damping [1/s] and stiffness [N m/rad] of its turning, mass [kg] that turns besides its points', and area [m²] of its plate |
-| `p.wing_drag_corr`, `p.wing_drag_frac` | wing | factors on the drag of its plates and on that of a rigid wing that is linearized or holds its forces |
+| `p.wing_drag_corr`, `p.wing_drag_frac` | wing | factors on the drag of its plates and on that of a rigid wing that is linearized or holds its forces. A wing that holds its forces keeps this share of the drag of each strut's force, the part along that strut's inflow, where it acts, so that the moment is that of the forces left and the wing moves alike wherever its frame has its origin. A linearized wing scales the drag coefficient of the whole and leaves the moment coefficients, as SymbolicAWEModels.jl does in both modes |
 | `p.flap_rest_angle` | flap | angle [rad] its deflection is counted from, at first the one the system is placed at |
 | `p.wing_wind_disturbance` | wing | wind [m/s] on top of that at its origin, in its outputs |
 | `p.wing_wagner_gains`, `p.wing_wagner_rates`, `p.mean_chordwise`, `p.mean_normal`, `p.mean_chord` | wing, with Wagner's lag | A and b of the indicial function, and the mean axes and chord [m] its angle of attack is taken with |
@@ -93,7 +94,7 @@ The parameters `p`, held over each step, are the model's inputs. They start at w
 | `p.held_traction`, `p.held_traction_moment`, `p.held_residual_arm` | point of a panel, panel, panel, with `aero_mode: pressure` | force [N] of the pressure and friction, its moment [N m] and the arm [m] of what it lacks to the panel's force, wing body frame |
 | `p.aero_inputs`, `p.aero_coefficients`, `p.aero_jacobian` | of a linearized wing | angle of attack, side slip, turn rates and station twists; lift, drag, side force, moments and station moments there; and the derivatives of these to each input in turn |
 | `p.live_alpha`, `p.live_polars`, `p.live_confidence` | panel, with live polars | angle of attack [rad] the polar was sampled about, its lift, drag and moment coefficients at the `live_offsets` from it, 9 of each with the last repeated where fewer are sampled, and the network's confidence in them, from 0 to 1 |
-| `p.live_drift` | with live polars | how far the solved angle of attack of a panel is from the one its polar was sampled about, over the reach of the samples to their nearer side: the largest of all panels |
+| `p.live_drift` | with live polars | how far the solved angle of attack of a panel is from the one its polar was sampled about, over the reach of the samples to their nearer side: of each wing the largest of its panels |
 | `p.live_traction`, `p.live_pattern` | point of a panel, panel, with live polars | what the pressure on the bent sections adds up to |
 | `p.le_offset`, `p.te_offset` | section | where the leading and the trailing edge of a section are from the line between its struts' [m], wing body frame; found with the circulation where the model solves it, unless the wing is rigid or its mesh `UNCHANGED` |
 | `p.induced_vel`, `p.chord_weight`, `p.induced_gap` | panel | the wake's velocity [m/s] at the panel's control point, wing body frame, the share of the panel's first section in its chord line, and the wake's velocity [m/s] at the panel's aerodynamic centre less that at its control point, by which the angle that turns the panel's forces differs from its angle of attack (zero without `correct_aoa`); without effect where the model solves the circulation itself |
@@ -147,7 +148,7 @@ On the V3 kite over 2 s of the logged flight, the circulation refreshed every 0.
 
 ## Plots
 
-The Julia package draws a kite, its flights and its wing's solution once MakieControlPlots is loaded, with a backend of Makie: GLMakie for a window, CairoMakie for files. Without it the package loads no plotting library, and the functions have no methods. Each returns a figure of Makie, which `save("kite.png", figure)` writes. They draw a system of one wing, and refuse one of several.
+The Julia package draws a kite, its flights and its wing's solution once MakieControlPlots is loaded, with a backend of Makie: GLMakie for a window, CairoMakie for files. Without it the package loads no plotting library, and the functions have no methods. Each returns a figure of Makie, which `save("kite.png", figure)` writes. With several wings every wing is drawn.
 
 ```julia
 using CairoMakie, MakieControlPlots, SymAWECasADi
@@ -160,11 +161,11 @@ plot_wing(model, states[:, end])
 
 | function | draws |
 |---|---|
-| `plot_geometry(model, x, p)`, `plot_geometry(system)` | the kite in three dimensions: points, segments, tubes between their bodies' anchors, the wing's panels and the force of the air on each. `tension` colours the segments by their tension, `frames` adds the axes of the wing and of every body, `radius` [m] keeps only what is that near the wing in view |
-| `plot_flight(model, states, p)` | the path of the wing, or of a `point`, and each of the `outputs` over time on an axis of its own: any field by name, or `field => names` for some of its components; a vector gives a line for each of x, y and z, and angles are in degrees. `plot_flight!(figure, ...)` adds a second flight to compare, each under its `label` |
-| `plot_wing(model, x, p)` | along the span, for every panel: angle of attack, the lift coefficient of its polar there, the circulation that gives this lift on its chord in its flow, and the force of the air |
-| `plot_sphere_trajectory(model, states, p)` | where the wing is seen from the point it flies about, on the unit sphere; a list of flights is drawn together |
-| `plot_body_frame(model, x, p; dir)` | the wing's leading and trailing edge and its struts' ends in its own frame, from the `:front`, the `:side` or the `:top`, with `extra_points` such as measured ones over them |
+| `plot_geometry(model, x, p)`, `plot_geometry(system)` | the system in three dimensions: points, segments, tubes between their bodies' anchors, the wings' panels and the force of the air on each. `tension` colours the segments by their tension, `frames` adds the axes of every wing and body, `radius` [m] keeps only what is that near the wings' panels in view |
+| `plot_flight(model, states, p)` | the path of every wing, or of a `point`, and each of the `outputs` over time on an axis of its own: any field by name, or `field => names` for some of its components; a vector gives a line for each of x, y and z, and angles are in degrees. `plot_flight!(figure, ...)` adds a second flight to compare, each under its `label` |
+| `plot_wing(model, x, p; wing)` | of the `wing` of a number or name, else of every wing under its name, along the span, for every panel: angle of attack, the lift coefficient of its polar there, the circulation that gives this lift on its chord in its flow, and the force of the air |
+| `plot_sphere_trajectory(model, states, p)` | where each wing is seen from the point it flies about, on the unit sphere; a list of flights is drawn together |
+| `plot_body_frame(model, x, p; wing, dir)` | the leading and trailing edge of the `wing`, the first by default, and its struts' ends in its own frame, from the `:front`, the `:side` or the `:top`, with `extra_points` such as measured ones over them |
 | `replay(model, states, p)` | the figure of `plot_geometry` with a slider through the flight |
 | `record_flight(path, model, states, p)` | the same as a film, an `.mp4` or a `.gif` |
 
@@ -208,7 +209,7 @@ A worker of the caller does the same where the library is to start no thread: `s
 |---|---|---|
 | `aero_interval` | steps from one solve to the next, as `vsm_interval` of SymbolicAWEModels.jl; 0 solves no more, so that the flight goes on in the wake and with the held forces of the last solve | 1 |
 | `aero_keep_last` | a step whose solve fails goes by the last solve that did not, and the flight warns of it once, as `vsm_warn_on_fail`; without, the step fails | off |
-| `min_wind` | apparent wind [m/s] below which a wing has no wake, and no forces where it holds them over a step | 0.5 |
+| `min_wind` | mean apparent wind [m/s] from which on a wing has all of its wake; below half of it the wing has none, and no forces where it holds them over a step, and in between a share that rises smoothly | 0.5 |
 
 The first step of a flight always solves. Between solves a step takes the numbers of the last one, also where its parameters are given; with `lagged` or `threaded` the solve for a step that is due one starts a step before it, as with an interval of 1. `refresh` solves at once, whatever the interval. A flight warns of each kind of thing once: in Python as a `FlightWarning` when `step`, `fly` or `simulate` return, in Julia by `@warn`, in C by `symawe_warnings`.
 
@@ -256,7 +257,7 @@ solver:
   rel_tol: 1.0e-6
   aero_interval: 1 # steps from one solve of the wing's aerodynamics to the next; 0 for no more
   aero_keep_last: false # whether a failed solve keeps the last one, with a warning
-  min_wind: 0.5 # apparent wind below which a wing has no wake [m/s]
+  min_wind: 0.5 # apparent wind from which on a wing has all of its wake [m/s]
 initial: # what is left out stays as the structure has it
   l_tethers: [250.0] # length the tethers of each winch are placed at [m]
   elevations: [70.0] # of the kite, seen from its winch or its fixed tether end [deg]
@@ -311,13 +312,13 @@ A mesh with a list `delta` [rad] has polars over the angle of attack and the def
 
 ## Several wings
 
-A system may have several rows of `wings`. A station and a canopy face name theirs in the column `wing`, a point may in `wing_idx`, and a body may in `wing`. Each wing has its own frame, aerodynamics, circulation and outputs: a field of a wing, such as `elevation` or `aero_force_b`, has a row for each, and the fields of panels, sections and struts hold those of all wings, one wing after the other, as do `p.induced_vel` and `p.chord_weight`. The wings do not induce velocity on each other.
+A system may have several rows of `wings`. A station and a canopy face name theirs in the column `wing`, a point may in `wing_idx`, and a body may in `wing`. Each wing has its own frame, aerodynamics, circulation and outputs: a field of a wing, such as `elevation` or `aero_force_b`, has a row for each, and the fields of panels, sections and struts hold those of all wings, one wing after the other, as do `p.induced_vel` and `p.chord_weight`; `wing_columns` says which are those of a wing. The wings do not induce velocity on each other.
 
 A free point with `body_frame_damping` is damped against the frame of its own wing, or of the one wing it hangs from: the wing reached over segments and free points that are not held, as in SymbolicAWEModels.jl. One that hangs from none, or from several, is refused. A body is damped against the wing it names, else the wing it is the body of, else the only wing; with several wings and none named it is damped in its own axes against the ground.
 
 A wing's `elevation`, `azimuth` and the other outputs are taken about the point of the winch that its lines lead to, else about the fixed point they lead to, else about the origin. So a kite on a fixed tether end needs no winch. A transform of `place` and `reposition` turns the first wing unless its `body` names another, and `write` gives every wing back where it stands.
 
-`aero_mode: pressure` and `use_live_polars` fly a system of one wing, and are refused with more, as is `find_equilibrium` with a pose held. A plate's angle of attack is the field `plate_alpha`.
+Each wing has its own `aero_mode`, and `use_live_polars` gives live polars to every wing that flies by the pressure on its surface. `find_equilibrium` holds the pose of every wing's kite about the point that wing flies about, or about the `base_point` named, and a flying kite turns about its own: what moves belongs to the kite of the wing nearest to it along segments, bodies and tubes, not through a point that is held. It returns an `Equilibrium` for each wing, and `steer` takes the `wing` it turns. A plate's angle of attack is the field `plate_alpha`.
 
 ## The mesh of a wing from its files
 
@@ -430,7 +431,7 @@ for _ in range(100):
     x = model.step(model.steer(x, p, found.steering_moment), 0.01)
 ```
 
-A pose need not have a state that keeps the kite loaded: beyond some elevation a kite at rest overflies its lift and collapses, and the search ends without having `converged`. In an inflow below `run.min_wind`, 0.5 m/s unless the settings say otherwise, a wing has no wake, as in SymbolicAWEModels.jl: its panels are loaded by their polars alone, and a wing that holds its forces has none. In no flow at all the loads and their derivatives are zero, so a kite hanging in still air is balanced as any other. Near stall one shape in one wind can have several circulations. Each solve of the search follows on from the last, the first from the circulation the model holds. With `branch` the first starts from the circulation of the wing as given, at 5 degrees angle of attack for `attached` and 20 for `stalled`, and so does one more where the search has found balance, from which it goes on to the state it returns, so that this depends little on where the search began. A circulation solved anew from the branch in every state would jump between two solutions near stall, and no search settles on a jump.
+A pose need not have a state that keeps the kite loaded: beyond some elevation a kite at rest overflies its lift and collapses, and the search ends without having `converged`. In a mean inflow below half of `run.min_wind`, which is 0.5 m/s unless the settings say otherwise, a wing has no wake: its panels are loaded by their polars alone, and a wing that holds its forces has none. From `run.min_wind` on it has all of it, as in SymbolicAWEModels.jl, which has none below. Between the two the share of the wake, of the induced velocity and of what a wing holds, rises smoothly from none to all, so that the loads and their derivatives have no jump at either speed. In no flow at all the loads and their derivatives are zero, so a kite hanging in still air is balanced as any other. Near stall one shape in one wind can have several circulations. Each solve of the search follows on from the last, the first from the circulation the model holds. With `branch` the first starts from the circulation of the wing as given, at 5 degrees angle of attack for `attached` and 20 for `stalled`, and so does one more where the search has found balance, from which it goes on to the state it returns, so that this depends little on where the search began. A circulation solved anew from the branch in every state would jump between two solutions near stall, and no search settles on a jump.
 
 `simulate` puts every winch under the torque that holds it plus the one given, for the `sim_time` of `run` where none is. `check_run` refuses numbers that are not finite and masses, inertias, lengths and radii that are not positive, all in one message, and returns what is only suspicious: a negative extra mass or damping, a very small inertia, a drag-carrying line of an odd diameter, no stiffness, a rigid wing with panels and no stations. `simulate` runs the same check first: it refuses what `check_run` refuses and warns of what is suspicious. A point that is fixed and on a body is refused where the structure is read. One that rides a tube of springs is not, as it is in SymbolicAWEModels.jl: here it rides the straight line between the tube's ends.
 

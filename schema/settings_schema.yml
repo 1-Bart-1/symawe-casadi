@@ -57,7 +57,7 @@ properties:
         type: boolean
         default: false
       min_wind:
-        description: Apparent wind below which a wing has no wake, and no forces where it holds them [m/s].
+        description: Mean apparent wind from which on a wing has all of its wake; below half of it the wing has none, and no forces where it holds them, and in between a share that rises smoothly [m/s].
         type: number
         minimum: 0
         default: 0.5

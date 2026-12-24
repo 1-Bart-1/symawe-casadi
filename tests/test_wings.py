@@ -3,8 +3,11 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from scipy.spatial.distance import pdist
 from scipy.spatial.transform import Rotation
 
+import test_live_polars as live_polars
+import test_pressure as pressure
 from conftest import (RIBS, SETTINGS, ribbed_kite, ribbed_mesh, section_coefficients,
                       structure_of)
 from documents import definition, load, rows
@@ -156,8 +159,6 @@ def test_two_kites_far_apart_fly_as_each_does_alone(v3_pair):
                  fields, rtol=1e-6, atol=1e-6)
     forces = whole.evaluate(x, p, "aero_force_b")["aero_force_b"]
     assert forces.shape == (2, 3) and np.linalg.norm(forces[0]) > 100
-    with pytest.raises(LibraryError, match="pose of one kite is held, and the system has 2"):
-        whole.find_equilibrium(x, p)
 
 
 def bob(damping):
@@ -347,9 +348,49 @@ def test_in_no_flow_a_wing_has_no_load_and_its_derivatives_are_none(aero_mode):
     np.testing.assert_allclose(by_state @ dx, (ahead - behind).ravel() / 2e-4, atol=1e-2)
 
 
+@pytest.mark.parametrize("aero_mode", ["continuous", "direct"])
+def test_the_wake_of_a_wing_comes_in_with_its_inflow_without_a_jump_or_a_kink(aero_mode):
+    model = v3_in((1.0, 0.0, 0.0), aero_mode)
+    x = model.state()
+    gust = np.zeros_like(model.parameters())
+    model.part(gust, "p.wind_ground")[:] = [1.0, 0, 0]
+
+    def moved(speed):
+        """The rate in a wind of `speed` and how it changes with the wind."""
+        p = model.parameters(wind_ground=np.array([speed, 0, 0]))
+        return model.rate(x, p), model.linearize(x, p)[1] @ gust
+
+    for edge in (0.25, 0.5):
+        (below, slope_below), (above, slope_above) = (moved(edge + side) for side in (-1e-7, 1e-7))
+        np.testing.assert_allclose(above, below, atol=1e-5, rtol=0)
+        np.testing.assert_allclose(slope_above, slope_below, atol=1e-3, rtol=0)
+    for speed in (0.3, 0.375, 0.45):
+        ahead, behind = (moved(speed + step)[0] for step in (1e-5, -1e-5))
+        np.testing.assert_allclose(moved(speed)[1], (ahead - behind) / 2e-5, atol=2e-2, rtol=0)
+
+
+def test_the_share_of_its_wake_that_a_wing_has_rises_smoothly_with_its_inflow():
+    """A wake grows with the speed of its flow, so that of one speed tells that of another."""
+    turned = Rotation.from_euler("zyx", [20, -10, 5], degrees=True)
+    wind = turned.apply([np.cos(np.radians(5.0)), 0.0, np.sin(np.radians(5.0))])
+    model = Model(system_of_kites([ribbed_kite(turned)], [ribbed_mesh()],
+                                  json.dumps(SETTINGS)), CIRCULATION)
+
+    def induced(speed):
+        p = model.parameters(wind_ground=speed * wind)
+        return model.evaluate(model.state(), p, "p.induced_vel")["p.induced_vel"]
+
+    whole = induced(0.75)
+    assert np.abs(whole).max() > 0.01 and not induced(0.24).any()
+    for speed, share in ((0.3125, 0.15625), (0.375, 0.5), (0.4375, 0.84375), (0.5, 1.0),
+                         (0.6, 1.0), (15.0, 1.0)):
+        np.testing.assert_allclose(induced(speed), share * speed / 0.75 * whole,
+                                   atol=1e-8 * speed * np.abs(whole).max())
+
+
 def test_in_a_light_wind_a_wing_is_loaded_by_its_polars_alone():
     turned = Rotation.from_euler("zyx", [20, -10, 5], degrees=True)
-    alpha, speed, chord = np.radians(5.0), 0.3, 1.2  # between two angles of the polars
+    alpha, speed, chord = np.radians(5.0), 0.2, 1.2  # between two angles of the polars
     wind = speed * np.array([np.cos(alpha), 0.0, np.sin(alpha)])
     kite = ribbed_kite(turned, chord=chord)
     settings = json.dumps({**SETTINGS, "environment": {**SETTINGS["environment"],
@@ -419,3 +460,184 @@ def test_a_system_of_a_rigid_wing_with_stations_and_a_wing_with_flaps_reads_back
     np.testing.assert_allclose(models[1].rate(*start[1]), models[0].rate(*start[0]),
                                rtol=1e-9, atol=1e-9)
     assert models[0].shape("flap_deflection")[0] == 3 and models[0].shape("x.station_twist")[0] == 2
+
+
+def pressed_kites(second, contour=None, **mesh):
+    """Two kites whose ribs have points along their chords, the first flying by the pressure on
+    its surface and the other, smaller and of fewer panels, in the aero mode `second`; and
+    their meshes."""
+    surface = pressure.surface_of(*(contour or pressure.thick_contour()),
+                                  **({} if contour is None else {"deltas": [0.0]}))
+    ribs = dict(fractions=pressure.FRACTIONS, heights=(0, 0, 0), stations=pressure.CHORDS)
+    kites = [ribbed_kite(pressure.TURNED, **ribs, aero_mode="pressure"),
+             beside(ribbed_kite(pressure.TURNED, **ribs, chord=0.8, aero_mode=second))]
+    return kites, [{**ribbed_mesh(**mesh), "surface": surface},
+                   mesh_again({**ribbed_mesh(n_panels=4, **mesh), "surface": surface})]
+
+
+IN_FRAME = pressure.TURNED.apply([12.0, 1.0, 2.0]).tolist()
+"A wind [m/s] that meets the wings of `pressed_kites` from ahead and below"
+RIB_LOADS = ["aero_force_b", "aero_moment_b", "force", "point_force_b", "surface_traction"]
+
+
+def assert_flown_alike(whole, alones, states, fields):
+    """Each kite of the model `whole` has the `fields` and the rates that it has alone, at
+    its state of `states`."""
+    x = put_together(whole, alones, states, "x.")
+    of_alones = [alone.evaluate(state, alone.parameters(), *(set(fields) & set(alone.fields)))
+                 for alone, state in zip(alones, states)]
+    of_whole = whole.evaluate(x, whole.parameters(), *fields)
+    for alone, of_alone in zip(alones, of_alones):
+        named = [field for field in of_alone if field != "surface_traction"]
+        assert_alike(whole, [alone], of_whole, [of_alone], named)
+    np.testing.assert_allclose(
+        of_whole["surface_traction"],
+        np.vstack([of["surface_traction"] for of in of_alones if "surface_traction" in of]),
+        rtol=1e-9, atol=1e-9)
+    assert np.abs(of_whole["point_force_b"]).max() > 1
+    assert_alike(whole, alones, whole.rate(x, whole.parameters()),
+                 [alone.rate(state, alone.parameters()) for alone, state in zip(alones, states)],
+                 state_fields(whole))
+
+
+@pytest.mark.parametrize("second", ["pressure", "continuous"])
+def test_kites_that_fly_by_the_pressure_on_them_each_load_their_own_ribs(second):
+    whole, alones = models_of(*pressed_kites(second, delta=pressure.DELTA), wind=IN_FRAME)
+    noise = np.random.default_rng(5)
+    states = [alone.state() for alone in alones]
+    for alone, state in zip(alones, states):
+        alone.part(state, "x.vel")[:] += noise.standard_normal(alone.shape("x.vel"))
+    assert_flown_alike(whole, alones, states, RIB_LOADS)
+    assert whole.shape("surface_traction")[0] == sum(
+        alone.shape("surface_traction")[0] for alone in alones[:1 + (second == "pressure")])
+
+
+@pytest.mark.parametrize("second", ["pressure", "continuous"])
+def test_kites_of_live_polars_each_bend_their_own_sections(second):
+    kites, meshes = pressed_kites(second, contour=live_polars.symmetric_contour())
+    settings = json.dumps({**SETTINGS, "environment": {**SETTINGS["environment"],
+                                                       "wind_vec": IN_FRAME}})
+    systems = [system_of_kites(some, of_some, settings)
+               for some, of_some in (([kites[0]], [meshes[0]]), ([kites[1]], [meshes[1]]),
+                                     (kites, meshes))]
+    for system in systems[:1 + (second == "pressure")] + systems[2:]:
+        system.use_live_polars("large")
+    *alones, whole = (Model(system, CIRCULATION) for system in systems)
+    states = []
+    for alone, suffix, bent in zip(alones, ("", "_b"), (live_polars.BENT, (0.0, -0.02, 0.01, 0.0))):
+        state = alone.state()
+        for k in range(len(RIBS)):
+            for j, height in zip((0, 1, 2, "te"), bent):
+                row = alone.names("x.pos").index(f"rib{k}_{j}{suffix}")
+                alone.part(state, "x.pos")[row] += pressure.TURNED.apply([0, 0, height])
+        states.append(state)
+    assert_flown_alike(whole, alones, states, RIB_LOADS)
+
+
+POSES = (dict(elevation=50.0, azimuth=0.0, heading=0.0),
+         dict(elevation=55.0, azimuth=8.0, heading=0.0))
+"Where each of the two kites of `v3_pair` is put"
+
+
+def found_in_balance(v3_pair, wind, poses, rtol=1e-9, **options):
+    """The two kites of `v3_pair` in a `wind` [m/s] at the ground, each put in its pose and
+    found in balance alone and together: the model of both, the state of each alone and of
+    both, and the equilibria of each alone and of both."""
+    whole, alones = v3_pair
+    parameters = [model.parameters(wind_ground=[wind]) for model in (*alones, whole)]
+    starts = [alone.reposition(alone.state(), pose, update_vel="azimuth_vel" in pose)
+              for alone, pose in zip(alones, poses)]
+    states, equilibria = zip(*(alone.find_equilibrium(start, p, rtol=rtol, **options)
+                               for alone, start, p in zip(alones, starts, parameters)))
+    x, found = whole.find_equilibrium(put_together(whole, alones, starts, "x."), parameters[-1],
+                                      rtol=rtol, **options)
+    assert all(one.converged for one in (*equilibria, *found))
+    return whole, states, x, equilibria, found
+
+
+def shapes_of(whole, alones, x, states):
+    """The distances between the points of each kite in the state `x` of both, and alone."""
+    return [(pdist(whole.part(x, "x.pos")[own_rows(whole, alone, "x.pos")]),
+             pdist(alone.part(state, "x.pos"))) for alone, state in zip(alones, states)]
+
+
+def test_two_kites_held_in_their_poses_come_to_rest_as_each_does_alone(v3_pair):
+    wind = [15.51, 0, 0]
+    whole, states, x, equilibria, found = found_in_balance(v3_pair, wind, POSES,
+                                                           branch="attached")
+    assert not whole.part(x, "x.vel").any()
+    assert_alike(whole, v3_pair[1], x, states, state_fields(whole), rtol=1e-6, atol=1e-5)
+    out = whole.evaluate(x, whole.parameters(wind_ground=[wind]), "elevation", "azimuth")
+    np.testing.assert_allclose(np.degrees(out["elevation"].ravel()), [50.0, 55.0], atol=1.0)
+    np.testing.assert_allclose(np.degrees(out["azimuth"].ravel()), [0.0, 8.0], atol=1.0)
+    for alone, together in zip(equilibria, found):
+        scale = np.linalg.norm(alone.moment)
+        assert scale > 1e4
+        np.testing.assert_allclose(together.moment, alone.moment, atol=1e-5 * scale)
+        assert together.steering_moment == pytest.approx(alone.steering_moment, abs=1e-5 * scale)
+    assert abs(found[0].steering_moment - found[1].steering_moment) > 50
+
+
+def test_two_kites_hang_in_balance_in_still_air_as_each_does_alone(v3_pair):
+    poses = (dict(elevation=-88.0, azimuth=0.0, heading=0.0),
+             dict(elevation=-85.0, azimuth=30.0, heading=0.0))
+    whole, states, x, equilibria, found = found_in_balance(v3_pair, [0.0, 0, 0], poses,
+                                                           hold_pose=False)
+    out = whole.evaluate(x, whole.parameters(wind_ground=[[0.0, 0, 0]]), "elevation")
+    np.testing.assert_allclose(out["elevation"].ravel(), -np.pi / 2, atol=1e-6)
+    for together, alone in shapes_of(whole, v3_pair[1], x, states):
+        np.testing.assert_allclose(together, alone, atol=1e-8)
+    assert len(found) == 2 and all(np.linalg.norm(one.moment) < 1e-3 for one in found)
+
+
+def test_two_kites_are_found_flying_crosswind_each_about_its_own_base(v3_pair):
+    circles = (dict(elevation=33.0, azimuth=0.0, heading=90.0, azimuth_vel=-4.0),
+               dict(elevation=40.0, azimuth=10.0, heading=90.0, azimuth_vel=-4.0))
+    whole, states, x, equilibria, found = found_in_balance(
+        v3_pair, [8.0, 0, 0], circles, rtol=1e-6, flying=True, turn_rate=0.144)
+    alones = v3_pair[1]
+    assert_alike(whole, alones, x, states, state_fields(whole), rtol=1e-6, atol=1e-3)
+    p = whole.parameters(wind_ground=[[8.0, 0, 0]])
+    for k, (alone, together) in enumerate(zip(equilibria, found)):
+        speed = np.linalg.norm(alone.velocity)
+        assert speed > 10
+        np.testing.assert_allclose(together.velocity, alone.velocity, atol=1e-4 * speed)
+        assert together.steering_moment == pytest.approx(alone.steering_moment, rel=1e-3)
+        assert together.sideslip == pytest.approx(alone.sideslip, abs=1e-5)
+        steered = [model.part(model.steer(state, q, 7.0, **wing), "p.external_force")
+                   for model, state, q, wing in
+                   ((whole, x, p, dict(wing=k)),
+                    (alones[k], states[k], alones[k].parameters(wind_ground=[[8.0, 0, 0]]), {}))]
+        mine = own_rows(whole, alones[k], "p.external_force")
+        np.testing.assert_allclose(steered[0][mine], steered[1], rtol=1e-4, atol=1e-6)
+        others = np.delete(steered[0], mine, axis=0)
+        assert not others.any() and steered[1].any()
+
+
+TWO_KITES = Path(__file__).parent / "data" / "two_kites"
+"The unlike kites as files, which the tests of the Julia package draw"
+
+
+def two_kites_written():
+    kites, meshes = unlike_kites()
+    windy = {**SETTINGS["environment"], "wind_vec": [11.0, 1.5, 2.0]}
+    settings = json.dumps({**SETTINGS, "environment": windy}, indent=1) + "\n"
+    system = system_of_kites(kites, meshes, settings)
+    return {"structure.yml": system.document("two kites"), "settings.json": settings,
+            "conditions.json": json.dumps({"mesh": meshes}, indent=1) + "\n"}
+
+
+def test_the_two_kites_on_file_are_the_unlike_ones_and_say_which_panels_are_whose():
+    for name, text in two_kites_written().items():
+        assert (TWO_KITES / name).read_text() == text, name
+    model = Model(System(*((TWO_KITES / name).read_text()
+                           for name in ("structure.yml", "settings.json", "conditions.json"))))
+    parts = {part: [model.wing_columns(wing, part) for wing in (0, 1)]
+             for part in ("panels", "sections", "struts", "pairs")}
+    assert parts == dict(panels=[range(0, 6), range(6, 10)], sections=[range(0, 7), range(7, 12)],
+                         struts=[range(0, 3), range(3, 6)], pairs=[range(0, 0), range(0, 0)])
+    assert model.shape("le_b")[0] == 12 and model.shape("alpha")[0] == 10
+    with pytest.raises(LibraryError, match="panels, sections, struts and pairs, not ribs"):
+        model.wing_columns(0, "ribs")
+    with pytest.raises(LibraryError, match="no wing number 2 of 2"):
+        model.wing_columns(2, "panels")

@@ -1,0 +1,14 @@
+{
+ "system": {
+  "g_earth": 9.81
+ },
+ "environment": {
+  "wind_vec": [
+   11.0,
+   1.5,
+   2.0
+  ],
+  "alpha": 0.08,
+  "rho_0": 1.225
+ }
+}

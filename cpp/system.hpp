@@ -67,7 +67,7 @@ struct RunSettings {
     double aero_interval = 1;
     /// Whether a step whose solve fails goes by the last that did not, with a warning.
     double aero_keep_last = 0;
-    double min_wind = 0.5; ///< [m/s] below which a wing has no wake
+    double min_wind = 0.5; ///< [m/s] from which on a wing has all its wake, below half none
 };
 
 /// Refuse the number of a wind profile that there is none of.
@@ -493,6 +493,10 @@ std::vector<int> damping_wings(const KiteSystem &system);
 /// The wing whose frame damps each body, or -1 for none: the one its row names, else the one it
 /// is the body of, else the only one.
 std::vector<int> damping_wings_of_bodies(const KiteSystem &system);
+
+/// The wing whose kite each point, and after the points each body, flies with: the one nearest
+/// along segments, bodies and tubes, not through what is held, else the first.
+std::vector<int> kites_of(const KiteSystem &system);
 
 /// The point a wing of the points `members` flies about: that of the first winch joined to them
 /// by segments, bodies and tubes, else the first fixed point that is, else -1 for the world's
