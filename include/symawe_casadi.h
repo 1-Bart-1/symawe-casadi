@@ -270,6 +270,25 @@ typedef struct {
         circulation_seconds, total_seconds;
 } symawe_statistics;
 
+/* When a step solves what it holds of the wing's aerodynamics, the circulation above all: at its
+ * start; at the start of the step before it, so that a step goes by the solve from the state
+ * and the numbers that the step before began with; or the latter on a thread of the model's own,
+ * which solves while that step is flown. The last two fly alike to the last bit. A step that has
+ * none before it, the first after `symawe_start`, `symawe_refresh` or a change of this, goes by
+ * a solve of its own, and so does the step after it. An error of a solve is that of the step
+ * that would go by it. */
+typedef enum { SYMAWE_AERO_NOW, SYMAWE_AERO_LAGGED, SYMAWE_AERO_THREADED } symawe_aero_solve;
+SYMAWE_API int symawe_set_aero_solve(symawe_model *model, int when);
+SYMAWE_API int symawe_aero_solve_of(const symawe_model *model);
+/* The same by a worker of the caller: `symawe_snapshot_aero` takes the state the flight is at and
+ * the model's own numbers; `symawe_solve_aero` solves there into the `symawe_n_solved` numbers
+ * of `solved`, in memory of its own, so that another thread may call it while the model flies
+ * on; `symawe_use_aero` lets the next step go by such numbers in place of a solve of its own. */
+SYMAWE_API int symawe_n_solved(const symawe_model *model);
+SYMAWE_API int symawe_snapshot_aero(symawe_model *model);
+SYMAWE_API int symawe_solve_aero(symawe_model *model, double *solved);
+SYMAWE_API int symawe_use_aero(symawe_model *model, const double *solved);
+
 SYMAWE_API void symawe_set_timed(symawe_model *model, int timed);
 SYMAWE_API symawe_statistics symawe_flight_statistics(const symawe_model *model);
 

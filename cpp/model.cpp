@@ -2,8 +2,11 @@
 
 #include <Eigen/Geometry>
 #include <Eigen/SparseLU>
+#include <cfenv>
+#include <condition_variable>
 #include <set>
 #include <stdexcept>
+#include <thread>
 
 namespace symawe {
 
@@ -50,6 +53,88 @@ Model::Plan::Plan(const KiteSystem &system, std::optional<VortexSettings> settin
         LiftTable{mesh->alpha_grid, mesh->cl, mesh->deflections}, *settings);
 }
 
+/// Solves what a model's steps hold in memory of its own: on a thread of its own where it is
+/// `threaded`, else on the thread that asks for what it found. The snapshot it starts from and
+/// what it finds are handed over under a lock, and are the solve's alone while it runs.
+class Model::Solver {
+public:
+    Solver(const Model &model, bool threaded) : shadow(model), found(model.n_solved()) {
+        if (threaded) thread = std::thread([this] { work(); });
+    }
+    ~Solver() {
+        {
+            std::lock_guard lock(handover);
+            closing = true;
+        }
+        changed.notify_all();
+        if (thread.joinable()) thread.join();
+    }
+
+    /// Solve from `from`, once a solve that still runs is through.
+    void begin(const Snapshot &from, bool timed) {
+        std::unique_lock lock(handover);
+        changed.wait(lock, [&] { return !thread.joinable() || stage != Stage::ASKED; });
+        start = from;
+        shadow.flight.timed = timed;
+        fegetenv(&arithmetic);
+        stage = Stage::ASKED;
+        changed.notify_all();
+    }
+    /// What the solve found, once it is through; throws what it threw.
+    const VectorXd &result() {
+        std::unique_lock lock(handover);
+        if (!thread.joinable() && stage == Stage::ASKED) {
+            error = solve();
+            stage = Stage::DONE;
+        }
+        changed.wait(lock, [&] { return stage == Stage::DONE; });
+        if (error) std::rethrow_exception(error);
+        return found;
+    }
+    /// The CPU seconds of the solves that are through and were not yet asked for.
+    double seconds_spent() {
+        std::lock_guard lock(handover);
+        return std::exchange(shadow.flight.seconds[int(Part::CIRCULATION)], 0.0);
+    }
+
+private:
+    enum class Stage { IDLE, ASKED, DONE };
+
+    std::exception_ptr solve() {
+        try {
+            shadow.solve_from(start, found.data());
+        } catch (...) {
+            return std::current_exception();
+        }
+        return nullptr;
+    }
+    void work() {
+        std::unique_lock lock(handover);
+        while (true) {
+            changed.wait(lock, [&] { return closing || stage == Stage::ASKED; });
+            if (closing) return;
+            lock.unlock();
+            fesetenv(&arithmetic); // of the thread that asked, so that it finds the same
+            std::exception_ptr thrown = solve();
+            lock.lock();
+            error = thrown;
+            stage = Stage::DONE;
+            changed.notify_all();
+        }
+    }
+
+    Model shadow;
+    Snapshot start;
+    VectorXd found;
+    std::exception_ptr error;
+    std::fenv_t arithmetic;
+    Stage stage = Stage::IDLE;
+    bool closing = false;
+    std::mutex handover;
+    std::condition_variable changed;
+    std::thread thread;
+};
+
 Model::Model(const KiteSystem &system, std::optional<VortexSettings> vortex)
     : run_settings(system.run), plan(std::make_shared<Plan>(system, vortex)),
       flight(plan->stepping) {
@@ -58,6 +143,12 @@ Model::Model(const KiteSystem &system, std::optional<VortexSettings> vortex)
         flown_circulation = vortex_wing->circulation;
     }
     if (plan->live) live.emplace(*plan->live);
+    std::vector<std::string> found = plan->holding_parameters;
+    if (vortex_wing) found.insert(found.end(), {"p.induced_vel", "p.chord_weight"});
+    for (const Field &field : network().fields)
+        if (field.name.starts_with("p.live_") || field.name == "p.aero_jacobian"
+            || std::ranges::find(found, field.name) != found.end())
+            for (int k = 0; k < field.extent(); k++) solved_places.push_back(field.offset + k);
     std::ranges::copy(plan->initial.parameters, flight.own_numbers());
     start(Eigen::Map<const VectorXd>(initial_state().data(), n_states()));
 }
@@ -455,6 +546,8 @@ void Model::start(const VectorXd &x, Tolerances tolerances) {
     check_state(x);
     state = x;
     flown_circulation.setZero();
+    awaited.reset();
+    given_aero.reset();
     flight.start(tolerances);
 }
 
@@ -465,15 +558,95 @@ const VectorXd &Model::step(const VectorXd &p, double duration) {
 
 const VectorXd &Model::step_with(const double *p, double duration) {
     double since = flight.now();
-    if (vortex_wing) vortex_wing->circulation = flown_circulation;
-    set(state, p);
-    if (vortex_wing) flown_circulation = vortex_wing->circulation;
+    if (given_aero) {
+        use(p);
+        take(std::exchange(given_aero, {})->data());
+    } else if (when_solved != AeroSolve::NOW && holds_anything()) {
+        use(p);
+        take_lagged();
+    } else {
+        if (vortex_wing) vortex_wing->circulation = flown_circulation;
+        set(state, p);
+        if (vortex_wing) flown_circulation = vortex_wing->circulation;
+    }
     flight.advance(state.data(), duration);
     flight.add_time(Part::FLIGHT, since);
     return state;
 }
 
+void Model::set_aero_solve(AeroSolve when) {
+    if (when == when_solved) return;
+    when_solved = when;
+    awaited.reset();
+    solver.reset();
+}
+
+Model::Snapshot Model::snapshot() {
+    Snapshot now{state, VectorXd(n_parameters() + plan->stepping->n_constants),
+                 flown_circulation};
+    auto constants = std::copy_n(flight.values() + n_states(), n_parameters(), now.numbers.data());
+    std::copy_n(flight.own_numbers() + n_parameters(), plan->stepping->n_constants, constants);
+    return now;
+}
+
+/// Solve what a step holds from `from` in this model's memory, whatever its own flight is at.
+void Model::solve_from(const Snapshot &from, double *solved) {
+    std::ranges::copy(from.numbers, flight.own_numbers());
+    if (vortex_wing) vortex_wing->circulation = from.circulation;
+    set(from.state, nullptr);
+    for (int place : solved_places) *solved++ = flight.values()[place];
+    if (vortex_wing) std::ranges::copy(vortex_wing->circulation, solved);
+}
+
+/// Put what a solve found in the numbers the flight goes by.
+void Model::take(const double *solved) {
+    for (int place : solved_places) flight.values()[place] = *solved++;
+    std::copy_n(solved, flown_circulation.size(), flown_circulation.data());
+}
+
+Model::Solver &Model::own_solver(bool threaded) {
+    if (!solver) solver = std::make_shared<Solver>(*this, threaded);
+    return *solver;
+}
+
+/// Take what the solve begun a step ago found, or with none a solve from here, and begin the one
+/// for the next step, which with none is that same one.
+void Model::take_lagged() {
+    bool is_new = !solver;
+    Solver &solving = own_solver(when_solved == AeroSolve::THREADED);
+    bool begins = !awaited;
+    if (begins) awaited = snapshot();
+    if (begins || is_new) solving.begin(*awaited, flight.timed);
+    try {
+        take(solving.result().data());
+    } catch (...) {
+        awaited.reset();
+        throw;
+    }
+    flight.seconds[int(Part::CIRCULATION)] += solving.seconds_spent();
+    if (begins) return;
+    awaited = snapshot();
+    solving.begin(*awaited, flight.timed);
+}
+
+void Model::snapshot_aero() {
+    use(nullptr);
+    own_solver(false).begin(snapshot(), flight.timed);
+}
+
+void Model::solve_aero(double *solved) {
+    if (!solver) throw std::logic_error("a solve starts from a snapshot");
+    std::ranges::copy(solver->result(), solved);
+}
+
+void Model::use_aero(const double *solved) {
+    given_aero = Eigen::Map<const VectorXd>(solved, n_solved());
+    use(nullptr);
+    take(solved); // so that a snapshot before that step starts from it as well
+}
+
 void Model::refresh(const double *x) {
+    awaited.reset();
     if (vortex_wing) vortex_wing->circulation = flown_circulation;
     set(Eigen::Map<const VectorXd>(x, n_states()), nullptr);
     if (vortex_wing) flown_circulation = vortex_wing->circulation;

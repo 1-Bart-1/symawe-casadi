@@ -28,6 +28,25 @@ struct JacobianPattern {
     Indices slots;
 };
 
+/// When what a step holds of the wing's aerodynamics, the circulation above all, is solved: at
+/// the start of the step, or at the start of the step before it, on the thread that steps or on
+/// one more, which solves while that step is flown. The two that lag fly alike to the last bit.
+enum class AeroSolve { NOW, LAGGED, THREADED };
+
+/// What a copy does not take along.
+template <typename Value>
+struct Unshared : std::shared_ptr<Value> {
+    Unshared() = default;
+    Unshared(const Unshared &) {}
+    Unshared(Unshared &&) = default;
+    Unshared &operator=(const Unshared &) {
+        this->reset();
+        return *this;
+    }
+    Unshared &operator=(Unshared &&) = default;
+    using std::shared_ptr<Value>::operator=;
+};
+
 /// The model of a system. Copies share what does not change, so that each thread can cheaply
 /// have its own.
 ///
@@ -119,6 +138,24 @@ public:
     void jacobian(const double *x, bool solved, double *values);
     const JacobianPattern &jacobian_pattern(bool solved);
 
+    /// When the steps solve what they hold. Where they lag, a step goes by the solve from the
+    /// state and the numbers that the step before it began with; one that has no step before it,
+    /// the first after `start`, `refresh` or a change of this, by a solve of its own, which the
+    /// step after it goes by as well. An error of a solve is thrown by the step that would go by
+    /// it, and the step after that begins anew.
+    AeroSolve aero_solve() const { return when_solved; }
+    void set_aero_solve(AeroSolve when);
+    /// How many numbers a solve of what a step holds finds.
+    int n_solved() const { return solved_places.size() + flown_circulation.size(); }
+    /// Take the state the flight is at and the model's own numbers as what `solve_aero` starts
+    /// from, once no such solve is running.
+    void snapshot_aero();
+    /// Solve what a step holds there, into `solved`. It works in memory of its own, so another
+    /// thread may call it while the model flies on.
+    void solve_aero(double *solved);
+    /// Let the next step go by `solved` in place of a solve of its own.
+    void use_aero(const double *solved);
+
     const Integrator &integrator() const { return flight; }
     /// Whether flights add up the CPU seconds of their parts.
     void set_timed(bool timed) { flight.timed = timed; }
@@ -155,6 +192,18 @@ private:
         Derivatives derivatives;
     };
 
+    /// What a solve of what a step holds starts from: a state, the parameters and constants, and
+    /// the circulation before.
+    struct Snapshot {
+        VectorXd state, numbers, circulation;
+    };
+    class Solver;
+
+    Snapshot snapshot();
+    void solve_from(const Snapshot &from, double *solved);
+    void take(const double *solved);
+    void take_lagged();
+    Solver &own_solver(bool threaded);
     /// Where everything is and how it moves in the state `x`.
     Pose pose_at(const VectorXd &x);
     void check_state(const VectorXd &x) const;
@@ -178,6 +227,11 @@ private:
     std::optional<LiveSections> live;
     bool becalmed = false; ///< a wing that holds forces, in too little wind to have any
     VectorXd state, flown_circulation;
+    AeroSolve when_solved = AeroSolve::NOW;
+    std::optional<Snapshot> awaited; ///< what the solve that the next step goes by starts from
+    std::optional<VectorXd> given_aero; ///< what the next step goes by, where it was handed in
+    Unshared<Solver> solver;
+    Indices solved_places; ///< of the numbers that a solve of what a step holds finds
     std::array<std::optional<JacobianPattern>, 2> patterns; ///< of the rate held and solved
     Numbers read_at; ///< the model's own numbers where all its fields were last found with them
 };

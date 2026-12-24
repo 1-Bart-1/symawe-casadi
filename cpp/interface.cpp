@@ -451,6 +451,30 @@ int symawe_fly(symawe_model *model, int n_steps, double duration, const double *
     });
 }
 
+int symawe_set_aero_solve(symawe_model *model, int when) {
+    return succeeds([&] {
+        if (when < SYMAWE_AERO_NOW || when > SYMAWE_AERO_THREADED)
+            throw std::invalid_argument("there is no such time of the aerodynamic solve");
+        model->model.set_aero_solve(AeroSolve(when));
+    });
+}
+
+int symawe_aero_solve_of(const symawe_model *model) { return int(model->model.aero_solve()); }
+
+int symawe_n_solved(const symawe_model *model) { return model->model.n_solved(); }
+
+int symawe_snapshot_aero(symawe_model *model) {
+    return succeeds([&] { model->model.snapshot_aero(); });
+}
+
+int symawe_solve_aero(symawe_model *model, double *solved) {
+    return succeeds([&] { model->model.solve_aero(solved); });
+}
+
+int symawe_use_aero(symawe_model *model, const double *solved) {
+    return succeeds([&] { model->model.use_aero(solved); });
+}
+
 void symawe_set_timed(symawe_model *model, int timed) { model->model.set_timed(timed); }
 
 symawe_statistics symawe_flight_statistics(const symawe_model *model) {

@@ -27,10 +27,18 @@ class Model:
     `model.system.segments[0].unit_stiffness = 5e4`, which the next step goes by. Wherever a state
     `x` or parameters `p` are taken, None stands for the model's own; others that are given
     leave the model's own alone.
+
+    `aero_solve` says when a step solves what it holds of the wing's aerodynamics, the circulation
+    above all: "now", at its start; "lagged", at the start of the step before it; or "threaded",
+    the same on another core while that step is flown, with the same flight to the last bit. It
+    is an attribute that can be set between steps.
     """
 
-    def __init__(self, system, vortex=None):
+    AERO_SOLVES = ("now", "lagged", "threaded")
+
+    def __init__(self, system, vortex=None, aero_solve="now"):
         self.adopt(library.symawe_build_model(system.handle, vortex and byref(vortex)))
+        self.aero_solve = aero_solve
 
     def adopt(self, handle):
         """Take over the library's model `handle`."""
@@ -255,6 +263,35 @@ class Model:
         states = np.zeros((n_steps, self.n_states))
         library.symawe_fly(self.handle, n_steps, duration, parameters, states)
         return states
+
+    @property
+    def aero_solve(self):
+        return self.AERO_SOLVES[library.symawe_aero_solve_of(self.handle)]
+
+    @aero_solve.setter
+    def aero_solve(self, when):
+        if when not in self.AERO_SOLVES:
+            raise ValueError(f"aero_solve is one of {self.AERO_SOLVES}")
+        library.symawe_set_aero_solve(self.handle, self.AERO_SOLVES.index(when))
+
+    def snapshot_aero(self):
+        """Take the state the flight is at and the model's own numbers as what `solve_aero`
+        starts from."""
+        library.symawe_snapshot_aero(self.handle)
+
+    def solve_aero(self):
+        """What a step holds of the wing's aerodynamics, solved at the snapshot. It works in
+        memory of its own, so another thread may call it while the model flies on."""
+        solved = np.zeros(library.symawe_n_solved(self.handle))
+        library.symawe_solve_aero(self.handle, solved)
+        return solved
+
+    def use_aero(self, solved):
+        """Let the next step go by what `solve_aero` gave in place of a solve of its own."""
+        solved = np.ascontiguousarray(solved, float)
+        if solved.shape != (library.symawe_n_solved(self.handle),):
+            raise ValueError("these are not the numbers of a solve of this model")
+        library.symawe_use_aero(self.handle, solved)
 
     def time(self, timed=True):
         """Count the CPU seconds of the flight's parts from here on, or no longer."""

@@ -160,6 +160,12 @@ def load():
         "run": (POINTER(RunSettings), handle),
         "start": (c_int, handle, doubles, c_double, c_double),
         "fly": (c_int, handle, c_int, c_double, doubles, doubles),
+        "set_aero_solve": (c_int, handle, c_int),
+        "aero_solve_of": (c_int, handle),
+        "n_solved": (c_int, handle),
+        "snapshot_aero": (c_int, handle),
+        "solve_aero": (c_int, handle, doubles),
+        "use_aero": (c_int, handle, doubles),
         "set_timed": (None, handle, c_int),
         "flight_statistics": (Statistics, handle),
     }
