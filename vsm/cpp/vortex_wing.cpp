@@ -521,7 +521,9 @@ VortexSettings solver_settings(const std::map<std::string, std::string> &block) 
         {"aerodynamic_model_type",
          [&](const Setting &entry) { settings.lifting_line = entry.choice({"VSM", "LLT"}); }},
         {"solver_type",
-         [&](const Setting &entry) { settings.loop = entry.choice({"LOOP", "ANDERSON", "NONLIN"}); }},
+         [&](const Setting &entry) {
+             settings.loop = entry.choice({"LOOP", "ANDERSON", "NONLIN"});
+         }},
         {"max_iterations", [&](const Setting &entry) { settings.max_iterations = entry.count(); }},
         {"rtol", [&](const Setting &entry) { settings.rtol = entry.positive(); }},
         {"tol_reference_error",
@@ -546,7 +548,9 @@ VortexSettings solver_settings(const std::map<std::string, std::string> &block) 
         {"is_with_artificial_viscosity", [&](const Setting &entry) { is_viscous = entry.truth(); }},
         {"artificial_viscosity_factor", [&](const Setting &entry) { viscosity = entry.number(); }},
         {"type_initial_gamma_distribution",
-         [&](const Setting &entry) { settings.elliptic_start = entry.choice({"ZEROS", "ELLIPTIC"}); }},
+         [&](const Setting &entry) {
+             settings.elliptic_start = entry.choice({"ZEROS", "ELLIPTIC"});
+         }},
         {"use_gamma_prev", [&](const Setting &entry) { settings.from_last = entry.truth(); }},
         {"use_gamme_prev",
          [&](const Setting &entry) {

@@ -11,6 +11,19 @@ set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
 set(VSM_ARCH native CACHE STRING "Processor to compile for, as the compiler's -march takes it")
 set(VSM_KERNEL_SOURCES "" CACHE PATH "Folder of kernel code generated before, for a cross build")
 
+# install_package(<component> <folder>)
+#
+# Install what `find_package(symawe_casadi)` gives a library of laws of one's own, into a folder.
+function(install_package component folder)
+  install(FILES cmake/symawe_casadiConfig.cmake vsm/cmake/dependencies.cmake
+    vsm/cmake/kernels.cmake DESTINATION ${folder}/cmake COMPONENT ${component})
+  install(FILES vsm/engine/generate.cpp vsm/engine/kernel.cpp vsm/engine/kernel.hpp
+    vsm/engine/compiled_kernel.h DESTINATION ${folder}/engine COMPONENT ${component})
+  install(FILES kernels/components.hpp DESTINATION ${folder}/kernels COMPONENT ${component})
+endfunction()
+install_package(python symawe_casadi)
+install(FILES include/symawe_casadi.h DESTINATION symawe_casadi/include COMPONENT python)
+
 set(SYMAWE_CASADI_LIBRARY "" CACHE FILEPATH "The library compiled before, to package as it is")
 if(SYMAWE_CASADI_LIBRARY)
   add_custom_target(symawe_casadi)
@@ -52,6 +65,7 @@ install(TARGETS symawe_casadi LIBRARY DESTINATION lib COMPONENT library)
 install(DIRECTORY vsm/data/neuralfoil DESTINATION symawe_casadi COMPONENT python)
 install(DIRECTORY vsm/data/neuralfoil DESTINATION share/symawe_casadi COMPONENT library)
 install(FILES include/symawe_casadi.h DESTINATION include COMPONENT library)
+install_package(library share/symawe_casadi)
 
 if(PROJECT_IS_TOP_LEVEL)
   option(SYMAWE_TESTS "Build the tests of the C++ library and the kernel example" OFF)

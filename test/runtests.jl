@@ -46,17 +46,20 @@ const HANGING_LINE = """
     flight = JSON.parse(unzipped("v3_flight.json.gz"))
 
     @testset "the V3 kite flies as SymbolicAWEModels.jl logged it" begin
-        model = Model(v3_system())
-        first, last = 61, 101
-        steps = first:last-1
+        recording = JSON.parse(read(`gzip -dc $(joinpath(V3, "..", "agreement", "v3.json.gz"))`,
+                                    String))
+        model = Model(System(document("v3_structure.yml"), document("v3_settings.yml");
+                             conditions=JSON.json(recording["conditions"])))
+        after = Dict(entry["step"] => [entry] for entry in recording["log"])
+        steps = 60:99
         p = reduce(hcat, parameters(model;
-                                    rest_length=logged(flight, "rest_length", k + 1),
-                                    induced_vel=logged(flight, "induced_vel", k),
-                                    chord_weight=logged(flight, "chord_weight", k))
+                                    rest_length=logged(after[k + 1], "rest_length", 1),
+                                    induced_vel=logged(after[k], "induced_vel", 1),
+                                    chord_weight=logged(after[k], "chord_weight", 1))
                    for k in steps)
-        start!(model, logged_state(model, flight, first))
+        start!(model, logged_state(model, after[first(steps)], 1))
         states = fly!(model, p, 0.05)
-        expected = reshape(logged(flight, "pos", last), 3, :)[:, free_points(model)]
+        expected = reshape(logged(after[last(steps) + 1], "pos", 1), 3, :)[:, free_points(model)]
         @test part(model, states[:, end], "x.pos") ≈ expected atol = 1e-3
         @test statistics(model).steps >= length(steps)
         @test all(==(-50.0), part(model, parameters(model; torque=-50.0), "p.torque"))
@@ -135,7 +138,8 @@ const HANGING_LINE = """
     @testset "a kite flies on a law of one's own, compiled apart" begin
         build = mktempdir()
         example = joinpath(@__DIR__, "..", "examples", "own_laws")
-        run(pipeline(`cmake -S $example -B $build`; stdout=devnull))
+        run(pipeline(`cmake -S $example -B $build -Dsymawe_casadi_DIR=$(cmake_dir())`;
+                     stdout=devnull))
         run(pipeline(`cmake --build $build`; stdout=devnull))
         load_laws(joinpath(build, "libown_laws.so"))
         v3_on(dynamics) =
@@ -163,6 +167,8 @@ const HANGING_LINE = """
         braked = reeling("model: GeneratorWinch, generator_gain: 40.0")
         winch = braked.system.winches[1]
         @test winch.generator_gain == 40.0
+        @test :generator_gain in propertynames(winch)
+        @test !(:generator_gain in propertynames(built_in.system.winches[1]))
         moving = state(braked; winch_vel=0.5)
         acc() = evaluate(braked, moving, nothing, "d.winch_vel")["d.winch_vel"][1]
         before = acc()
@@ -171,6 +177,10 @@ const HANGING_LINE = """
         gain = only(part(braked, 1:length(parameters(braked)), "p.winch_generator_gain"))
         speed = only(part(braked, 1:length(moving), "x.winch_vel"))
         @test linearize(braked, moving, nothing)[2][speed, gain] ≈ -0.5 / winch.inertia
+        lagged = reeling("model: LaggedWinch, motor_lag: 0.2, motor_torque: -50.0")
+        @test lagged.system.winches[1].motor_torque == -50.0
+        @test :motor_torque in propertynames(lagged.system.winches[1])
+        @test only(part(lagged, state(lagged), "x.winch_motor_torque")) == -50.0
         @test_throws "generator_gain is missing" v3_on("model: GeneratorWinch")
         @test_throws "is SailWinch, none of the winch laws" v3_on("model: SailWinch")
     end

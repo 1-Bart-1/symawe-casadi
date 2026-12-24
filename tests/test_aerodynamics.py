@@ -134,14 +134,17 @@ def test_the_lift_lags_a_step_in_angle_of_attack_by_the_function_of_wagner(fligh
 
 
 def test_a_wing_carries_along_the_air_of_a_flat_plate(flight):
-    """rho pi c^2/4 per metre of span, three quarters of it at the leading edges."""
+    """rho pi c^2/4 per metre of span, c across the span, three quarters of it at the leading
+    edges."""
     plain, model = v3_with("continuous", None), v3_with(
         "continuous", None, unsteady=dict(apparent_mass=0.5))
     out = model.evaluate(model.state(), model.parameters(), "le_b", "te_b", "panel_rho")
-    chords = np.linalg.norm(out["te_b"] - out["le_b"], axis=1)
     quarter = 0.75 * out["le_b"] + 0.25 * out["te_b"]
     widths = np.linalg.norm(np.diff(quarter, axis=0), axis=1)
-    air = np.sum(out["panel_rho"].ravel() * np.pi * ((chords[1:] + chords[:-1]) / 4)**2 * widths)
+    along = np.diff(quarter, axis=0) / widths[:, None]
+    chords = sum(np.linalg.norm(chord - np.sum(chord * along, axis=1)[:, None] * along, axis=1)
+                 for chord in ((out["te_b"] - out["le_b"])[side] for side in (np.s_[1:], np.s_[:-1])))
+    air = np.sum(out["panel_rho"].ravel() * np.pi * (chords / 4)**2 * widths)
     added = (model.part(model.parameters(), "p.apparent_mass")
              - plain.part(plain.parameters(), "p.apparent_mass")).ravel()
     assert added.sum() == pytest.approx(0.5 * air, rel=1e-3)

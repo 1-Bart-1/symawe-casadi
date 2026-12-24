@@ -249,7 +249,7 @@ def rebuilt(make, model, kind, index, name, value):
         if owner in model.names(field):
             model.row(x, field, owner)[:] = value
             return model, x, p
-    if name in ("induced_vel", "induced_gap"):
+    if name in ("induced_vel", "induced_gap", "le_offset", "te_offset"):
         model.part(p, f"p.{name}")[:] = value
         return model, x, p
     system = make()

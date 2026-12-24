@@ -245,8 +245,8 @@ def force_directions(out, flow):
     forward = np.cross(y, z)
     along = np.sum(flow * forward, axis=1, keepdims=True)
     across = np.sum(flow * z, axis=1, keepdims=True)
-    lift = unit(np.cross(unit(along * forward + across * z), y))
-    return lift, unit(np.cross([0, 1, 0], lift))
+    drag = unit(along * forward + across * z)
+    return unit(np.cross(drag, y)), drag
 
 
 def test_with_correct_aoa_the_forces_turn_by_the_angle_at_the_aerodynamic_centres():

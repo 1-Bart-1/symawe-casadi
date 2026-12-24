@@ -93,10 +93,11 @@ Choice choose(const std::map<std::string, Choice> &choices, const Value &name) {
     return choose(choices, name, name.text());
 }
 
-/// The law of a `kind` that `name` names, with the numbers of its own from the map `numbers`,
-/// which may hold nothing else but what is `known` besides.
+/// The law of a `kind` that `name` names, with the numbers of its own from the map `numbers`
+/// and its states as that starts them, at zero where it does not. The map may hold nothing
+/// else but what is `known` besides.
 LawChoice chosen_law(const std::string &kind, const Value &name, const Value &numbers,
-                   std::set<std::string> known) {
+                     std::set<std::string> known) {
     const compiled_kernel *kernel = nullptr;
     try {
         kernel = &law(kind, name.text());
@@ -104,17 +105,22 @@ LawChoice chosen_law(const std::string &kind, const Value &name, const Value &nu
         name.refuse(std::string("is ") + missing.what());
     }
     LawChoice choice{name.text()};
+    auto read = [&](const kernel_quantity &own) {
+        Value value = numbers[own.name];
+        std::vector<double> given = value.is_list() ? value.numbers() : std::vector{value.number()};
+        if (int(given.size()) != own.size)
+            value.refuse("must be " + std::to_string(own.size) + " numbers, as the law "
+                         + choice.name + " reads it");
+        known.insert(own.name);
+        return given;
+    };
     for (bool constant : {false, true})
-        for (const kernel_quantity &own : own_numbers(law_kind(kind), *kernel, constant)) {
-            Value value = numbers[own.name];
-            std::vector<double> given =
-                value.is_list() ? value.numbers() : std::vector{value.number()};
-            if (int(given.size()) != own.size)
-                value.refuse("must be " + std::to_string(own.size) + " numbers, as the law "
-                             + choice.name + " reads it");
-            choice.numbers[own.name] = given;
-            known.insert(own.name);
-        }
+        for (const kernel_quantity &own : own_numbers(law_kind(kind), *kernel, constant))
+            (constant ? choice.constants : choice.numbers)[own.name] = read(own);
+    for (const kernel_quantity &state : own_states(law_kind(kind), *kernel))
+        choice.states[state.name] = numbers.is_map() && numbers[state.name].given()
+                                        ? read(state)
+                                        : std::vector<double>(state.size, 0.0);
     if (numbers.is_map())
         for (Node given : numbers.raw().children())
             if (!known.contains(key_of(given)))
@@ -136,7 +142,9 @@ const std::map<std::string, bool> TWISTS = {{"STATIC", false}, {"DYNAMIC", true}
 const char *const FLAP_TYPE = "KINEMATIC"; ///< of a station that is a flap
 
 /// Give a `wing` the aero mode that `mode` names, SymbolicAWEModels.jl's own names for it
-/// included, or the aero law of that name, alone or in a map under `mode` with its numbers.
+/// included, or the aero law of that name, alone or in a map under `mode` with its numbers. In a
+/// map with a mode of panels, `panel_law` may name the law of the panels' loads, with its
+/// numbers.
 void read_aero_mode(const Value &mode, Wing &wing) {
     Value name = mode.is_map() ? mode["mode"] : mode;
     std::string short_name;
@@ -148,6 +156,13 @@ void read_aero_mode(const Value &mode, Wing &wing) {
     wing.aero_mode = choose(modes, name, modes.contains(name.text()) ? name.text() : short_name);
     wing.law = {};
     if (wing.aero_mode == AeroMode::LAW) wing.law = chosen_law("aero", name, mode, {"mode"});
+    if (wing.aero_mode == AeroMode::LAW || !mode.is_map() || !mode["panel_law"].given()) return;
+    static const std::set<AeroMode> of_polars = {AeroMode::CONTINUOUS, AeroMode::DIRECT,
+                                                 AeroMode::LINEARIZED};
+    if (!of_polars.contains(wing.aero_mode))
+        mode["panel_law"].refuse("is given for the mode " + name.text() + ", and loads the "
+                                 "panels of the modes continuous, direct and linearized");
+    wing.law = chosen_law("panel", mode["panel_law"], mode, {"mode", "panel_law"});
 }
 
 /// The natural cubic spline through `values` at the rising `knots`, at every one of `at`.
@@ -514,13 +529,7 @@ private:
                 .brake = at("brake").truth(),
                 .speed_controlled = at("speed_controlled").truth()};
             winch.law = chosen_law("winch", dynamics["model"], dynamics,
-                                 {"model", "friction_epsilon", "v_max", "position_gain",
-                                  "velocity_gain"});
-            if (winch.law.name == "CascadedLengthWinch") {
-                winch.max_vel = dynamics["v_max"].number();
-                winch.position_gain = dynamics["position_gain"].number();
-                winch.velocity_gain = dynamics["velocity_gain"].number();
-            }
+                                   {"model", "friction_epsilon"});
             if (winch.tethers.empty()) at("tethers").refuse("must name a tether");
             for (int tether : winch.tethers)
                 if (!reeled.insert(tether).second)
@@ -799,7 +808,9 @@ std::vector<std::shared_ptr<const vsm::SectionAero>> read_surfaces(const Value &
     return surfaces;
 }
 
-AeroMesh read_mesh(const Value &mesh, const std::vector<Point> &points) {
+/// The mesh that the conditions give a wing, which lays its sections again by the law the mesh
+/// names if it is `of_points`.
+AeroMesh read_mesh(const Value &mesh, const std::vector<Point> &points, bool of_points) {
     Index index;
     for (const Point &point : points) index.emplace(point.name, index.size());
     AeroMesh read{.strut_le = find_all(index, mesh["strut_le"]),
@@ -822,6 +833,7 @@ AeroMesh read_mesh(const Value &mesh, const std::vector<Point> &points) {
                                std::pair("cm", &read.cm)})
         *table = read_polar(mesh[name], read.alpha_grid.size(), read.deflections.size());
     if (Value surface = mesh["surface"]; surface.given()) read.surfaces = read_surfaces(surface);
+    if (of_points) read.law = section_law(mesh);
     size_t n_struts = read.strut_le.size(), n_sections = read.n_panels() + 1;
     bool fits = n_struts == read.strut_te.size()
                 && (read.surfaces.empty() || read.surfaces.size() == n_struts)
@@ -893,7 +905,7 @@ void apply_conditions(KiteSystem &system, const Document &conditions) {
         std::vector<Value> meshes = mesh.is_list() ? mesh.items() : std::vector<Value>{mesh};
         if (meshes.size() != wings.size()) mesh.refuse("must be a list of one mesh per wing");
         for (size_t wing = 0; wing < wings.size(); wing++)
-            wings[wing].mesh = read_mesh(meshes[wing], system.points);
+            wings[wing].mesh = read_mesh(meshes[wing], system.points, wings[wing].body < 0);
     }
     for (const Wing &wing : wings) check_mesh(wing);
 }

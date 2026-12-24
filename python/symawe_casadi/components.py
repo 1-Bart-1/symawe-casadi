@@ -19,7 +19,8 @@ class Held:
 
 
 class Component:
-    """One component of a system: its numbers are attributes, listed by `dir`.
+    """One component of a system: its numbers are attributes, listed by `dir`, those of the own
+    of the law that it follows last.
 
     A single one reads as a number, a truth or an integer; more are an array over the library's
     own memory, whose elements may be assigned. Those that cannot be changed are read-only, and
@@ -69,7 +70,10 @@ class Component:
         np.asarray(Held(self.system, found, shape))[...] = value
 
     def __dir__(self):
-        return [*super().__dir__(), *property_names(self.kind)]
+        of = self.system.handle, self.kind.encode(), self.index
+        own = [taken(library.symawe_own_property_name(*of, k))
+               for k in range(library.symawe_n_own_properties(*of))]
+        return [*super().__dir__(), *property_names(self.kind), *own]
 
     def __repr__(self):
         return f"<{self.kind} {self.index} of a {type(self.system).__name__}>"

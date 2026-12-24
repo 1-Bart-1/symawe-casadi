@@ -253,6 +253,9 @@ private:
         std::optional<const LiveSections> live;
         std::vector<std::string> held_fields, holding_parameters;
         std::vector<std::string> section_fields;
+        /// the offsets of the sections from the struts, where they are laid with the circulation
+        std::vector<std::string> laid_parameters;
+        std::vector<std::string> solved_parameters; ///< those and what the circulation gives
         Indices section_stages; ///< those the wing's flow depends on
         Indices held_stages;    ///< those that what it holds depends on
         Initial initial;
@@ -286,6 +289,8 @@ private:
     void set_circulation(const VectorXd &of_all);
     WingFlow wing_flow(int wing);
     void solve_circulation();
+    void lay_sections();
+    MatrixXd offset_slopes();
     void solve(VortexWing &wing, const WingFlow &flow);
     void solve_live(const WingFlow &flow);
     void look_at_live_polars();

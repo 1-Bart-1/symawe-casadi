@@ -412,6 +412,8 @@ def test_settings_of_kiteutils_are_converted_without_a_loss_untold():
         for row in range(len(document[block]["data"])):
             cell(block, header, None, row)(document)
     settings, structure, told = convert(old, document, ("left", 0.2, 5.2))
+    # KiteUtils.jl flies in air of 0 degC unless the settings say otherwise
+    assert settings["environment"].pop("temp_ref") == 0.0
     assert settings["environment"] == dict(wind_vec=[8.0, 0.0, 0.0])
     assert settings["solver"] == dict(abs_tol=6e-4, rel_tol=1e-3)
     assert settings["initial"] == dict(l_tethers=[5.0], elevations=[70.0], v_reel_outs=[1.0],

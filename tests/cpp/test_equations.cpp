@@ -263,9 +263,9 @@ void check_choices(const KiteSystem &v3) {
         system.segments[k].table = {{-1, 0, 0.01, 0.02 + 0.001 * k}, {-1, 0, 200, 900}};
     }
     for (Winch &winch : system.winches) {
-        winch.law = {"CascadedLengthWinch"};
+        winch.law = {"CascadedLengthWinch",
+                     {{"v_max", {5}}, {"position_gain", {2}}, {"velocity_gain", {30}}}};
         winch.brake = false;
-        winch.max_vel = 5, winch.position_gain = 2, winch.velocity_gain = 30;
     }
     check_system("V3 in a wind per point, its winches cascaded, some lines by a law", system);
 }
