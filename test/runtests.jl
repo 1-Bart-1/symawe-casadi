@@ -94,7 +94,7 @@ end
         end
     end
 
-    @testset "a trimmed state is at rest" begin
+    @testset "a state in balance is at rest" begin
         settings = document("v3_settings.yml")
         hanging_text = """
             materials: {headers: [name, law, parameters],
@@ -105,7 +105,9 @@ end
                        data: [[line, [top, end], 1.0, 0.004, line]]}
             """
         model = Model(System(hanging_text, settings))
-        x = find_trim(model, state(model), parameters(model))
+        x, balance = find_equilibrium(model, state(model), parameters(model);
+                                      hold_pose=false, rtol=1e-9)
+        @test Bool(balance.converged)
         @test maximum(abs, rate(model, x, parameters(model))) < 1e-6
         out = evaluate(model, x, parameters(model), "tension")
         @test only(out["tension"]) > 5 * 9.8

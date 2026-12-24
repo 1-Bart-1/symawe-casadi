@@ -50,7 +50,7 @@ out = evaluate(model, states[:, end], p, "pos", "tension")   # one column per po
 a, b = linearize(model, states[:, end], p)              # sparse d(x')/dx and d(x')/dp
 ```
 
-`find_trim` solves for the state at rest of a system that has one near the state given, such as a wing on a bridle held in the wind (`scripts/trim_v3_wing.py`). `docs/interface.md` lists what the three interfaces offer and the names of the model's quantities.
+`find_equilibrium` solves for the quasi-steady state of a kite whose pose is held, at rest or flying crosswind, or for the state at rest of a system that has one, such as a wing on a bridle held in the wind (`scripts/trim_v3_wing.py`). `docs/interface.md` lists what the three interfaces offer and the names of the model's quantities.
 
 ## How it works
 

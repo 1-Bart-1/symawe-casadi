@@ -5,7 +5,7 @@ import json
 import numpy as np
 import pytest
 
-from conftest import SETTINGS, hanging_line
+from conftest import SETTINGS, at_rest, hanging_line
 from symawe_casadi import LibraryError, Model, project_file, read_project
 
 HOLDING = dict(tethers=["line"], winch_point="0", drum_radius=0.1, gear_ratio=1.0,
@@ -52,7 +52,7 @@ def test_a_suspicious_number_is_told_of_but_not_refused():
 def test_a_winch_under_its_holding_torque_keeps_the_line_at_rest():
     model = Model(reeled_line())
     p = model.parameters()
-    x = model.find_trim(model.state(), p)
+    x = at_rest(model, p)
     length = model.part(x, "x.tether_len")
     held = model.simulate(x, p, np.zeros((40, 1)), 0.05)
     assert model.part(held, "x.tether_len") == pytest.approx(np.tile(length, (40, 1, 1)),

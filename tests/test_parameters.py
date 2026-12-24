@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from conftest import hanging_line, rates, system_of
+from conftest import at_rest, hanging_line, rates, system_of
 from symawe_casadi import Model
 
 LINE = dict(density=724.0, youngs_modulus=1e9)
@@ -107,7 +107,7 @@ def test_stiffness_is_set_line_by_line():
     model = Model(hanging_line(2))
     p = model.parameters()
     model.row(p, "p.unit_stiffness", "1")[:] *= 2
-    stretch = model.evaluate(model.find_trim(model.state(), p), p, "tension", "pos")
+    stretch = model.evaluate(at_rest(model, p), p, "tension", "pos")
     lengths = -np.diff(stretch["pos"][:, 2])
     # tension = EA (length - 1) / length, so 1 - 1 / length is the strain over EA
     strains = 1 - 1 / lengths

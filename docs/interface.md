@@ -19,8 +19,8 @@ The C header `include/symawe_casadi.h` is the reference; the Python and Julia pa
 | the model's quantities | `symawe_field_name`, `symawe_free_points` | `Model.fields`, `free_points` | `fields`, `free_points` |
 | evaluate them | `symawe_evaluate`, `symawe_read_field` | `Model.evaluate`, `rate` | `evaluate`, `rate` |
 | linearize its rate, or other quantities | `symawe_linearize` | `Model.linearize` | `linearize` |
-| state at rest | `symawe_find_trim` | `Model.find_trim` | `find_trim` |
-| state at rest with the kite's pose held | `symawe_find_equilibrium` | `Model.find_equilibrium` | `find_equilibrium`, `Equilibrium` |
+| quasi-steady state, at rest or flying crosswind | `symawe_find_equilibrium`, `symawe_default_equilibrium_settings` | `Model.find_equilibrium` | `find_equilibrium`, `Equilibrium` |
+| external loads that steer the kite | `symawe_steer` | `Model.steer` | `steer` |
 | state after flying with the winches braked | `symawe_find_steady_state` | `Model.find_steady_state` | `find_steady_state` |
 | turn a state as a system | `symawe_reposition` | `Model.reposition` | `reposition` |
 | check a state and parameters before a run | `symawe_check_run` | `Model.check_run` | `check_run` |
@@ -137,9 +137,27 @@ The third document of `read_system` holds what belongs to a run instead of the s
 
 Where a wing lags, a state starts in the steady flow of the system's own wind. For another wind or motion, evaluate `steady_lag` there and put it in `x.wake_lag`.
 
-## Rest and runs
+## Balance and runs
 
-`find_trim` balances everything. `find_equilibrium` holds the kite's pose about the point it flies about and settles its shape under the loads of that shape, which leaves the `moment` that holding takes; the wind must load the kite, since a slack one has no shape to settle to.
+`find_equilibrium` finds a quasi-steady state by Newton's method on the derivatives of the whole model, the response of the wing's circulation included, damped where a step would not lower what is out of balance:
+
+- **At rest**, by default. The kite's pose, its elevation, azimuth and heading, is held about the point it flies about, and its shape settles under the loads of that shape. The result gives the `moment` that holding takes.
+- **Flying**, with `flying`. The kite, its bridle and its tether turn about the base as one piece, with the centripetal load of that on every part. The velocity is found with the shape: the one at which the kite would not speed up along the sphere, on a great circle or in a turn at `turn_rate` about the tether. What holds the pose is then a moment about the tether alone, the `steering_moment`. The search starts from the velocity in the state given, such as `reposition` with `update_vel` gives it, and needs one that flies nose first.
+- **In balance by itself**, without `hold_pose`: a line that hangs, or a kite that has turned to where nothing needs to hold it.
+
+The tethers keep their lengths, so a winch that is free to reel is refused where a pose is held. Damping against the ground is off during the search, and a wing that lags is in its steady flow.
+
+A state found is one to fly on from: `start` with `warm` keeps the circulation it was found with, and `steer` at every step applies the `steering_moment` that holds the heading, as loads shared over the kite by inertia.
+
+```python
+x = model.reposition(model.state(), dict(elevation=33, azimuth=0, heading=90, azimuth_vel=-5), update_vel=True)
+x, found = model.find_equilibrium(x, p, flying=True)
+model.start(x, warm=True)
+for _ in range(100):
+    x = model.step(model.steer(x, p, found.steering_moment), 0.01)
+```
+
+A pose need not have a state that keeps the kite loaded: beyond some elevation a kite at rest overflies its lift and collapses, and the search ends without having `converged`. Near stall one shape in one wind can have several circulations. Each solve of the search follows on from the last; with `branch`, every one starts from the circulation of the wing as given, at 5 degrees angle of attack for `attached` and 20 for `stalled`, so that the state found depends less on where the search began, though it may not settle where the solution jumps between two.
 
 `simulate` puts every winch under the torque that holds it plus the one given. `check_run` refuses numbers that are not finite and masses, inertias, lengths and radii that are not positive, all in one message, and returns what is only suspicious: a negative extra mass or damping, a very small inertia, a drag-carrying line of an odd diameter, no stiffness.
 

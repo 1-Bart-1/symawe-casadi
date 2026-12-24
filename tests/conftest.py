@@ -35,6 +35,13 @@ def rates(system, *fields, state=None, **parameters):
     return model.evaluate(model.state(**(state or {})), model.parameters(**parameters), *fields)
 
 
+def at_rest(model, p):
+    """The state of `model` near its given one where everything is in balance."""
+    x, found = model.find_equilibrium(model.state(), p, hold_pose=False, rtol=1e-9)
+    assert found.converged
+    return x
+
+
 def hanging_line(n_segments, end_mass=10.0, stretch=1.01, wind=(0.0, 0.0, 0.0), **blocks):
     """A line of `n_segments` 1 m segments hanging from a fixed top, a mass at its end."""
     diameter = 0.004

@@ -68,6 +68,23 @@ auto with_list(const KiteSystem &system, const std::string &kind, With with) {
     throw std::invalid_argument("there is no kind of component named " + kind);
 }
 
+/// The point named `base_point`, else the one the wing flies about.
+int base_of(const KiteSystem &system, const char *base_point) {
+    if (!base_point && !system.wing)
+        throw std::invalid_argument("a system without a wing needs the base point named that its "
+                                    "pose is held about");
+    if (!base_point) return system.wing->base_point;
+    for (size_t k = 0; k < system.points.size(); k++)
+        if (system.points[k].name == base_point) return k;
+    throw std::invalid_argument(std::string("no point named ") + base_point);
+}
+
+Branch branch_named(const std::string &name) {
+    if (name == "attached") return Branch::ATTACHED;
+    if (name == "stalled") return Branch::STALLED;
+    throw std::invalid_argument("the branch is attached or stalled, not " + name);
+}
+
 symawe_sparse_matrix view(SparseMatrix &matrix) {
     matrix.makeCompressed();
     return {int(matrix.rows()),       int(matrix.cols()),      matrix.outerIndexPtr(),
@@ -211,36 +228,41 @@ int symawe_linearize(symawe_model *model, const double *x, const double *p,
     });
 }
 
-int symawe_find_trim(symawe_model *model, const double *x_guess, const double *p,
-                     double tolerance, double *x) {
-    return succeeds([&] {
-        Model &of = model->model;
-        store(of.find_trim(vector(x_guess, of.n_states()), vector(p, of.n_parameters()),
-                           tolerance), x);
-    });
+symawe_equilibrium_settings symawe_default_equilibrium_settings(void) {
+    EquilibriumSettings defaults;
+    return {1, nullptr, 0, 0, nullptr, defaults.rtol, defaults.max_iterations};
 }
 
 int symawe_find_equilibrium(symawe_model *model, const double *x_guess, const double *p,
-                            const char *base_point, double rtol, int max_iterations, double *x,
+                            const symawe_equilibrium_settings *settings, double *x,
                             symawe_equilibrium *found) {
     return succeeds([&] {
         Model &of = model->model;
-        const KiteSystem &system = of.system();
-        int base = -1;
-        for (size_t k = 0; base_point && k < system.points.size(); k++)
-            if (system.points[k].name == base_point) base = k;
-        if (base_point && base < 0)
-            throw std::invalid_argument(std::string("no point named ") + base_point);
-        if (!base_point && !system.wing)
-            throw std::invalid_argument("a system without a wing needs the base point named that "
-                                        "its pose is held about");
-        if (!base_point) base = system.wing->base_point;
-        EquilibriumSettings settings{.rtol = rtol, .max_iterations = max_iterations};
-        Equilibrium rest = find_equilibrium(of, vector(x_guess, of.n_states()),
-                                            vector(p, of.n_parameters()), base, settings);
-        store(rest.x, x);
-        *found = {rest.converged, rest.iterations, rest.residual,
-                  {rest.moment[0], rest.moment[1], rest.moment[2]}};
+        EquilibriumSettings given{.flying = bool(settings->flying),
+                                  .turn_rate = settings->turn_rate,
+                                  .rtol = settings->rtol,
+                                  .max_iterations = settings->max_iterations};
+        if (settings->hold_pose) given.base = base_of(of.system(), settings->base_point);
+        if (settings->branch) given.branch = branch_named(settings->branch);
+        Equilibrium state = find_equilibrium(of, vector(x_guess, of.n_states()),
+                                             vector(p, of.n_parameters()), given);
+        store(state.x, x);
+        *found = {.converged = state.converged,
+                  .iterations = state.iterations,
+                  .residual = state.residual,
+                  .steering_moment = state.steering_moment,
+                  .sideslip = state.sideslip};
+        store(state.moment, found->moment);
+        store(state.velocity, found->velocity);
+    });
+}
+
+int symawe_steer(symawe_model *model, const double *x, const char *base_point, double moment,
+                 double *p) {
+    return succeeds([&] {
+        Model &of = model->model;
+        store(steer(of, vector(x, of.n_states()), vector(p, of.n_parameters()),
+                    base_of(of.system(), base_point), moment), p);
     });
 }
 
@@ -310,9 +332,9 @@ char *symawe_project_file(const char *text, const char *entry) {
     return guarded([&] { return strdup(project_file(text, entry).c_str()); }, nullptr);
 }
 
-int symawe_start(symawe_model *model, const double *x, double abstol, double reltol) {
+int symawe_start(symawe_model *model, const double *x, double abstol, double reltol, int warm) {
     return succeeds([&] {
-        model->model.start(vector(x, model->model.n_states()), {abstol, reltol});
+        model->model.start(vector(x, model->model.n_states()), {abstol, reltol}, warm);
     });
 }
 

@@ -1,5 +1,5 @@
-"""Kite systems from awesIO structure documents, flown, linearized and trimmed by the compiled
-library `symawe_casadi`.
+"""Kite systems from awesIO structure documents, flown, linearized and put in balance by the
+compiled library `symawe_casadi`.
 
 Arrays hold one row per point, segment, panel or other component.
 """

@@ -1,4 +1,4 @@
-/// A kite system assembled into one model: evaluated, flown, linearized and trimmed.
+/// A kite system assembled into one model: evaluated, flown and linearized.
 #pragma once
 
 #include <memory>
@@ -20,6 +20,10 @@ using namespace vsm;
 struct Linearization {
     SparseMatrix by_state, by_parameters;
 };
+
+/// Which of a wing's circulations a solve ends in where it has several in one flow: it starts from
+/// that of the wing as given in a uniform wind at a normal angle of attack, or at one past stall.
+enum class Branch { ATTACHED, STALLED };
 
 /// The model of a system. Copies share what does not change, so that each thread can cheaply
 /// have its own.
@@ -62,14 +66,6 @@ public:
     Linearization linearize(const VectorXd &x, const VectorXd &p,
                             const std::vector<std::string> &fields = {});
 
-    /// The state at rest near `x_guess` where every free point, pulley rope and body is in
-    /// equilibrium, to within an acceleration of `tolerance` [m/s^2].
-    ///
-    /// The unknowns are the free points' positions, the pulleys' splits and the bodies'
-    /// poses; the tethers keep the lengths of `x_guess`. Throws where Newton's method does
-    /// not converge.
-    VectorXd find_trim(const VectorXd &x_guess, const VectorXd &p, double tolerance);
-
     /// The state `x` with what `transforms` turn turned to their elevation, azimuth and heading,
     /// each about its base where it stands. Its velocities turn along or, with `update_vel`, are
     /// those of the transforms' rates. Refuses to turn a fixed point.
@@ -77,8 +73,15 @@ public:
                         bool update_vel);
     const KiteSystem &system() const { return plan->system; }
 
-    /// Begin a flight at the state `x`.
-    void start(const VectorXd &x, Tolerances tolerances);
+    /// Solve the wing's circulation in every state that is evaluated from that of the `branch`,
+    /// scaled to its wind, or without one from the last.
+    void solve_from(std::optional<Branch> branch);
+    /// Go on solving it from the last.
+    void solve_from_last() { branch_circulation.resize(0); }
+
+    /// Begin a flight at the state `x`. A `warm` one takes the wing's circulation from where the
+    /// model was last evaluated, others solve it from none.
+    void start(const VectorXd &x, Tolerances tolerances, bool warm = false);
     /// Fly on for `duration` [s] with the parameters `p` held, and return the state.
     const VectorXd &step(const VectorXd &p, double duration);
 
@@ -112,7 +115,7 @@ private:
         Indices section_stages; ///< those the wing's flow depends on
         Indices held_stages;    ///< those that what it holds depends on
         Initial initial;
-        Indices free_points, moving_bodies;
+        Indices free_points;
         Derivatives derivatives;
     };
 
@@ -121,7 +124,9 @@ private:
     void check_state(const VectorXd &x) const;
     void set(const VectorXd &x, const VectorXd &p);
     void run(const Indices &stages, const double *x);
+    WingFlow wing_flow();
     void solve_circulation();
+    void solve(const WingFlow &flow);
     void solve_live(const WingFlow &flow);
     void hold(const double *x);
     MatrixXd coefficient_slopes();
@@ -136,6 +141,7 @@ private:
     std::optional<LiveSections> live;
     bool becalmed = false; ///< a wing that holds forces, in too little wind to have any
     VectorXd state, flown_circulation;
+    VectorXd branch_circulation; ///< [m] per wind speed that solves start from, if any
 };
 
 } // namespace symawe
