@@ -40,6 +40,7 @@ A call gives the same bits whenever it is repeated with the same build of the li
 | fly | `symawe_start`, `symawe_fly` | `Model.start`, `step`, `fly` | `start!`, `step!`, `fly!` |
 | the time of a flight, and the steps of one that failed | `symawe_flight_time`, `symawe_steps_flown`, `symawe_n_stored` | `Model.flight_time`, `FlightFailed.states` | `model.flight_time`, `FlightFailed` |
 | keep a log of a flight, on file too | `symawe_keep_log`, `symawe_log_of`, `symawe_log_*`, `symawe_write_log`, `symawe_read_log`, `symawe_free_log` | `Model.keep_log`, `Model.log`, `Log`, `Log.save`, `load_log` | `keep_log!`, `model.log`, `Log`, `save_log`, `load_log` |
+| that log as the `SysLog` of KiteUtils.jl and its Arrow file | none | none | with KiteUtils: `keep_log!(model, SysLog)`, `SysLog(model, log)`, `save_log`, `load_log(SysLog, path)` |
 | go on with a flight from a file | `symawe_write_flight`, `symawe_read_flight` | `Model.save_flight`, `load_flight` | `save_flight`, `load_flight!` |
 | its rate and sparse Jacobian for a solver of others | `symawe_rate`, `symawe_refresh`, `symawe_jacobian_pattern`, `symawe_jacobian` | `Model.right_hand_side` | `ODEProblem`, `rate!`, `refresh!`, `jacobian_prototype`, `jacobian!` |
 | what a flight took | `symawe_flight_statistics`, `symawe_set_timed` | `Model.statistics`, `time` | `statistics`, `set_timed!` |
@@ -450,7 +451,21 @@ log.save("flight.json")
 load_log("flight.json")["tension"]
 ```
 
-A log file is JSON that holds every number as it is, with the names of the components of each field, written and read by the library, so that neither Python nor Julia needs a package for it and both read the same file. The viewers of KiteUtils.jl read its Arrow `SysLog` only; writing that takes a Julia extension that fills a `SysState` per step from the log's fields, and pyarrow in Python, and is not part of this package.
+A log file is JSON that holds every number as it is, with the names of the components of each field, written and read by the library, so that neither Python nor Julia needs a package for it and both read the same file.
+
+The viewers of KiteUtils.jl read its Arrow `SysLog`. With KiteUtils loaded the Julia package turns a log into one, a `SysState` per step filled as SymbolicAWEModels.jl fills it, and writes and reads the Arrow file:
+
+```julia
+using KiteUtils, SymAWECasADi
+log = keep_log!(model, SysLog)  # the fields a SysLog is filled from
+start!(model)
+fly!(model, 500)
+syslog = SysLog(model, log; name="flight")
+save_log("flight.arrow", syslog)
+load_log(SysLog, "flight.arrow")
+```
+
+Its positions hold the points, then the four corners of every panel, then a frame for each wing and each rigid body, whose quaternions and turn rates are the orientations. The circulation of the panels, the set torque of the winches and what a controller would log stay zero. Python has no such writer.
 
 A step that fails, because no step size meets the tolerances or a solve of the circulation does not converge, leaves the flight where that step began, and the log with the steps before it. `fly` and `simulate` raise `FlightFailed`, which says why and holds the states flown until then.
 

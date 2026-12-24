@@ -118,6 +118,8 @@ What the packages here offer beside those they replace: SymbolicAWEModels.jl (SA
 | The wing in its own frame | `plot_body_frame` | `plot_body_frame`, from the front, the side or the top | `test/plots.jl::"the wing is drawn in its own frame from three sides"` |
 | Replay a flight, and record it as a film | `replay`, `record` | `replay` with a slider, `record_flight` to an `.mp4` or a `.gif` | `test/plots.jl::"a flight is replayed by a slider and written as a film"` |
 | Plots of several wings | yes | every wing is drawn; `plot_wing` and `plot_body_frame` take the `wing` | `test/plots.jl::"every wing of two kites is drawn, each where and as it flies"` |
+| A flight log for the viewers of KiteUtils.jl | `Logger`, `log!`, `save_log`: a `SysState` per step in an Arrow file | an extension on KiteUtils: `keep_log!(model, SysLog)`, `SysLog(model, log)`, `save_log(path, syslog)`, `load_log(SysLog, path)`, the fields filled as SAM fills them | `test/syslog.jl::"a flight log is the SysLog of KiteUtils.jl"`, against SAM's recording of the V3 kite |
+| Examples to start from | 20 scripts in `examples/` | the same 20 in Julia under the same names (`cold_start.jl` for `cold_start_inference.jl`), 7 of them in Python, and `own_laws`; `examples/README.md` lists them side by side | `test/examples.jl::"the examples run and find what their systems must give"`, `tests/test_examples.py` |
 | No plotting library unless plots are asked for | an extension | an extension: without MakieControlPlots the plot functions have no methods | `test/runtests.jl::"the package loads without a plotting library"` |
 | Languages | Julia | C, Python, Julia on one compiled library | `test/runtests.jl::"SymAWECasADi"`, `tests/test_versions.py::test_wrappers_of_a_package_declare_one_version` |
 
@@ -182,9 +184,9 @@ Files and installing:
 
 - Binaries are built for Linux on x86_64 and aarch64 only; the predecessors, being Julia and Python alone, also ran on macOS and Windows.
 - The files that KiteGeometry.jl places a kite from (`variables`, `n_segments`, `transforms` in the file) are not read: KiteGeometry.jl stays the tool for them, and the document it writes is what is read here.
-- A log is a JSON file of the library's own, not the Arrow `SysLog` of KiteUtils.jl, so the viewers of KiteUtils.jl do not read it.
+- A `SysLog` of KiteUtils.jl is written from Julia only, by an extension; Python writes the library's JSON log. In it the circulation of the panels, the set torque of the winches and the fields of a controller stay zero, and a wing that is not a rigid body has a frame of its own after the corners of the panels, where SAM has one per body.
 - `scripts/convert_settings.py` is in the repository only, not in the wheel or the Julia package.
-- For the kite library there is one example, `examples/own_laws`; SAM has about twenty to start from.
+- The examples build no system in code from constructors as SAM's do: each reads a structure document, the small ones written by `examples/data/structures.py`. Seven of the twenty are in Python too. `backend_scaling.jl` times one backend, and `tube_formulations.jl` has no curve of Breukels' own tip force.
 
 Models:
 

@@ -565,6 +565,8 @@ const HANGING_LINE = """
     end
 
     include("plots.jl")
+    include("syslog.jl")
+    include("examples.jl")
 
     if VERSION >= v"1.11"
         @testset "every export is documented" begin
