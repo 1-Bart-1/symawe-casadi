@@ -177,13 +177,14 @@ def test_the_branch_chooses_between_the_circulations_of_one_pose(v3):
 def test_what_cannot_fly_as_asked_is_refused(v3):
     model, p = v3
     x = placed(model)
-    loose, tied = p.copy(), p.copy()
+    loose, tied, still = p.copy(), p.copy(), model.parameters(wind_ground=[[0.0, 0, 0]])
     model.part(loose, "p.winch_brake")[:] = 0
     model.part(tied, "p.fix_sphere")[5] = 1
     for q, options, message in ((loose, dict(flying=True), "free to reel"),
                                 (loose, {}, "free to reel"),
                                 (tied, dict(flying=True), "sphere"),
                                 (p, dict(turn_rate=0.1), "turn rate"),
+                                (still, {}, "no airflow"),
                                 (p, dict(flying=True, hold_pose=False), "pose held"),
                                 (p, dict(branch="stall"), "attached or stalled")):
         with pytest.raises(LibraryError, match=message):

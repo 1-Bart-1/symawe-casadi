@@ -483,6 +483,9 @@ private:
     bool step() {
         constexpr int MAX_TRIES = 30;
         Structure::Tangent tangent = structure.tangent(here.x, here.spin);
+        if (!tangent.stiffness.coeffs().allFinite())
+            throw std::domain_error("the loads have no finite derivatives in the state the search "
+                                    "is at, as those of a wing in no airflow");
         double smallest = 1e-6 * (tangent.stiffness.diagonal().array().abs()
                                   / structure.inertia.diagonal().array()).maxCoeff();
         for (int k = 0; k < MAX_TRIES; k++, damping = std::max(10 * damping, smallest)) {
