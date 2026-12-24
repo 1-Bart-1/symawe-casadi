@@ -1,46 +1,37 @@
 import numpy as np
 import pytest
 
-from conftest import NO_PULLEYS, NO_WINCHES
-from symawe_casadi import Environment, KiteSystem, Model, Points, Segments, Tethers
-from symawe_casadi.system import Bodies, Tubes
-from symawe_casadi.trim import find_trim
+from conftest import SETTINGS, system_of
+from symawe_casadi import Model
+from test_model import trimmed
 
 LENGTH = 2.0
 TIP_MASS = 1.0
 NODE_MASS = 0.2
 EA, GA, GJ, EI, SHEAR_COEFF = 1e7, 2e4, 300.0, 800.0, 8 / 9
-G = 9.81
+G = SETTINGS["system"]["g_earth"]
 
 
-def cantilever(n_elements):
-    """A tube of `n_elements` along x, clamped at x = 0, a mass on a point at its tip."""
-    n = n_elements + 1
-    bodies = Bodies(names=[f"node_{k}" for k in range(n)],
-                    pos=np.c_[np.linspace(0, LENGTH, n), np.zeros(n), np.zeros(n)],
-                    quat=np.tile([1.0, 0, 0, 0], (n, 1)), mass=np.full(n, NODE_MASS),
-                    inertia=np.full((n, 3), 0.01), fixed=np.r_[True, np.zeros(n - 1, bool)])
-    tubes = Tubes(names=[f"tube_{k}" for k in range(n - 1)], body_a=np.arange(n - 1),
-                  body_b=np.arange(1, n), axial_stiffness=np.full(n - 1, EA),
-                  shear_stiffness=np.full(n - 1, GA), torsion_stiffness=np.full(n - 1, GJ),
-                  bending_stiffness=np.full(n - 1, EI), shear_coeff=np.full(n - 1, SHEAR_COEFF),
-                  damping=np.full(n - 1, 0.01))
-    tip = Points(names=["tip"], pos=np.array([[LENGTH, 0, 0]]), fixed=np.zeros(1, bool),
-                 extra_mass=np.array([TIP_MASS]), area=np.zeros(1), drag_coeff=np.zeros(1),
-                 damping_b=np.zeros((1, 3)), body=np.array([n - 1]))
-    no_segments = Segments([], *(np.zeros(0, int),) * 2, *(np.zeros(0),) * 7,
-                           has_drag=np.zeros(0, bool))
-    return KiteSystem(points=tip, segments=no_segments, pulleys=NO_PULLEYS,
-                      tethers=Tethers(segments=[], length=np.zeros(0)), winches=NO_WINCHES,
-                      wing=None, environment=Environment(g=G), bodies=bodies, tubes=tubes)
+def cantilever(n_elements, inner_mass=NODE_MASS, clamped=True, riders=None):
+    """A tube of `n_elements` along x, clamped at x = 0, a mass on a point at its tip unless
+    the points are its `riders`."""
+    last = f"node_{n_elements}"
+    tip = [dict(name="tip", pos_ENU=[LENGTH, 0, 0], body=last, extra_mass=TIP_MASS)]
+    return system_of(
+        points=riders or tip,
+        bodies=[dict(name=f"node_{k}", pos_ENU=[LENGTH * k / n_elements, 0, 0],
+                     Q_KA2ENU=[1.0, 0, 0, 0],
+                     extra_mass=inner_mass if 0 < k < n_elements else NODE_MASS,
+                     extra_inertia_KA=(0.01 * np.eye(3)).tolist(), fixed=clamped and k == 0)
+                for k in range(n_elements + 1)],
+        tubes=[dict(name=f"tube_{k}", bodies=[f"node_{k}", f"node_{k + 1}"], EA=EA, GA=GA, GJ=GJ,
+                    EIy=EI, EIz=EI, shear_coeff=SHEAR_COEFF, damping=0.01)
+               for k in range(n_elements)])
 
 
 @pytest.mark.parametrize("n_elements", [1, 4])
 def test_cantilever_tip_deflects_as_timoshenko_beam_theory(n_elements):
-    model = Model(cantilever(n_elements))
-    p = model.initial_parameters()
-    x = find_trim(model, model.initial_state(), p)
-    tip = model.outputs(x=x, p=p)["pos"].full()[:, 0]
+    tip = trimmed(cantilever(n_elements), "pos")["pos"][0]
     nodes = np.linspace(0, LENGTH, n_elements + 1)[1:]
     loads = G * (NODE_MASS + TIP_MASS * (nodes == LENGTH))
     expected = np.sum(loads * (nodes**2 * (3 * LENGTH - nodes) / (6 * EI)
@@ -49,25 +40,14 @@ def test_cantilever_tip_deflects_as_timoshenko_beam_theory(n_elements):
 
 
 def test_split_cantilever_bends_as_one_built_that_fine():
-    from symawe_casadi.refine import split_tubes
-    built, split = cantilever(4), split_tubes(cantilever(1), 4)
-    split.bodies.mass[2:] = NODE_MASS
-    split.bodies.inertia[2:] = 0.01
-    tips = []
-    for system in (built, split):
-        model = Model(system)
-        p = model.initial_parameters()
-        tips.append(model.outputs(x=find_trim(model, model.initial_state(), p), p=p)["pos"])
-    assert np.allclose(tips[0].full(), tips[1].full(), atol=1e-9)
+    built, split = cantilever(4, inner_mass=NODE_MASS / 4), cantilever(1)
+    split.split_tubes(4)
+    tips = [trimmed(system, "pos")["pos"] for system in (built, split)]
+    assert np.allclose(*tips, rtol=0, atol=1e-9)
 
 
 def test_free_tube_falls_as_fast_as_the_point_riding_it():
-    from dataclasses import replace
-    system = cantilever(1)
-    system.bodies.fixed[:] = False
-    system.points = replace(system.points, pos=np.array([[0.5 * LENGTH, 0, 0]]),
-                            body=np.array([-1]), tube=np.array([0]))
-    model = Model(system)
-    xdot = model.rhs(model.initial_state(), model.initial_parameters()).full().ravel()
-    body_acc = xdot[model.layout.x_slices()["body_vel"]].reshape(-1, 3)
-    assert np.allclose(body_acc, [0, 0, -G])
+    rider = dict(name="rider", pos_ENU=[0.5 * LENGTH, 0, 0], tube="tube_0", extra_mass=TIP_MASS)
+    model = Model(cantilever(1, clamped=False, riders=[rider]))
+    fall = model.evaluate(model.state(), model.parameters(), "d.body_vel")["d.body_vel"]
+    assert np.allclose(fall, [0, 0, -G])
