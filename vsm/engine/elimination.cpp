@@ -177,6 +177,7 @@ private:
             });
             for (const Derivative &d : stages.back()) reached[d.row] = 1;
         }
+        require_still_constants(reached);
         for (size_t k = stages.size(); k-- > 0;) {
             std::erase_if(stages[k], [&](const Derivative &d) { return !leads[d.row]; });
             for (const Derivative &d : stages[k]) {
@@ -196,6 +197,16 @@ private:
             n_derivatives += Place(blocks_of(apply->count)) * apply->kernel->n_nonzeros * LANES;
         }
         return stages;
+    }
+
+    /// Refuse a constant of a kernel that would change with what is differentiated to.
+    void require_still_constants(const std::vector<char> &reached) const {
+        for (const Stage &stage : network.stages)
+            if (const auto *apply = std::get_if<Apply>(&stage))
+                for (const Constant &constant : apply->constants)
+                    if (constant.source && reached[network.field(constant.source->field).offset])
+                        throw std::invalid_argument("no derivative is taken to "
+                                                    + constant.source->field);
     }
 
     /// Constants are numbered down from ONE until the pool's layout is known.
@@ -382,6 +393,30 @@ Indices stages_leading_to(const Network &network, const std::vector<std::string>
     }
     std::ranges::reverse(leading);
     return leading;
+}
+
+std::vector<char> numbers_read(const Network &network) {
+    std::vector<char> read(network.size, 0);
+    auto mark = [&](const Field &field, int column) {
+        for (int number = 0; number < field.size; number++) read[field.at(number, column)] = 1;
+    };
+    auto mark_source = [&](const Source &source) {
+        for (int column : source.columns) mark(network.field(source.field), column);
+    };
+    for (const Stage &stage : network.stages)
+        if (const auto *apply = std::get_if<Apply>(&stage)) {
+            for (const Source &source : apply->inputs) mark_source(source);
+            for (const Constant &constant : apply->constants)
+                if (constant.source) mark_source(*constant.source);
+        } else if (const auto *combine = std::get_if<Combine>(&stage)) {
+            for (const Entry &entry : combine->entries)
+                mark(network.fields[combine->source], entry.source);
+        } else {
+            for (int source : std::get<Lookup>(stage).sources)
+                for (int column = 0; column < network.fields[source].count; column++)
+                    mark(network.fields[source], column);
+        }
+    return read;
 }
 
 } // namespace vsm

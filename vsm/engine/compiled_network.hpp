@@ -60,6 +60,8 @@ private:
         int count, n_inputs, n_constants, n_targets;
         std::vector<int> inputs; ///< [block][input][lane]
         Numbers constants;       ///< [block][constant][lane]
+        std::vector<int> given_constants; ///< those that fields give,
+        std::vector<int> given_places;    ///< and where, [block][given constant][lane]
         std::vector<int> slots;  ///< output each target reads
         std::vector<int> targets;
         Numbers weights; ///< [block][target][lane], as `targets`
@@ -82,6 +84,9 @@ private:
     static void run(const LookupStage &stage, double *values);
     static void gather(const KernelStage &stage, int block, const double *values,
                        double *inputs);
+    /// The constants of a `block`, in the `room` where fields give any.
+    static const double *constants_of(const KernelStage &stage, int block, const double *values,
+                                      double *room);
 
     int n_given;
     Numbers start;

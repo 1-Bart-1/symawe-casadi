@@ -8,7 +8,6 @@ scripts/kernel_mwe/Manifest*.toml
 reference/julia/data/
 results/
 /build/
-/deps/usr/
-/deps/build.log
 /Manifest*.toml
-/deps/Manifest*.toml
+/binaries/
+/jll/

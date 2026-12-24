@@ -141,14 +141,17 @@ CompiledNetwork::CompiledNetwork(const Network &network, int n_given) : n_given(
 CompiledNetwork::KernelStage CompiledNetwork::lay_out(const Network &network,
                                                       const Apply &stage) const {
     const compiled_kernel &kernel = *stage.kernel;
-    KernelStage laid_out{&kernel, stage.count, 0, 0, 0, {}, {}, {}, {}, {}};
+    KernelStage laid_out{&kernel, stage.count, 0, 0, 0, {}, {}, {}, {}, {}, {}, {}};
     for (int k = 0; k < kernel.n_inputs; k++) laid_out.n_inputs += kernel.inputs[k].size;
     for (int k = 0; k < kernel.n_constants; k++)
         laid_out.n_constants += kernel.constants[k].size;
-    MatrixXd constants(laid_out.n_constants, stage.count);
-    for (int first = 0; const MatrixXd &constant : stage.constants) {
-        constants.middleRows(first, constant.rows()) = constant;
-        first += constant.rows();
+    MatrixXd constants = MatrixXd::Zero(laid_out.n_constants, stage.count);
+    for (int k = 0, first = 0; k < kernel.n_constants; first += kernel.constants[k++].size) {
+        if (!stage.constants[k].source)
+            constants.middleRows(first, kernel.constants[k].size) = stage.constants[k].columns;
+        else
+            for (int i = 0; i < kernel.constants[k].size; i++)
+                laid_out.given_constants.push_back(first + i);
     }
     laid_out.constants = in_lanes(constants);
     int n_outputs = 0;
@@ -157,14 +160,17 @@ CompiledNetwork::KernelStage CompiledNetwork::lay_out(const Network &network,
             for (int i = 0; i < kernel.outputs[k].size; i++)
                 laid_out.slots.push_back(n_outputs + i);
     laid_out.n_targets = laid_out.slots.size();
-    if (std::max(laid_out.n_inputs, n_outputs) > MAX_SLOTS)
+    if (std::max({laid_out.n_inputs, laid_out.n_constants, n_outputs}) > MAX_SLOTS)
         throw std::invalid_argument(std::string("the kernel ") + kernel.name + " is too large");
     for (int block = 0; block < blocks_of(stage.count); block++) {
-        for (const Source &source : stage.inputs) {
+        auto append_source = [&](std::vector<int> &places, const Source &source) {
             const Field &field = network.field(source.field);
             for (int i = 0; i < field.size; i++)
-                append_places(laid_out.inputs, field, i, source.columns, block, -1);
-        }
+                append_places(places, field, i, source.columns, block, -1);
+        };
+        for (const Source &source : stage.inputs) append_source(laid_out.inputs, source);
+        for (const Constant &constant : stage.constants)
+            if (constant.source) append_source(laid_out.given_places, *constant.source);
         for (const std::vector<Target> &targets : stage.outputs)
             for (const Target &target : targets) {
                 const Field &field = network.field(target.field);
@@ -214,25 +220,39 @@ void CompiledNetwork::run(const Indices &which, double *values) const {
     for (int k : which) std::visit([&](const auto &stage) { run(stage, values); }, stages[k]);
 }
 
+/// The numbers of a lane at the places `from`.
+inline void take(const int *from, const double *values, double *lane) {
+    if (from[0] < 0)
+        std::memcpy(lane, values + ~from[0], LANES * sizeof(double));
+    else
+        for (int i = 0; i < LANES; i++) lane[i] = values[from[i]];
+}
+
 void CompiledNetwork::gather(const KernelStage &stage, int block, const double *values,
                              double *inputs) {
     const int *from = stage.inputs.data() + long(block) * stage.n_inputs * LANES;
-    for (int k = 0; k < stage.n_inputs; k++, from += LANES, inputs += LANES) {
-        if (from[0] < 0)
-            std::memcpy(inputs, values + ~from[0], LANES * sizeof(double));
-        else
-            for (int i = 0; i < LANES; i++) inputs[i] = values[from[i]];
-    }
+    for (int k = 0; k < stage.n_inputs; k++) take(from + k * LANES, values, inputs + k * LANES);
+}
+
+const double *CompiledNetwork::constants_of(const KernelStage &stage, int block,
+                                            const double *values, double *room) {
+    const double *fixed = stage.constants.data() + long(block) * stage.n_constants * LANES;
+    int n_given = stage.given_constants.size();
+    if (!n_given) return fixed;
+    std::copy_n(fixed, stage.n_constants * LANES, room);
+    const int *from = stage.given_places.data() + long(block) * n_given * LANES;
+    for (int k = 0; k < n_given; k++)
+        take(from + k * LANES, values, room + stage.given_constants[k] * LANES);
+    return room;
 }
 
 void CompiledNetwork::run(const KernelStage &stage, double *values) {
-    alignas(64) double in[MAX_SLOTS * LANES], out[MAX_SLOTS * LANES];
+    alignas(64) double in[MAX_SLOTS * LANES], out[MAX_SLOTS * LANES], room[MAX_SLOTS * LANES];
     const int *to = stage.targets.data();
     const double *weight = stage.weights.data();
     for (int block = 0; block < blocks_of(stage.count); block++) {
         gather(stage, block, values, in);
-        stage.kernel->values(
-            in, stage.constants.data() + long(block) * stage.n_constants * LANES, out);
+        stage.kernel->values(in, constants_of(stage, block, values, room), out);
         for (int k = 0; k < stage.n_targets; k++, to += LANES, weight += LANES) {
             const double *from = out + stage.slots[k] * LANES;
             if (to[0] < 0) {
@@ -264,16 +284,15 @@ void CompiledNetwork::run(const LookupStage &stage, double *values) {
 
 void CompiledNetwork::run_jacobians(const Program &program, const double *values,
                                     double *pool) const {
-    alignas(64) double in[MAX_SLOTS * LANES];
+    alignas(64) double in[MAX_SLOTS * LANES], room[MAX_SLOTS * LANES];
     for (size_t k = 0; k < stages.size(); k++) {
         if (program.stage_offsets[k] < 0) continue;
         const auto &stage = std::get<KernelStage>(stages[k]);
         double *out = pool + program.stage_offsets[k];
         for (int block = 0; block < blocks_of(stage.count); block++) {
             gather(stage, block, values, in);
-            stage.kernel->jacobian(
-                in, stage.constants.data() + long(block) * stage.n_constants * LANES,
-                out + long(block) * stage.kernel->n_nonzeros * LANES);
+            stage.kernel->jacobian(in, constants_of(stage, block, values, room),
+                                   out + long(block) * stage.kernel->n_nonzeros * LANES);
         }
     }
 }

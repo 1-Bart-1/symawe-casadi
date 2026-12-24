@@ -2,7 +2,7 @@
 
 julia_version = "1.12.7"
 manifest_format = "2.0"
-project_hash = "3d1bedbe6d36b8dd94f13f3643e02035ac0aedcf"
+project_hash = "0a56f68ebeaf355474463aa26218db84e37fe789"
 
 [[deps.ADTypes]]
 git-tree-sha1 = "5970c86505ae9c07bf5bc521ef2bbbb3849e8b7b"
@@ -1959,7 +1959,7 @@ version = "1.28.0"
     Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
 
 [[deps.VortexStepMethod]]
-deps = ["Arrow", "CommonSolve", "DefaultApplication", "DelimitedFiles", "DifferentiationInterface", "FiniteDiff", "ForwardDiff", "Interpolations", "Libdl", "LinearAlgebra", "Parameters", "Pkg", "PrecompileTools", "Printf", "StaticArrays", "Statistics", "StructMapping", "YAML"]
+deps = ["Arrow", "CommonSolve", "DefaultApplication", "DelimitedFiles", "DifferentiationInterface", "FiniteDiff", "ForwardDiff", "Interpolations", "LinearAlgebra", "Parameters", "Pkg", "PrecompileTools", "Printf", "StaticArrays", "Statistics", "StructMapping", "YAML", "vortex_step_method_jll"]
 path = "."
 uuid = "ed3cd733-9f0f-46a9-93e0-89b8d4998dd9"
 version = "6.3.1"
@@ -2203,6 +2203,12 @@ version = "1.64.0+1"
 deps = ["Artifacts", "CompilerSupportLibraries_jll", "Libdl"]
 uuid = "3f19e933-33d8-53b3-aaab-bd5110c3b7a0"
 version = "17.7.0+0"
+
+[[deps.vortex_step_method_jll]]
+deps = ["Artifacts", "JLLWrappers", "Libdl"]
+path = "jll/vortex_step_method_jll"
+uuid = "0fc75a40-6f17-5007-b4d9-6bb8dc4abad5"
+version = "6.3.1+0"
 
 [[deps.x264_jll]]
 deps = ["Artifacts", "JLLWrappers", "Libdl"]

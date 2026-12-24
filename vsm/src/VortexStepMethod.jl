@@ -17,6 +17,7 @@ using FiniteDiff: FiniteDiff
 using ForwardDiff
 import YAML
 using StructMapping
+using vortex_step_method_jll: libvortex_step_method
 
 # Export public interface
 export SolverSettings, VSMSettings, WingSettings, MeshSettings, AirfoilSettings

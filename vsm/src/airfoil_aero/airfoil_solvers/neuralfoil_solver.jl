@@ -61,7 +61,7 @@ function contour_pressure!(cp, x, y, stations, ue_upper, ue_lower)
         dense(y)::Ptr{Cdouble}, n_stations::Cint, dense(stations)::Ptr{Cdouble},
         dense(ue_upper)::Ptr{Cdouble}, dense(ue_lower)::Ptr{Cdouble},
         written::Ptr{Cdouble})::Cint)
-    return write_back!(cp, written)
+    return write_back!(Float64, cp, written)
 end
 
 """

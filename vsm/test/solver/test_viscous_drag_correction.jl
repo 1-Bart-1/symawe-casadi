@@ -1,5 +1,5 @@
 using VortexStepMethod
-using VortexStepMethod: spanwise_flow_drag
+using VortexStepMethod: spanwise_flow_drag, calc_forces!
 using LinearAlgebra
 using Test
 
@@ -69,6 +69,13 @@ end
                   dot(va_vec_sideslip, panel.y_airf) rtol = 0.05
             @test dot(delta_force[:, i], va_vec_sideslip) > 0
         end
+    end
+
+    @testset "calc_forces! stays zero-alloc" begin
+        set_va!(body_aero, va_vec_sideslip)
+        solve!(solver_on, body_aero)
+        calc_forces!(solver_on, body_aero)
+        @test (@allocated calc_forces!(solver_on, body_aero)) == 0
     end
 
     @testset "linearize reports the corrected forces" begin

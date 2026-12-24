@@ -6,7 +6,7 @@ The Python package takes the place of [awegroup/Vortex-Step-Method](https://gith
 
 ## Install
 
-Installing from source builds the library, which needs a C++20 compiler and takes a few minutes.
+Installing the Python package from source builds the library, which needs a C++20 compiler and takes a few minutes. The Julia package takes the library from its binary package.
 
 ```bash
 pip install "VSM @ git+https://github.com/1-Bart-1/symawe-casadi#subdirectory=vsm"
@@ -16,7 +16,7 @@ pip install "VSM @ git+https://github.com/1-Bart-1/symawe-casadi#subdirectory=vs
 using Pkg; Pkg.add(url="https://github.com/1-Bart-1/symawe-casadi", subdir="vsm")
 ```
 
-A release carries the library already compiled for x86-64-v3 and ARMv8 Linux, in the wheels and as a download for the Julia package; the README of the repository says how it is made. From other sources or on another system, the library is compiled for the processor it is compiled on. For another one, set the environment variable `VSM_ARCH` to what GCC's `-march` should be, such as `x86-64-v3`.
+A release carries the library already compiled for x86_64 (x86-64-v3) and aarch64 Linux, in the wheels and in the binary package `vortex_step_method_jll` of the Julia package; the README of the repository says how it is made, and how a checkout or another processor gets its library. The Python package installed from source compiles the library for the processor it is installed on. For another one, set the environment variable `VSM_ARCH` to what GCC's `-march` should be, such as `x86-64-v3`.
 
 ## Use
 
@@ -45,7 +45,7 @@ flowchart LR
     solver --> c["C: include/"]
 ```
 
-`include/vortex_step_method.h` and `include/vsm_airfoil.h` describe the C functions. They keep no state between calls, and those of the solver return directional derivatives with their results. The two packages hold what a compiled library is no help with: reading files, sections and wings as objects, tables and plots.
+`include/vortex_step_method.h` and `include/vsm_airfoil.h` describe the C functions. They keep no state between calls, and those of the solver return derivatives with their results, in the directions the caller gives, and second derivatives where a second set of directions is given. The two packages hold what a compiled library is no help with: reading files, sections and wings as objects, tables and plots.
 
 ## What differs
 
@@ -62,11 +62,11 @@ Numbers that change:
 
 New: `Wing.twist`, `Wing.billowing_percentage`, a pitch rate along the span, and all outputs for bodies of several wings. The inflow is kept when a body is turned or its points are moved.
 
-Gone: `assemble_curved_bound_correction_AIC` and `thin_airfoil_strips` of `VSM.core.utils`, the dependencies on `numba`, `screeninfo` and `neuralfoil`, and the examples that no longer ran or that need the 2.3 GB of regression models. Airfoils of type `masure_regression` still work, with the models from [Zenodo](https://doi.org/10.5281/zenodo.16925758) in the folder given as `ml_models_dir`.
+Gone: `assemble_curved_bound_correction_AIC` and `thin_airfoil_strips` of `VSM.core.utils`, the dependencies on `numba`, `screeninfo` and `neuralfoil`, and the examples that do not run with 2.3.0 itself: `aoa_correction_test`, `attitude_and_yaw_rate_optimize`, `cmz_sensitivity_default`, `fit_polynomials_polars`, `sensitivity` and `testing_center_of_pressure_calculation` of the V3 kite and `aoa_correction_V3_and_Belloc`, which call an older interface or read files that the package does not hold. Airfoils of type `masure_regression` still work, with the models from [Zenodo](https://doi.org/10.5281/zenodo.16925758) in the folder given as `ml_models_dir`.
 
 ### From the Julia package 6.3.1
 
-With default options the forces are now those of the Python package with both of its corrections off. They change by up to 1 % on straight wings and by 0.6 to 2.8 % on swept wings and the V3 kite, because vortex cores and wakes grow as in the Python package and the angle of attack is taken square to the bound vortex. [Switching from 6.3.1](docs/src/switching.md) has the table, the changes in behaviour and the derivatives that are no longer available.
+With default options the forces are now those of the Python package with both of its corrections off. They change by up to 1 % on straight wings and by 0.6 to 2.8 % on swept wings and the V3 kite, because vortex cores and wakes grow as in the Python package and the angle of attack is taken square to the bound vortex. [Switching from 6.3.1](docs/src/switching.md) has the table and the changes in behaviour.
 
 The two corrections are off in Julia and on in Python, as they were: `correct_aoa` and `is_with_attached_trailed_force` switch them.
 

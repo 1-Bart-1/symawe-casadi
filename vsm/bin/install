@@ -223,6 +223,10 @@ instantiate_main_with_fallback() {
 }
 
 echo
+echo "Building the solver library and its package jll/vortex_step_method_jll..."
+../bin/build_libraries
+
+echo
 echo "Preparing main manifest for Julia ${_julia_major}..."
 
 if [[ $_update == true ]]; then
@@ -250,10 +254,6 @@ else
         exit 1
     fi
 fi
-
-echo
-echo "Compiling the solver library..."
-$_julia_cmd --project=. -e 'using Pkg; Pkg.build("VortexStepMethod"; verbose=true)'
 
 if [[ $_skip_subprojects == true ]]; then
     echo

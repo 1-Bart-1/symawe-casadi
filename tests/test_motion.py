@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from conftest import SETTINGS, hanging_line, rates, system_of
+from conftest import SETTINGS, at_rest, hanging_line, rates, system_of
 from symawe_casadi import Model
 
 G = SETTINGS["system"]["g_earth"]
@@ -24,7 +24,7 @@ def test_an_external_force_adds_to_the_weight_a_line_carries(line):
     model = Model(line)
     p = model.parameters()
     model.row(p, "p.external_force", "10")[:] = [0, 0, -100.0]
-    tension = [model.evaluate(model.find_trim(model.state(), q), q, "tension")["tension"]
+    tension = [model.evaluate(at_rest(model, q), q, "tension")["tension"]
                for q in (model.parameters(), p)]
     assert np.allclose(tension[1] - tension[0], 100.0, atol=1e-6)
 

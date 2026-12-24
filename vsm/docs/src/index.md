@@ -10,7 +10,7 @@ The package keeps the names of [OpenSourceAWE/VortexStepMethod.jl](https://githu
 
 ## Install
 
-Julia 1.12 or later, and a C++20 compiler to build the library with, which takes a few minutes:
+Julia 1.12 or later on x86_64 or aarch64 Linux; the compiled library comes with the binary package `vortex_step_method_jll`:
 
 ```julia
 using Pkg
@@ -55,6 +55,8 @@ A wing can also be read from a YAML file, or made from a CAD mesh ([From CAD mes
 ## Derivatives
 
 [`linearize`](@ref) gives the Jacobian of forces and moments with respect to twist, trailing-edge deflection, apparent wind and turn rate; [`stability_derivatives`](@ref) and [`trim_angle`](@ref) build on it. They are those of the converged solution, for every `solver_type`.
+
+`ForwardDiff` differentiates a solve, also twice, with respect to the geometry, the apparent wind, the polars, the air and the settings `core_radius_fraction` and `artificial_viscosity_factor`. The library computes these derivatives with the solution, so a Jacobian costs one solve with as many directions as it has columns.
 
 ## Licence and citation
 

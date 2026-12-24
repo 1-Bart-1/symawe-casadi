@@ -130,7 +130,8 @@ SectionSweep sweep_section(const NeuralFoil &network, const Contour &contour,
         x.col(turn) = section.contour.x;
         y.col(turn) = section.contour.y;
         cf.middleCols(turn * n_alpha, n_alpha).colwise() =
-            flat_plate_friction(section.contour.x, reynolds);
+            section.contour.x.unaryExpr(
+                [&](double fraction) { return flat_plate_friction(fraction, reynolds); }).eval();
 
         MatrixXf inputs(NeuralFoil::N_INPUTS, n_alpha);
         for (int pitch = 0; pitch < n_alpha; pitch++)

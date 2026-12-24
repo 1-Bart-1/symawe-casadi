@@ -11,3 +11,18 @@ execute_process(COMMAND gzip -dc ${v3}/v3_conditions.json.gz OUTPUT_FILE ${condi
   COMMAND_ERROR_IS_FATAL ANY)
 add_test(NAME equations COMMAND test_equations ${v3} ${conditions}
                           ${PROJECT_SOURCE_DIR}/vsm/data/neuralfoil)
+
+# the handover between a model's stepping and its solving thread, the model and the integrator
+# compiled anew with ThreadSanitizer where the compiler has it
+include(CheckCXXSourceCompiles)
+set(CMAKE_REQUIRED_FLAGS -fsanitize=thread)
+check_cxx_source_compiles("int main() { return 0; }" SYMAWE_HAS_THREAD_SANITIZER)
+unset(CMAKE_REQUIRED_FLAGS)
+add_executable(test_aero_thread test_aero_thread.cpp ${PROJECT_SOURCE_DIR}/cpp/model.cpp
+  ${PROJECT_SOURCE_DIR}/cpp/integrator.cpp)
+target_link_libraries(test_aero_thread PRIVATE symawe_core)
+if(SYMAWE_HAS_THREAD_SANITIZER)
+  target_compile_options(test_aero_thread PRIVATE -fsanitize=thread -g)
+  target_link_options(test_aero_thread PRIVATE -fsanitize=thread)
+endif()
+add_test(NAME aero_thread COMMAND test_aero_thread ${v3} ${conditions})

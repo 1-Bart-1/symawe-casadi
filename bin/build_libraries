@@ -1,40 +1,30 @@
 #!/bin/bash
 set -euo pipefail
 
-usage="Usage: ./bin/build_libraries [folder]
-Compile the shared libraries of both packages in a pinned container and write, for each, an
-archive <library>-<processor>-linux-gnu.tar.gz with the library, its header, its data and the
-licences into the folder, dist by default. The same sources give the same bytes. Needs Docker."
+usage="Usage: ./bin/build_libraries [platform ...]
+       ./bin/build_libraries --publish <owner> [platform ...]
+Build the shared libraries of both packages from this checkout with BinaryBuilder.jl, for the
+platforms (x86_64-linux-gnu, aarch64-linux-gnu; this computer's by default): archives in
+binaries/products, and the packages jll/symawe_casadi_jll and vsm/jll/vortex_step_method_jll
+that the Julia packages load them through. The same sources give the same bytes. Needs
+Julia 1.12 and Linux with user namespaces, or Docker.
+With --publish, build nothing: upload the archives of binaries/products to a release of
+<owner>/<library>_jll.jl on GitHub and push the package there, as GITHUB_TOKEN allows."
 
+owner=""
+[[ ${1:-} == --publish ]] && { owner=$2; shift 2; }
 [[ ${1:-} == -* ]] && { echo "$usage"; exit 0; }
-source=$(cd "$(dirname "$0")/.." && pwd)
-mkdir -p "${1:-dist}"
-out=$(cd "${1:-dist}" && pwd)
+root=$(cd "$(dirname "$0")/.." && pwd)
+platforms=$(IFS=,; echo "${*:-$(uname -m)-linux-gnu}")
+julia=(julia)
+[[ $(julia --startup-file=no -e 'print(VERSION.minor)') == 12 ]] || julia+=(+1.12)
+julia+=(--startup-file=no "--project=$root/vsm/deps")
 
-processor=$(uname -m)
-case $processor in # manylinux_2_28 of 2026.12.09
-    x86_64) arch=x86-64-v3 image=0f9ea13290d1f6b5c77cffbade29e127b0b1905a240afa4d79a18f5276c1a08d ;;
-    aarch64) arch=armv8-a image=dfe4867a17a887bb249f5a293a001e063c4a2a28b063b1a3a6d72f479cada460 ;;
-    *) echo "no container is pinned for $processor" >&2; exit 1 ;;
-esac
-
-docker run --rm -i -v "$source:/source:ro" -e ARCH=$arch -e PLATFORM="$processor-linux-gnu" \
-    -e JOBS="${JOBS:-$(nproc)}" "quay.io/pypa/manylinux_2_28_$processor@sha256:$image" \
-    bash -eu <<'CONTAINER' | tar -C "$out" -x
-exec 3>&1 >&2 # the archives go to the standard output, all messages to the other
-mkdir /archives
-# the image's own GCC, 14.2.1, crashes on a kernel
-dnf install -y -q gcc-toolset-13-gcc-c++ >/dev/null
-export CC=/opt/rh/gcc-toolset-13/root/usr/bin/gcc CXX=/opt/rh/gcc-toolset-13/root/usr/bin/g++
-cmake -S /source -B /build -DVSM_ARCH="$ARCH"
-cmake --build /build -j "$JOBS" --target symawe_casadi vortex_step_method
-pack() { # library, component of its files, licences
-    cmake --install /build --strip --component "$2" --prefix "/packed/$1"
-    install -D -m 644 -t "/packed/$1/share/licenses/$1" "${@:3}"
-    tar -C "/packed/$1" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -c . |
-        gzip -9n > "/archives/$1-$PLATFORM.tar.gz"
-}
-pack symawe_casadi library /source/LICENSE /source/NOTICE
-pack vortex_step_method vsm_library /source/vsm/{LICENSE,LICENSE-MIT,NOTICE}
-tar -C /archives -c . >&3
-CONTAINER
+"${julia[@]}" -e 'using Pkg; Pkg.instantiate()'
+mkdir -p "$root/binaries"
+cd "$root/binaries"
+for library in vortex_step_method:vsm/deps symawe_casadi:deps; do
+    deploy=(--deploy=local)
+    [[ -n $owner ]] && deploy=(--skip-build "--deploy=$owner/${library%%:*}_jll.jl")
+    "${julia[@]}" "$root/${library##*:}/build_tarballs.jl" "${deploy[@]}" "$platforms"
+done

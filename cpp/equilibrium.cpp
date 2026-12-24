@@ -2,9 +2,10 @@
 
 #include <Eigen/Geometry>
 #include <Eigen/LU>
+#include <Eigen/SparseCholesky>
+#include <Eigen/SparseLU>
 #include <algorithm>
 #include <cmath>
-#include <optional>
 #include <set>
 #include <stdexcept>
 
@@ -13,23 +14,33 @@ namespace {
 
 using Eigen::Matrix3d;
 using Eigen::Matrix3Xd;
-using Eigen::Quaterniond;
+using Eigen::MatrixX3d;
+using Entries = std::vector<Eigen::Triplet<double>>;
 
 /// The matrix that takes w to `v` x w.
 Matrix3d cross_matrix(const Vector3d &v) {
     return Matrix3d{{0, -v[2], v[1]}, {v[2], 0, -v[0]}, {-v[1], v[0], 0}};
 }
 
-/// The structure of a model at rest, in coordinates whose forces are inertia times acceleration:
-/// the free points' positions, the bodies' centres of mass and turns about their own axes, and
-/// the splits of the pulleys and the twists of the stations.
+SparseMatrix sparse(int n_rows, int n_columns, const Entries &entries) {
+    SparseMatrix matrix(n_rows, n_columns);
+    matrix.setFromTriplets(entries.begin(), entries.end());
+    return matrix;
+}
+
+/// The structure of a model that moves as one piece about a base, in coordinates whose forces
+/// are inertia times acceleration: the free points' positions, the bodies' centres of mass and
+/// turns about their own axes, and the splits of the pulleys and the twists of the stations.
+///
+/// The spin about the base [rad/s], world frame, is all the motion there is.
 class Structure {
 public:
-    Structure(Model &model, const VectorXd &x, const VectorXd &p, int base)
+    /// The kite is all but the tethers where its pose is held about the `base`, else everything.
+    Structure(Model &model, const VectorXd &x, const VectorXd &p, std::optional<int> base)
         : model(model), p(p) {
         model.evaluate(x, p);
-        base_pos = model.read("pos").col(base);
-        find_places();
+        if (base) base_pos = model.read("pos").col(*base);
+        find_places(base.has_value());
         weigh();
     }
 
@@ -38,12 +49,20 @@ public:
     int turn_of(size_t body) const { return 3 * (n_moves() + body); }
     int first_scalar() const { return turn_of(bodies.size()); }
 
-    /// `x` with nothing moving.
-    VectorXd at_rest(VectorXd x) const {
+    /// `x` moving with the `spin` and no other way.
+    VectorXd in_motion(VectorXd x, const Vector3d &spin) const {
         for (const char *rate : {"x.vel", "x.pulley_vel", "x.winch_vel", "x.body_vel",
                                  "x.body_omega", "x.station_twist_vel"}) {
             const Field &field = model.network().field(rate);
             field.write(MatrixXd::Zero(field.size, field.count), x.data());
+        }
+        auto turn = [&](const Field &pos, const Field &vel, int k) {
+            put(vel, k, spin.cross(column(pos, k, x) - base_pos), x);
+        };
+        for (int k : points) turn(places.pos, places.vel, k);
+        for (int k : bodies) {
+            turn(places.body_pos, places.body_vel, k);
+            put(places.body_omega, k, quat_of(x, k).conjugate() * spin, x);
         }
         return x;
     }
@@ -51,75 +70,106 @@ public:
     /// `x` moved by a `step` of the coordinates.
     VectorXd moved(VectorXd x, const VectorXd &step) const {
         for (size_t k = 0; k < points.size(); k++)
-            for (int axis = 0; axis < 3; axis++)
-                x[places.pos.at(axis, points[k])] += step[3 * k + axis];
+            put(places.pos, points[k],
+                column(places.pos, points[k], x) + step.segment<3>(3 * k), x);
         for (size_t k = 0; k < bodies.size(); k++) {
-            Body body = body_at(x, k);
-            Vector3d com = body.pos + body.quat * arms.col(k)
+            int body = bodies[k];
+            Quaternion quat = quat_of(x, body);
+            Vector3d com = place(x, points.size() + k)
                            + step.segment<3>(3 * (points.size() + k));
             Vector3d half = step.segment<3>(turn_of(k)) / 2;
-            Quaterniond turned =
-                (body.quat * Quaterniond(1, half.x(), half.y(), half.z())).normalized();
-            Vector3d pos = com - turned * arms.col(k);
-            Vector4d quat(turned.w(), turned.x(), turned.y(), turned.z());
-            for (int axis = 0; axis < 3; axis++)
-                x[places.body_pos.at(axis, bodies[k])] = pos[axis];
-            for (int row = 0; row < 4; row++)
-                x[places.body_quat.at(row, bodies[k])] = quat[row];
+            Quaternion turned = (quat * Quaternion(1, half.x(), half.y(), half.z())).normalized();
+            put(places.body_pos, body, com - turned * arms.col(k), x);
+            Vector4d numbers = scalar_first(turned);
+            for (int row = 0; row < 4; row++) x[places.body_quat.at(row, body)] = numbers[row];
         }
-        for (size_t k = 0; k < scalars.size(); k++)
-            x[scalars[k].place] += step[first_scalar() + k];
+        for (size_t k = 0; k < scalars.size(); k++) x[scalars[k].place] += step[first_scalar() + k];
         return x;
     }
 
-    /// The force on each coordinate [N], [N m] at the state `x`, which is at rest.
-    VectorXd force(const VectorXd &x) {
+    /// The force on each coordinate [N], [N m] that is left of what turning with the `spin` takes,
+    /// at `x`, which moves so.
+    VectorXd force(const VectorXd &x, const Vector3d &spin) {
         model.evaluate(x, p);
         VectorXd rate(x.size());
         for (const Field *field : model.network().fields_of("d.")) {
-            MatrixXd values = model.read(field->name);
             const Field &state = model.network().field("x" + field->name.substr(1));
-            state.write(values, rate.data());
+            state.write(model.read(field->name), rate.data());
         }
-        VectorXd found = accelerations(x, rate);
-        for (size_t k = 0; k < bodies.size(); k++) spin_rates.col(k) = found.segment<3>(turn_of(k));
-        return inertia * found;
+        VectorXd acceleration = accelerations(x) * rate;
+        for (int k = 0; k < n_moves(); k++)
+            acceleration.segment<3>(3 * k) -= spin.cross(spin.cross(origin(x, k) - base_pos));
+        spin_rates = Eigen::Map<Matrix3Xd>(acceleration.data() + turn_of(0), 3, bodies.size());
+        return inertia * acceleration;
     }
 
-    /// Minus the derivative of the force to the coordinates at `x`, where the force was last
-    /// found.
-    MatrixXd stiffness(const VectorXd &x) {
-        SparseMatrix by_state = model.linearize(x, p).by_state;
-        MatrixXd rates = by_state * coordinates_to_state(x);
-        MatrixXd by_step(size(), size());
-        for (int k = 0; k < size(); k++) by_step.col(k) = accelerations(x, rates.col(k));
-        // the arm of a body's centre turns with it
+    struct Tangent {
+        SparseMatrix stiffness; ///< minus the derivative of the force to the coordinates
+        MatrixX3d by_spin;      ///< its derivative to the spin
+    };
+    /// The derivatives of the force at `x`, where it was last found.
+    Tangent tangent(const VectorXd &x, const Vector3d &spin) {
+        SparseMatrix to_accelerations = accelerations(x) * model.linearize(x, p).by_state;
+        Entries motion, turning;
+        Matrix3d spinning = cross_matrix(spin), circling = spinning * spinning;
+        MatrixX3d spun = MatrixX3d::Zero(x.size(), 3), circled = MatrixX3d::Zero(size(), 3);
+        for (int k = 0; k < n_moves(); k++) {
+            bool rigid = k >= int(points.size());
+            int column = rigid ? bodies[k - points.size()] : points[k];
+            const Field &pos = rigid ? places.body_pos : places.pos;
+            const Field &vel = rigid ? places.body_vel : places.vel;
+            add(motion, pos, column, 3 * k, Matrix3d::Identity());
+            add(motion, vel, column, 3 * k, spinning);
+            add(turning, 3 * k, 3 * k, circling);
+            Vector3d arm = origin(x, k) - base_pos;
+            for (int axis = 0; axis < 3; axis++)
+                spun.row(vel.at(axis, column)) = -cross_matrix(arm).row(axis);
+            circled.middleRows<3>(3 * k) =
+                cross_matrix(spin.cross(arm)) + spinning * cross_matrix(arm);
+        }
         for (size_t k = 0; k < bodies.size(); k++) {
-            Matrix3d rotation = body_at(x, k).quat.toRotationMatrix();
+            int body = bodies[k], move = 3 * (points.size() + k), turn = turn_of(k);
+            Quaternion quat = quat_of(x, body);
+            Matrix3d rotation = quat.toRotationMatrix();
+            Matrix3d by_turn = rotation * cross_matrix(arms.col(k));
+            add(motion, places.body_pos, body, turn, by_turn);
+            add(motion, places.body_vel, body, turn, spinning * by_turn);
+            add(motion, places.body_omega, body, turn, cross_matrix(quat.conjugate() * spin));
+            // the arm of a body's centre turns with it
             Vector3d pull = spin_rates.col(k).cross(arms.col(k));
-            by_step.block<3, 3>(3 * (points.size() + k), turn_of(k)) -=
-                rotation * cross_matrix(pull);
+            add(turning, move, turn, circling * by_turn + rotation * cross_matrix(pull));
+            for (int axis = 0; axis < 3; axis++) {
+                Vector3d half = Vector3d::Unit(axis) / 2;
+                Vector4d change = scalar_first(quat * Quaternion(0, half.x(), half.y(), half.z()));
+                for (int row = 0; row < 4; row++)
+                    motion.emplace_back(places.body_quat.at(row, body), turn + axis, change[row]);
+                spun.row(places.body_omega.at(axis, body)) = rotation.col(axis).transpose();
+            }
         }
-        return -inertia * by_step;
+        for (size_t k = 0; k < scalars.size(); k++)
+            motion.emplace_back(scalars[k].place, first_scalar() + k, 1);
+        SparseMatrix by_step = to_accelerations * sparse(x.size(), size(), motion);
+        by_step -= sparse(size(), size(), turning);
+        return {-inertia * by_step, inertia * (to_accelerations * spun + circled)};
     }
 
-    /// The angular momentum about the base [kg m^2] of the kite, its tethers left out, for a
-    /// unit rate of each coordinate.
+    /// The angular momentum about the base [kg m^2] of the kite for a unit rate of each coordinate.
     MatrixXd pose(const VectorXd &x) const {
         MatrixXd rows = MatrixXd::Zero(3, size());
-        for (size_t k = 0; k < points.size(); k++)
-            if (!on_tether.contains(points[k]))
-                rows.middleCols<3>(3 * k) =
-                    inertia(3 * k, 3 * k) * cross_matrix(place(x, k) - base_pos);
-        for (size_t k = 0; k < bodies.size(); k++) {
-            int move = points.size() + k;
-            rows.middleCols<3>(3 * move) =
-                inertia(3 * move, 3 * move) * cross_matrix(place(x, move) - base_pos);
+        for (int k = 0; k < n_moves(); k++)
+            rows.middleCols<3>(3 * k) = kite_mass[k] * cross_matrix(place(x, k) - base_pos);
+        for (size_t k = 0; k < bodies.size(); k++)
             rows.middleCols<3>(turn_of(k)) =
-                body_at(x, k).quat.toRotationMatrix()
-                * inertia.block<3, 3>(turn_of(k), turn_of(k));
-        }
+                quat_of(x, bodies[k]).toRotationMatrix()
+                * MatrixXd(inertia.block(turn_of(k), turn_of(k), 3, 3));
         return rows;
+    }
+
+    /// From the base to the kite's centre of mass [m].
+    Vector3d centre(const VectorXd &x) const {
+        Vector3d sum = Vector3d::Zero();
+        for (int k = 0; k < n_moves(); k++) sum += kite_mass[k] * (place(x, k) - base_pos);
+        return sum / std::max(kite_mass.sum(), 1e-300);
     }
 
     /// Moment about the base [N m] of the `force` on the coordinates.
@@ -128,8 +178,33 @@ public:
         for (int k = 0; k < n_moves(); k++)
             sum += (place(x, k) - base_pos).cross(force.segment<3>(3 * k));
         for (size_t k = 0; k < bodies.size(); k++)
-            sum += body_at(x, k).quat * force.segment<3>(turn_of(k));
+            sum += quat_of(x, bodies[k]) * force.segment<3>(turn_of(k));
         return sum;
+    }
+
+    /// The angular velocity [rad/s] about the base that has the kite's angular momentum in `x`.
+    Vector3d spin(const VectorXd &x) const {
+        MatrixXd momentum = pose(x);
+        VectorXd rates = VectorXd::Zero(size());
+        for (int k = 0; k < n_moves(); k++) {
+            bool rigid = k >= int(points.size());
+            rates.segment<3>(3 * k) =
+                rigid ? column(places.body_vel, bodies[k - points.size()], x)
+                      : column(places.vel, points[k], x);
+        }
+        for (size_t k = 0; k < bodies.size(); k++) {
+            Vector3d turning = column(places.body_omega, bodies[k], x);
+            rates.segment<3>(turn_of(k)) = turning;
+            rates.segment<3>(3 * (points.size() + k)) +=
+                quat_of(x, bodies[k]) * turning.cross(arms.col(k));
+        }
+        return Matrix3d(turned_inertia(momentum)).ldlt().solve(momentum * rates);
+    }
+
+    /// The moment of inertia about the base [kg m^2] of the kite, whose momentum the `pose` gives.
+    Matrix3d turned_inertia(const MatrixXd &pose) const {
+        Eigen::SimplicialLDLT<SparseMatrix> weights(inertia);
+        return pose * weights.solve(pose.transpose());
     }
 
     /// The largest force or moment on one of the coordinates.
@@ -141,24 +216,37 @@ public:
         return most;
     }
 
-    /// The weight of the kite and the air's load on it [N], where the model was evaluated.
+    /// The weight of the kite, the air's load on it and the external loads [N], [N m], where the
+    /// model was evaluated.
     double load() {
-        double g = model.read("p.g")(0, 0), mass = 0;
-        for (size_t k = 0; k < points.size(); k++)
-            if (!on_tether.contains(points[k])) mass += inertia(3 * k, 3 * k);
-        for (int k = points.size(); k < n_moves(); k++) mass += inertia(3 * k, 3 * k);
-        double air = 0;
-        if (model.system().wing) air = model.read("aero_force_b").norm();
-        return g * mass + air;
+        double sum = model.read("p.g")(0, 0) * kite_mass.sum();
+        if (model.system().wing) sum += model.read("aero_force_b").norm();
+        for (const char *field : {"p.external_force", "p.body_external_force",
+                                  "p.body_external_force_b", "p.body_external_moment_b"})
+            sum += model.read(field).colwise().norm().sum();
+        return sum;
     }
 
-    MatrixXd inertia; ///< of the coordinates [kg], [kg m^2]
+    /// Add the `force` on the kite's coordinates to the external loads in `parameters`.
+    void push(const VectorXd &x, const VectorXd &force, VectorXd &parameters) const {
+        auto add_to = [&](const char *name, int k, const Vector3d &load) {
+            const Field &field = model.network().field(name);
+            for (int axis = 0; axis < 3; axis++)
+                parameters[field.at(axis, k) - model.n_states()] += load[axis];
+        };
+        for (size_t k = 0; k < points.size(); k++)
+            if (kite_mass[k] > 0) add_to("p.external_force", named[k], force.segment<3>(3 * k));
+        for (size_t k = 0; k < bodies.size(); k++) {
+            add_to("p.body_external_force", bodies[k],
+                   force.segment<3>(3 * (points.size() + k)));
+            add_to("p.body_external_moment_b", bodies[k], force.segment<3>(turn_of(k)));
+        }
+    }
+
+    SparseMatrix inertia; ///< of the coordinates [kg], [kg m^2]
+    VectorXd kite_mass;   ///< [kg] of each point and body that belongs to the kite, else 0
 
 private:
-    struct Body {
-        Vector3d pos;
-        Quaterniond quat;
-    };
     /// The state's fields the coordinates move.
     struct Places {
         const Field &pos, &vel, &body_pos, &body_quat, &body_vel, &body_omega;
@@ -168,22 +256,21 @@ private:
         double inertia;
     };
 
-    void find_places() {
+    void find_places(bool leaves_tethers) {
         MatrixXd held = model.read("p.fix_static");
         const Indices &free = model.free_points();
         for (size_t k = 0; k < free.size(); k++)
             if (held(0, free[k]) == 0) points.push_back(k), named.push_back(free[k]);
         MatrixXd body_held = model.read("p.body_fix_static");
-        const std::vector<symawe::Body> &all = model.system().bodies;
+        const std::vector<Body> &all = model.system().bodies;
         for (size_t k = 0; k < all.size(); k++)
             if (!all[k].fixed && body_held(0, k) == 0) bodies.push_back(k);
-        for (const Tether &tether : model.system().tethers)
-            for (int k : tether.segments) {
-                const Segment &segment = model.system().segments[k];
-                for (size_t j = 0; j < points.size(); j++)
-                    if (named[j] == segment.src || named[j] == segment.dst)
-                        on_tether.insert(points[j]);
-            }
+        if (leaves_tethers)
+            for (const Tether &tether : model.system().tethers)
+                for (int k : tether.segments)
+                    for (int point : {model.system().segments[k].src,
+                                      model.system().segments[k].dst})
+                        on_tether.insert(point);
         const KiteNetwork &net = model.network();
         MatrixXd braked = model.read("p.pulley_brake"), length = model.read("p.pulley_length");
         MatrixXd density = model.read("p.density"), diameter = model.read("p.diameter");
@@ -207,91 +294,92 @@ private:
     }
 
     void weigh() {
-        inertia = MatrixXd::Zero(first_scalar() + scalars.size(),
-                                 first_scalar() + scalars.size());
+        Entries entries;
+        kite_mass = VectorXd::Zero(n_moves());
         MatrixXd mass = model.read("mass"), air = model.read("p.apparent_mass");
-        for (size_t k = 0; k < points.size(); k++)
-            inertia.diagonal().segment<3>(3 * k).setConstant(mass(0, named[k])
-                                                             + air(0, named[k]));
-        arms.resize(3, bodies.size());
-        spin_rates = Matrix3Xd::Zero(3, bodies.size());
-        if (!bodies.empty()) {
-            MatrixXd weight = model.read("body_mass"), arm = model.read("com_offset");
-            MatrixXd own = model.read("p.body_apparent_mass");
-            MatrixXd carried = model.read("carried_apparent_mass");
-            MatrixXd tensor = model.read("body_inertia");
-            for (size_t k = 0; k < bodies.size(); k++) {
-                int body = bodies[k];
-                inertia.diagonal().segment<3>(3 * (points.size() + k))
-                    .setConstant(weight(0, body) + own(0, body) + carried(0, body));
-                arms.col(k) = arm.col(body);
-                Eigen::Vector<double, 6> i = tensor.col(body);
-                inertia.block<3, 3>(turn_of(k), turn_of(k)) =
-                    Matrix3d{{i[0], i[3], i[4]}, {i[3], i[1], i[5]}, {i[4], i[5], i[2]}};
-            }
+        for (size_t k = 0; k < points.size(); k++) {
+            double moving = mass(0, named[k]) + air(0, named[k]);
+            add(entries, 3 * k, 3 * k, moving * Matrix3d::Identity());
+            if (!on_tether.contains(named[k])) kite_mass[k] = moving;
         }
+        arms.resize(3, bodies.size());
+        if (!bodies.empty()) weigh_bodies(entries);
+        int n = first_scalar() + scalars.size();
         for (size_t k = 0; k < scalars.size(); k++)
-            inertia(first_scalar() + k, first_scalar() + k) = scalars[k].inertia;
+            entries.emplace_back(first_scalar() + k, first_scalar() + k, scalars[k].inertia);
+        inertia = sparse(n, n, entries);
+    }
+
+    void weigh_bodies(Entries &entries) {
+        MatrixXd weight = model.read("body_mass"), arm = model.read("com_offset");
+        MatrixXd own = model.read("p.body_apparent_mass");
+        MatrixXd carried = model.read("carried_apparent_mass");
+        MatrixXd tensor = model.read("body_inertia");
+        for (size_t k = 0; k < bodies.size(); k++) {
+            int body = bodies[k], move = points.size() + k;
+            kite_mass[move] = weight(0, body) + own(0, body) + carried(0, body);
+            add(entries, 3 * move, 3 * move, kite_mass[move] * Matrix3d::Identity());
+            arms.col(k) = arm.col(body);
+            Symmetric i = tensor.col(body);
+            add(entries, turn_of(k), turn_of(k),
+                Matrix3d{{i[0], i[3], i[4]}, {i[3], i[1], i[5]}, {i[4], i[5], i[2]}});
+        }
     }
 
     static Vector3d column(const Field &field, int k, const VectorXd &x) {
         return {x[field.at(0, k)], x[field.at(1, k)], x[field.at(2, k)]};
     }
-    Body body_at(const VectorXd &x, size_t k) const {
+    static void put(const Field &field, int k, const Vector3d &vector, VectorXd &x) {
+        for (int axis = 0; axis < 3; axis++) x[field.at(axis, k)] = vector[axis];
+    }
+    static void add(Entries &entries, int row, int column, const Matrix3d &block) {
+        for (int i = 0; i < 3; i++)
+            for (int j = 0; j < 3; j++) entries.emplace_back(row + i, column + j, block(i, j));
+    }
+    static void add(Entries &entries, const Field &field, int k, int column,
+                    const Matrix3d &block) {
+        for (int i = 0; i < 3; i++)
+            for (int j = 0; j < 3; j++)
+                entries.emplace_back(field.at(i, k), column + j, block(i, j));
+    }
+    Quaternion quat_of(const VectorXd &x, int body) const {
         const Field &quat = places.body_quat;
-        int body = bodies[k];
-        return {column(places.body_pos, body, x),
-                Quaterniond(x[quat.at(0, body)], x[quat.at(1, body)], x[quat.at(2, body)],
-                            x[quat.at(3, body)])};
+        return Quaternion(x[quat.at(0, body)], x[quat.at(1, body)], x[quat.at(2, body)],
+                          x[quat.at(3, body)]);
     }
-    /// Where the free point, or after those the body's centre of mass, `k` is.
-    Vector3d place(const VectorXd &x, int k) const {
+    /// Where the free point, or after those the body's origin, `k` is.
+    Vector3d origin(const VectorXd &x, int k) const {
         if (k < int(points.size())) return column(places.pos, points[k], x);
-        Body body = body_at(x, k - points.size());
-        return body.pos + body.quat * arms.col(k - points.size());
+        return column(places.body_pos, bodies[k - points.size()], x);
+    }
+    /// The same with the body's centre of mass.
+    Vector3d place(const VectorXd &x, int k) const {
+        int body = k - points.size();
+        if (body < 0) return origin(x, k);
+        return origin(x, k) + quat_of(x, bodies[body]) * arms.col(body);
     }
 
-    /// The coordinates' accelerations, given the state's `rate` at rest at `x`.
-    VectorXd accelerations(const VectorXd &x, const VectorXd &rate) {
-        VectorXd found(size());
+    /// What takes the rate of the state `x` to the coordinates' accelerations, those of the
+    /// bodies' centres of mass without what their spin gives.
+    SparseMatrix accelerations(const VectorXd &x) const {
+        Entries entries;
+        auto take = [&](int row, const Field &field, int k, const Matrix3d &block) {
+            for (int i = 0; i < 3; i++)
+                for (int j = 0; j < 3; j++)
+                    entries.emplace_back(row + i, field.at(j, k), block(i, j));
+        };
         for (size_t k = 0; k < points.size(); k++)
-            found.segment<3>(3 * k) = column(places.vel, points[k], rate);
+            take(3 * k, places.vel, points[k], Matrix3d::Identity());
         for (size_t k = 0; k < bodies.size(); k++) {
-            Vector3d turning = column(places.body_omega, bodies[k], rate);
-            found.segment<3>(3 * (points.size() + k)) =
-                column(places.body_vel, bodies[k], rate)
-                + body_at(x, k).quat * turning.cross(arms.col(k));
-            found.segment<3>(turn_of(k)) = turning;
+            int move = 3 * (points.size() + k);
+            take(move, places.body_vel, bodies[k], Matrix3d::Identity());
+            take(move, places.body_omega, bodies[k],
+                 -quat_of(x, bodies[k]).toRotationMatrix() * cross_matrix(arms.col(k)));
+            take(turn_of(k), places.body_omega, bodies[k], Matrix3d::Identity());
         }
         for (size_t k = 0; k < scalars.size(); k++)
-            found[first_scalar() + k] = rate[scalars[k].rate];
-        return found;
-    }
-
-    /// How the state moves with each coordinate.
-    MatrixXd coordinates_to_state(const VectorXd &x) const {
-        MatrixXd motion = MatrixXd::Zero(x.size(), size());
-        for (size_t k = 0; k < points.size(); k++)
-            for (int axis = 0; axis < 3; axis++)
-                motion(places.pos.at(axis, points[k]), 3 * k + axis) = 1;
-        for (size_t k = 0; k < bodies.size(); k++) {
-            Quaterniond quat = body_at(x, k).quat;
-            Matrix3d by_turn = quat.toRotationMatrix() * cross_matrix(arms.col(k));
-            for (int axis = 0; axis < 3; axis++) {
-                int move = 3 * (points.size() + k) + axis, turn = turn_of(k) + axis;
-                motion(places.body_pos.at(axis, bodies[k]), move) = 1;
-                for (int row = 0; row < 3; row++)
-                    motion(places.body_pos.at(row, bodies[k]), turn) = by_turn(row, axis);
-                Vector3d half = Vector3d::Unit(axis) / 2;
-                Quaterniond change = quat * Quaterniond(0, half.x(), half.y(), half.z());
-                Vector4d rows(change.w(), change.x(), change.y(), change.z());
-                for (int row = 0; row < 4; row++)
-                    motion(places.body_quat.at(row, bodies[k]), turn) = rows[row];
-            }
-        }
-        for (size_t k = 0; k < scalars.size(); k++)
-            motion(scalars[k].place, first_scalar() + k) = 1;
-        return motion;
+            entries.emplace_back(first_scalar() + k, scalars[k].rate, 1);
+        return sparse(size(), x.size(), entries);
     }
 
     Model &model;
@@ -299,113 +387,312 @@ private:
     Places places{model.network().field("x.pos"),       model.network().field("x.vel"),
                   model.network().field("x.body_pos"),  model.network().field("x.body_quat"),
                   model.network().field("x.body_vel"),  model.network().field("x.body_omega")};
-    Vector3d base_pos;
+    Vector3d base_pos = Vector3d::Zero();
     Indices points, named; ///< the free points that move, among the free and among all points
     Indices bodies;        ///< those that move
     std::set<int> on_tether;
     std::vector<Scalar> scalars;
-    Matrix3Xd arms; ///< from the bodies' origins to their centres of mass [m], body frame
+    Matrix3Xd arms;       ///< from the bodies' origins to their centres of mass [m], body frame
     Matrix3Xd spin_rates; ///< of the bodies [rad/s^2], body frame, where the force was last found
 };
 
-/// The part of `force` that a turn of the whole, whose momentum `pose` gives, does not take.
-VectorXd unbalanced(const MatrixXd &pose, const VectorXd &force) {
-    if (pose.isZero(0)) return force;
-    MatrixXd gram = pose * pose.transpose();
-    return force - pose.transpose() * gram.completeOrthogonalDecomposition().solve(pose * force);
+/// Three unit vectors, the first along the `arm` from the base to the kite.
+Matrix3d tether_axes(const Vector3d &arm) {
+    Matrix3d axes;
+    axes << arm.normalized(), arm.unitOrthogonal(), arm.normalized().cross(arm.unitOrthogonal());
+    return axes;
 }
 
-/// A step along which `force` does work and the pose stays, by Newton's method on the
-/// `stiffness` with `damping` [1/s^2] times the inertia added, raised until there is one.
-VectorXd descent(const Structure &structure, const MatrixXd &stiffness, const MatrixXd &pose,
-                 const VectorXd &force, double &damping, double smallest) {
-    constexpr int MAX_TRIES = 30;
-    int n = force.size();
-    MatrixXd system = MatrixXd::Zero(n + 3, n + 3);
-    system.topRightCorner(n, 3) = pose.transpose();
-    system.bottomLeftCorner(3, n) = pose;
-    VectorXd right = VectorXd::Zero(n + 3);
-    right.head(n) = force;
-    for (int k = 0; k < MAX_TRIES; k++) {
-        system.topLeftCorner(n, n) = stiffness + damping * structure.inertia;
-        VectorXd step = system.fullPivLu().solve(right).head(n);
-        if (step.allFinite() && force.dot(step) > 0) return step;
-        damping = std::max(10 * damping, smallest);
+/// The search for a state in balance by Newton's method, damped by a multiple of the inertia.
+class Search {
+public:
+    Search(Structure &structure, const VectorXd &x, const EquilibriumSettings &settings)
+        : structure(structure), settings(settings) {
+        Vector3d spin = Vector3d::Zero();
+        if (settings.flying) spin = kept_turning(x, structure.spin(x));
+        here = at(x, spin);
+        if (settings.base) kept = structure.pose(here.x);
     }
-    throw std::runtime_error("no equilibrium found: no step lowers the potential energy");
-}
 
-/// The share of `step` to take from `x`: all of it while the force still does work at its end,
-/// else about where that work has halved from `work`. A place where the wing's flow has no
-/// solution counts as beyond that.
-double line_search(Structure &structure, const VectorXd &x, const VectorXd &step, double work) {
-    constexpr int MAX_TRIES = 8;
-    auto work_at = [&](double share) -> std::optional<double> {
+    struct Place {
+        VectorXd x;
+        Vector3d spin;
+        VectorXd force; ///< on the coordinates
+        MatrixXd pose;
+        Vector3d turning; ///< [rad/s^2] of the kite as one piece
+        double left; ///< the largest load out of balance [N], [N m]
+    };
+
+    /// Take the steps of the search; whether it ends in balance.
+    bool run() {
+        for (;; iterations++) {
+            double tolerance = settings.rtol * structure.load();
+            if (here.left <= tolerance) return true;
+            if (iterations == settings.max_iterations || !step()) return false;
+        }
+    }
+
+    /// Find the loads where the search stands anew, as after a change of the wing's circulation.
+    void look_again() { here = at(here.x, here.spin); }
+
+    Place here;
+    int iterations = 0;
+
+private:
+    /// The `spin` with the part about the tether at the turn rate asked for.
+    Vector3d kept_turning(const VectorXd &x, const Vector3d &spin) const {
+        Vector3d radial = structure.centre(x).normalized();
+        return spin + (settings.turn_rate - spin.dot(radial)) * radial;
+    }
+
+    Place at(const VectorXd &x, const Vector3d &spin) const {
+        Place place{structure.in_motion(x, spin), spin, {}, {}, Vector3d::Zero(), 0};
+        place.force = structure.force(place.x, spin);
+        if (!settings.base) {
+            place.left = structure.largest(place.force);
+            return place;
+        }
+        place.pose = structure.pose(place.x);
+        const MatrixXd &pose = place.pose;
+        place.turning = (pose * pose.transpose())
+                            .completeOrthogonalDecomposition()
+                            .solve(pose * place.force);
+        place.left = structure.largest(place.force - pose.transpose() * place.turning);
+        if (settings.flying) {
+            Vector3d centre = structure.centre(place.x), radial = centre.normalized();
+            Vector3d driven = place.turning - place.turning.dot(radial) * radial;
+            place.left = std::max(place.left,
+                                  structure.kite_mass.sum() * driven.cross(centre).norm());
+        }
+        return place;
+    }
+
+    /// `at` a `share` of a step from `here`, or none where the wing's flow has no solution.
+    std::optional<Place> try_at(double share) const {
         try {
-            return structure.force(structure.moved(x, share * step)).dot(step);
+            VectorXd x = structure.moved(here.x, share * move);
+            Vector3d spin = here.spin + share * spin_change;
+            return at(x, settings.flying ? kept_turning(x, spin) : spin);
         } catch (const std::runtime_error &) {
             return {};
         }
-    };
-    double low = 0, work_low = work, high = 1;
-    std::optional<double> work_high = work_at(1);
-    if (work_high && *work_high >= 0) return 1;
-    for (int k = 0; k < MAX_TRIES; k++) {
-        double share = work_high ? low + (high - low) * work_low / (work_low - *work_high)
-                                 : (low + high) / 2;
-        std::optional<double> left = work_at(share);
-        if (left && std::abs(*left) <= 0.5 * work) return share;
-        if (left && *left > 0)
-            low = share, work_low = *left;
-        else
-            high = share, work_high = left;
     }
-    return low > 0 || !work_high ? low : high;
+
+    /// Go on from `here` to where as much less is out of balance as half the step taken promises,
+    /// or the force has done work, with more damping while there is no such place.
+    bool step() {
+        constexpr int MAX_TRIES = 30;
+        Structure::Tangent tangent = structure.tangent(here.x, here.spin);
+        if (!tangent.stiffness.coeffs().allFinite())
+            throw std::domain_error("the loads have no finite derivatives in the state the search "
+                                    "is at, as those of a wing in no airflow");
+        double smallest = 1e-6 * (tangent.stiffness.diagonal().array().abs()
+                                  / structure.inertia.diagonal().array()).maxCoeff();
+        for (int k = 0; k < MAX_TRIES; k++, damping = std::max(10 * damping, smallest)) {
+            if (!solve(tangent)) continue;
+            std::optional<Place> next = try_at(1);
+            double share = 1, work = here.force.dot(move);
+            if (!next || next->left > (1 - taken / 2) * here.left) {
+                if (!(work > 0)) continue;
+                share = line_search(work, next);
+                if (!next) continue;
+            }
+            here = std::move(*next);
+            if (share == 1) damping /= 2;
+            if (share < 0.25) damping = std::max(4 * damping, smallest);
+            return true;
+        }
+        return false;
+    }
+
+    /// Find the step that balances the forces of the `tangent`, the pose held, cut to its limits.
+    ///
+    /// Holding the pose takes a turn of the whole. A flying kite may only turn about its tether,
+    /// and the spin across that is unknown instead.
+    bool solve(const Structure::Tangent &tangent) {
+        constexpr double GIVE = 1e-12; ///< [s^2] a turn that no inertia resists, as a point's own
+        int n = structure.size(), n_held = settings.base ? 3 : 0;
+        Matrix3d axes = tether_axes(structure.centre(here.x));
+        MatrixXd rows(0, n), held(n, 0);
+        double give = 0;
+        if (settings.base) {
+            rows = axes.transpose() * kept;
+            held = here.pose.transpose() * axes;
+            give = GIVE * rows.squaredNorm() / structure.kite_mass.sum();
+        }
+        if (settings.flying)
+            held.rightCols(2) = std::sqrt(damping) * held.rightCols(2)
+                                - tangent.by_spin * axes.rightCols(2);
+        Entries entries;
+        auto add = [&](const SparseMatrix &block, double factor) {
+            for (int k = 0; k < block.outerSize(); k++)
+                for (SparseMatrix::InnerIterator entry(block, k); entry; ++entry)
+                    entries.emplace_back(entry.row(), entry.col(), factor * entry.value());
+        };
+        add(tangent.stiffness, 1);
+        add(structure.inertia, damping);
+        for (int row = 0; row < n; row++)
+            for (int k = 0; k < n_held; k++) {
+                if (held(row, k) != 0) entries.emplace_back(row, n + k, held(row, k));
+                if (rows(k, row) != 0) entries.emplace_back(n + k, row, rows(k, row));
+            }
+        for (int k = 0; k < (settings.flying ? 1 : n_held); k++)
+            entries.emplace_back(n + k, n + k, -give);
+        Eigen::SparseLU<SparseMatrix> factors(sparse(n + n_held, n + n_held, entries));
+        if (factors.info() != Eigen::Success) return false;
+        VectorXd right = VectorXd::Zero(n + n_held);
+        right.head(n) = here.force;
+        VectorXd found = factors.solve(right);
+        if (!found.allFinite()) return false;
+        move = found.head(n);
+        spin_change.setZero();
+        if (settings.flying) spin_change = axes.rightCols(2) * found.tail(2);
+        taken = limit();
+        return true;
+    }
+
+    /// Cut the step to its limits; the share of it that is left.
+    double limit() {
+        double furthest = 0, most_turned = 0;
+        for (int k = 0; k < structure.first_scalar(); k += 3) {
+            double &most = k < 3 * structure.n_moves() ? furthest : most_turned;
+            most = std::max(most, move.segment<3>(k).norm());
+        }
+        double share = std::min({1.0, settings.move_limit / furthest,
+                                 settings.turn_limit / most_turned});
+        if (settings.flying) {
+            double slowest = 1 / structure.centre(here.x).norm(); // 1 m/s
+            share = std::min(share, settings.speed_limit * std::max(here.spin.norm(), slowest)
+                                        / spin_change.norm());
+        }
+        move *= share, spin_change *= share;
+        return share;
+    }
+
+    /// The share of the step to take and in `next` the place there, that of the whole step to
+    /// begin with: all of it while the force still does work at its end, else about where that
+    /// work has halved from `work`.
+    double line_search(double work, std::optional<Place> &next) const {
+        constexpr int MAX_TRIES = 8;
+        auto work_at = [&](const std::optional<Place> &place) {
+            return place ? place->force.dot(move) : NAN;
+        };
+        double low = 0, work_low = work, high = 1, share = 1, work_high = work_at(next);
+        if (work_high >= 0) return 1;
+        for (int k = 0; k < MAX_TRIES; k++) {
+            share = std::isnan(work_high)
+                        ? (low + high) / 2
+                        : low + (high - low) * work_low / (work_low - work_high);
+            next = try_at(share);
+            double left = work_at(next);
+            if (std::abs(left) <= 0.5 * work) break;
+            if (left > 0)
+                low = share, work_low = left;
+            else
+                high = share, work_high = left;
+        }
+        return share;
+    }
+
+    Structure &structure;
+    const EquilibriumSettings &settings;
+    MatrixXd kept;      ///< the pose where the search began, which no step turns the kite from
+    double damping = 0; ///< [1/s^2]
+    VectorXd move;
+    Vector3d spin_change;
+    double taken = 1; ///< the share of Newton's step that its limits leave
+};
+
+int field_place(const Model &model, const char *field, int number, int column) {
+    return model.network().field(field).at(number, column) - model.n_states();
+}
+
+/// `p` with `value` in every number of the `fields`.
+VectorXd with(const Model &model, VectorXd p, std::initializer_list<const char *> fields,
+              double value) {
+    for (const char *name : fields) {
+        const Field &field = model.network().field(name);
+        for (int column = 0; column < field.count; column++)
+            for (int number = 0; number < field.size; number++)
+                p[field_place(model, name, number, column)] = value;
+    }
+    return p;
+}
+
+void refuse_what_moves(Model &model, const EquilibriumSettings &settings) {
+    MatrixXd brakes = model.read("p.winch_brake");
+    for (int k = 0; k < brakes.cols(); k++)
+        if (brakes(0, k) == 0)
+            throw std::invalid_argument("the winch " + model.system().winches[k].name
+                                        + " is free to reel: brake it to hold the kite's pose");
+    if (settings.flying
+        && (model.read("p.fix_sphere").any() || model.read("p.body_fix_sphere").any()))
+        throw std::invalid_argument("what is held on its sphere cannot fly");
 }
 
 } // namespace
 
-Equilibrium find_equilibrium(Model &model, const VectorXd &x_guess, const VectorXd &p, int base,
+Equilibrium find_equilibrium(Model &model, const VectorXd &x, const VectorXd &p,
                              const EquilibriumSettings &settings) {
-    Structure structure(model, x_guess, p, base);
-    VectorXd x = structure.at_rest(x_guess), force = structure.force(x);
-    double damping = 0;
-    for (int iteration = 0;; iteration++) {
-        double tolerance = settings.rtol * structure.load();
-        MatrixXd pose = structure.pose(x);
-        double residual = structure.largest(unbalanced(pose, force));
-        bool converged = residual <= tolerance;
-        if (converged || iteration == settings.max_iterations || !std::isfinite(residual))
-            return {x, converged, iteration, residual, structure.moment(x, force)};
-        MatrixXd stiffness = structure.stiffness(x);
-        double smallest = 1e-6 * (stiffness.diagonal().array().abs()
-                                  / structure.inertia.diagonal().array()).maxCoeff();
-        VectorXd step = descent(structure, stiffness, pose, force, damping, smallest);
-        double move = 0, turn = 0;
-        for (int k = 0; k < structure.first_scalar(); k += 3) {
-            double &most = k < 3 * structure.n_moves() ? move : turn;
-            most = std::max(most, step.segment<3>(k).norm());
+    if (settings.flying && !settings.base)
+        throw std::invalid_argument("a flying kite needs its pose held");
+    if (settings.turn_rate != 0 && !settings.flying)
+        throw std::invalid_argument("only a flying kite has a turn rate");
+    model.check(x, p);
+    bool lags = model.system().wing && model.system().wing->panels()
+                && model.system().wing->wagner;
+    VectorXd calm = with(model, p, {"p.damping_w", "p.body_damping_w"}, 0);
+    if (lags) calm = with(model, calm, {"p.wing_wagner_gains"}, 0);
+    struct Branched {
+        Model &model;
+        Branched(Model &model, std::optional<Branch> branch) : model(model) {
+            model.solve_from(branch);
         }
-        step *= std::min({1.0, settings.move_limit / move, settings.turn_limit / turn});
-        double share = line_search(structure, x, step, force.dot(step));
-        x = structure.moved(x, share * step);
-        force = structure.force(x);
-        if (share == 1) damping /= 2;
-        if (share < 0.25) damping = std::max(4 * damping, smallest);
+        ~Branched() { model.solve_from_last(); }
+    } branched(model, settings.branch);
+
+    Structure structure(model, x, calm, settings.base);
+    if (settings.base) refuse_what_moves(model, settings);
+    if (settings.base && structure.kite_mass.isZero(0))
+        throw std::invalid_argument("there is nothing but tethers, no kite whose pose to hold");
+    Search search(structure, x, settings);
+    model.solve_from_last();
+    bool converged = search.run();
+    if (converged && settings.branch) {
+        model.solve_from(settings.branch);
+        search.look_again();
+        model.solve_from_last();
+        converged = search.run();
     }
+    Search::Place &found = search.here;
+    model.evaluate(found.x, p);
+    if (lags) model.network().field("x.wake_lag").write(model.read("steady_lag"), found.x.data());
+    Vector3d centre = structure.centre(found.x), moment = structure.moment(found.x, found.force);
+    double sideslip = NAN;
+    if (settings.flying && model.system().wing)
+        // the heading is that of the axis from the leading to the trailing edge
+        sideslip = std::remainder(model.read("course")(0, 0) - model.read("heading")(0, 0) - M_PI,
+                                  2 * M_PI);
+    return {found.x, converged, search.iterations, found.left, moment, found.spin.cross(centre),
+            settings.base ? -moment.dot(centre.normalized()) : 0, sideslip};
+}
+
+VectorXd steer(Model &model, const VectorXd &x, VectorXd p, int base, double moment) {
+    Structure structure(model, x, p, base);
+    Vector3d radial = structure.centre(x).normalized();
+    MatrixXd pose = structure.pose(x);
+    double inertia = radial.dot(structure.turned_inertia(pose) * radial);
+    structure.push(x, pose.transpose() * radial * (moment / inertia), p);
+    return p;
 }
 
 VectorXd find_steady_state(Model &model, const VectorXd &x, const VectorXd &p, double duration,
                            double dt) {
     if (!(dt > 0) || !(duration >= 0))
         throw std::invalid_argument("a steady state needs a positive step and duration");
-    VectorXd held = p;
-    auto set = [&](const char *field, int column) {
-        held[model.network().field(field).at(0, column) - model.n_states()] = 1;
-    };
-    for (size_t k = 0; k < model.system().winches.size(); k++) set("p.winch_brake", k);
+    VectorXd held = with(model, p, {"p.winch_brake"}, 1);
     if (model.system().wing && model.system().wing->body >= 0)
-        set("p.body_fix_sphere", model.system().wing->body);
+        held[field_place(model, "p.body_fix_sphere", 0, model.system().wing->body)] = 1;
     Model flying = model;
     flying.start(x);
     VectorXd state = x;

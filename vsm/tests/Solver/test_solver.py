@@ -585,7 +585,8 @@ def _stalling_solver(polar_data, angle_of_attack, n_panels=12):
 
 def _target(solver, alpha_array, viscosity):
     speed = np.linspace(9.0, 11.0, solver.n_panels)
-    return solver._flow.target(alpha_array, speed, viscosity)
+    solver._flow.viscosity[:] = viscosity
+    return solver._flow.target(alpha_array, speed)
 
 
 @pytest.mark.parametrize("seed", range(3))
@@ -718,6 +719,20 @@ def test_trefftz_plane_drag_matches_on_blade_induced_drag_straight_wing():
     # without the quarter-chord directions (LL-3/4) the on-blade drag is not the induced drag
     res_34 = Solver(is_aoa_corrected=False, allowed_error=1e-8).solve(body)
     assert abs(res_34["drag"] - trefftz) / trefftz > 0.1
+
+
+def test_trefftz_plane_drag_of_two_wings_matches_their_on_blade_induced_drag():
+    """A wing in the downwash of another: the wakes of both carry the drag of both."""
+    def plate(x, z):
+        return _inviscid_wing(40, [([x, y, z], [x + 1.0, y, z]) for y in (4.0, -4.0)]).wings[0]
+
+    body = BodyAerodynamics([plate(0.0, 0.0), plate(6.0, 1.0)])
+    body.va_initialize(10.0, 5.0, 0.0)
+    res = Solver(is_aoa_corrected=True, allowed_error=1e-8).solve(body)
+    np.testing.assert_allclose(res["drag_induced_trefftz"], res["drag"], rtol=1e-3)
+    alone = BodyAerodynamics([plate(0.0, 0.0)])
+    alone.va_initialize(10.0, 5.0, 0.0)
+    assert res["drag_induced_trefftz"] > 2.2 * Solver().solve(alone)["drag_induced_trefftz"]
 
 
 def test_trefftz_plane_drag_is_none_without_uniform_inflow():

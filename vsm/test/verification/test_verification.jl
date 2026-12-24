@@ -3,7 +3,7 @@ using Interpolations
 using LinearAlgebra
 using Test
 using VortexStepMethod
-using VortexStepMethod: WHOLE_RINGS, induced_velocity, make_panels, ring_induction
+using VortexStepMethod: WHOLE_RINGS, add_induced!, make_panels, ring_induction
 using VortexStepMethod.AirfoilAero: lei_poly_coeffs
 
 include("../utils.jl")
@@ -175,12 +175,12 @@ max_error(actual, expected) = maximum(abs.(actual .- expected))
         trailing_edge = leading_edge .+ repeat([1.0, 0.0, 0.0], 4)
         panels = make_panels(Float64, leading_edge, trailing_edge, 0.0, 0.75)
         induction = ring_induction(WHOLE_RINGS, zeros(3), panels,
-            repeat([1.0, 0.0, 0.0], 3), 1e-5)
+            repeat([1.0, 0.0, 0.0], 3), [1e-5])
         circulation = [5.0, 10.0, 2.0]
         for (panel, vertical) in enumerate((0.2653, -1.5915, 0.1061))
             alone = zeros(3, 1)
             alone[panel] = circulation[panel]
-            @test vec(induced_velocity(induction, alone)) ≈ [0.0, 0.0, vertical] atol=1e-4
+            @test add_induced!(Float64, zeros(3), induction, alone) ≈ [0.0, 0.0, vertical] atol=1e-4
         end
     end
 end

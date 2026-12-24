@@ -1,4 +1,4 @@
-using JSON, SparseArrays, SymAWECasADi, Test
+using JSON, OrdinaryDiffEqRosenbrock, SparseArrays, SymAWECasADi, Test
 
 const V3 = joinpath(@__DIR__, "..", "tests", "data", "v3")
 unzipped(name) = read(`gzip -dc $(joinpath(V3, name))`, String)
@@ -21,6 +21,26 @@ function logged_state(model, flight, step)
     return state(model; pos=of_point("pos"), vel=of_point("vel"),
                  (key => logged(flight, string(key), step) for key in lines)...)
 end
+
+"""A weight of 5 kg on a line of 1 m below a point that is held."""
+const HANGING_LINE = """
+    metadata:
+      {name: line, description: "", note: "", awesIO_version: 0.1.0,
+       schema: structure_schema.yml, n_points: 2, connectivity_sha:
+       d515a8af37debb0d04e7718442eac3160b21b2aac4546bba68e5aefcab5c68da}
+    materials:
+      headers: [name, law, parameters]
+      units: ["-", "-", "-"]
+      data: [[line, linear, {density: 724.0, youngs_modulus: 8.0e+9}]]
+    points:
+      headers: [name, fixed, body, pos_ENU, extra_mass]
+      units: ["-", "-", "-", m, kg]
+      data: [[top, true, null, [0, 0, 10], 0], [end, false, null, [0, 0, 8.99], 5]]
+    segments:
+      headers: [name, points, rest_length, diameter, material]
+      units: ["-", "-", m, m, "-"]
+      data: [[line, [top, end], 1.0, 0.004, line]]
+    """
 
 @testset "SymAWECasADi" begin
     flight = JSON.parse(unzipped("v3_flight.json.gz"))
@@ -61,6 +81,134 @@ end
         @test all(==(alone), together)
     end
 
+    @testset "a number changed in place is the one the next step reads" begin
+        system = v3_system()
+        model = Model(system)
+        x, dt = logged_state(model, flight, 251), 0.05
+        start!(model, x)
+        plain, other = step!(copy(model), dt), copy(model)
+
+        name = component_names(system, "segments")[3]
+        for segment in (model.system.segments[3], other.system.segments[name])
+            segment.unit_stiffness *= 0.5
+            segment.has_drag = !segment.has_drag
+        end
+        point = model.system.points[free_points(model)[5]]
+        point.external_force = [0.0, 0.0, 9.0]
+        point.external_force[2] = 5
+        other.system.points[point.name].external_force = [0.0, 5.0, 9.0]
+        @test part(model, parameters(model), "p.external_force", point.name) == [0, 5, 9]
+        changed = step!(model, dt)
+        @test changed == step!(other, dt)
+        @test !isapprox(changed, plain; rtol=1e-9)
+        @test point.pos == part(model, changed, "x.pos", point.name)
+        @test point.pos !== point.pos && point.pos == present_state(model)[13:15]
+
+        system.segments[3].unit_stiffness = model.system.segments[3].unit_stiffness
+        @test Model(system).system.segments[3].unit_stiffness ==
+              model.system.segments[3].unit_stiffness
+        @test model.system.winches[1].brake isa Bool
+        @test model.system.environment.profile_law isa Int
+        @test size(model.system.wing.induced_vel, 1) == 3
+        @test :tension in propertynames(model.system.segments[1])
+
+        tension = model.system.segments[3].tension
+        x = present_state(model)
+        @test tension ≈ evaluate(model, x, nothing, "tension")["tension"][3]
+        @test_throws "cannot be changed" model.system.segments[3].tension = 3.0
+        @test_throws "cannot be changed" point.acc[1] = 3.0
+        @test_throws "is part of what a model is built as" point.fixed = true
+        @test_throws "have no stiffness" model.system.segments[3].stiffness
+        @test_throws DimensionMismatch point.external_force = [1.0, 2.0]
+        @test_throws KeyError model.system.points["nowhere"]
+        @test_throws BoundsError model.system.points[0]
+        @test_throws MethodError Model(model.system)
+        @test_throws "no kind of component" property_names(:kites)
+
+        pos = system.points[2].pos
+        split_lines!(system, 2)
+        @test_throws "changed as a whole" pos[1]
+    end
+
+    @testset "numbers in use keep their model" begin
+        vectors = [Model(v3_system()).system.points[k].pos for k in 2:9]
+        expected = [copy(vector) for vector in vectors]
+        GC.gc()
+        crowd = [Model(v3_system()) for _ in 1:4]
+        @test vectors == expected && length(crowd) == 4
+    end
+
+    @testset "the aerodynamics are solved a step early, on another core" begin
+        model = Model(v3_system(); vortex=VortexSettings(relaxation=0.01, rtol=1e-6))
+        x, dt = logged_state(model, flight, 251), 0.05
+        function flown(when::Symbol)
+            late = copy(model)
+            late.aero_solve = when
+            return fly!(start!(late, x), 8, dt)
+        end
+        lagged = flown(:lagged)
+        @test flown(:threaded) == lagged
+        @test flown(:now) != lagged
+        @test flown(:now)[:, 1] == lagged[:, 1]
+        @test Model(v3_system(); aero_solve=:threaded).aero_solve === :threaded
+        @test_throws ArgumentError model.aero_solve = :later
+
+        own = start!(copy(model), x)
+        solved = solve_aero!(snapshot_aero!(own))
+        states = map(1:8) do k
+            use_aero!(own, solved)
+            k == 1 && return step!(own, dt)
+            worker = Threads.@spawn solve_aero!($(snapshot_aero!(own)))
+            state = step!(own, dt)
+            solved = fetch(worker)
+            return state
+        end
+        @test reduce(hcat, states) == lagged
+    end
+
+    @testset "the solvers of SciML fly the V3 as the library does" begin
+        settings = VortexSettings(relaxation=0.01, rtol=1e-10, max_iterations=20000)
+        model = Model(v3_system(); vortex=settings)
+        model.system.segments[3].unit_stiffness *= 0.9
+        start!(model, logged_state(model, flight, 251))
+        x, dx = present_state(model), zeros(model.n_states)
+        for solved in (false, true)
+            solved || refresh!(model, x)
+            @test rate!(dx, model, x; solved) ≈ rate(model, x, nothing) rtol = 1e-7
+            jacobian = jacobian!(jacobian_prototype(model; solved), model, x; solved)
+            direction = [sin(k) for k in eachindex(x)] .* 1e-6
+            ahead, behind = (rate!(similar(x), model, x .+ side .* direction; solved)
+                             for side in (1, -1))
+            @test 2 .* (jacobian * direction) ≈ ahead - behind rtol = 1e-4
+        end
+        held = jacobian_prototype(model)
+        refresh!(model, x)
+        calls(dx, model, x, held) =
+            (@allocated(rate!(dx, model, x)), @allocated(jacobian!(held, model, x)))
+        calls(dx, model, x, held)
+        @test calls(dx, model, x, held) == (0, 0)
+
+        problem = ODEProblem(model, (0.0, 0.5))
+        pos(x) = part(model, x, "x.pos")
+        gaps = map((1e-4, 1e-6, 1e-8)) do tolerance
+            options = (abstol=tolerance, reltol=tolerance)
+            theirs = solve(problem, Rodas5P(); options..., save_everystep=false)
+            ours = fly!(start!(copy(model), x; options...), 10, 0.05)
+            maximum(abs, pos(theirs.u[end]) - pos(ours[:, end]))
+        end
+        @test gaps[3] < 1e-6
+        @test issorted(gaps; rev=true)
+        @test present_state(model) == x
+
+        solved = ODEProblem(model, (0.0, 0.1); refresh_every=0)
+        close = ODEProblem(model, (0.0, 0.1); refresh_every=0.002)
+        coarse = ODEProblem(model, (0.0, 0.1); refresh_every=0.02)
+        ends = [pos(solve(one, Rodas5P(); abstol=1e-7, reltol=1e-7).u[end])
+                for one in (solved, close, coarse)]
+        gap(a, b) = maximum(abs, a - b)
+        @test gap(ends[1], ends[2]) < 0.3 * gap(ends[1], ends[3])
+    end
+
     @testset "live polars come from the network the package carries" begin
         @test_throws "flies by the pressure" use_live_polars!(v3_system())
         conditions = JSON.parse(unzipped("v3_conditions.json.gz"))
@@ -94,28 +242,12 @@ end
         end
     end
 
-    @testset "a trimmed state is at rest" begin
+    @testset "a state in balance is at rest" begin
         settings = document("v3_settings.yml")
-        hanging_text = """
-            metadata:
-              {name: line, description: "", note: "", awesIO_version: 0.1.0,
-               schema: structure_schema.yml, n_points: 2, connectivity_sha:
-               d515a8af37debb0d04e7718442eac3160b21b2aac4546bba68e5aefcab5c68da}
-            materials:
-              headers: [name, law, parameters]
-              units: ["-", "-", "-"]
-              data: [[line, linear, {density: 724.0, youngs_modulus: 8.0e+9}]]
-            points:
-              headers: [name, fixed, body, pos_ENU, extra_mass]
-              units: ["-", "-", "-", m, kg]
-              data: [[top, true, null, [0, 0, 10], 0], [end, false, null, [0, 0, 8.99], 5]]
-            segments:
-              headers: [name, points, rest_length, diameter, material]
-              units: ["-", "-", m, m, "-"]
-              data: [[line, [top, end], 1.0, 0.004, line]]
-            """
-        model = Model(System(hanging_text, settings))
-        x = find_trim(model, state(model), parameters(model))
+        model = Model(System(HANGING_LINE, settings))
+        x, balance = find_equilibrium(model, state(model), parameters(model);
+                                      hold_pose=false, rtol=1e-9)
+        @test Bool(balance.converged)
         @test maximum(abs, rate(model, x, parameters(model))) < 1e-6
         out = evaluate(model, x, parameters(model), "tension")
         @test only(out["tension"]) > 5 * 9.8
@@ -128,6 +260,20 @@ end
 
         held, balance = find_equilibrium(model, x, parameters(model); base_point="top")
         @test Bool(balance.converged) && held ≈ x
+        angle, turn_rate = 0.6, -2.5
+        swung = state(model; pos=[sin(angle), 0, 10 - cos(angle)], vel=[0, 1.0, 0])
+        calm = parameters(model; wind_ground=0)
+        circling, found = find_equilibrium(model, swung, calm; base_point="top",
+                                           flying=true, turn_rate, rtol=1e-10)
+        @test Bool(found.converged)
+        @test part(model, circling, "x.vel")[2] ≈ -9.81 * sin(angle) / turn_rate rtol = 1e-6
+        @test collect(found.velocity) ≈ vec(part(model, circling, "x.vel"))
+        @test steer(model, circling, parameters(model), 0.0; base_point="top") ==
+              parameters(model)
+        @test steer(model, circling, parameters(model), 1.0; base_point="top") !=
+              parameters(model)
+        @test_throws "turn rate" find_equilibrium(model, x, parameters(model);
+                                                  base_point="top", turn_rate=0.1)
         settled = find_steady_state(model, x, parameters(model); duration=0.2)
         @test settled ≈ x atol = 1e-5
         states = simulate!(model, x, parameters(model), zeros(0, 4), 0.05)
@@ -145,7 +291,7 @@ end
         turned = part(model, reposition(model, x, aside), "x.pos")
         length_hung = hypot((part(model, x, "x.pos") - [0, 0, 10])...)
         @test turned ≈ [0, cosd(60) * length_hung, 10 - sind(60) * length_hung] atol = 1e-9
-        colourful = replace(hanging_text, "diameter, material" => "diameter, material, dye",
+        colourful = replace(HANGING_LINE, "diameter, material" => "diameter, material, dye",
                             "m, m, \"-\"" => "m, m, \"-\", \"-\"", "0.004, line" => "0.004, line, red")
         @test_throws "segments has the column dye" System(colourful, settings)
         placed = place!(System(colourful, settings; strict=false), aside)
@@ -154,13 +300,87 @@ end
         mktempdir() do directory
             file = save_state(joinpath(directory, "state.json"), model, x, parameters(model))
             @test load_state(file, model) == (x, parameters(model))
-            write(joinpath(directory, "line.yaml"), hanging_text)
+            write(joinpath(directory, "line.yaml"), HANGING_LINE)
             write(joinpath(directory, "settings.yaml"), settings)
             project = joinpath(directory, "system.yaml")
             write(project, "system: {sim_settings: settings.yaml, " *
                            "structural_geometry: line.yaml}")
             @test state(Model(read_project(project))) == state(model)
             @test_throws "vsm_settings is missing" project_file(project, "vsm_settings")
+        end
+    end
+
+    @testset "a file is refused with what is wrong with it and where that belongs" begin
+        settings = document("v3_settings.yml")
+        refused(message, changes...; settings=settings) =
+            @test_throws message System(replace(HANGING_LINE, changes...), settings)
+        refused("points pos_ENU must be in m, not mm", "\"-\", m, kg" => "\"-\", mm, kg")
+        refused("must be pos_ENU", "body, pos_ENU" => "body, pos_CAD")
+        refused("segments headers lack material", "diameter, material" => "diameter",
+                "m, m, \"-\"" => "m, m", "0.004, line" => "0.004")
+        refused("segments row 1 (line) points names hook, which is not there in points",
+                "[top, end]" => "[top, hook]")
+        refused("(end) extra_mass is -5", "8.99], 5" => "8.99], -5")
+        refused("not the number", "n_points: 2" => "n_points: 3")
+        refused("segments has no units", "units: [\"-\", \"-\", m, m, \"-\"]\n" => "")
+        refused("points area must be in m^2", "extra_mass" => "extra_mass, area",
+                "m, kg" => "m, kg, mm^2", "0, 10], 0]" => "0, 10], 0, 1]",
+                "8.99], 5" => "8.99], 5, 1")
+        for (more, message) in (
+            "kite: {mass: 11.0}" => "kite mass belongs to the structure: the column",
+            "winch: {max_force: 1.0}" => "winch max_force belongs to the winch controller",
+            "viewer: {zoom: 1}" => "viewer is not known",
+            "initial: {rel_tol: 1.0e-3}" => "initial rel_tol belongs to solver",
+            "initial: {steerings: [10.0]}" => "steerings belongs to the controller",
+            "initial: {l_tethers: [1.0]}" => "one number per winch")
+            refused(message; settings="$settings\n$more\n")
+        end
+        refused("abs_tol must be of the type number";
+                settings=replace(settings, "abs_tol: 1.0e-6" => "abs_tol: fine"))
+        refused("has no wind_vec"; settings=replace(settings, r"wind_vec.*\n" => ""))
+    end
+
+    @testset "the settings give the run and the air their numbers" begin
+        settings = replace(document("v3_settings.yml"),
+                           "abs_tol: 1.0e-6" => "abs_tol: 1.0e-4",
+                           "rel_tol: 1.0e-6" => "rel_tol: 1.0e-3",
+                           "sim_time: 20.0" => "sim_time: 0.3",
+                           "sample_freq: 20" => "sample_freq: 50",
+                           "g_earth: 9.81" => "g_earth: 1.62")
+        model, earth = (Model(System(HANGING_LINE, text))
+                        for text in (settings, document("v3_settings.yml")))
+        run = model.run
+        @test (run.abs_tol, run.rel_tol) == (1e-4, 1e-3)
+        @test (run.sample_freq, run.sim_time) == (50, 0.3)
+        x, p = state(model), parameters(model)
+        lighter = rate(model, x, p)[end] - rate(earth, x, parameters(earth))[end]
+        @test lighter ≈ 9.81 - 1.62
+        coarse = simulate!(model, x, p)
+        @test size(coarse, 2) == 15
+        @test coarse == fly!(start!(model, x; abstol=1e-4, reltol=1e-3), 15, 0.02)
+        @test coarse != fly!(start!(earth, x), 15, 0.02)
+    end
+
+    @testset "what others put in a document is written back" begin
+        settings = joinpath(V3, "v3_settings.yml")
+        foreign = replace(HANGING_LINE, "diameter, material" => "diameter, material, dye",
+                          "m, m, \"-\"" => "m, m, \"-\", \"-\"",
+                          "0.004, line" => "0.004, line, red") *
+                  "viewer:\n  camera: [1, 2.5]\n"
+        mktempdir() do directory
+            given = joinpath(directory, "given.yml")
+            write(given, foreign)
+            system = split_lines!(read_system(given, settings; strict=false), 2)
+            path = write_system(joinpath(directory, "line.yml"), system, "line")
+            @test_throws "segments has the column dye" read_system(path, settings)
+            written = read_system(path, settings; strict=false)
+            @test length(component_names(written, "segments")) == 2
+            @test state(Model(written)) ≈ state(Model(system))
+            text = read(path, String)
+            @test count("red", text) == 2
+            @test occursin(r"viewer:\s+camera: \[1, 2.5\]", text)
+            @test read(write_system(joinpath(directory, "again.yml"), written, "line"),
+                       String) == text
         end
     end
 

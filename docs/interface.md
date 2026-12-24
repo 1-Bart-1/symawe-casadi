@@ -12,23 +12,27 @@ The C header `include/symawe_casadi.h` is the reference; the Python and Julia pa
 | turn it to an elevation, azimuth and heading | `symawe_place` | `System.place` | `place!` |
 | write it, with its wing or without | `symawe_write_system`, `symawe_remove_wing` | `System.document`, `write`, `remove_wing` | `write_system`, `remove_wing!` |
 | names of its components | `symawe_count`, `symawe_name` | `System.names` | `component_names` |
+| numbers of a system or of a model, read and changed where they are | `symawe_find_property`, `symawe_property_name`, `symawe_model_system` | `System.segments[...]`, `Model.system` | `system.segments[...]`, `model.system`, `property_names` |
 | assemble a model, copy it | `symawe_build_model`, `symawe_copy_model` | `Model`, `Model.copy` | `Model`, `copy` |
 | how a model is flown | `symawe_run` | `Model.run` | `model.run` |
+| when a step solves the aerodynamics it holds | `symawe_set_aero_solve`, `symawe_aero_solve_of` | `Model.aero_solve` | `model.aero_solve` |
+| that solve by a worker of the caller | `symawe_n_solved`, `symawe_snapshot_aero`, `symawe_solve_aero`, `symawe_use_aero` | `Model.snapshot_aero`, `solve_aero`, `use_aero` | `snapshot_aero!`, `solve_aero!`, `use_aero!` |
 | settings of the circulation | `symawe_vortex_settings` | `VortexSettings` | `VortexSettings` |
-| state and parameters as given | `symawe_initial_state`, `symawe_initial_parameters` | `Model.state`, `parameters` | `state`, `parameters` |
+| state as given; state and parameters as they now are | `symawe_initial_state`; `symawe_present_state`, `symawe_parameters` | `Model.state`; `present_state`, `parameters` | `state`; `present_state`, `parameters` |
 | a part of either by name | `symawe_field_shape` | `Model.part`, `shape` | `part` |
 | the component of a column | `symawe_column_name` | `Model.names`, `row` | `column_names`, `part` with a name |
 | the model's quantities | `symawe_field_name`, `symawe_free_points` | `Model.fields`, `free_points` | `fields`, `free_points` |
 | evaluate them | `symawe_evaluate`, `symawe_read_field` | `Model.evaluate`, `rate` | `evaluate`, `rate` |
 | linearize its rate, or other quantities | `symawe_linearize` | `Model.linearize` | `linearize` |
-| state at rest | `symawe_find_trim` | `Model.find_trim` | `find_trim` |
-| state at rest with the kite's pose held | `symawe_find_equilibrium` | `Model.find_equilibrium` | `find_equilibrium`, `Equilibrium` |
+| quasi-steady state, at rest or flying crosswind | `symawe_find_equilibrium`, `symawe_default_equilibrium_settings` | `Model.find_equilibrium` | `find_equilibrium`, `Equilibrium` |
+| external loads that steer the kite | `symawe_steer` | `Model.steer` | `steer` |
 | state after flying with the winches braked | `symawe_find_steady_state` | `Model.find_steady_state` | `find_steady_state` |
 | turn a state as a system | `symawe_reposition` | `Model.reposition` | `reposition` |
 | check a state and parameters before a run | `symawe_check_run` | `Model.check_run` | `check_run` |
 | fly under the winches' holding torque, put back at intervals | `symawe_simulate` | `Model.simulate` | `simulate!` |
 | keep a state and parameters on file | `symawe_write_state`, `symawe_read_state` | `Model.save_state`, `load_state` | `save_state`, `load_state` |
 | fly | `symawe_start`, `symawe_fly` | `Model.start`, `step`, `fly` | `start!`, `step!`, `fly!` |
+| its rate and sparse Jacobian for a solver of others | `symawe_rate`, `symawe_refresh`, `symawe_jacobian_pattern`, `symawe_jacobian` | `Model.right_hand_side` | `ODEProblem`, `rate!`, `refresh!`, `jacobian_prototype`, `jacobian!` |
 | what a flight took | `symawe_flight_statistics`, `symawe_set_timed` | `Model.statistics`, `time` | `statistics`, `set_timed!` |
 | what went wrong | `symawe_last_error` | raises `LibraryError` | throws |
 
@@ -84,6 +88,81 @@ The parameters `p`, held over each step, are the model's inputs. They start at w
 | `p.induced_vel`, `p.chord_weight` | panel | the wake's velocity [m/s] at the panel, wing body frame, and the share of the panel's first section in its chord line; without effect where the model solves the circulation itself |
 
 Other fields to `evaluate` include, per point, `pos`, `vel`, `wind`, `rho`, `mass`, `force` and `acc`; per segment, `tension`, `length` and `rest_length`; per tether, `stretched_length` and `tether_force`; per winch, `winch_force`, `winch_friction` and `holding_torque`; per panel, `alpha`, `le_b`, `te_b` and `inflow_b`; per station, `station_angle`, `station_moment`, `station_mass` and `station_acc`; per flap, `flap_deflection`; and of the wing, `wing_pos`, `wing_vel`, `wing_acc`, `axes`, `omega_b`, `elevation`, `azimuth` and `distance` with their `_vel` and `_acc`, `heading`, `course`, `turn_rate`, `turn_acc`, `apparent_wind_b`, `angle_of_attack`, `side_slip`, `aero_force_b` and `aero_moment_b`. `Model.fields` lists all.
+
+The fields `c.*` are further numbers that may change between steps, to which `linearize` takes no derivative and which are not part of `p`: `c.profile_law`, `c.h_ref`, `c.alpha`, `c.z0`, `c.rho_0`, `c.temp_ref` and `c.height_ground` of the air; `c.fixed_pos` of fixed points and `c.anchor`, `c.tube_frac` and `c.tube_offset` of riding ones; `c.has_drag` of segments; `c.tube_rest_length`, `c.tube_shear_coeff`, `c.tube_anchor_a` and `c.tube_anchor_b`; `c.station_leading_edge`, `c.station_chord` and `c.station_spanwise`; `c.flap_axis`, `c.flap_chord_a` and `c.flap_chord_b`; `c.wing_force_scale`, `c.wing_inflow_le_frac` and `c.wing_turned_by_stations`. They are changed through `Model.system`.
+
+## Numbers in place
+
+`model.system.segments["kcu"].unit_stiffness = 5e4` changes the number that the next step reads, in the model's own memory: nothing is built again and nothing is copied. A component is found by its index, from 0 in Python and from 1 in Julia, or by its name, among the `points`, `segments`, `pulleys`, `tethers`, `winches`, `bodies`, `tubes`, `stations` and `flaps`; the `environment` and the `wing` are one each. A vector reads as an array over the same memory, so `model.system.points[0].pos[2] += 1` works too, and it keeps the model alive.
+
+- The parameters `p.*` and constants `c.*` above are properties under their names without the prefix and the kind: `p.winch_drum_radius` is `winches[...].drum_radius`. So is the state: `pos` and `vel` of free points, `first_length` and `vel` of pulleys, `length` of tethers, `vel` of winches, `pos`, `vel`, `quat` and `omega_b` of bodies, `twist` and `twist_vel` of turning stations, and the wing's `wake_lag`. A quaternion is to be of unit length.
+- What the model works out from them is read the same way, at the state the flight is at, with the circulation solved there: `tension`, `length` and `wind` of segments; `acc`, `force`, `mass`, `rho` and `wind` of points; `total_mass`, `acc` and loads of bodies; the wing's `elevation`, `heading`, `angle_of_attack`, `aero_force_b` and more. It cannot be set. `property_names` lists all of a kind.
+- Setting what cannot change is refused with the reason: names and connections, laws and tables, and any number that has no effect on this model, such as the `rest_length` of a tether's segment, which follows the tether's `length`.
+- `step`, `fly` and `start` go by the model's own numbers where no parameters or state are given. A call that is given `p` or `x` goes by those and leaves the model's own alone, but for the constants `c.*`, which it shares. `parameters` returns a copy of the parameters as they now are. Copies of a model have numbers of their own.
+- On a `System` the same properties are the numbers that its next model is built from. What follows from how it is placed is NaN there until it is given: a tube's `rest_length`, a flap's `rest_angle` and a winch's `set_length`. Python refuses to change a system as a whole while arrays over its numbers are in use, Julia to use such arrays afterwards.
+- A tube keeps its shape at rest where its anchors change in a model. The entrained air of `unsteady` is part of the points' `apparent_mass` once a model is built.
+
+The numbers that SymbolicAWEModels.jl lets one change on `sam.sys_struct` are called here:
+
+| there | here |
+|---|---|
+| `points[k].pos_w`, `vel_w`, `wind_vec`, `anchor_b` or `pos_b`, `beam_frac`, `beam_offset_b` | `points[k].pos`, `vel`, `wind`, `anchor`, `tube_frac`, `tube_offset` |
+| `points[k].ext_force_w`, `body_frame_damping`, `world_frame_damping` | `points[k].external_force`, `damping_b`, `damping_w` |
+| `segments[k].l0` | `segments[k].rest_length` |
+| `pulleys[k].sum_len`, `len` | `pulleys[k].length`, `first_length` |
+| `tethers[k].len` | `tethers[k].length` |
+| `winches[k].set_value` | `winches[k].torque`, or `set_length` with a length controller |
+| `winches[k].viscous_coefficient`, `inertia_total`, `init_vel` | `winches[k].viscous_friction`, `inertia`, `vel` |
+| `tubes[k].EA`, `GA`, `GJ`, `EIy`, `EIz` | `tubes[k].axial_stiffness`, `shear_stiffness`, `torsion_stiffness`, `bending_stiffness_y`, `bending_stiffness_z` |
+| `stations[k].le_pos`, `y_airf`, `flap_axis`, `flap_chord_refs`, `flap_rest_delta` | `stations[k].leading_edge`, `spanwise`, `flaps[k].axis`, `chord_a` and `chord_b`, `rest_angle` |
+| `wing.aero_scale_chord`, `wind_disturb`, `group_points_moment` | `wing.force_scale`, which is 1 plus that, `wind_disturbance`, `turned_by_stations` |
+| `set.wind_vec`, `g_earth`, `profile_law`, `h_ref`, `alpha`, `z0`, `rho_0` | `environment.wind_ground`, `g`, `profile_law`, `h_ref`, `alpha`, `z0`, `rho_0` |
+| `set.cd_tether` | `segments[k].cd_tether`, of each line |
+
+## Solvers of others
+
+`Model.right_hand_side` in Python gives `rate(t, x)` and `jacobian(t, x)` as scipy's `solve_ivp` takes them. In Julia, with SciMLBase or OrdinaryDiffEq loaded, `ODEProblem(model, tspan)` is the flight from the state the model is at, with its sparse Jacobian:
+
+```julia
+using OrdinaryDiffEqRosenbrock, SymAWECasADi
+flown = solve(ODEProblem(model, (0.0, 10.0)), Rodas5P())
+```
+
+The model is the problem's `p`, so that a callback changes its numbers in place: `integrator.p.system.winches[1].torque = 20.0`. What a step of the library holds, the wing's circulation above all, is found anew every `refresh_every` seconds, 0.05 unless given, or at every call where that is 0; `right_hand_side(solved=True)` likewise in Python, where `refresh(x)` finds it anew. With the circulation held neither function allocates. Solved at every call it is as exact as `rtol` of the `VortexSettings`, which must then lie well below the solver's tolerance.
+
+The rate of a quaternion draws it back to unit length, so it needs no projection.
+
+On the V3 kite over 2 s of the logged flight, the circulation refreshed every 0.05 s, `Rodas5P` of OrdinaryDiffEq and the library's own stepper end 7e-6 m apart at tolerances of 1e-4 and 1.5e-7 m apart at 1e-6. On a loaded machine the solver of OrdinaryDiffEq took 0.57 s and 0.50 s per simulated second at those tolerances, the smallest of three runs each, and the library's own 0.09 s and 0.38 s.
+
+## Aerodynamics on another core
+
+What a step holds of the wing's aerodynamics, the circulation above all, is solved at the start of that step. Where one flight is to use two cores, `aero_solve` of a model moves that solve to a thread of the model's own:
+
+| `aero_solve` | a step goes by the solve from | solved |
+|---|---|---|
+| `now`, the default | the state it starts at | at its start |
+| `lagged` | the state and the numbers that the step before it started with | at its start, on the stepping thread |
+| `threaded` | the same | on the model's thread, while the step before is flown |
+
+```python
+model = Model(system, vortex, aero_solve="threaded")  # or model.aero_solve = "threaded"
+```
+
+```julia
+model = Model(system; vortex, aero_solve=:threaded)  # or model.aero_solve = :threaded
+```
+
+In C it is `symawe_set_aero_solve`. The lag is what changes the flight, the thread only when it is computed: `lagged` and `threaded` give the same states to the last bit, so a flight on two cores can be repeated on one. One option holds both because a thread without the lag would have the step wait for it.
+
+- A step that has none before it goes by a solve at its own state, which it waits for, and the step after it goes by that solve as well: the first step after `start` (so also after `reposition`, whose state a flight is started at), after `refresh` and after a change of `aero_solve`.
+- A number changed in place between two steps, or parameters given to a step, act on that step at once and on the solve that the step after it goes by: every solve is used exactly one step after the state and the numbers it started from.
+- An error of a solve is thrown, as it is, by the step that would have gone by it; the step after that begins anew.
+- The thread is created by the first step that needs it and joined when the model is freed or `aero_solve` changes; a copy has its own and goes on as the model it was copied from would, also when it is copied while a solve runs. The solve reads a snapshot of the state and the numbers and works in memory of its own; the step reads only what a finished solve found.
+- Reading what the model works out, evaluating and linearizing solve where they are, as before.
+
+On the V3 kite of `tests/data/v3` (steps of 0.05 s, the logged flight from 2.75 s on for 10 s, up to 17 m/s), the lagged flight leaves the unlagged one by 0.09 m of the kite's position after 5 s and 0.21 m at most through the logged steering ramp (turning at up to 0.50 rad/s), with tether forces at most 1.5 N of up to 194 N apart; steered 2.5 times as hard (0.81 rad/s) by 0.29 m and 6.4 N of up to 545 N. The solve is 2.6 ms of the 19 ms of CPU time that a step of this kite takes, so that is what a free second core saves per step: the stepping thread's own CPU time fell from 18.4 to 16.1 ms (smallest of 7 alternating runs of 100 steps; medians 19.6 and 19.5 ms), and `lagged` alone took 19.1 ms (median 21.5 ms). It was measured on a machine without a free core (20 cores, load 70), where the wall time per step was 25.1, 29.3 and 23.9 ms at the least and 33, 40 and 44 ms in the median for `now`, `lagged` and `threaded`: there the thread gains nothing.
+
+A worker of the caller does the same where the library is to start no thread: `snapshot_aero` takes the state the flight is at and the model's own numbers, `solve_aero` solves there and may run on another thread while the model steps, and `use_aero` hands its result to the next step.
 
 ## Structure file
 
@@ -217,9 +296,27 @@ The third document of `read_system` holds what belongs to a run instead of the s
 
 Where a wing lags, a state starts in the steady flow of the system's own wind. For another wind or motion, evaluate `steady_lag` there and put it in `x.wake_lag`.
 
-## Rest and runs
+## Balance and runs
 
-`find_trim` balances everything. `find_equilibrium` holds the kite's pose about the point it flies about and settles its shape under the loads of that shape, which leaves the `moment` that holding takes; the wind must load the kite, since a slack one has no shape to settle to.
+`find_equilibrium` finds a quasi-steady state by Newton's method on the derivatives of the whole model, the response of the wing's circulation included, damped where a step would not lower what is out of balance:
+
+- **At rest**, by default. The kite's pose, its elevation, azimuth and heading, is held about the point it flies about, and its shape settles under the loads of that shape. The result gives the `moment` that holding takes.
+- **Flying**, with `flying`. The kite, its bridle and its tether turn about the base as one piece, with the centripetal load of that on every part. The velocity is found with the shape: the one at which the kite would not speed up along the sphere, on a great circle or in a turn at `turn_rate` about the tether. What holds the pose is then a moment about the tether alone, the `steering_moment`. The search starts from the velocity in the state given, such as `reposition` with `update_vel` gives it, and needs one that flies nose first.
+- **In balance by itself**, without `hold_pose`: a line that hangs, or a kite that has turned to where nothing needs to hold it.
+
+The tethers keep their lengths, so a winch that is free to reel is refused where a pose is held. Damping against the ground is off during the search, and a wing that lags is in its steady flow.
+
+A state found is one to fly on from: `start` with `warm` keeps the circulation it was found with, and `steer` at every step applies the `steering_moment` that holds the heading, as loads shared over the kite by inertia.
+
+```python
+x = model.reposition(model.state(), dict(elevation=33, azimuth=0, heading=90, azimuth_vel=-5), update_vel=True)
+x, found = model.find_equilibrium(x, p, flying=True)
+model.start(x, warm=True)
+for _ in range(100):
+    x = model.step(model.steer(x, p, found.steering_moment), 0.01)
+```
+
+A pose need not have a state that keeps the kite loaded: beyond some elevation a kite at rest overflies its lift and collapses, and the search ends without having `converged`. A wing in no airflow at all has no derivative of its load, and the search refuses a state where it meets one: give still air a wind of 1e-9 m/s. Near stall one shape in one wind can have several circulations. Each solve of the search follows on from the last, the first from the circulation the model holds. With `branch` the first starts from the circulation of the wing as given, at 5 degrees angle of attack for `attached` and 20 for `stalled`, and so does one more where the search has found balance, from which it goes on to the state it returns, so that this depends little on where the search began. A circulation solved anew from the branch in every state would jump between two solutions near stall, and no search settles on a jump.
 
 `simulate` puts every winch under the torque that holds it plus the one given, for the `sim_time` of `run` where none is. `check_run` refuses numbers that are not finite and masses, inertias, lengths and radii that are not positive, all in one message, and returns what is only suspicious: a negative extra mass or damping, a very small inertia, a drag-carrying line of an odd diameter, no stiffness.
 

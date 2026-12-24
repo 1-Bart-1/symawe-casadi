@@ -24,19 +24,15 @@ Converged forces at 10 m/s, except for the swept wing at 15 m/s:
 
 ## Behaviour
 
-- `XFoilSolver` needs `using Xfoil`; the package does not install it any more.
+- `XFoilSolver` needs the package Xfoil in the environment (`import Pkg; Pkg.add("Xfoil")`) and loads it on first use; `using Xfoil` is not needed. The package does not install it, because Xfoil brings the XFoil binary under the GPL, which a program that only uses this LGPL package would otherwise load.
 - `solver_type=NONLIN` has derivatives, and finds the physical circulation from starts that led 6.3.1 to a root thirty times too large.
-- Polars of type `POLY` stay constant beyond their range instead of being extrapolated.
 - `shrink_wrap` spaces its nodes by the cosine and puts more where the outline turns. In 6.3.1 they crowded at some places and left gaps at others. The outline is the same.
-- [`calc_forces!`](@ref VortexStepMethod.calc_forces!) allocates.
+- `solve!` and [`calc_forces!`](@ref VortexStepMethod.calc_forces!) allocate nothing, where a `solve!` of 6.3.1 allocated 0.9 to 3.5 kB. A cold start takes 0.6 to 0.8 of the time of 6.3.1, a warm start of the default loop 1.6 to 1.9 times as long: see `examples/bench.jl`.
+- The forces depend on `core_radius_fraction` where `correct_aoa` is on. In 6.3.1 they did not.
 
-## Derivatives that are not available
+## Derivatives
 
-These gave derivatives with `ForwardDiff` and now throw an error:
-
-- with respect to the core radius and the artificial viscosity factor;
-- second derivatives of a solve;
-- through `contour_shape_matrix`, `chord_line`, `control_point_deflection`, `flat_plate_cf`, `get_lower_upper` and `turn_trailing_edge!` of `AirfoilAero`.
+`ForwardDiff` gives all the derivatives it gave in 6.3.1, second derivatives of a solve included, with respect to the geometry, the inflow, the polars, the density, the viscosity, the core radius and the artificial viscosity factor, and through the helpers of `AirfoilAero`. They are computed in the library, in the directions of the dual numbers, and agree with central differences to 1e-7. `chord_residual` takes dual numbers too, which it did not.
 
 ## New options
 

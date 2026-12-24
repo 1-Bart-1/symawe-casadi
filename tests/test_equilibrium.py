@@ -3,7 +3,7 @@ import pytest
 from scipy.spatial.distance import pdist
 from scipy.spatial.transform import Rotation
 
-from conftest import system_of
+from conftest import at_rest, system_of
 from symawe_casadi import LibraryError, Model, VortexSettings
 from test_aerodynamics import at_step, flight, v3_with  # noqa: F401
 from test_tube_models import TIMOSHENKO, two_bodies
@@ -79,10 +79,10 @@ def test_the_shape_of_a_held_kite_does_not_depend_on_where_it_starts():
 def test_a_state_in_balance_is_an_equilibrium_whose_pose_takes_no_moment():
     model = Model(two_bodies(anchor_b=[-0.2, 0, 0.1], **TIMOSHENKO))
     p = model.parameters()
-    trim = model.find_trim(model.state(), p, 1e-9)
-    rest, found = model.find_equilibrium(trim, p, base_point="ground")
+    balanced = at_rest(model, p)
+    rest, found = model.find_equilibrium(balanced, p, base_point="ground")
     assert found.converged and found.iterations == 0
-    np.testing.assert_allclose(rest, trim)
+    np.testing.assert_allclose(rest, balanced)
     np.testing.assert_allclose(found.moment, 0, atol=1e-6)
 
 

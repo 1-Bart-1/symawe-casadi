@@ -5,7 +5,7 @@ import pytest
 import yaml
 from scipy.spatial.transform import Rotation
 
-from conftest import SETTINGS, rates, system_of
+from conftest import SETTINGS, at_rest, rates, system_of
 from symawe_casadi import LibraryError, Model, System
 
 LENGTH = 2.0
@@ -45,7 +45,7 @@ def tip_at_rest(system, **loads):
     p = model.parameters(g=0.0)
     for name, value in loads.items():
         model.row(p, f"p.{name}", "tip")[:] = value
-    x = model.find_trim(model.state(), p)
+    x = at_rest(model, p)
     turn = Rotation.from_quat(np.roll(model.row(x, "x.body_quat", "tip"), -1))
     return model.row(x, "x.body_pos", "tip"), turn.as_rotvec()
 
