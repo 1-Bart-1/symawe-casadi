@@ -97,10 +97,11 @@ struct FlightState {
 /// at, its parameters `p.*`, and the constants `c.*`, that every call goes by. Calls that are
 /// given parameters, or a state, go by those instead and leave the model's own alone.
 ///
-/// With `VortexSettings` the circulation of every wing that flies by panels follows the state,
-/// each wing in a wake of its own: it is solved wherever the model is evaluated or linearized,
-/// and at the start of every step, over which the induced velocity is held. The parameters
-/// `induced_vel` and `chord_weight` then have no effect. The forces a wing of `AeroMode::DIRECT`
+/// With `VortexSettings`, one for all wings or one for each wing of the system in turn, the
+/// circulation of every wing that flies by panels follows the state, each wing in a wake of its
+/// own: it is solved wherever the model is evaluated or linearized, and at the start of every
+/// step, over which the induced velocity is held. The parameters `induced_vel`, `chord_weight`,
+/// `induced_gap` and `leg_force` then have no effect. The forces a wing of `AeroMode::DIRECT`
 /// holds are likewise those of the state wherever the model is evaluated or linearized, and of
 /// the start of every step; so are the coefficients of a wing of `AeroMode::LINEARIZED` and
 /// their derivatives.
@@ -109,7 +110,7 @@ struct FlightState {
 /// or anew wherever the model is evaluated. A linearization leaves them as they are.
 class Model {
 public:
-    explicit Model(const KiteSystem &system, std::optional<VortexSettings> vortex = {});
+    explicit Model(const KiteSystem &system, const std::vector<VortexSettings> &vortex = {});
 
     const KiteNetwork &network() const { return plan->network; }
     int n_states() const { return plan->stepping->n_states; }
@@ -243,7 +244,7 @@ private:
     };
     /// What copies of a model share.
     struct Plan {
-        Plan(const KiteSystem &system, std::optional<VortexSettings> settings);
+        Plan(const KiteSystem &given, const std::vector<VortexSettings> &vortex_settings);
 
         KiteSystem system;
         KiteNetwork network;

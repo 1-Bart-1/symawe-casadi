@@ -99,7 +99,8 @@ VortexSettings settings_of(const symawe_vortex_settings &given) {
             bool(given.correct_aoa), given.smallest_circulation, given.patience,
             given.improvement, given.anderson_depth, given.anderson_mixing,
             bool(given.anderson_falls_back), given.newton_iterations, given.pseudo_time_step,
-            bool(given.newton_falls_back), bool(given.from_last)};
+            bool(given.newton_falls_back), given.atol, bool(given.from_last),
+            bool(given.leg_force), given.span_friction};
 }
 
 symawe_vortex_settings given_as(const VortexSettings &settings) {
@@ -108,7 +109,8 @@ symawe_vortex_settings given_as(const VortexSettings &settings) {
             settings.correct_aoa, settings.smallest_circulation, settings.patience,
             settings.improvement, settings.anderson_depth, settings.anderson_mixing,
             settings.anderson_falls_back, settings.newton_iterations, settings.pseudo_time_step,
-            settings.newton_falls_back, settings.from_last};
+            settings.newton_falls_back, settings.atol, settings.from_last, settings.leg_force,
+            settings.span_friction};
 }
 
 /// Call `with` the system's list of the components of a `kind`.
@@ -311,17 +313,19 @@ int symawe_find_property(symawe_system *system, const char *kind, int index, con
 
 symawe_vortex_settings symawe_default_vortex_settings(void) { return given_as({}); }
 
-symawe_vortex_settings symawe_vortex_settings_of(const symawe_system *system) {
-    for (const Wing &wing : system->system().wings)
-        if (wing.mesh) return given_as(wing.mesh->solver);
-    return given_as({});
+symawe_vortex_settings symawe_vortex_settings_of(const symawe_system *system, int wing) {
+    const std::vector<Wing> &wings = system->system().wings;
+    auto has_mesh = [](const Wing &one) { return one.mesh.has_value(); };
+    auto found = wing < 0 ? std::ranges::find_if(wings, has_mesh)
+                          : wings.begin() + std::min<size_t>(wing, wings.size());
+    return given_as(found != wings.end() && found->mesh ? found->mesh->solver : VortexSettings{});
 }
 
 symawe_model *symawe_build_model(const symawe_system *system,
-                                 const symawe_vortex_settings *vortex) {
+                                 const symawe_vortex_settings *vortex, int n_vortex) {
     return guarded([&] {
-        std::optional<VortexSettings> settings;
-        if (vortex) settings = settings_of(*vortex);
+        std::vector<VortexSettings> settings;
+        for (int k = 0; k < n_vortex; k++) settings.push_back(settings_of(vortex[k]));
         return new symawe_model(Model(document_of(*system), settings));
     }, nullptr);
 }

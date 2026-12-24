@@ -137,12 +137,14 @@ typedef struct symawe_model symawe_model;
  * method. */
 typedef enum { SYMAWE_LOOP_RELAXED, SYMAWE_LOOP_ANDERSON, SYMAWE_LOOP_NEWTON } symawe_loop;
 
-/* How the wing's circulation is solved. A relaxed loop that does not converge runs once more
- * from where it began, with half the relaxation or, where that is less, 0.8 of the largest that
- * is stable in attached flow. */
+/* How the wing's circulation is solved, the loops following one another as in VortexStepMethod.jl
+ * 6.3.1. The accelerated loop and Newton's method run with a relaxation of 0.03 whatever
+ * `relaxation` is. A relaxed loop that does not converge runs once more from where it began,
+ * with half the relaxation or, where that is less, 0.8 of the largest that is stable in attached
+ * flow. What a loop finds counts only where every panel induces less than the inflow it meets. */
 typedef struct {
-    double relaxation;    /* factor of each update, or 0 for 0.8 of the largest that is stable in
-                             attached flow */
+    double relaxation;    /* factor of each update of the relaxed loop, or 0 for 0.8 of the
+                             largest that is stable in attached flow */
     double rtol;          /* unrelaxed change to stop at, over the largest circulation */
     int max_iterations;   /* of the relaxed and the accelerated loop */
     double core_fraction; /* core radius of a bound vortex over its length */
@@ -163,21 +165,31 @@ typedef struct {
     int newton_iterations;
     double pseudo_time_step; /* of Newton's method where it stalls */
     int newton_falls_back; /* whether the relaxed loop follows where Newton's method fails */
+    double atol;          /* change of the circulation [m^2/s] that Newton's method may stop at
+                             as well, on top of `rtol` of the largest */
     int from_last;        /* whether a solve starts from the circulation of the last one */
+    int leg_force;        /* whether the vortices' legs from the bound vortex to the trailing edge
+                             carry their force, the parameter `p.leg_force` */
+    double span_friction; /* dynamic viscosity of the air [Pa s] with which the flow along the
+                             span adds to the friction of the panels, 0 for none; the wing's
+                             `c.wing_span_friction` */
 } symawe_vortex_settings;
 
 SYMAWE_API symawe_vortex_settings symawe_default_vortex_settings(void);
-/* Those that the `solver_settings` of the VortexStepMethod settings say, with which the system's
- * wings got their meshes, as the solver package reads that block: every key of it acts or is
- * refused where the settings are read. The defaults where it got none. */
-SYMAWE_API symawe_vortex_settings symawe_vortex_settings_of(const symawe_system *system);
+/* Those that the `solver_settings` of the VortexStepMethod settings say, with which the wing
+ * `wing` of the system, from 0, got its mesh, or with -1 the first wing that has one, as the
+ * solver package reads that block: every key of it acts or is refused where the settings are
+ * read. The defaults where it got none. */
+SYMAWE_API symawe_vortex_settings symawe_vortex_settings_of(const symawe_system *system,
+                                                            int wing);
 
-/* The model of a system, which it does not refer to afterwards. With `vortex`, the wing's
- * circulation is solved wherever the model is evaluated and at the start of every step;
- * without it, NULL, the parameters `p.induced_vel`, `p.chord_weight` and `p.induced_gap` give its
+/* The model of a system, which it does not refer to afterwards. With the `n_vortex` settings
+ * `vortex`, one for all wings or one for each wing of the system in turn, the wings' circulation
+ * is solved wherever the model is evaluated and at the start of every step; with none, the
+ * parameters `p.induced_vel`, `p.chord_weight`, `p.induced_gap` and `p.leg_force` give its
  * effect. */
 SYMAWE_API symawe_model *symawe_build_model(const symawe_system *system,
-                                            const symawe_vortex_settings *vortex);
+                                            const symawe_vortex_settings *vortex, int n_vortex);
 /* Another model of the same system, sharing what does not change. */
 SYMAWE_API symawe_model *symawe_copy_model(const symawe_model *model);
 SYMAWE_API void symawe_free_model(symawe_model *model);

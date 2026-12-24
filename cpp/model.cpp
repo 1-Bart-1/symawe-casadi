@@ -13,7 +13,8 @@
 namespace symawe {
 
 /// The parameters that a wing's solved circulation gives, as its sensitivity has them in rows.
-const std::vector<std::string> SOLVED = {"p.induced_vel", "p.chord_weight", "p.induced_gap"};
+const std::vector<std::string> SOLVED = {"p.induced_vel", "p.chord_weight", "p.induced_gap",
+                                         "p.leg_force"};
 
 /// The share of its wake that a wing has in a mean inflow of `speed`, all of it from `min_wind`
 /// on and none up to half of that, and the slope of the share.
@@ -32,10 +33,25 @@ const Derivative &Model::Derivatives::get(const Network &network,
     return *derivative;
 }
 
-Model::Plan::Plan(const KiteSystem &system, std::optional<VortexSettings> settings)
-    : system(system), network(wire(system)), stepping(std::make_shared<SteppingPlan>(network)),
-      initial(initial_values(system, network)),
+/// The `system`, the circulation of its wings' meshes solved as `settings` say where there are
+/// any: one for all of them, or one for each wing of the system in turn.
+KiteSystem solved_as(KiteSystem system, const std::vector<VortexSettings> &settings) {
+    size_t n_wings = system.wings.size();
+    if (settings.size() > 1 && settings.size() != n_wings)
+        throw std::invalid_argument("the system has " + std::to_string(n_wings) + " wings, not "
+                                    + std::to_string(settings.size())
+                                    + ", for each to have settings of its circulation");
+    for (size_t wing = 0; wing < n_wings && !settings.empty(); wing++)
+        if (system.wings[wing].mesh)
+            system.wings[wing].mesh->solver = settings[settings.size() > 1 ? wing : 0];
+    return system;
+}
+
+Model::Plan::Plan(const KiteSystem &given, const std::vector<VortexSettings> &vortex_settings)
+    : system(solved_as(given, vortex_settings)), network(wire(system)),
+      stepping(std::make_shared<SteppingPlan>(network)), initial(initial_values(system, network)),
       free_points(symawe::free_points(system)) {
+    bool settings = !vortex_settings.empty();
     has_effect = numbers_read(network);
     profile_law = network.field("c.profile_law").offset;
     for (size_t wing = 0; wing < system.wings.size(); wing++)
@@ -69,7 +85,7 @@ Model::Plan::Plan(const KiteSystem &system, std::optional<VortexSettings> settin
         live.emplace_back();
         if (has_network(wing)) live.back().emplace(system, wing);
         vortex.push_back(std::make_shared<VortexPlan>(
-            LiftTable{mesh.alpha_grid, mesh.cl, mesh.deflections}, *settings));
+            LiftTable{mesh.alpha_grid, mesh.cl, mesh.deflections}, mesh.solver));
     }
 }
 
@@ -155,7 +171,7 @@ private:
     std::thread thread;
 };
 
-Model::Model(const KiteSystem &system, std::optional<VortexSettings> vortex)
+Model::Model(const KiteSystem &system, const std::vector<VortexSettings> &vortex)
     : run_settings(system.run), plan(std::make_shared<Plan>(system, vortex)),
       flight(plan->stepping), wakes(system.wings.size()) {
     for (const auto &of_wing : plan->vortex) vortex_wings.emplace_back(of_wing);
@@ -340,21 +356,23 @@ MatrixXd Model::offset_slopes() {
     return slopes;
 }
 
-/// Put the induced velocity, its gap to the aerodynamic centres and the chord weights of the
-/// wings' flows in the parameters: of each wing the share of its wake, the weights for the rest
-/// those of its mesh. With them go the offsets of the sections they are solved on, where these
-/// are laid over the struts as they are.
+/// Put the induced velocity, its gap to the aerodynamic centres, the chord weights and the
+/// force on the legs of the wings' flows in the parameters: of each wing the share of its wake,
+/// the weights for the rest those of its mesh. With them go the offsets of the sections they are
+/// solved on, where these are laid over the struts as they are.
 void Model::solve_circulation() {
     if (!plan->laid_parameters.empty()) lay_sections();
     double *values = flight.values();
     const Field &induced_vel = network().field("p.induced_vel");
     const Field &chord_weight = network().field("p.chord_weight");
     const Field &induced_gap = network().field("p.induced_gap");
+    const Field &leg_force = network().field("p.leg_force");
     MatrixXd induced = MatrixXd::Zero(3, induced_vel.count), weights = chord_weight.read(values);
-    MatrixXd gap = induced;
+    MatrixXd gap = induced, on_legs = MatrixXd::Zero(3, leg_force.count);
     for (size_t k = 0; k < vortex_wings.size(); k++) {
         int wing = plan->paneled[k];
         const Indices &panels = network().wings[wing].panels;
+        const Indices &sections = network().wings[wing].sections;
         double share = wakes[wing].share;
         weights(Eigen::all, panels) = given_weights(wing);
         if (!share) continue;
@@ -369,10 +387,12 @@ void Model::solve_circulation() {
         weights(Eigen::all, panels) +=
             share * (vortex_wings[k].chord_weights() - given_weights(wing));
         gap(Eigen::all, panels) = share * vortex_wings[k].induced_gap();
+        on_legs(Eigen::all, sections) = share * vortex_wings[k].leg_force();
     }
     induced_vel.write(induced, values);
     chord_weight.write(weights, values);
     induced_gap.write(gap, values);
+    leg_force.write(on_legs, values);
 }
 
 /// The places from `first` on of the `columns` of a field of `size` numbers each.
@@ -403,7 +423,7 @@ MatrixXd Model::sensitivity() {
     int n_panels = network().field("p.induced_vel").count;
     int n_sections = network().field("le_b").count;
     MatrixXd by_share = wake_slopes();
-    MatrixXd of_all = MatrixXd::Zero(7 * n_panels, by_share.cols());
+    MatrixXd of_all = MatrixXd::Zero(7 * n_panels + 3 * n_sections, by_share.cols());
     auto join = [](std::initializer_list<Indices> lists) {
         Indices joined;
         for (const Indices &list : lists) joined.insert(joined.end(), list.begin(), list.end());
@@ -414,7 +434,8 @@ MatrixXd Model::sensitivity() {
         if (!wakes[wing].share) continue;
         const WingPart &part = network().wings[wing];
         Indices rows = join({places(part.panels, 3, 0), places(part.panels, 1, 3 * n_panels),
-                             places(part.panels, 3, 4 * n_panels)});
+                             places(part.panels, 3, 4 * n_panels),
+                             places(part.sections, 3, 7 * n_panels)});
         Indices columns = join({places(part.sections, 3, 0),
                                 places(part.sections, 3, 3 * n_sections),
                                 places(part.panels, 3, 6 * n_sections)});
@@ -424,7 +445,7 @@ MatrixXd Model::sensitivity() {
         VectorXd of_whole(rows.size());
         of_whole << vortex_wings[k].induced_velocity().reshaped(),
             (vortex_wings[k].chord_weights() - given_weights(wing)).transpose(),
-            vortex_wings[k].induced_gap().reshaped();
+            vortex_wings[k].induced_gap().reshaped(), vortex_wings[k].leg_force().reshaped();
         of_all(rows, Eigen::all) += of_whole * by_share.row(wing);
     }
     return of_all;
@@ -447,7 +468,8 @@ void Model::solve_live(int paneled, const WingFlow &flow) {
     bool from_rest = wing.circulation.isZero(0) || branch_circulation.size();
     wing.solve(flow, sample);
     if (from_rest) wing.solve(flow, sample);
-    for (const auto &[parameter, columns] : sections.parameters(wing.angle_of_attack())) {
+    int n_kept = network().field("p.live_polars").size / 3;
+    for (const auto &[parameter, columns] : sections.parameters(wing.angle_of_attack(), n_kept)) {
         const Field &field = network().field(parameter);
         MatrixXd all = field.read(flight.values());
         all(Eigen::all, parameter == "p.live_traction" ? part.pairs
@@ -848,27 +870,30 @@ void Model::warn_once(const std::string &kind, const std::string &warning) {
     warnings += warning + "\n";
 }
 
-/// Warn once of live polars of shapes their network does not know, and once of a wing that
-/// flies outside the angles they were sampled at.
+/// Warn once for each wing of live polars of shapes their network does not know, and once of
+/// its flying outside the angles they were sampled at.
 void Model::look_at_live_polars() {
     auto rounded = [](double number) {
         std::string text = std::to_string(std::round(100 * number) / 100);
         return text.substr(0, text.find('.') + 3);
     };
-    double confidence = 1, drift = read("p.live_drift").maxCoeff();
-    for (size_t k = 0; k < live.size(); k++)
-        if (live[k])
-            confidence = std::min(
-                confidence,
-                read("p.live_confidence")(0, network().wings[plan->paneled[k]].panels).minCoeff());
-    if (confidence < 0.5)
-        warn_once("live confidence",
-                  "the live polars are of a section far from those their network was trained "
-                  "on: it trusts them by " + rounded(confidence) + " of 1");
-    if (drift > 1)
-        warn_once("live range",
-                  "the wing is solved outside the angles its live polars were sampled at, by "
-                  + rounded(drift) + " of their reach, where it flies their last value");
+    for (size_t k = 0; k < live.size(); k++) {
+        if (!live[k]) continue;
+        int wing = plan->paneled[k];
+        std::string name = "\"" + system().wings[wing].name + "\"";
+        double confidence = read("p.live_confidence")(0, network().wings[wing].panels).minCoeff();
+        double drift = read("p.live_drift")(0, wing);
+        if (confidence < 0.5)
+            warn_once("live confidence of " + name,
+                      "the live polars of the wing " + name + " are of a section far from those "
+                      "their network was trained on: it trusts them by " + rounded(confidence)
+                      + " of 1");
+        if (drift > 1)
+            warn_once("live range of " + name,
+                      "the wing " + name + " is solved outside the angles its live polars were "
+                      "sampled at, by " + rounded(drift) + " of their reach, where it flies "
+                      "their last value");
+    }
 }
 
 LivePanel Model::live_panel(int panel) const {

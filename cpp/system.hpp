@@ -218,15 +218,17 @@ struct AeroMesh {
     /// the angles [rad] about each panel's own, at most `LiveSampling::MOST` of them, and the
     /// transition
     struct LiveSampling {
-        static constexpr int MOST = 9;
+        /// How many samples of a polar a model may hold: the least of these that takes them all.
+        static constexpr std::array<int, 4> SIZES = {9, 17, 33, 65};
+        static constexpr int MOST = SIZES.back();
         Eigen::VectorXd offsets = vsm::LivePolars::default_offsets();
         double n_crit = 9, xtr_upper = 1, xtr_lower = 1;
 
-        /// The offsets with as many more beyond the last as make `MOST`, where the polar stays
+        /// The offsets with as many more beyond the last as make `size`, where the polar stays
         /// as it is at the last.
-        Eigen::VectorXd all_offsets() const {
+        Eigen::VectorXd all_offsets(int size) const {
             int given = offsets.size();
-            Eigen::VectorXd all = Eigen::VectorXd::LinSpaced(MOST, 1 - given, MOST - given);
+            Eigen::VectorXd all = Eigen::VectorXd::LinSpaced(size, 1 - given, size - given);
             all = offsets[given - 1] + all.array() * (offsets[given - 1] - offsets[given - 2]);
             all.head(given) = offsets;
             return all;

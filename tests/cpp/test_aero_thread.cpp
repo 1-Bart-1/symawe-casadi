@@ -39,7 +39,7 @@ int main(int, char **arguments) {
     KiteSystem v3 = read_system(read_text(directory + "/v3_structure.yml"),
                                 read_text(directory + "/v3_settings.yml"),
                                 read_text(arguments[2]));
-    Model model(v3, VortexSettings{.relaxation = 0.01, .rtol = 1e-6});
+    Model model(v3, {VortexSettings{.relaxation = 0.01, .rtol = 1e-6}});
     const int n_steps = 12;
     std::vector<VectorXd> lagged = flown(model, AeroSolve::LAGGED, n_steps);
     check(flown(model, AeroSolve::THREADED, n_steps) == lagged,

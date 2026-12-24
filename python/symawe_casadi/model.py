@@ -11,7 +11,7 @@ import numpy as np
 import scipy.sparse as sp
 
 from .library import (Equilibrium, EquilibriumSettings, FlightFailed, FlightWarning,
-                      LibraryError, LivePanel, SparseMatrix, library, taken)
+                      LibraryError, LivePanel, SparseMatrix, VortexSettings, library, taken)
 from .log import Log
 from .system import System, transform_text
 
@@ -23,9 +23,10 @@ LivePolarCheck = namedtuple("LivePolarCheck",
 class Model:
     """The model of a `System`, which later changes of the system do not reach.
 
-    With `VortexSettings` the wing's circulation is solved wherever the model is evaluated and
-    at the start of every step; without, the parameters `p.induced_vel`, `p.chord_weight` and
-    `p.induced_gap` give its effect.
+    With `VortexSettings` as `vortex`, one for all wings or a list of one for each wing of the
+    system in turn, the wings' circulation is solved wherever the model is evaluated and at the
+    start of every step; without, the parameters `p.induced_vel`, `p.chord_weight`,
+    `p.induced_gap` and `p.leg_force` give its effect.
 
     The model's quantities are fields by name, listed in `fields`: `x.*` make up the state, `p.*`
     the parameters, `c.*` further constants and `d.*` the state's rate. A model is used by one
@@ -49,7 +50,9 @@ class Model:
     AERO_SOLVES = ("now", "lagged", "threaded")
 
     def __init__(self, system, vortex=None, aero_solve="now"):
-        self.adopt(library.symawe_build_model(system.handle, vortex and byref(vortex)))
+        each = [] if vortex is None else vortex if isinstance(vortex, (list, tuple)) else [vortex]
+        self.adopt(library.symawe_build_model(
+            system.handle, (VortexSettings * len(each))(*each), len(each)))
         self.aero_solve = aero_solve
 
     def adopt(self, handle):

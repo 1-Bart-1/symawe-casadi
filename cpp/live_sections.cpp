@@ -140,11 +140,11 @@ LivePanel LiveSections::panel(int panel, const VectorXd &alpha) const {
 }
 
 std::vector<std::pair<std::string, MatrixXd>>
-LiveSections::parameters(const VectorXd &alpha) const {
+LiveSections::parameters(const VectorXd &alpha, int n_kept) const {
     int n_panels = places.size(), n_samples = sampled.cl.rows();
-    MatrixXd samples(3 * AeroMesh::LiveSampling::MOST, n_panels);
+    MatrixXd samples(3 * n_kept, n_panels);
     for (int k = 0; const MatrixXd *table : {&sampled.cl, &sampled.cd, &sampled.cm})
-        for (int sample = 0; sample < AeroMesh::LiveSampling::MOST; sample++)
+        for (int sample = 0; sample < n_kept; sample++)
             samples.row(k++) = table->row(std::min(sample, n_samples - 1));
     std::vector<Contour> bent = this->bent();
     std::vector<VectorXd> pressure = polars.pressure(bent, alpha, reynolds);

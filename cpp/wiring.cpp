@@ -334,7 +334,7 @@ private:
         if (!wings_where([&](int wing) { return is_live(wing); }).empty())
             for (auto [name, size, count] :
                  {std::tuple("p.live_alpha", 1, n_panels),
-                  std::tuple("p.live_polars", 3 * AeroMesh::LiveSampling::MOST, n_panels),
+                  std::tuple("p.live_polars", 3 * live_samples(), n_panels),
                   std::tuple("p.live_confidence", 1, n_panels),
                   std::tuple("p.live_drift", 1, int(system.wings.size())),
                   std::tuple("p.live_traction", 8, n_pairs),
@@ -343,6 +343,7 @@ private:
         net.add_field("p.induced_vel", 3, n_panels, {}, Order::COLUMNS);
         net.add_field("p.chord_weight", 1, n_panels, {}, Order::COLUMNS);
         net.add_field("p.induced_gap", 3, n_panels, {}, Order::COLUMNS);
+        net.add_field("p.leg_force", 3, count_of(&WingPart::sections), {}, Order::COLUMNS);
     }
 
     /// The numbers that kernels take for constant and that yet may change between steps.
@@ -364,13 +365,17 @@ private:
         }
         if (paneled.empty()) return;
         MatrixXd force_scale(1, n_wings), inflow_le_frac = MatrixXd::Zero(1, n_wings);
+        MatrixXd span_friction = inflow_le_frac;
         for (int wing = 0; wing < n_wings; wing++) {
             force_scale(wing) = mesh(wing) ? mesh(wing)->force_scale
                                            : system.wings[wing].force_scale;
-            if (mesh(wing)) inflow_le_frac(wing) = mesh(wing)->inflow_le_frac;
+            if (!mesh(wing)) continue;
+            inflow_le_frac(wing) = mesh(wing)->inflow_le_frac;
+            span_friction(wing) = mesh(wing)->solver.span_friction;
         }
         add("c.wing_force_scale", force_scale, names_of(system.wings));
         add("c.wing_inflow_le_frac", inflow_le_frac, names_of(system.wings));
+        add("c.wing_span_friction", span_friction, names_of(system.wings));
     }
 
     /// Evaluate `kernel` for the components `which`. An input that is given no source is the
@@ -973,6 +978,7 @@ private:
     /// How the struts of a wing, the sections between them and its panels share their numbers.
     struct Spread {
         Combination blend, to_panels, to_struts; ///< struts to sections, to panels and back
+        Combination sections_to_struts, sections_to_panels;
     };
     static Spread spread_of(const AeroMesh &mesh, const WingPart &own) {
         Spread spread;
@@ -982,12 +988,18 @@ private:
             for (auto [source, share] :
                  {std::pair(strut, weight), std::pair(strut + 1, 1 - weight)}) {
                 spread.blend.push_back({source, own.sections[section], share});
+                spread.sections_to_struts.push_back({own.sections[section], source, share});
                 for (int panel : {section - 1, section})
                     if (panel >= 0 && panel < mesh.n_panels()) {
                         spread.to_panels.push_back({source, own.panels[panel], 0.5 * share});
                         spread.to_struts.push_back({own.panels[panel], source, 0.5 * share});
                     }
             }
+            bool at_an_end = section == 0 || section == mesh.n_panels();
+            for (int panel : {section - 1, section})
+                if (panel >= 0 && panel < mesh.n_panels())
+                    spread.sections_to_panels.push_back(
+                        {own.sections[section], own.panels[panel], at_an_end ? 1 : 0.5});
         }
         return spread;
     }
@@ -1044,8 +1056,9 @@ private:
             curved |= system.wings[wing].flow_curvature;
             deflected |= !mesh(wing)->deflections.empty();
         }
-        net.add_field("le_b", 3, n_sections);
-        net.add_field("te_b", 3, n_sections);
+        for (const char *name : {"le_b", "te_b", "leg_force_le", "leg_force_te"})
+            net.add_field(name, 3, n_sections);
+        net.add_field("section_rho", 1, n_sections);
         net.eliminate_first = {"panel_rho", "inflow_b", "le_b", "te_b", "panel_force_le",
                                "panel_force_te"};
         if (deflected || n_pairs) net.add_field("panel_deflection", 1, n_panels);
@@ -1082,6 +1095,37 @@ private:
         net.combine("te_b", "p.te_offset", each);
         net.combine("inflow_b", "strut_inflow", spread.to_panels);
         net.combine("panel_rho", "strut_rho", spread.to_panels);
+        net.combine("section_rho", "strut_rho", spread.blend);
+    }
+
+    /// The forces on the legs of a wing's vortices from the bound ones to the trailing edge, on
+    /// the edges of its sections.
+    void add_leg_loads(int wing) {
+        const Indices &sections = part(wing).sections;
+        double acts_at = mesh(wing)->solver.lifting_line ? 0.25 : 0.75;
+        net.apply(kernel_leg_load, sections.size(),
+                  {{"leg_force", {"p.leg_force", sections}}, {"rho", {"section_rho", sections}}},
+                  {{"force_scale", Source("c.wing_force_scale", Indices(sections.size(), wing))},
+                   {"acts_at", acts_at}},
+                  {{"force_le", {{"leg_force_le", sections}}},
+                   {"force_te", {{"leg_force_te", sections}}}});
+    }
+
+    /// How many samples the model holds of every live polar: the least size that takes those of
+    /// each of its live wings.
+    int live_samples() const {
+        size_t most = 0;
+        for (int wing : paneled)
+            if (is_live(wing)) most = std::max<size_t>(most, mesh(wing)->live.offsets.size());
+        return *std::ranges::lower_bound(AeroMesh::LiveSampling::SIZES, most);
+    }
+
+    /// The kernel of polars of `n_samples` samples.
+    static const compiled_kernel &sampled_polars(int n_samples) {
+        const compiled_kernel *kernels[] = {&kernel_sampled_polars_9, &kernel_sampled_polars_17,
+                                            &kernel_sampled_polars_33, &kernel_sampled_polars_65};
+        const auto &sizes = AeroMesh::LiveSampling::SIZES;
+        return *kernels[std::ranges::find(sizes, n_samples) - sizes.begin()];
     }
 
     /// Each panel of a wing at the deflection of the flap nearest to it.
@@ -1099,10 +1143,10 @@ private:
         const AeroMesh &mesh = *this->mesh(wing);
         const Indices &panels = part(wing).panels;
         if (is_live(wing))
-            return net.apply(kernel_sampled_polars, panels.size(),
+            return net.apply(sampled_polars(live_samples()), panels.size(),
                              {{"alpha", {alpha, panels}}, {"reference", {"p.live_alpha", panels}},
                               {"samples", {"p.live_polars", panels}}},
-                             {{"offsets", mesh.live.all_offsets()}},
+                             {{"offsets", mesh.live.all_offsets(live_samples())}},
                              {{"polar_lines", {{"polar_lines", panels}}}});
         Tables polars = only_for(panels, n_panels, {mesh.alpha_grid, {mesh.cl, mesh.cd, mesh.cm},
                                                     mesh.deflections});
@@ -1156,15 +1200,24 @@ private:
             panel.insert({"alpha", {"alpha", panels}});
             apply_law<Wing>(law("panel", own), of_panels, panel, constants, loads);
         } else {
+            constants.insert({"span_friction", Source("c.wing_span_friction", of_panels)});
             net.apply(unsteady ? kernel_unsteady_panel_load : kernel_panel_load, n, panel,
                       constants, loads);
         }
-        if (flies_by(wing, AeroMode::PRESSURE)) return add_surface_loads(wing, panel);
+        add_leg_loads(wing);
+        if (flies_by(wing, AeroMode::PRESSURE)) {
+            // the surface takes a leg's force by the panels beside it
+            for (std::string edge : {"le", "te"})
+                net.combine("panel_force_" + edge, "leg_force_" + edge,
+                            spread.sections_to_panels);
+            return add_surface_loads(wing, panel);
+        }
         // a rigid wing that holds its forces holds its share of their drag, as its inflow has it
         bool shares_drag = flies_by(wing, AeroMode::DIRECT) && system.wings[wing].body >= 0;
         for (std::string edge : {"le", "te"}) {
             std::string whole = (shares_drag ? "whole_drag_force_" : "strut_force_") + edge;
             net.combine(whole, "panel_force_" + edge, spread.to_struts);
+            net.combine(whole, "leg_force_" + edge, spread.sections_to_struts);
             if (shares_drag)
                 net.apply(kernel_drag_share, n_struts,
                           {{"force_b", {whole, own.struts}},

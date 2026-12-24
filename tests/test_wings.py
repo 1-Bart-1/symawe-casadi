@@ -1,4 +1,5 @@
 import json
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -11,7 +12,7 @@ import test_pressure as pressure
 from conftest import (RIBS, SETTINGS, ribbed_kite, ribbed_mesh, section_coefficients,
                       structure_of)
 from documents import definition, load, rows
-from symawe_casadi import LibraryError, Model, System, VortexSettings
+from symawe_casadi import FlightWarning, LibraryError, Model, System, VortexSettings
 from symawe_casadi.system import read_text
 from v3_run import STATE, V3_VSM, read_flight, run_file
 
@@ -180,13 +181,14 @@ def unlike_kites(**second):
     return kites, [ribbed_mesh(), mesh_again(ribbed_mesh(n_panels=4, coefficients=steeper))]
 
 
-def models_of(kites, meshes, wind=(11.0, 1.5, 2.0)):
-    """The model of some kites in one system, and of each alone."""
+def models_of(kites, meshes, wind=(11.0, 1.5, 2.0), vortex=None):
+    """The model of some kites in one system, and of each alone, the circulation of each kite's
+    wing solved as its own of the settings `vortex` say."""
     settings = json.dumps({**SETTINGS, "environment": {**SETTINGS["environment"],
                                                        "wind_vec": list(wind)}})
-    alones = [Model(system_of_kites([kite], [mesh], settings), CIRCULATION)
-              for kite, mesh in zip(kites, meshes)]
-    return Model(system_of_kites(kites, meshes, settings), CIRCULATION), alones
+    alones = [Model(system_of_kites([kite], [mesh], settings), own)
+              for kite, mesh, own in zip(kites, meshes, vortex or [CIRCULATION] * len(kites))]
+    return Model(system_of_kites(kites, meshes, settings), vortex or CIRCULATION), alones
 
 
 @pytest.mark.parametrize("second", [{}, {"aero_mode": "direct"}])
@@ -215,8 +217,153 @@ def test_two_unlike_kites_each_keep_their_own_loads_and_damping(second):
     assert min(damped) > 0.1
 
 
-def test_a_linearized_model_of_two_kites_answers_as_finite_differences_do():
-    whole, alones = models_of(*unlike_kites(aero_mode="direct"))
+def solved_with(**more):
+    return VortexSettings(relaxation=0.01, rtol=1e-12, max_iterations=20000, **more)
+
+
+OWN = [solved_with(correct_aoa=1, leg_force=1),
+       solved_with(correct_aoa=1, span_friction=1.81e-5, loop=1)]
+"Settings of the circulation that differ between the wings of the `unlike_kites`"
+DT = 0.01
+
+
+def test_each_of_two_unlike_wings_is_solved_as_its_own_settings_say():
+    whole, alones = models_of(*unlike_kites(), vortex=OWN)
+    noise = np.random.default_rng(3)
+    states = [alone.state() for alone in alones]
+    for alone, state in zip(alones, states):
+        alone.part(state, "x.vel")[:] += noise.standard_normal(alone.shape("x.vel"))
+    x = put_together(whole, alones, states, "x.")
+    fields = ["aero_force_b", "aero_moment_b", "force"]
+    wake = {"p.induced_vel": "panels", "p.induced_gap": "panels", "p.leg_force": "sections"}
+    of_whole = whole.evaluate(x, whole.parameters(), *fields, *wake)
+    of_alones = [alone.evaluate(state, alone.parameters(), *fields, *wake)
+                 for alone, state in zip(alones, states)]
+    assert_alike(whole, alones, of_whole, of_alones, fields)
+    assert_alike(whole, alones, whole.rate(x, whole.parameters()),
+                 [alone.rate(state, alone.parameters()) for alone, state in zip(alones, states)],
+                 state_fields(whole))
+    for wing, of_alone in enumerate(of_alones):
+        for field, part in wake.items():
+            np.testing.assert_allclose(of_whole[field][whole.wing_columns(wing, part)],
+                                       of_alone[field], rtol=1e-9, atol=1e-9, err_msg=field)
+        assert np.abs(of_alone["p.induced_gap"]).max() > 0.01
+    on_legs = [of_alone["p.leg_force"] for of_alone in of_alones]
+    assert np.abs(on_legs[0]).max() > 0.01 and not on_legs[1].any()
+    friction = whole.system.wings["wing_b"].span_friction, whole.system.wing.span_friction
+    assert friction == (1.81e-5, 0)
+
+    one_for_all = models_of(*unlike_kites(), vortex=OWN[:1] * 2)[0]
+    second = own_rows(whole, alones[1], "force")
+    forces = [model.evaluate(x, model.parameters(), "force")["force"][second]
+              for model in (whole, one_for_all)]
+    assert np.abs(forces[0] - forces[1]).max() > 1e-4 * np.abs(forces[0]).max()
+    with pytest.raises(LibraryError, match="the system has 2 wings, not 3"):
+        models_of(*unlike_kites(), vortex=OWN + OWN[:1])
+
+    system = system_of_kites(*unlike_kites(), json.dumps(SETTINGS))
+    system.wings["wing_b"].span_friction = 1.81e-5
+    read = [VortexSettings(of=system, wing=wing) for wing in (0, 1)]
+    assert [one.span_friction for one in read] == [0, 1.81e-5]
+    assert VortexSettings(of=system).span_friction == 0  # of the first wing
+    built = Model(system, read).system
+    assert (built.wing.span_friction, built.wings["wing_b"].span_friction) == (0, 1.81e-5)
+
+
+def flown_alike(whole, alones, steps, fields=("p.induced_vel",)):
+    """Fly the model `whole` of two kites and those of each alone for some `steps`, and say
+    whether each kite flew as it did alone; gives the states of the whole."""
+    logs = [model.keep_log(*fields) for model in (whole, *alones)]
+    for model in (whole, *alones):
+        model.start(model.state(), 1e-9, 1e-9)
+    states = whole.fly(steps, DT)
+    of_alones = [alone.fly(steps, DT) for alone in alones]
+    assert_alike(whole, alones, states[-1], [flown[-1] for flown in of_alones],
+                 state_fields(whole), rtol=1e-6, atol=1e-6)
+    for wing, log in enumerate(logs[1:]):
+        for field in fields:
+            np.testing.assert_allclose(logs[0][field][:, whole.wing_columns(wing, "panels")],
+                                       log[field], rtol=1e-6, atol=1e-6, err_msg=field)
+    return states
+
+
+@pytest.mark.parametrize("aero_solve", ["now", "lagged"])
+def test_two_unlike_kites_solved_at_intervals_fly_as_each_does_alone(aero_solve):
+    whole, alones = models_of(*unlike_kites(), vortex=OWN)
+    for model in (whole, *alones):
+        model.aero_solve = aero_solve
+        model.run.aero_interval = 3
+    states = flown_alike(whole, alones, 7)
+    held = whole.log["p.induced_vel"]
+    assert np.array_equal(held[1], held[2]) and not np.array_equal(held[2], held[3])
+    every_step = models_of(*unlike_kites(), vortex=OWN)[0]
+    every_step.start(every_step.state(), 1e-9, 1e-9)
+    assert abs(every_step.fly(7, DT)[-1] - states[-1]).max() > 1e-6
+
+
+def test_two_unlike_kites_keep_their_last_solves_through_a_lull_as_each_does_alone():
+    few = [VortexSettings(relaxation=0.1, rtol=1e-12, max_iterations=190)] * 2
+    whole, alones = models_of(*unlike_kites(), vortex=few)
+    for model in (whole, *alones):
+        model.run.aero_keep_last = True
+        model.run.min_wind = 0  # so that the wings have a wake to solve in the lull as well
+    flown_alike(whole, alones, 3)
+    for model in (whole, *alones):
+        model.system.environment.wind_ground[:] *= 1e-9  # a lull that so few iterations miss
+        with pytest.warns(FlightWarning, match="goes by the last that did not: .*did not conv"):
+            model.fly(2, DT)
+    logs = [model.log["p.induced_vel"] for model in (whole, *alones)]
+    assert_alike(whole, alones, whole.present_state(),
+                 [alone.present_state() for alone in alones], state_fields(whole),
+                 rtol=1e-6, atol=1e-6)
+    for wing, log in enumerate(logs[1:]):
+        kept = logs[0][:, whole.wing_columns(wing, "panels")]
+        np.testing.assert_allclose(kept, log, rtol=1e-6, atol=1e-6)
+        assert np.array_equal(kept[2], kept[4]) and np.abs(kept[4]).max() > 1e-3
+
+
+def test_of_two_wings_only_the_one_that_starts_from_its_last_solve_remembers_it():
+    loose = dict(rtol=1e-3, relaxation=0.1)
+    own = [VortexSettings(**loose), VortexSettings(**loose, from_last=0)]
+    whole, fresh = (models_of(*unlike_kites(), vortex=own)[0] for _ in range(2))
+    x, calm = whole.state(), whole.parameters()
+    gust = calm.copy()
+    whole.part(gust, "p.wind_ground")[:] *= 1.5
+    after = [whole.evaluate(x, p, "p.induced_vel")["p.induced_vel"] for p in (gust, calm)][1]
+    alone = fresh.evaluate(x, calm, "p.induced_vel")["p.induced_vel"]
+    first, second = (whole.wing_columns(wing, "panels") for wing in (0, 1))
+    assert np.array_equal(after[second], alone[second])
+    assert not np.array_equal(after[first], alone[first])
+
+
+@pytest.mark.parametrize("aero_solve", Model.AERO_SOLVES)
+def test_a_simulation_of_two_unlike_kites_goes_on_from_a_file_to_the_last_bit(
+        tmp_path, aero_solve):
+    def kites():
+        model = models_of(*unlike_kites(), vortex=OWN)[0]
+        model.aero_solve = aero_solve
+        model.keep_log("p.induced_vel", "p.leg_force")
+        return model
+
+    whole, first, resumed, restarted = kites(), kites(), kites(), kites()
+    p, steps = whole.parameters(), np.zeros((9, 2))
+    states = whole.simulate(None, p, steps, dt=DT)
+    first.simulate(None, p, steps[:5], dt=DT)
+    first.save_flight(tmp_path / "flight.json")
+    resumed.load_flight(tmp_path / "flight.json")
+    assert np.array_equal(resumed.simulate(None, p, steps[5:], dt=DT, go_on=True), states[5:])
+    for field in ("p.induced_vel", "p.leg_force"):
+        assert np.array_equal(resumed.log[field], whole.log[field][5:])
+    for wing in (0, 1):
+        wake = whole.log["p.induced_vel"][:, whole.wing_columns(wing, "panels")]
+        assert np.ptp(wake, axis=0).max() > 1e-6
+    restarted.load_flight(tmp_path / "flight.json")
+    assert not np.array_equal(restarted.simulate(None, p, steps[5:], dt=DT), states[5:])
+
+
+@pytest.mark.parametrize("own", [False, True])
+def test_a_linearized_model_of_two_kites_answers_as_finite_differences_do(own):
+    whole, alones = models_of(*unlike_kites(aero_mode="direct"), vortex=OWN if own else None)
     x, p = whole.state(), whole.parameters()
     dx, dp = np.zeros_like(x), np.zeros_like(p)
     noise = np.random.default_rng(5)
@@ -612,6 +759,26 @@ def test_two_kites_are_found_flying_crosswind_each_about_its_own_base(v3_pair):
         np.testing.assert_allclose(steered[0][mine], steered[1], rtol=1e-4, atol=1e-6)
         others = np.delete(steered[0], mine, axis=0)
         assert not others.any() and steered[1].any()
+
+
+def test_a_warning_of_live_polars_names_the_wing_it_is_of():
+    kites, meshes = pressed_kites("pressure", contour=live_polars.symmetric_contour())
+    settings = json.dumps({**SETTINGS, "environment": {**SETTINGS["environment"],
+                                                       "wind_vec": IN_FRAME}})
+    system = system_of_kites(kites, meshes, settings)
+    system.use_live_polars("large")
+    model = Model(system, CIRCULATION)
+    x = model.state()
+    for k in range(len(RIBS)):
+        for j, bent in zip((0, 1, 2, "te"), live_polars.BENT):  # six times, of a chord of 0.8
+            model.row(x, "x.pos", f"rib{k}_{j}_b")[:] += pressure.TURNED.apply(
+                [0, 0, 6 * 0.8 * live_polars.CHORD * bent])
+    model.start(x)
+    with warnings.catch_warnings(record=True) as told:
+        warnings.simplefilter("always")
+        model.fly(2, DT)
+    told = [str(one.message) for one in told if "trained on" in str(one.message)]
+    assert len(told) == 1 and told[0].startswith('the live polars of the wing "wing_b" are of')
 
 
 TWO_KITES = Path(__file__).parent / "data" / "two_kites"

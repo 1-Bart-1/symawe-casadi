@@ -2,6 +2,7 @@
 /// follows it, and its panels' aerodynamics.
 #include <functional>
 
+#include "../vsm/kernels/vortex.hpp"
 #include "components.hpp"
 #include "kernel.hpp"
 
@@ -193,33 +194,37 @@ const Define deflected_polars{{
     }}};
 
 constexpr double MIN_COEFFICIENT_WIND = 0.5; ///< [m/s]
-constexpr int N_SAMPLES = 9; ///< of a live polar
-
-/// The lines of polars sampled at the `offsets` [rad] from a `reference` angle of attack, level
-/// beyond them.
-const Define sampled_polars{{
-    "sampled_polars",
-    {{"alpha"}, {"reference"}, {"samples", 3 * N_SAMPLES}},
-    {{"offsets", N_SAMPLES}},
-    [](const Symbols &q) -> std::vector<Output> {
-        SX offsets = q["offsets"], beyond = q["alpha"] - q["reference"] > offsets;
-        SX samples = reshape(q["samples"], N_SAMPLES, 3);
-        std::vector<SX> lines;
-        for (int table = 0; table < 3; table++) {
-            SX slope = 0, at = samples(0, table) * (1 - beyond(0))
-                               + samples(N_SAMPLES - 1, table) * beyond(N_SAMPLES - 1);
-            for (int k = 0; k + 1 < N_SAMPLES; k++) {
-                SX within = beyond(k) - beyond(k + 1);
-                SX rise = (samples(k + 1, table) - samples(k, table))
-                          / (offsets(k + 1) - offsets(k));
-                slope += within * rise;
-                at += within * (samples(k, table) - rise * offsets(k));
+/// The lines of polars sampled at `n_samples` `offsets` [rad] from a `reference` angle of
+/// attack, level beyond them.
+Define sampled_polars(int n_samples) {
+    return Define{{
+        "sampled_polars_" + std::to_string(n_samples),
+        {{"alpha"}, {"reference"}, {"samples", 3 * n_samples}},
+        {{"offsets", n_samples}},
+        [n_samples](const Symbols &q) -> std::vector<Output> {
+            SX offsets = q["offsets"], beyond = q["alpha"] - q["reference"] > offsets;
+            SX samples = reshape(q["samples"], n_samples, 3);
+            std::vector<SX> lines;
+            for (int table = 0; table < 3; table++) {
+                SX slope = 0, at = samples(0, table) * (1 - beyond(0))
+                                   + samples(n_samples - 1, table) * beyond(n_samples - 1);
+                for (int k = 0; k + 1 < n_samples; k++) {
+                    SX within = beyond(k) - beyond(k + 1);
+                    SX rise = (samples(k + 1, table) - samples(k, table))
+                              / (offsets(k + 1) - offsets(k));
+                    slope += within * rise;
+                    at += within * (samples(k, table) - rise * offsets(k));
+                }
+                lines.push_back(at - slope * q["reference"]);
+                lines.push_back(slope);
             }
-            lines.push_back(at - slope * q["reference"]);
-            lines.push_back(slope);
-        }
-        return {{"polar_lines", vertcat(lines)}};
-    }}};
+            return {{"polar_lines", vertcat(lines)}};
+        }}};
+}
+
+/// One for each of `AeroMesh::LiveSampling::SIZES`.
+const Define sampled_polars_9 = sampled_polars(9), sampled_polars_17 = sampled_polars(17),
+             sampled_polars_33 = sampled_polars(33), sampled_polars_65 = sampled_polars(65);
 
 /// The angle of a flap at the middle one of three points.
 const Define flap_of_points{{
@@ -250,11 +255,12 @@ const std::vector<Quantity> PANEL_WIND = [] {
     inputs.push_back({"polar_lines", 6});
     return inputs;
 }();
-const std::vector<Quantity> PANEL_CONSTANTS = {{"force_scale"}};
+const std::vector<Quantity> PANEL_CONSTANTS = {{"force_scale"}, {"span_friction"}};
 
 /// The panel's forces with its polars read where its angle of attack lacks `deficiency` [rad],
 /// turned by the angle of attack in the flow `induced_gap` further, and the moment coefficient
-/// `more_cm` on top.
+/// `more_cm` on top. In air of the dynamic viscosity `span_friction` [Pa s], unless that is 0,
+/// the flow along the span adds its friction, as drag and along the span.
 std::vector<Output> panel_load_of(const Symbols &q, const SX &deficiency,
                                   const std::function<SX(const PanelAxes &)> &more_cm) {
     PanelAxes panel = axes_of(q);
@@ -264,10 +270,18 @@ std::vector<Output> panel_load_of(const Symbols &q, const SX &deficiency,
         return lines(2 * k) + lines(2 * k + 1) * (alpha - deficiency);
     };
     SX direction = panel_angle_of_attack(panel, inflow + q["induced_gap"]);
+    SX is_viscous = q["span_friction"] > 0;
+    auto [friction_drag, friction_span] = vortex::spanwise_friction(
+        smooth_norm(cross(inflow, panel.y)), dot(inflow, panel.y), panel.chord, q["rho"],
+        q["span_friction"] + !is_viscous);
     auto [force_le, force_te] =
-        panel_forces(panel, inflow, q["rho"], direction, coefficient(0), coefficient(1),
+        panel_forces(panel, inflow, q["rho"], direction, coefficient(0),
+                     coefficient(1) + is_viscous * friction_drag,
                      coefficient(2) + more_cm(panel), q["force_scale"]);
-    return {{"force_le", force_le}, {"force_te", force_te}};
+    SX along_span = is_viscous * friction_span
+                    * panel_unit_force(panel, inflow, q["rho"], q["force_scale"]) * panel.y;
+    return {{"force_le", force_le + 0.75 * along_span},
+            {"force_te", force_te + 0.25 * along_span}};
 }
 
 const Define panel_load{{
@@ -289,6 +303,15 @@ const Define unsteady_panel_load{{
             return flow_curvature_moment(panel, q["inflow"] + q["induced_vel"],
                                          panel_pitch_rate(panel, q["inflow_gap"]));
         });
+    }}};
+
+/// The force [N] on a section's leg from the bound vortex to the trailing edge, `leg_force` over
+/// the air's density, as it loads the section's edges from the share `acts_at` of its chord.
+const Define leg_load{{
+    "leg_load", {{"leg_force", 3}, {"rho"}}, {{"force_scale"}, {"acts_at"}},
+    [](const Symbols &q) -> std::vector<Output> {
+        SX force = q["force_scale"] * q["rho"] * q["leg_force"];
+        return {{"force_le", (1 - q["acts_at"]) * force}, {"force_te", q["acts_at"] * force}};
     }}};
 
 /// The numbers of tables over the angle of attack `alpha` and the `deflection` [rad], from the

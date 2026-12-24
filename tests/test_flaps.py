@@ -110,6 +110,32 @@ def test_a_flapped_wing_is_linearized_through_deflection_and_circulation(aero_mo
     assert np.abs(found - expected).max() < 1e-5 * np.abs(expected).max()
 
 
+def test_a_flapped_wing_past_stall_is_smoothed_along_its_span_and_linearized_through_that():
+    stall = np.radians(12.0)
+
+    def stalling(alpha, delta):
+        lift, drag, moment = section_coefficients(alpha, delta)
+        return lift - 13.75 * np.sin(alpha) * np.maximum(np.abs(alpha) - stall, 0), drag, moment
+
+    steep = (12.0 * np.cos(np.radians(28.0)), 1.0, 12.0 * np.sin(np.radians(28.0)))
+    settings = dict(relaxation=0.1, rtol=1e-12, max_iterations=20000, loop=2)
+    rough, smooth = (hinged(VortexSettings(viscosity=factor, **settings), wind=steep,
+                            mesh=ribbed_mesh(delta=DELTAS, coefficients=stalling))
+                     for factor in (0.0, 0.035))
+    x, p = with_flaps_at(smooth, [0.1, -0.05, 0.12]), smooth.parameters()
+    wakes = [model.evaluate(x, p, "alpha", "p.induced_vel") for model in (rough, smooth)]
+    assert all((wake["alpha"] > stall).sum() >= 3 for wake in wakes)
+    induced = [wake["p.induced_vel"] for wake in wakes]
+    assert np.abs(induced[1] - induced[0]).max() > 1e-3 * np.abs(induced[0]).max()
+    # the viscosity evens the circulation out along the span, and with it what it induces
+    assert np.ptp(induced[1][:, 2]) < np.ptp(induced[0][:, 2])
+    dx = np.zeros_like(x)
+    smooth.part(dx, "x.pos")[1:] = np.random.default_rng(2).standard_normal((10, 3))
+    found = smooth.linearize(x, p)[0] @ dx
+    expected = (smooth.rate(x + 1e-6 * dx, p) - smooth.rate(x - 1e-6 * dx, p)) / 2e-6
+    assert np.abs(found - expected).max() < 1e-5 * np.abs(expected).max()
+
+
 def test_a_flap_needs_three_points_or_two_bodies():
     station = {**FLAPS[0], "flap_points": ["rib0_0", "rib0_te"]}
     with pytest.raises(LibraryError, match="flap_points must have 3 items"):

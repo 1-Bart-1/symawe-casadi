@@ -333,36 +333,47 @@ struct VortexOptions
     newton_iterations::Cint
     pseudo_time_step::Cdouble
     newton_falls_back::Cint
+    atol::Cdouble
     from_last::Cint
+    leg_force::Cint
+    span_friction::Cdouble
 end
 
 """
-    VortexSettings(system=nothing; settings...)
+    VortexSettings(system=nothing; wing=nothing, settings...)
 
-How a wing's circulation is solved. `relaxation` is the factor of each update, 0 for 0.8 of
-the largest that is stable in attached flow, `rtol` the unrelaxed change to stop at over the
-largest circulation or `smallest_circulation` [m^2/s], `max_iterations` those allowed and
-`core_fraction` the core radius of a bound vortex over its length. `loop` is 0 for relaxed
-fixed-point iteration, 1 for the same accelerated (Anderson, mixing `anderson_depth` updates
-and taking the share `anderson_mixing` of that) and 2 for Newton's method (of
-`newton_iterations` and a `pseudo_time_step` where it stalls); with `anderson_falls_back` or
-`newton_falls_back` the relaxed loop follows where they fail, and a relaxed loop that fails
-runs once more with half the relaxation or the stable one. A loop stops where the change has
+How a wing's circulation is solved. `relaxation` is the factor of each update of the relaxed
+loop, 0 for 0.8 of the largest that is stable in attached flow, `rtol` the unrelaxed change
+to stop at over the largest circulation or `smallest_circulation` [m^2/s], `max_iterations`
+those allowed and `core_fraction` the core radius of a bound vortex over its length. `loop`
+is 0 for relaxed fixed-point iteration, 1 for the same accelerated (Anderson, mixing
+`anderson_depth` updates and taking the share `anderson_mixing` of that) and 2 for Newton's
+method (of `newton_iterations` and a `pseudo_time_step` where it stalls, which may also stop
+at a change of `atol` [m^2/s] on top of `rtol`), both with a relaxation of 0.03 as in
+VortexStepMethod.jl; with `anderson_falls_back` or `newton_falls_back` the relaxed loop
+follows where they fail, and a relaxed loop that fails runs once more with half the
+relaxation or the stable one. What a loop finds counts only where every panel induces less
+than the inflow it meets. A loop stops where the change has
 not fallen by the share `improvement` in `patience` iterations, 0 for never. `viscosity` is
 the factor of the artificial viscosity along the span where a panel is past stall, 0 for
 none. A solve starts from the circulation of the last one unless `from_last` is 0, and with
 `elliptic_start` one from no circulation starts from an elliptic one. With `lifting_line`
 the panels see the flow at their aerodynamic centres, of the trailed vortices alone, and
 with `correct_aoa` the forces turn by the angle of attack at the aerodynamic centres, in the
-flow of the curved bound vortex as well. What is not given takes the library's default, or
-with a `system` what the `solver_settings` of its wing's VortexStepMethod settings say.
+flow of the curved bound vortex as well. With `leg_force` the vortices' legs from the bound
+vortex to the trailing edge carry their force, and in air of the dynamic viscosity
+`span_friction` [Pa s], unless that is 0, the flow along the span adds to the friction of
+the panels. What is not given takes the library's default, or with a `system` what the
+`solver_settings` of the VortexStepMethod settings of its wing `wing`, from 1, say: without
+one, of the first wing that has a mesh.
 """
 struct VortexSettings
     options::VortexOptions
-    function VortexSettings(system=nothing; given...)
+    function VortexSettings(system=nothing; wing=nothing, given...)
         defaults = isnothing(system) ?
             (@ccall library.symawe_default_vortex_settings()::VortexOptions) :
-            @ccall library.symawe_vortex_settings_of(system::Ptr{Cvoid})::VortexOptions
+            @ccall library.symawe_vortex_settings_of(system::Ptr{Cvoid},
+                (isnothing(wing) ? -1 : wing - 1)::Cint)::VortexOptions
         names = fieldnames(VortexOptions)
         issubset(keys(given), names) || throw(ArgumentError("the settings are $names"))
         return new(VortexOptions((get(given, n, getfield(defaults, n)) for n in names)...))
@@ -375,9 +386,10 @@ end
 The model x' = f(x, p) of a [`System`](@ref), which later changes of the system do not
 reach.
 
-With [`VortexSettings`](@ref) as `vortex` the wing's circulation is solved wherever the
-model is evaluated and at the start of every step; without, the parameters `p.induced_vel`,
-`p.chord_weight` and `p.induced_gap` give its effect.
+With [`VortexSettings`](@ref) as `vortex`, one for all wings or a vector of one for each
+wing of the system in turn, the wings' circulation is solved wherever the model is evaluated
+and at the start of every step; without, the parameters `p.induced_vel`, `p.chord_weight`,
+`p.induced_gap` and `p.leg_force` give its effect.
 
 The model's quantities are [`fields`](@ref) by name: `x.*` make up the state, `p.*` the
 parameters, `c.*` further constants and `d.*` the state's rate. A model is used by one task
@@ -406,9 +418,10 @@ mutable struct Model <: Handle
 end
 
 function Model(system::System; vortex=nothing, aero_solve=:now)
-    options = isnothing(vortex) ? C_NULL : Ref(vortex.options)
-    model = Model(@ccall library.symawe_build_model(
-        system::Ptr{Cvoid}, options::Ptr{VortexOptions})::Ptr{Cvoid})
+    each = isnothing(vortex) ? () : vortex isa VortexSettings ? (vortex,) : vortex
+    options = VortexOptions[one.options for one in each]
+    model = Model(@ccall library.symawe_build_model(system::Ptr{Cvoid},
+        options::Ptr{VortexOptions}, length(options)::Cint)::Ptr{Cvoid})
     model.aero_solve = aero_solve
     return model
 end
