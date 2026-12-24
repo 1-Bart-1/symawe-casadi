@@ -36,6 +36,16 @@ class Model:
                                     np.intc)
         "Indices of the points that `x.pos` and `x.vel` hold."
         library.symawe_free_points(handle, self.free_points)
+        n_segments, _ = self.shape("p.rest_length")
+        self.segment_points = np.zeros((n_segments, 2), np.intc)
+        "Indices of the two points that each segment joins."
+        library.symawe_segment_points(handle, self.segment_points)
+        self.segment_winches = np.zeros(n_segments, np.intc)
+        "Index of the winch whose tether each segment belongs to, -1 where it has none."
+        library.symawe_segment_winches(handle, self.segment_winches)
+        self.tube_bodies = np.zeros((library.symawe_n_tubes(handle), 2), np.intc)
+        "Indices of the two bodies that each tube joins."
+        library.symawe_tube_bodies(handle, self.tube_bodies)
 
     def copy(self):
         """Another model of the same system, sharing what does not change."""

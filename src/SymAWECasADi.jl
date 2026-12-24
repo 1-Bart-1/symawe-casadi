@@ -10,9 +10,11 @@ using SparseArrays
 
 export System, read_system, write_system, component_names, split_lines!, split_tubes!,
     remove_wing!
-export Model, VortexSettings, fields, free_points, state, parameters, part
+export Model, VortexSettings, fields, free_points, segment_points, segment_winches,
+    tube_bodies, state, parameters, part
 export evaluate, rate, linearize, find_trim, start!, step!, fly!, set_timed!, statistics
 export Wing, solve!, sensitivity, coefficients
+export plot_kite, plot_flight, plot_circulation
 
 const library = joinpath(dirname(@__DIR__), "deps", "usr", "lib", "libsymawe_casadi.so")
 
@@ -221,6 +223,41 @@ function free_points(model::Model)
     points = zeros(Cint, layout(model, "x.pos")[2])
     checked(@ccall library.symawe_free_points(model::Ptr{Cvoid}, points::Ptr{Cint})::Cint)
     return Int.(points) .+ 1
+end
+
+"""
+    segment_points(model)
+
+The indices of the two points that each segment joins, (2, segments).
+"""
+function segment_points(model::Model)
+    points = zeros(Cint, 2, layout(model, "p.rest_length")[2])
+    checked(@ccall library.symawe_segment_points(model::Ptr{Cvoid},
+                                                 points::Ptr{Cint})::Cint)
+    return Int.(points) .+ 1
+end
+
+"""
+    segment_winches(model)
+
+The index of the winch whose tether each segment belongs to, 0 where it has none.
+"""
+function segment_winches(model::Model)
+    winches = zeros(Cint, layout(model, "p.rest_length")[2])
+    checked(@ccall library.symawe_segment_winches(model::Ptr{Cvoid},
+                                                  winches::Ptr{Cint})::Cint)
+    return Int.(winches) .+ 1
+end
+
+"""
+    tube_bodies(model)
+
+The indices of the two bodies that each tube joins, (2, tubes).
+"""
+function tube_bodies(model::Model)
+    bodies = zeros(Cint, 2, @ccall library.symawe_n_tubes(model::Ptr{Cvoid})::Cint)
+    checked(@ccall library.symawe_tube_bodies(model::Ptr{Cvoid}, bodies::Ptr{Cint})::Cint)
+    return Int.(bodies) .+ 1
 end
 
 """
@@ -502,5 +539,34 @@ function coefficients(wing::Wing, rho, reference_point, area; spanwise=(0, 1, 0)
         found::Ptr{Cdouble})::Cint)
     return NamedTuple{(:cl, :cd, :cs, :cmx, :cmy, :cmz)}(found)
 end
+
+# ---- plots, drawn by the extension on MakieControlPlots ----
+
+"""
+    plot_kite(model, x, p; whole=false)
+
+A figure of the system at the state `x` and parameters `p`: its lines by their tension, its
+tubes and its wing's panels. A tether that a winch reels, which dwarfs the kite, is left out
+unless `whole`. Needs `using MakieControlPlots`.
+"""
+function plot_kite end
+
+"""
+    plot_flight(model, parameters, states, duration; point=nothing)
+
+A figure of the flight whose `states` [`fly!`](@ref) gave for these `parameters` and steps
+of `duration` [s]: the path of the wing, or of the point of index `point`, its height, the
+largest tension in each winch's tether and the wing's angles of attack. A system without a
+wing needs the `point`. Needs `using MakieControlPlots`.
+"""
+function plot_flight end
+
+"""
+    plot_circulation(wing, le, te)
+
+A figure of the circulation and induced velocity last solved of a [`Wing`](@ref), along the
+span of its section edges `le` and `te` [m]. Needs `using MakieControlPlots`.
+"""
+function plot_circulation end
 
 end

@@ -37,6 +37,7 @@ WRAPPERS = {
     "Python package": [f"python/symawe_casadi/{name}.py"
                        for name in ("__init__", "library", "system", "model", "wing")],
     "Julia package": ["src/SymAWECasADi.jl"],
+    "Julia plots": ["ext/SymAWECasADiMakieExt.jl"],
 }
 JULIA_VSM = {"Vortex-Step-Method": ["filament.jl", "wake.jl", "panel.jl", "panel_aerodynamics.jl",
                                     "body_aerodynamics.jl", "solver.jl"]}

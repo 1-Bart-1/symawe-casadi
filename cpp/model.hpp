@@ -33,6 +33,12 @@ public:
     const std::vector<double> &initial_state() const { return plan->initial_state; }
     const std::vector<double> &initial_parameters() const { return plan->initial_parameters; }
     const Indices &free_points() const { return plan->free_points; }
+    /// The two points each segment joins, one pair after the other.
+    const Indices &segment_points() const { return plan->segment_points; }
+    /// The winch whose tether each segment belongs to, -1 where it has none.
+    const Indices &segment_winches() const { return plan->segment_winches; }
+    /// The two bodies each tube joins, one pair after the other.
+    const Indices &tube_bodies() const { return plan->tube_bodies; }
 
     /// Find every field of the network at the state `x` and parameters `p`, for `read`.
     void evaluate(const VectorXd &x, const VectorXd &p);
@@ -79,7 +85,7 @@ private:
         std::shared_ptr<const VortexPlan> vortex;
         Indices section_stages; ///< those the wing's flow depends on
         std::vector<double> initial_state, initial_parameters;
-        Indices free_points, moving_bodies;
+        Indices free_points, moving_bodies, segment_points, segment_winches, tube_bodies;
         Planned rate_by_parameters, sections_by_state;
     };
 

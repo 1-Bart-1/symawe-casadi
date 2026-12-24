@@ -67,6 +67,9 @@ end
         n_tubes = length(component_names(system, "tubes"))
         remove_wing!(split_tubes!(split_lines!(system, 2), 3))
         @test length(component_names(system, "tubes")) == 3n_tubes
+        joined = tube_bodies(Model(system))
+        @test size(joined) == (2, 3n_tubes)
+        @test extrema(joined) == (1, length(component_names(system, "bodies")))
         mktempdir() do directory
             path = write_system(joinpath(directory, "beam.yml"), system, "beam")
             read_back = read_system(path, joinpath(V3, "v3_settings.yml"))
@@ -85,6 +88,8 @@ end
                        data: [[line, [top, end], 1.0, 0.004, line]]}
             """, settings)
         model = Model(hanging)
+        @test segment_points(model) == [1; 2;;]
+        @test segment_winches(model) == [0]
         x = find_trim(model, state(model), parameters(model))
         @test maximum(abs, rate(model, x, parameters(model))) < 1e-6
         out = evaluate(model, x, parameters(model), "tension")
@@ -112,6 +117,12 @@ end
         @test 0.7 * 2π / (1 + 2 / 10) < found.cl / 0.1 < 2π
         @test abs(found.cs) < 1e-10
         @test size(sensitivity(wing)) == (4n, 9n + 6)
+    end
+
+    @testset "the package loads no plotting library" begin
+        @test isnothing(Base.get_extension(SymAWECasADi, :SymAWECasADiMakieExt))
+        @test !any(contains("Makie"), string.(keys(Base.loaded_modules)))
+        @test_throws MethodError plot_kite(nothing, nothing, nothing)
     end
 
     if VERSION >= v"1.11"

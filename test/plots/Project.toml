@@ -1,0 +1,14 @@
+[deps]
+JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
+MakieControlPlots = "6d616b69-6563-4f6e-8472-6f6c706c6f74"
+SymAWECasADi = "8825b5f1-1523-4a40-a010-134de28e6172"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[sources]
+SymAWECasADi = {path = "../.."}
+
+[compat]
+JSON = "0.21, 1"
+MakieControlPlots = "0.1.30"
+Test = "1"
+julia = "1.12"

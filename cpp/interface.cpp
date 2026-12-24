@@ -180,6 +180,23 @@ int symawe_free_points(const symawe_model *model, int *points) {
     return 0;
 }
 
+int symawe_n_tubes(const symawe_model *model) { return model->model.tube_bodies().size() / 2; }
+
+int symawe_segment_points(const symawe_model *model, int *points) {
+    std::ranges::copy(model->model.segment_points(), points);
+    return 0;
+}
+
+int symawe_segment_winches(const symawe_model *model, int *winches) {
+    std::ranges::copy(model->model.segment_winches(), winches);
+    return 0;
+}
+
+int symawe_tube_bodies(const symawe_model *model, int *bodies) {
+    std::ranges::copy(model->model.tube_bodies(), bodies);
+    return 0;
+}
+
 int symawe_evaluate(symawe_model *model, const double *x, const double *p) {
     return succeeds([&] {
         Model &of = model->model;

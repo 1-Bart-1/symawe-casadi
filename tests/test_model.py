@@ -86,6 +86,15 @@ def test_copies_of_a_model_fly_apart_in_threads(line):
     np.testing.assert_array_equal(at_once, in_turn)
 
 
+def test_each_segment_joins_its_two_points_and_knows_its_winch():
+    tethers = [dict(name="held", segments=["0"]), dict(name="reeled", segments=["1", "2"])]
+    winches = [dict(name="winch", tethers=["reeled"], winch_point="3")]
+    model = Model(hanging_line(3, tethers=tethers, winches=winches))
+    assert model.segment_points.tolist() == [[0, 1], [1, 2], [2, 3]]
+    assert model.segment_winches.tolist() == [-1, 0, 0]
+    assert model.tube_bodies.shape == (0, 2)
+
+
 def test_state_and_parameters_take_their_parts_by_name(line):
     model = Model(line)
     x = model.state(vel=np.arange(30.0).reshape(10, 3))

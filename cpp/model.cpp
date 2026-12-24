@@ -18,6 +18,14 @@ Model::Plan::Plan(const KiteSystem &system, std::optional<VortexSettings> settin
       initial_state(symawe::initial_state(system, network)),
       initial_parameters(symawe::initial_parameters(system, network)),
       free_points(symawe::free_points(system)) {
+    for (const Segment &segment : system.segments)
+        segment_points.insert(segment_points.end(), {segment.src, segment.dst});
+    segment_winches.assign(system.segments.size(), -1);
+    for (size_t k = 0; k < system.winches.size(); k++)
+        for (int segment : system.tethers[system.winches[k].tether].segments)
+            segment_winches[segment] = k;
+    for (const Tube &tube : system.tubes)
+        tube_bodies.insert(tube_bodies.end(), {tube.body_a, tube.body_b});
     for (size_t k = 0; k < system.bodies.size(); k++)
         if (!system.bodies[k].fixed) moving_bodies.push_back(k);
     if (!settings) return;

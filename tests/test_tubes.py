@@ -46,6 +46,10 @@ def test_split_cantilever_bends_as_one_built_that_fine():
     assert np.allclose(*tips, rtol=0, atol=1e-9)
 
 
+def test_each_tube_joins_its_two_bodies():
+    assert Model(cantilever(3)).tube_bodies.tolist() == [[0, 1], [1, 2], [2, 3]]
+
+
 def test_free_tube_falls_as_fast_as_the_point_riding_it():
     rider = dict(name="rider", pos_ENU=[0.5 * LENGTH, 0, 0], tube="tube_0", extra_mass=TIP_MASS)
     model = Model(cantilever(1, clamped=False, riders=[rider]))
