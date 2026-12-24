@@ -5,7 +5,7 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 from conftest import HIGH, SETTINGS, ribbed_mesh, ribbed_wing, system_of
-from symawe_casadi import Model
+from symawe_casadi import LibraryError, Model
 from symawe_casadi.components import property_names
 from test_flaps import CIRCULATION, DELTAS, FLAPS
 from test_rigid_wing import ALPHA, CD, CL, wing_of
@@ -110,6 +110,20 @@ def rigid(mode, **more):
                 dynamics_type="RIGID_DYNAMICS", **more)
 
 
+def twisted():
+    """A wing whose first rib is twisted against the others."""
+    system = wing()
+    system.points["rib0_te"].pos += TURNED.apply([0.1, 0, 0.2])
+    return system
+
+
+def controlled(set_length):
+    """Lines whose winch reels to a length it is not at."""
+    system = lines(dynamics=CASCADED)
+    system.winches[0].set_length = set_length
+    return system
+
+
 def plates():
     polar = dict(mass=1.0, alpha_cl=ALPHA.tolist(), cl_list=CL.tolist(),
                  alpha_cd=ALPHA.tolist(), cd_list=CD.tolist())
@@ -122,9 +136,10 @@ def plates():
 SYSTEMS = {
     "lines": lines,
     "lines in a wind per point": lambda: lines("per_point"),
-    "lines of a length controller": lambda: lines(dynamics=CASCADED),
+    "lines of a length controller": lambda: controlled(1.7),
+    "lines of a length controller at its speed": lambda: controlled(2.2),
     "tube": tube, "springs": lambda: tube("elastic"),
-    "wing": wing, "wing of held forces": lambda: wing("direct"),
+    "wing": wing, "twisted wing": twisted, "wing of held forces": lambda: wing("direct"),
     "wing in a wind per point": lambda: ribbed_wing(
         TURNED, ribbed_mesh(), conditions={"wind_field": "per_point"}),
     "wing in unsteady flow": lambda: wing(unsteady=UNSTEADY),
@@ -183,10 +198,15 @@ def another(value, name):
     return new / np.linalg.norm(new) if name in ("quat", "spanwise", "axis") else new
 
 
+"The coefficients a linearized wing holds, by the area and chord of the wing as it was built."
+SCALED = ("solved_coefficients", "aero_coefficients")
+
+
 def everything(model, x=None, p=None):
-    """All that the model works out, by default at its own state and parameters."""
+    """All that the model works out but what is `SCALED`, by default at its own state and
+    parameters."""
     return model.evaluate(x, p, *(field for field in model.fields
-                                  if field[:2] not in ("x.", "p.", "c.")))
+                                  if field[:2] not in ("x.", "p.", "c.") and field not in SCALED))
 
 
 def settable(model):
@@ -236,6 +256,9 @@ def rebuilt(make, model, kind, index, name, value):
         if name in ("anchor_a", "anchor_b") and is_settable(here, "rest_length"):
             here.rest_length = one_of(model.system, kind, index).rest_length
         setattr(here, name, value)
+    for flap, flown in zip(system.flaps, model.system.flaps):
+        if not (kind, name) == ("flaps", "rest_angle"):
+            flap.rest_angle = flown.rest_angle
     for k, rider in enumerate(model.system.points):
         if is_settable(rider, "tube_frac"):
             given = {"tube_frac": rider.tube_frac, "tube_offset": rider.tube_offset}
@@ -326,9 +349,8 @@ def test_what_cannot_change_is_refused_with_the_reason():
             (slack, "rest_length", 1.0, "tether"), (slack, "tension", 1.0, "cannot be changed"),
             (point, "fixed", True, "is part of what a model is built as"),
             (point, "name", "other", "is part of what a model is built as"),
-            (slack, "stiffness", 1.0, "have no stiffness"),
-            (model.system.environment, "profile_law", 7, "profile law")):
-        with pytest.raises((AttributeError, ValueError), match=reason):
+            (slack, "stiffness", 1.0, "have no stiffness")):
+        with pytest.raises(AttributeError, match=reason):
             setattr(component, name, value)
     with pytest.raises(ValueError, match="read-only"):
         point.acc[0] = 1.0
@@ -338,6 +360,9 @@ def test_what_cannot_change_is_refused_with_the_reason():
         model.system.points["nowhere"]
     with pytest.raises(IndexError):
         model.system.points[3]
+    model.system.environment.profile_law = 7
+    with pytest.raises(LibraryError, match="profile law"):
+        model.step(0.01)
 
 
 def test_a_system_is_not_reshaped_under_arrays_in_use():
@@ -346,7 +371,8 @@ def test_a_system_is_not_reshaped_under_arrays_in_use():
     with pytest.raises(BufferError):
         system.split_lines(2)
     del pos
-    assert len(system.split_lines(2).segments) == 8
+    system.split_lines(2)
+    assert len(system.segments) == 6
 
 
 @pytest.mark.parametrize("make", [lines, SYSTEMS["wing in unsteady flow"],
