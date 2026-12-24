@@ -114,9 +114,7 @@ void split_tubes(KiteSystem &system, int n_parts) {
     std::vector<Tube> elements;
     for (const Tube &tube : system.tubes) {
         const Body a = system.bodies[tube.body_a], b = system.bodies[tube.body_b];
-        if (tube.model == TubeModel::ELASTIC || tube.model == TubeModel::ELASTIC_ENERGY)
-            throw std::invalid_argument("the tube " + tube.name
-                                        + " is of springs, which do not split");
+        bool springs = tube.model == TubeModel::ELASTIC || tube.model == TubeModel::ELASTIC_ENERGY;
         Vector3d start = a.pos + rotated(a.quat, tube.anchor_a);
         Vector3d chord = b.pos + rotated(b.quat, tube.anchor_b) - start;
         auto velocity = [](const Body &body, const Vector3d &anchor) -> Vector3d {
@@ -129,7 +127,12 @@ void split_tubes(KiteSystem &system, int n_parts) {
             Tube element = tube;
             element.name = tube.name + "_" + std::to_string(i);
             if (element.part_of.empty()) element.part_of = tube.name;
-            element.damping = tube.damping / (n_parts * n_parts);
+            if (springs) // in a row, each as many times stiffer, as a beam of their rigidity is
+                for (double Tube::*stiffness :
+                     {&Tube::axial_stiffness, &Tube::shear_stiffness, &Tube::torsion_stiffness,
+                      &Tube::bending_stiffness_y, &Tube::bending_stiffness_z})
+                    element.*stiffness *= n_parts;
+            else element.damping = tube.damping / (n_parts * n_parts);
             element.rest_length = tube.rest_length / n_parts;
             if (i > 1) {
                 element.body_a = system.bodies.size() - 1;

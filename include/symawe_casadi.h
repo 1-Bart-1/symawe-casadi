@@ -283,12 +283,22 @@ SYMAWE_API int symawe_simulate(symawe_model *model, const double *x, const doubl
  * positive. Returns a line for each number that is only suspicious. */
 SYMAWE_API char *symawe_check_run(symawe_model *model, const double *x, const double *p);
 
+/* How far the segments in tension are stretched at a state, as shares of their rest lengths:
+ * the largest and the mean in `stretch`, and in `segment` the index of the most stretched one,
+ * -1 where none is in tension. The two segments of a pulley count as one, the first. */
+SYMAWE_API int symawe_segment_stretch_stats(symawe_model *model, const double *x,
+                                            const double *p, double *stretch, int *segment);
+
 /* A state and parameters as a JSON document that gives, per field, the names of its components
  * and their numbers; and the numbers of one read back, refused unless it is of the same fields
  * and components. */
 SYMAWE_API char *symawe_write_state(const symawe_model *model, const double *x, const double *p);
 SYMAWE_API int symawe_read_state(const symawe_model *model, const char *text, double *x,
                                  double *p);
+
+/* Mass [kg] of the fabric of an inflated tube of a `radius` and `length` [m], of `areal_density`
+ * [kg/m^2], to give to the bodies at its ends; -1 where a number is negative. */
+SYMAWE_API double symawe_tube_mass(double radius, double length, double areal_density);
 
 /* The file that the text of a project document names under `system` `entry`, such as
  * `structural_geometry`. */

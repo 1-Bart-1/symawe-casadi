@@ -30,6 +30,15 @@ MatrixXd simulate(Model &model, const VectorXd &x, VectorXd p, const Simulation 
 std::string write_state(const Model &model, const VectorXd &x, const VectorXd &p);
 std::pair<VectorXd, VectorXd> read_state(const Model &model, std::string_view text);
 
+/// How far the segments in tension are stretched, as shares of their rest lengths: the largest,
+/// the mean, and the segment of the largest, -1 where none is in tension. The two segments of a
+/// pulley count as one, under the first's index.
+struct StretchStats {
+    double largest = 0, mean = 0;
+    int segment = -1;
+};
+StretchStats segment_stretch_stats(Model &model, const VectorXd &x, const VectorXd &p);
+
 /// The file that a project document names under `system` `entry`.
 std::string project_file(std::string_view text, const std::string &entry);
 

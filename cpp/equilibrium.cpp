@@ -639,6 +639,9 @@ Equilibrium find_equilibrium(Model &model, const VectorXd &x, const VectorXd &p,
         throw std::invalid_argument("a flying kite needs its pose held");
     if (settings.turn_rate != 0 && !settings.flying)
         throw std::invalid_argument("only a flying kite has a turn rate");
+    if (settings.base && model.system().wings.size() > 1)
+        throw std::invalid_argument("the pose of one kite is held, and the system has "
+                                    + std::to_string(model.system().wings.size()) + " wings");
     model.check(x, p);
     Indices lagging = indices_where(model.system().wings, [](const Wing &wing) {
         return wing.panels() && wing.wagner;

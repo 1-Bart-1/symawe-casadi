@@ -167,11 +167,19 @@ private:
 
     Rows tubes() {
         return rows_of("tubes", system.tubes, [&](const Tube &tube) {
-            return Cells{{"bodies", list({yaml(system.bodies[tube.body_a].name),
-                                          yaml(system.bodies[tube.body_b].name)})},
-                         {"damping", yaml(tube.damping)},
-                         {"anchor_a", yaml(tube.anchor_a)},
-                         {"anchor_b", yaml(tube.anchor_b)}};
+            Cells cells{{"bodies", list({yaml(system.bodies[tube.body_a].name),
+                                         yaml(system.bodies[tube.body_b].name)})},
+                        {"damping", yaml(tube.damping)},
+                        {"anchor_a", yaml(tube.anchor_a)},
+                        {"anchor_b", yaml(tube.anchor_b)}};
+            if (tube.model == TubeModel::ELASTIC || tube.model == TubeModel::ELASTIC_ENERGY)
+                for (auto [header, stiffness] :
+                     {std::pair("stiffness_axial", tube.axial_stiffness),
+                      std::pair("stiffness_shear", tube.shear_stiffness),
+                      std::pair("stiffness_torsion", tube.torsion_stiffness),
+                      std::pair("stiffness_bending", tube.bending_stiffness_y)})
+                    cells.emplace_back(header, yaml(stiffness));
+            return cells;
         });
     }
 

@@ -110,6 +110,8 @@ const HANGING_LINE = """
         @test model.system.winches[1].brake isa Bool
         @test model.system.environment.profile_law isa Int
         @test size(model.system.wing.induced_vel, 1) == 3
+        @test length(model.system.wings) == 1 &&
+              model.system.wings[1].name == model.system.wing.name
         @test :tension in propertynames(model.system.segments[1])
 
         tension = model.system.segments[3].tension
@@ -255,6 +257,12 @@ const HANGING_LINE = """
         @test_throws DimensionMismatch rate(model, x[1:2], parameters(model))
         @test_throws DimensionMismatch state(model; vel=zeros(1, 3))
         @test isempty(check_run(model, x, parameters(model)))
+        largest, mean, most = segment_stretch_stats(model, x, parameters(model))
+        lengths = evaluate(model, x, parameters(model), "length", "rest_length")
+        @test largest ≈ mean ≈ only(lengths["length"]) / only(lengths["rest_length"]) - 1
+        @test most == 1 && largest > 0
+        @test tube_mass(0.1, 2.0; areal_density=0.05) ≈ 2pi * 0.1 * 2.0 * 0.05
+        @test_throws "not negative" tube_mass(-0.1, 2.0; areal_density=0.05)
         @test_throws "mass of end must be positive" check_run(
             model, x, parameters(model; extra_mass=[0 -5.0]))
 

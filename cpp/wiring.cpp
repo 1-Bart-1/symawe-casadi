@@ -283,7 +283,8 @@ private:
                    Order::COLUMNS);
         if (!lagging.empty())
             for (auto [name, size] : {std::pair("p.mean_chordwise", 3),
-                                      std::pair("p.mean_normal", 3), std::pair("p.mean_chord", 1)}) {
+                                      std::pair("p.mean_normal", 3),
+                                      std::pair("p.mean_chord", 1)}) {
                 add_fields(pick(names_of(system.wings), lagging), {{name, size}}, Order::COLUMNS);
                 net.owners[name] = lagging;
             }
@@ -857,7 +858,8 @@ private:
         for (int section = 0; section <= mesh.n_panels(); section++) {
             int strut = own.struts[mesh.strut_left[section]];
             double weight = mesh.strut_weight[section];
-            for (auto [source, share] : {std::pair(strut, weight), std::pair(strut + 1, 1 - weight)}) {
+            for (auto [source, share] :
+                 {std::pair(strut, weight), std::pair(strut + 1, 1 - weight)}) {
                 spread.blend.push_back({source, own.sections[section], share});
                 for (int panel : {section - 1, section})
                     if (panel >= 0 && panel < mesh.n_panels()) {
@@ -1321,8 +1323,9 @@ private:
         switch (tube.model) {
         case TubeModel::TIMOSHENKO: return soft ? kernel_soft_tube : kernel_tube;
         case TubeModel::TIMOSHENKO_ENERGY: return kernel_energy_tube;
-        case TubeModel::ELASTIC: return kernel_elastic_tube;
-        case TubeModel::ELASTIC_ENERGY: return kernel_elastic_energy_tube;
+        case TubeModel::ELASTIC: return soft ? kernel_soft_elastic_tube : kernel_elastic_tube;
+        case TubeModel::ELASTIC_ENERGY:
+            return soft ? kernel_soft_elastic_energy_tube : kernel_elastic_energy_tube;
         }
         throw std::invalid_argument("the tube " + tube.name + " is of no known model");
     }

@@ -90,7 +90,7 @@ def mass_shares(blocks, wing, mass):
         heavy = [points[name] for name in on_stations or frame] + [bodies[b] for b in carried]
     else:
         heavy = [points[name] for name in frame] + ([bodies[body]] if body is not None else [])
-    if not frame or any(row.get("extra_mass") for row in heavy):
+    if not frame or mass <= 0 or any(row.get("extra_mass") for row in heavy):
         return {}
     return {name: mass / len(frame) for name in frame}
 

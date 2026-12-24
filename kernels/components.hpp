@@ -6,6 +6,7 @@
 #pragma once
 
 #include <array>
+#include <optional>
 #include <casadi/casadi.hpp>
 #include <stdexcept>
 
@@ -660,9 +661,21 @@ inline Wrench tube_energy_loads(const TubeEnds &ends, const SX &rest_rot_a, cons
 
 /// Six springs between the ends of a tube: along the first body's axes for the second end's
 /// offset [m] from rest, and for the bodies' relative rotation [rad] from rest, `stiffness`
-/// [N/m] and [N m/rad], with Rayleigh stiffness-proportional damping [s].
+/// [N/m] and [N m/rad], with Rayleigh stiffness-proportional damping [s]. With `laws`, the
+/// numbers of a `RigidityLaw` of torsion and of bending, those about the axes soften with their
+/// angles.
 struct ElasticTube {
     SX stiffness, damping, rest_offset, rest_rotation;
+    std::optional<std::array<SX, 2>> laws = {};
+
+    /// The stiffnesses of the springs at a deformation.
+    SX secant(const SX &deformed) const {
+        if (!laws) return stiffness;
+        SX soft = stiffness;
+        for (int k = 3; k < 6; k++)
+            soft(k) = RigidityLaw(stiffness(k), (*laws)[k > 3]).secant(deformed(k));
+        return soft;
+    }
 
     SX deformation(const TubeEnds &ends) const {
         SX to_a = ends.rot_a.T();
@@ -675,7 +688,8 @@ struct ElasticTube {
         SX offset_rate = mtimes(ends.rot_a.T(),
                                 ends.vel_b - ends.vel_a - cross(ends.spin_a, chord));
         SX rates = vertcat(offset_rate, mtimes(rest_axes.T(), ends.spin_b - ends.spin_a));
-        SX resisted = stiffness * (deformation(ends) + damping * rates);
+        SX deformed = deformation(ends);
+        SX resisted = secant(deformed) * (deformed + damping * rates);
         SX force_b = -mtimes(ends.rot_a, resisted(Slice(0, 3)));
         SX moment_b = -mtimes(rest_axes, resisted(Slice(3, 6)));
         return {-force_b, -moment_b - cross(chord, force_b), force_b, moment_b};
@@ -685,7 +699,7 @@ struct ElasticTube {
         return energy_wrench(
             ends, damping, [&](const TubeEnds &at) { return deformation(at); },
             [&](const SX &deformed, const SX &damped) {
-                return stiffness * (deformed + damped);
+                return secant(deformed) * (deformed + damped);
             });
     }
 };

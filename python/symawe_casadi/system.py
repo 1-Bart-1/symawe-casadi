@@ -35,8 +35,9 @@ class System:
     `conditions`, a JSON or YAML text, may give the wind (`wind_ground`, `wind_field`,
     `profile_law`, `h_ref`, `alpha`, `z0`, `rho_0`, `g`), the brakes of the winches
     (`winch_brake`), the aerodynamic mesh of the wing or a list of one for each wing (`mesh`),
-    how the wings' loads are found (`aero_mode`) and what their motion adds (`unsteady`). The `wind_field` is `profile`, the ground wind along
-    the height profile, or `per_point`, a wind of each point's own.
+    how the wings' loads are found (`aero_mode`) and what their motion adds (`unsteady`). The
+    `wind_field` is `profile`, the ground wind along the height profile, or `per_point`, a wind
+    of each point's own.
 
     The components of each of `System.KINDS` are an attribute, by index or name, and so are the
     `environment`, the `wings` and the first of them, the `wing`, None where there is none. Their
@@ -157,6 +158,12 @@ def read_system(structure, settings, conditions=None, strict=True, aero_geometry
     if aero_geometry or vsm_settings:
         system.add_mesh(aero_geometry, vsm_settings)
     return system
+
+
+def tube_mass(radius, length, areal_density):
+    """Mass [kg] of the fabric of an inflated tube of a `radius` and `length` [m], of
+    `areal_density` [kg/m²], to give to the bodies at its ends."""
+    return library.symawe_tube_mass(radius, length, areal_density)
 
 
 def project_file(project, entry):

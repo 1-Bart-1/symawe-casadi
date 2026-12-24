@@ -29,6 +29,7 @@ The C header `include/symawe_casadi.h` is the reference; the Python and Julia pa
 | state after flying with the winches braked | `symawe_find_steady_state` | `Model.find_steady_state` | `find_steady_state` |
 | turn a state as a system | `symawe_reposition` | `Model.reposition` | `reposition` |
 | check a state and parameters before a run | `symawe_check_run` | `Model.check_run` | `check_run` |
+| how far its segments are stretched | `symawe_segment_stretch_stats` | `Model.segment_stretch_stats` | `segment_stretch_stats` |
 | fly under the winches' holding torque, put back at intervals | `symawe_simulate` | `Model.simulate` | `simulate!` |
 | keep a state and parameters on file | `symawe_write_state`, `symawe_read_state` | `Model.save_state`, `load_state` | `save_state`, `load_state` |
 | fly | `symawe_start`, `symawe_fly` | `Model.start`, `step`, `fly` | `start!`, `step!`, `fly!` |
@@ -172,6 +173,8 @@ Beyond the schema it also refuses a name that is taken twice, a reference to a r
 
 The length a tether is placed at, `init_stretched_length`, and its `init_tether_force` or `init_stretch_frac` there are applied as the document is read: what hangs from the tether's free end moves with it.
 
+The document is a placed kite. The files that V3Kite.jl keeps of its kites are not: they are what KiteGeometry.jl places a kite from, with `variables`, `transforms`, design positions (`pos_cad`, `pos` of bodies), rows by index, `n_segments` of a line and the `type` of a point, and no units or metadata. KiteGeometry.jl reads those, places the kite, divides its lines and writes the structure document with `to_yaml`; that document is what this library reads, and such a file itself is refused as one that is not placed. `reference/julia/fly_v3.jl` and `reference/julia/beam_structure.jl` write `tests/data/v3/v3_structure.yml` and `v3_beam_structure.yml` that way. Of what a placed document says of placing, `init_stretched_length`, `init_tether_force` and `init_stretch_frac` of a tether are read, as above.
+
 `write_system` gives the document back as the system is placed and split, with the columns and blocks of others as they were.
 
 ## Settings file
@@ -213,7 +216,7 @@ A segment's `material` gives its `density` and either a `youngs_modulus` or a la
 
 ## Rigid wings, stations and plates
 
-A wing is a rigid body unless its `dynamics_type` is `PARTICLE_DYNAMICS`, as in SymbolicAWEModels.jl. It is the `body` it names, and its points ride on that body. `angular_damping` [1/s] damps the body per axis, by default its spin about the span.
+A wing is a rigid body unless its `dynamics_type` is `PARTICLE_DYNAMICS`, as in SymbolicAWEModels.jl. A wing whose row and conditions name no `aero_mode` flies `continuous`, its panels' forces following the motion within a step, which neither depends on the step nor leaves a term out of the derivatives. SymbolicAWEModels.jl holds them over a step for a wing of points (`direct`) and linearizes a rigid wing (`linearized`): a file that is to fly here as it does there names its mode. It is the `body` it names, and its points ride on that body. `angular_damping` [1/s] damps the body per axis, by default its spin about the span.
 
 The wing's row may say more of that body, in the frame of its `pos_ENU` and `Q_KA2ENU`, by default the body's, which the wing's aerodynamic geometry is drawn in too:
 
@@ -244,9 +247,9 @@ A system may have several rows of `wings`. A station and a canopy face name thei
 
 A free point with `body_frame_damping` is damped against the frame of its own wing, or of the one wing it hangs from: the wing reached over segments and free points that are not held, as in SymbolicAWEModels.jl. One that hangs from none, or from several, is refused. A body is damped against the wing it names, else the wing it is the body of, else the only wing; with several wings and none named it is damped in its own axes against the ground.
 
-A wing's `elevation`, `azimuth` and the other outputs are taken about the point of the winch that its lines lead to, else about the fixed point they lead to, else about the origin. So a kite on a fixed tether end needs no winch.
+A wing's `elevation`, `azimuth` and the other outputs are taken about the point of the winch that its lines lead to, else about the fixed point they lead to, else about the origin. So a kite on a fixed tether end needs no winch. A transform of `place` and `reposition` turns the first wing unless its `body` names another, and `write` gives every wing back where it stands.
 
-`aero_mode: pressure` and `use_live_polars` fly a system of one wing, and are refused with more. A plate's angle of attack is the field `plate_alpha`.
+`aero_mode: pressure` and `use_live_polars` fly a system of one wing, and are refused with more, as is `find_equilibrium` with a pose held. A plate's angle of attack is the field `plate_alpha`.
 
 ## The mesh of a wing from its files
 
@@ -288,7 +291,7 @@ A row of the table `tubes` joins two `bodies`, from `anchor_a` to `anchor_b` [m]
 | `elastic` | four springs on the ends' relative motion | `stiffness_axial`, `stiffness_shear`, `stiffness_torsion`, `stiffness_bending` |
 | `elastic_energy` | the same springs as the gradient of their energy | the same |
 
-With a `material`, `diameter` and `pressure` a Timoshenko tube takes the rigidities it is not given from Breukels' fits, or from its fabric's `membrane_stiffness` [N/m]. Its `torsion_law` (`linear`, `breukels`) and `bending_law` (`linear`, `breukels`, `saturating`, `comer_levy`) say how it softens as it deforms; either may also be a map of a `softening` (`arctangent`, `exponential`, `power`) with its `limit` [N m] and, for `power`, its `knee`, `exponent` and `knee_slope`.
+With a `material`, `diameter` and `pressure` a Timoshenko tube takes the rigidities it is not given from Breukels' fits, or from its fabric's `membrane_stiffness` [N/m]. Its `torsion_law` (`linear`, `breukels`) and `bending_law` (`linear`, `breukels`, `saturating`, `comer_levy`) say how it softens as it deforms; either may also be a map of a `softening` (`arctangent`, `exponential`, `power`) with its `limit` [N m] and, for `power`, its `knee`, `exponent` and `knee_slope`. The springs of an `elastic` tube about its axes soften by such a map too, with their angles [rad]. `split_tubes` makes of a tube of springs a row of them, each as many times stiffer, which with ever more parts bends as a beam of the rigidities EA, GA, GJ and EI that are its stiffnesses times its length. `tube_mass(radius, length, areal_density)` is the mass of a tube's fabric, for the bodies at its ends.
 
 ## Conditions
 

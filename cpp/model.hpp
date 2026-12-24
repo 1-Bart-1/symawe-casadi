@@ -60,10 +60,11 @@ enum class Branch { ATTACHED, STALLED };
 ///
 /// With `VortexSettings` the circulation of every wing that flies by panels follows the state,
 /// each wing in a wake of its own: it is solved wherever the model is evaluated or linearized,
-/// and at the start of every step, over which the induced velocity is held. The parameters `induced_vel` and `chord_weight` then have no effect. The
-/// forces a wing of `AeroMode::DIRECT` holds are likewise those of the state wherever the model is
-/// evaluated or linearized, and of the start of every step; so are the coefficients of a wing of
-/// `AeroMode::LINEARIZED` and their derivatives.
+/// and at the start of every step, over which the induced velocity is held. The parameters
+/// `induced_vel` and `chord_weight` then have no effect. The forces a wing of `AeroMode::DIRECT`
+/// holds are likewise those of the state wherever the model is evaluated or linearized, and of
+/// the start of every step; so are the coefficients of a wing of `AeroMode::LINEARIZED` and
+/// their derivatives.
 ///
 /// Live polars are sampled with the circulation: about the angles of attack of the step before,
 /// or anew wherever the model is evaluated. A linearization leaves them as they are.

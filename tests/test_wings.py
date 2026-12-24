@@ -156,6 +156,8 @@ def test_two_kites_far_apart_fly_as_each_does_alone(v3_pair):
                  fields, rtol=1e-6, atol=1e-6)
     forces = whole.evaluate(x, p, "aero_force_b")["aero_force_b"]
     assert forces.shape == (2, 3) and np.linalg.norm(forces[0]) > 100
+    with pytest.raises(LibraryError, match="pose of one kite is held, and the system has 2"):
+        whole.find_equilibrium(x, p)
 
 
 def bob(damping):
@@ -385,3 +387,35 @@ def test_a_kite_hanging_in_still_air_carries_its_weight(aero_mode):
     assert out["tension"][model.names("tension").index(top), 0] == pytest.approx(weight, rel=1e-6)
     assert out["elevation"].item() == pytest.approx(-np.pi / 2, abs=1e-6)
     assert not out["aero_force_b"].any()
+
+
+def test_a_system_of_a_rigid_wing_with_stations_and_a_wing_with_flaps_reads_back_as_written():
+    turned = Rotation.from_euler("xyz", [0.2, -0.1, 0.6])
+    stations = [dict(name=f"rib{k}", wing="wing", type=type, moment_frac=0.3, stiffness=40.0,
+                     points=[f"rib{k}_0", f"rib{k}_1", f"rib{k}_te"])
+                for k, type in enumerate(("DYNAMIC", "STATIC", "DYNAMIC"))]
+    body = dict(name="kite", pos_ENU=(turned.apply([0.3, 0, -0.2]) + [3.0, 4.0, 100.0]).tolist(),
+                Q_KA2ENU=np.roll(turned.as_quat(), 1).tolist(), extra_mass=5.0,
+                extra_inertia_KA=np.diag([4.0, 2.0, 5.0]).tolist())
+    flaps = [dict(name=f"flap{k}", wing="wing", type="KINEMATIC", points=[f"rib{k}_0"],
+                  flap_points=[f"rib{k}_{j}" for j in (0, 1, "te")]) for k in range(3)]
+    kites = [ribbed_kite(turned, stations=stations, bodies=[body], body="kite",
+                         dynamics_type="RIGID_DYNAMICS", aero_mode="linearized"),
+             beside(ribbed_kite(turned, stations=flaps, heights=(0.0, 0.05)))]
+    meshes = [ribbed_mesh(), mesh_again(ribbed_mesh(delta=np.array([-0.4, -0.1, 0.0, 0.3])))]
+    settings = json.dumps({**SETTINGS, "environment": {**SETTINGS["environment"],
+                                                       "wind_vec": [11.0, 1.5, 2.0]}})
+    conditions = json.dumps({"mesh": meshes})
+    system = System(json.dumps(structure_of(**together(*kites))), settings, conditions)
+    system.place(dict(elevation=30.0, azimuth=20.0, heading=40.0, base_point="ground"))
+    written = system.document("two kites")
+    assert [row["name"] for row in rows(load(written), "wings")] == ["wing", "wing_b"]
+    assert len(rows(load(written), "spanwise_stations")) == 6
+    models = [Model(one, CIRCULATION) for one in (system, System(written, settings, conditions))]
+    assert models[0].fields == models[1].fields
+    start = [(model.state(), model.parameters()) for model in models]
+    np.testing.assert_allclose(start[1][0], start[0][0], rtol=1e-12, atol=1e-12)
+    np.testing.assert_allclose(start[1][1], start[0][1], rtol=1e-12, atol=1e-12)
+    np.testing.assert_allclose(models[1].rate(*start[1]), models[0].rate(*start[0]),
+                               rtol=1e-9, atol=1e-9)
+    assert models[0].shape("flap_deflection")[0] == 3 and models[0].shape("x.station_twist")[0] == 2

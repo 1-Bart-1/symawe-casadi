@@ -331,6 +331,9 @@ void check_stations(const KiteSystem &v3) {
         plates.stations.push_back(station);
     }
     check_system("V3 as a rigid wing", rigid);
+    rigid.wings[0].aero_mode = AeroMode::DIRECT;
+    rigid.wings[0].drag_frac = 0.7;
+    check_system("V3 as a rigid wing that holds its forces", rigid);
     rigid.wings[0].aero_mode = AeroMode::LINEARIZED;
     check_system("V3 as a linearized wing", rigid);
     plates.wings[0].aero_mode = AeroMode::PLATE;

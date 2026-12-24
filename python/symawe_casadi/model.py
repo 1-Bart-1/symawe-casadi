@@ -238,6 +238,16 @@ class Model:
         return taken(library.symawe_check_run(self.handle, self.checked_state(x),
                                               self.checked_parameters(p))).splitlines()
 
+    def segment_stretch_stats(self, x, p):
+        """The largest and the mean stretch of the segments in tension at a state, as shares of
+        their rest lengths, and the name of the most stretched one, None where none is in
+        tension. The two segments of a pulley count as one, the first."""
+        stretch, segment = np.zeros(2), np.zeros(1, np.int32)
+        library.symawe_segment_stretch_stats(self.handle, self.checked_state(x),
+                                             self.checked_parameters(p), stretch, segment)
+        name = self.names("tension")[segment[0]] if segment[0] >= 0 else None
+        return stretch[0], stretch[1], name
+
     def save_state(self, path, x, p):
         """Write a state and parameters as a JSON file that names whose each number is."""
         Path(path).write_text(taken(library.symawe_write_state(

@@ -11,6 +11,7 @@
 #include "properties.hpp"
 #include "structure.hpp"
 #include "symawe_casadi.h"
+#include "tube_laws.hpp"
 
 using namespace symawe;
 using Eigen::Map;
@@ -428,6 +429,15 @@ char *symawe_check_run(symawe_model *model, const double *x, const double *p) {
         nullptr);
 }
 
+int symawe_segment_stretch_stats(symawe_model *model, const double *x, const double *p,
+                                 double *stretch, int *segment) {
+    return succeeds([&] {
+        Model &of = model->model;
+        StretchStats stats = segment_stretch_stats(of, state_of(of, x), parameters_of(of, p));
+        stretch[0] = stats.largest, stretch[1] = stats.mean, *segment = stats.segment;
+    });
+}
+
 char *symawe_write_state(const symawe_model *model, const double *x, const double *p) {
     return guarded(
         [&] {
@@ -444,6 +454,10 @@ int symawe_read_state(const symawe_model *model, const char *text, double *x, do
         store(state, x);
         store(parameters, p);
     });
+}
+
+double symawe_tube_mass(double radius, double length, double areal_density) {
+    return guarded([&] { return tube_mass(radius, length, areal_density); }, -1.0);
 }
 
 char *symawe_project_file(const char *text, const char *entry) {

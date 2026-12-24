@@ -267,7 +267,8 @@ columns:
     aero_mode:
       description: >
         How the air loads the wing: none, continuous, direct, pressure, linearized or plate, or
-        SymbolicAWEModels.jl's name of it.
+        SymbolicAWEModels.jl's name of it. Left out it is continuous, where SymbolicAWEModels.jl
+        holds the forces of a wing of points and linearizes a rigid one.
       unit: "-"
       value: {$ref: "#/definitions/name", default: continuous}
     origin_idx:
@@ -463,11 +464,15 @@ columns:
       unit: N/m
       value: {$ref: "#/definitions/non_negative"}
     torsion_law:
-      description: How a beam softens in torsion.
+      description: >
+        How a beam softens in torsion with its twist [1/m], or by its numbers a spring with its
+        angle [rad].
       unit: "-"
       value: {$ref: "#/definitions/softening", default: linear}
     bending_law:
-      description: How a beam softens in bending.
+      description: >
+        How a beam softens in bending with its curvature [1/m], or by its numbers a spring with
+        its angle [rad].
       unit: "-"
       value: {$ref: "#/definitions/softening", default: linear}
     stiffness_axial:

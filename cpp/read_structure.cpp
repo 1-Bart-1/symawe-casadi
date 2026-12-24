@@ -366,6 +366,8 @@ private:
                 tube.torsion_stiffness = at("stiffness_torsion").number();
                 tube.bending_stiffness_y = tube.bending_stiffness_z =
                     at("stiffness_bending").number();
+                tube.torsion_law = read_law(at("torsion_law"), {}, {});
+                tube.bending_law = read_law(at("bending_law"), {}, {});
             } else {
                 read_rigidities(tubes, row, tube);
             }

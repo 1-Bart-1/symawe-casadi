@@ -301,7 +301,8 @@ MatrixXd Model::sensitivity() {
         if (becalmed[wing]) continue;
         const WingPart &part = network().wings[wing];
         Indices rows = join({places(part.panels, 3, 0), places(part.panels, 1, 3 * n_panels)});
-        Indices columns = join({places(part.sections, 3, 0), places(part.sections, 3, 3 * n_sections),
+        Indices columns = join({places(part.sections, 3, 0),
+                                places(part.sections, 3, 3 * n_sections),
                                 places(part.panels, 3, 6 * n_sections)});
         if (!system().wings[wing].mesh->deflections.empty())
             columns = join({columns, places(part.panels, 1, 6 * n_sections + 3 * n_panels)});
