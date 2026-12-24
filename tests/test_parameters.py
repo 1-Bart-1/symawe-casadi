@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from conftest import hanging_line, rates, system_of
+from conftest import at_rest, hanging_line, rates, system_of
 from symawe_casadi import Model
 
 LINE = dict(density=724.0, youngs_modulus=1e9)
@@ -51,13 +51,13 @@ MOTION = dict(vel=np.array([0.3, 0.2, 0.1]), pulley_vel=0.2, winch_vel=0.4,
 @pytest.mark.parametrize("name, value, block, column", [
     ("extra_mass", 3.0, "point", "extra_mass"), ("apparent_mass", 1.0, "point", "apparent_mass"),
     ("damping_w", 4.0, "point", "world_frame_damping"),
-    ("fix_static", 1.0, "point", "fix_static"), ("fix_sphere", 1.0, "point", "fix_sphere"),
+    ("fix_static", True, "point", "fix_static"), ("fix_sphere", True, "point", "fix_sphere"),
     ("unit_damping", 80.0, "segment", "unit_damping"),
     ("compression_frac", 0.5, "segment", "compression_frac"),
     ("compression_damping_frac", 0.5, "segment", "compression_damping_frac"),
     ("density", 900.0, "material", "density"),
     ("pulley_efficiency", 0.5, "pulley", "efficiency"),
-    ("pulley_damping", 3.0, "pulley", "damping"), ("pulley_brake", 1.0, "pulley", "brake"),
+    ("pulley_damping", 3.0, "pulley", "damping"), ("pulley_brake", True, "pulley", "brake"),
     ("pulley_friction_epsilon", 0.4, "pulley", "friction_epsilon"),
     ("winch_drum_radius", 0.2, "winch", "drum_radius"),
     ("winch_gear_ratio", 2.0, "winch", "gear_ratio"),
@@ -65,8 +65,8 @@ MOTION = dict(vel=np.array([0.3, 0.2, 0.1]), pulley_vel=0.2, winch_vel=0.4,
     ("winch_coulomb_friction", 9.0, "winch", "coulomb_friction"),
     ("winch_viscous_friction", 7.0, "winch", "viscous_coefficient"),
     ("winch_friction_epsilon", 1.0, "winch", "friction_epsilon"),
-    ("winch_speed_controlled", 1.0, "winch", "speed_controlled"),
-    ("winch_brake", 1.0, "winch", "brake"),
+    ("winch_speed_controlled", True, "winch", "speed_controlled"),
+    ("winch_brake", True, "winch", "brake"),
     ("body_apparent_mass", 1.0, "body", "apparent_mass"),
     ("body_angular_damping", [1.0, 2.0, 3.0], "body", "angular_damping"),
     ("body_damping_w", [1.0, 2.0, 3.0], "body", "world_frame_damping"),
@@ -74,8 +74,8 @@ MOTION = dict(vel=np.array([0.3, 0.2, 0.1]), pulley_vel=0.2, winch_vel=0.4,
     ("body_external_force", [1.0, 2.0, 3.0], "body", "ext_force_w"),
     ("body_external_force_b", [1.0, 2.0, 3.0], "body", "ext_force_b"),
     ("body_external_moment_b", [1.0, 2.0, 3.0], "body", "ext_moment_b"),
-    ("body_fix_static", 1.0, "body", "fix_static"),
-    ("body_fix_sphere", 1.0, "body", "fix_sphere")])
+    ("body_fix_static", True, "body", "fix_static"),
+    ("body_fix_sphere", True, "body", "fix_sphere")])
 def test_a_parameter_set_in_flight_acts_as_the_document_that_gives_it(name, value, block,
                                                                       column):
     built, whole = Model(rigged(**{block: {column: value}})), Model(rigged())
@@ -107,10 +107,9 @@ def test_stiffness_is_set_line_by_line():
     model = Model(hanging_line(2))
     p = model.parameters()
     model.row(p, "p.unit_stiffness", "1")[:] *= 2
-    stretch = model.evaluate(model.find_trim(model.state(), p), p, "tension", "pos")
+    stretch = model.evaluate(at_rest(model, p), p, "tension", "pos")
     lengths = -np.diff(stretch["pos"][:, 2])
-    # tension = EA (length - 1) / length, so 1 - 1 / length is the strain over EA
-    strains = 1 - 1 / lengths
+    strains = lengths - 1
     assert strains[0] / strains[1] == pytest.approx(2 * stretch["tension"][0, 0]
                                                     / stretch["tension"][1, 0])
 

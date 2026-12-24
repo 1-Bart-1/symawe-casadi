@@ -1,6 +1,8 @@
 /// Sections laid over a wing and turned about its span.
 #include <Eigen/Geometry>
+#include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numeric>
 #include <stdexcept>
 
@@ -95,9 +97,8 @@ void billow(const Edge &le, const Edge &te, int left, double billowing, int firs
 
 using namespace vsm;
 
-int vsm_refine(int n_given, const double *le_data, const double *te_data, int n_panels,
-               int spacing, double billowing, double *le_out, double *te_out, int *left,
-               double *weight) {
+int vsm_refine(int n_given, const double *le_data, const double *te_data, int n_panels, int spacing,
+               double billowing, double *le_out, double *te_out, int *left, double *weight) {
     return guarded([&] {
         if (n_given < 2 || n_panels < 1)
             throw std::invalid_argument("a wing needs two sections and a panel");
@@ -134,16 +135,42 @@ int vsm_refine(int n_given, const double *le_data, const double *te_data, int n_
     });
 }
 
-int vsm_twist(int n, int n_directions, const double *le, const double *te, const double *angle,
-              double *te_out) {
+int vsm_follow_sections(int n_given, const double *le_data, const double *te_data, int n,
+                        const double *le, const double *te, int *left, double *weight) {
+    return guarded([&] {
+        constexpr double CLOSER = 1e-24; // [m^2] than the bay before
+        if (n_given < 2 || n < 2) throw std::invalid_argument("a wing needs two sections");
+        auto quarter = [](const double *front, const double *rear, int count) -> Eigen::Matrix3Xd {
+            return 0.75 * Edge(front, 3, count) + 0.25 * Edge(rear, 3, count);
+        };
+        Eigen::Matrix3Xd given = quarter(le_data, te_data, n_given), wanted = quarter(le, te, n);
+        for (int i = 0; i < n; i++) {
+            double nearest = std::numeric_limits<double>::infinity();
+            for (int k = 0; k < n_given - 1; k++) {
+                Vector3d bay = given.col(k + 1) - given.col(k);
+                Vector3d along = wanted.col(i) - given.col(k);
+                double length = bay.squaredNorm();
+                double share = length > 1e-30 ? std::clamp(along.dot(bay) / length, 0.0, 1.0) : 0;
+                double distance = (along - share * bay).squaredNorm();
+                if (distance < nearest - CLOSER)
+                    nearest = distance, left[i] = k, weight[i] = 1 - share;
+            }
+        }
+        left[0] = 0, weight[0] = 1;
+        left[n - 1] = n_given - 2, weight[n - 1] = 0;
+    });
+}
+
+int vsm_twist(int n, vsm_directions directions, const double *le, const double *te,
+              const double *angle, double *te_out) {
     return guarded([&] {
         if (n < 2) throw std::invalid_argument("the span needs two sections");
         Indices before = range(n, -1), after = range(n, 1);
         before.front() = 0, after.back() = n - 1;
         std::vector<double> is_first(n, 0.0), is_last(n, 0.0);
         is_first.front() = is_last.back() = 1;
-        auto out = slabs(3, n, n_directions);
-        add_kernel(kernel_twisted_edge, n, n_directions,
+        auto out = slabs(3, n, directions);
+        add_kernel({kernel_twisted_edge, kernel_twisted_edge_tangent}, n, directions,
                    {{"le", {le, 3, n, {}}}, {"te", {te, 3, n, {}}}, {"before", {le, 3, n, before}},
                     {"after", {le, 3, n, after}}, {"angle", {angle, 1, n, {}}}},
                    {{"is_first", is_first}, {"is_last", is_last}}, {{"te", {out.data(), 3, n, {}}}});

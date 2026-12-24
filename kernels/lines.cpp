@@ -11,20 +11,14 @@ namespace {
 
 using namespace physics;
 
-Kernel wind(const std::string &name, ProfileLaw law) {
-    return {"wind_" + name,
-            {{"pos", 3}, {"wind_ground", 3}},
-            {{"h_ref"}, {"alpha"}, {"z0"}},
-            [law](const Symbols &q) -> std::vector<Output> {
-                return {{"wind", q["wind_ground"] * wind_factor(q["pos"](2), law, q["h_ref"],
-                                                                q["alpha"], q["z0"])}};
-            }};
-}
-
-const Define constant{wind("constant", CONSTANT)};
-const Define exponential{wind("exponential", EXPONENTIAL)};
-const Define logarithmic{wind("logarithmic", LOGARITHMIC)};
-const Define exponential_logarithmic{wind("exponential_logarithmic", EXPONENTIAL_LOGARITHMIC)};
+const Define profile_wind{{
+    "profile_wind",
+    {{"pos", 3}, {"wind_ground", 3}},
+    {{"profile_law"}, {"h_ref"}, {"alpha"}, {"z0"}},
+    [](const Symbols &q) -> std::vector<Output> {
+        return {{"wind", q["wind_ground"] * wind_factor(q["pos"](2), q["profile_law"],
+                                                        q["h_ref"], q["alpha"], q["z0"])}};
+    }}};
 
 const Define density{{
     "air_density",

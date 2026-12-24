@@ -55,20 +55,18 @@ inline SX air_density(const SX &z, const SX &rho_0, const SX &temp_ref, const SX
     return rho_zero_temp * pow(1 + x / 1024, 1024);
 }
 
-enum ProfileLaw { CONSTANT, EXPONENTIAL, LOGARITHMIC, EXPONENTIAL_LOGARITHMIC, N_PROFILE_LAWS };
+enum ProfileLaw { CONSTANT, EXPONENTIAL, LOGARITHMIC, EXPONENTIAL_LOGARITHMIC };
 
-/// Wind speed at `height` [m] relative to the ground wind vector, by profile law.
-inline SX wind_factor(const SX &height, int profile_law, const SX &h_ref, const SX &alpha,
+/// Wind speed at `height` [m] relative to the ground wind vector, by the number of its profile
+/// law.
+inline SX wind_factor(const SX &height, const SX &profile_law, const SX &h_ref, const SX &alpha,
                       const SX &z0) {
     SX z = fmax(height, 1.0);
     SX exponential = pow(z / h_ref, alpha), logarithmic = log(z / z0) / log(h_ref / z0);
-    switch (profile_law) {
-    case CONSTANT: return 1.0;
-    case EXPONENTIAL: return exponential;
-    case LOGARITHMIC: return logarithmic;
-    case EXPONENTIAL_LOGARITHMIC: return 2 * logarithmic - exponential;
-    }
-    throw std::invalid_argument("unknown wind profile law");
+    return if_else(profile_law == CONSTANT, 1.0, 0)
+           + if_else(profile_law == EXPONENTIAL, exponential, 0)
+           + if_else(profile_law == LOGARITHMIC, logarithmic, 0)
+           + if_else(profile_law == EXPONENTIAL_LOGARITHMIC, 2 * logarithmic - exponential, 0);
 }
 
 // ---- lines, points and winches ----------------------------------------------------------
@@ -81,8 +79,8 @@ inline SX segment_tension(const SX &length, const SX &rest_length, const SX &ext
                           const SX &unit_stiffness, const SX &unit_damping,
                           const SX &compression_frac, const SX &compression_damping_frac) {
     SX taut = length > rest_length;
-    SX stiffness = if_else(taut, 1, compression_frac) * unit_stiffness / length;
-    SX damping = if_else(taut, 1, compression_damping_frac) * unit_damping / length;
+    SX stiffness = if_else(taut, 1, compression_frac) * unit_stiffness / rest_length;
+    SX damping = if_else(taut, 1, compression_damping_frac) * unit_damping / rest_length;
     return stiffness * (length - rest_length) + damping * extension_rate;
 }
 

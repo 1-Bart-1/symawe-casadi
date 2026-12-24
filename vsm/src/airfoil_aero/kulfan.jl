@@ -81,16 +81,17 @@ function kulfan_to_coordinates(params::KulfanParameters; n_points::Int=100)
 end
 
 """
-    contour_shape_matrix(contour_x, n_weights) -> Matrix{Float64}
+    contour_shape_matrix(contour_x, n_weights) -> Matrix
 
 The CST shape matrix `C(x)·B(x)` at chord fractions `contour_x`, mapping a change in
 Kulfan weights to the normal offset it produces there. Build it once per contour: the
 chord fractions of a panel's contour nodes never move, only the weights do.
 """
 function contour_shape_matrix(contour_x, n_weights)
-    x = collect(Float64, contour_x)
-    matrix = zeros(length(x), n_weights)
-    checked_input(@ccall library.vsm_shape_matrix(length(x)::Cint, x::Ptr{Cdouble},
-        n_weights::Cint, matrix::Ptr{Cdouble})::Cint)
-    return matrix
+    T, n_nodes = number_type(contour_x), length(contour_x)
+    matrix = empty_pack(T, n_nodes * n_weights)
+    checked_input(@ccall library.vsm_shape_matrix(n_nodes::Cint,
+        directions_of(T)::Directions, dense(T, contour_x)::Ptr{Cdouble}, n_weights::Cint,
+        matrix::Ptr{Cdouble})::Cint)
+    return unpack!(Matrix{T}(undef, n_nodes, n_weights), matrix)
 end

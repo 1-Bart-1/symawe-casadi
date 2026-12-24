@@ -1,7 +1,7 @@
 # The compiled solver, `include/vortex_step_method.h`, on arrays that hold the values and
-# then one slab per direction of their derivatives. A `ForwardDiff.Dual` array is packed
-# into such an array with its partials as the directions, a `Float64` array into one without
-# any.
+# then their derivatives, slab by slab. An array of `ForwardDiff.Dual`s, or of duals of
+# them, is packed into such an array with its partials as the directions, one of `Float64`s
+# into an array without any.
 
 const library = libvortex_step_method
 
@@ -28,59 +28,62 @@ checked(status, failure=SolverError) = status == 0 ? nothing :
 
 # ---- numbers and their derivatives ----
 
-"""
-    direction_count(T) -> Int
-
-How many directions the library follows derivatives in for numbers of type `T`: none for
-`Float64`, one per partial for a `ForwardDiff.Dual` of it.
-"""
-direction_count(::Type{Float64}) = 0
-direction_count(::Type{ForwardDiff.Dual{Tag, Float64, N}}) where {Tag, N} = N
-direction_count(::Type{T}) where {T} = throw(ArgumentError(
-    "the solver works on Float64 and on ForwardDiff duals of it, not on $T"))
-
-"""
-    pack(T, count, numbers) -> Matrix{Float64}
-    pack(array)
-
-The `count` `numbers` of type `T` as the library takes them: a column of values and one of
-partials per direction.
-"""
-function pack(::Type{T}, count, numbers) where {T}
-    packed = Matrix{Float64}(undef, count, 1 + direction_count(T))
-    for (i, number) in enumerate(numbers)
-        packed[i, 1] = ForwardDiff.value(number)
-        for direction in 1:direction_count(T)
-            packed[i, 1 + direction] = ForwardDiff.partials(number, direction)
-        end
-    end
-    return packed
+"""`vsm_directions`."""
+struct Directions
+    first::Cint
+    second::Cint
 end
-pack(array::AbstractArray{T}) where {T} = pack(T, length(array), array)
 
 """
-    pack_vectors(vector, items)
+    directions_of(T) -> Directions
 
-The 3-vectors `vector(item)` of `items`, see [`pack`](@ref).
+The directions the library follows derivatives in for numbers of type `T`: none for
+`Float64`, one per partial for a `ForwardDiff.Dual` of it, and for a dual of such duals
+those of the inner one and then those of the outer one.
 """
-pack_vectors(vector, items) = pack(eltype(vector(first(items))), 3length(items),
-    (vector(item)[axis] for item in items for axis in 1:3))
+directions_of(::Type{Float64}) = Directions(0, 0)
+directions_of(::Type{ForwardDiff.Dual{Tag, Float64, N}}) where {Tag, N} = Directions(N, 0)
+directions_of(::Type{<:ForwardDiff.Dual{<:Any, ForwardDiff.Dual{Tag, Float64, N}, M}}
+    ) where {Tag, N, M} = Directions(N, M)
+directions_of(::Type{T}) where {T} = throw(ArgumentError(
+    "the solver works on Float64 and on ForwardDiff duals of it up to second " *
+    "derivatives, not on $T"))
 
-"Whether some partial of `number` is not zero."
-has_derivatives(number::Real) = false
-has_derivatives(number::ForwardDiff.Dual) = !all(iszero, ForwardDiff.partials(number))
+"How many slabs, one of values included, the numbers of type `T` take."
+slab_count(::Type{Float64}) = 1
+slab_count(::Type{ForwardDiff.Dual{Tag, V, N}}) where {Tag, V, N} = (1 + N) * slab_count(V)
+
+"The value of a `number` without any of its derivatives."
+plain_value(number::Real) = Float64(number)
+plain_value(number::ForwardDiff.Dual) = plain_value(ForwardDiff.value(number))
 
 """
-    without_derivatives(what, number)
+    store!(packed, i, number)
 
-The value of a `number` the library takes without derivatives, or an `ArgumentError` naming
-`what` it is where some partial of it is not zero.
+Write number `i` of a `packed` array with its derivatives, see [`pack!`](@ref). One without
+any is a constant in all the directions of the array.
 """
-without_derivatives(what, number::Real) = number
-function without_derivatives(what, number::ForwardDiff.Dual)
-    has_derivatives(number) && throw(ArgumentError(
-        "the solver cannot follow derivatives with respect to $what"))
-    return ForwardDiff.value(number)
+@inline function store!(packed, i, number::Real)
+    packed[i, 1] = number
+    for slab in 2:size(packed, 2)
+        packed[i, slab] = 0.0
+    end
+    return nothing
+end
+@inline function store!(packed, i, number::T) where {T <: ForwardDiff.Dual}
+    slab_count(T) == size(packed, 2) || throw(DimensionMismatch(
+        "a number of $(slab_count(T)) slabs in an array of $(size(packed, 2))"))
+    return store_slabs!(packed, i, number, 1)
+end
+
+@inline store_slabs!(packed, i, number::Real, slab) = (packed[i, slab] = number; nothing)
+@inline function store_slabs!(packed, i, number::ForwardDiff.Dual{Tag, V, N}, slab
+        ) where {Tag, V, N}
+    store_slabs!(packed, i, ForwardDiff.value(number), slab)
+    for k in 1:N
+        store_slabs!(packed, i, ForwardDiff.partials(number, k), slab + k * slab_count(V))
+    end
+    return nothing
 end
 
 """
@@ -88,17 +91,73 @@ end
 
 Number `i` of a `packed` array as a `T`, see [`pack`](@ref).
 """
-packed_number(::Type{Float64}, packed, i) = packed[i, 1]
-packed_number(::Type{ForwardDiff.Dual{Tag, Float64, N}}, packed, i) where {Tag, N} =
-    ForwardDiff.Dual{Tag}(packed[i, 1], ntuple(k -> packed[i, 1 + k], Val(N)))
+@inline packed_number(::Type{Float64}, packed, i, slab=1) = packed[i, slab]
+@inline packed_number(::Type{ForwardDiff.Dual{Tag, V, N}}, packed, i, slab=1
+        ) where {Tag, V, N} =
+    ForwardDiff.Dual{Tag}(packed_number(V, packed, i, slab),
+        ntuple(k -> packed_number(V, packed, i, slab + k * slab_count(V)), Val(N)))
 
-packed_vector(::Type{T}, packed, i) where {T} =
+@inline packed_vector(::Type{T}, packed, i) where {T} =
     SVector{3, T}(ntuple(axis -> packed_number(T, packed, 3(i - 1) + axis), Val(3)))
+
+"""
+    pack!(packed, numbers) -> packed
+
+Write `numbers` as the library takes them: a column of values and one per direction of
+their derivatives.
+"""
+function pack!(packed, numbers)
+    for (i, number) in enumerate(numbers)
+        store!(packed, i, number)
+    end
+    return packed
+end
+
+"""
+    pack(array)
+    pack(T, numbers)
+
+[`pack!`](@ref) one number or more into a new array for the type `T`, that of the `array`
+where none is given.
+"""
+pack(::Type{T}, numbers) where {T} = pack!(empty_pack(T, length(numbers)), numbers)
+pack(array::AbstractArray) = pack(eltype(array), array)
+
+"""
+    pack_vectors!(packed, vector, items) -> packed
+
+[`pack!`](@ref) the 3-vectors `vector(item)` of `items`.
+"""
+function pack_vectors!(packed, vector::F, items) where {F}
+    for (i, item) in enumerate(items), axis in 1:3
+        store!(packed, 3(i - 1) + axis, vector(item)[axis])
+    end
+    return packed
+end
+pack_vectors(vector, items) = pack_vectors!(
+    empty_pack(eltype(vector(first(items))), 3length(items)), vector, items)
+
+"Whether some partial of `number` is not zero."
+has_derivatives(number::Real) = false
+has_derivatives(number::ForwardDiff.Dual) =
+    has_derivatives(ForwardDiff.value(number)) || !all(iszero, ForwardDiff.partials(number))
+
+"""
+    without_derivatives(what, number)
+
+The value of a `number` the library takes without derivatives, or an `ArgumentError` naming
+`what` it is where some partial of it is not zero.
+"""
+function without_derivatives(what, number)
+    has_derivatives(number) && throw(ArgumentError(
+        "the solver cannot follow derivatives with respect to $what"))
+    return plain_value(number)
+end
 
 """
     unpack!(array, packed)
 
-Fill `array` with the numbers of a `packed` one, see [`pack`](@ref).
+Fill `array` with the numbers of a `packed` one, see [`pack!`](@ref).
 """
 function unpack!(array::AbstractArray{T}, packed) where {T}
     for (place, i) in zip(eachindex(array), axes(packed, 1))
@@ -107,22 +166,24 @@ function unpack!(array::AbstractArray{T}, packed) where {T}
     return array
 end
 
-"""
-    scaled(packed, factor)
+empty_pack(::Type{T}, count) where {T} = Matrix{Float64}(undef, count, slab_count(T))
 
-A `packed` array times a number, which may have derivatives where the array has directions.
 """
-scaled(packed, factor::Real) = packed .* factor
-function scaled(packed, factor::ForwardDiff.Dual)
-    product = packed .* ForwardDiff.value(factor)
-    for (k, partial) in enumerate(ForwardDiff.partials(factor))
-        product[:, 1 + k] .+= packed[:, 1] .* partial
-    end
-    return product
+    PackedArrays{T}()
+
+Arrays of packed numbers of type `T` that are kept to be written again:
+`arrays(name, count, part=0)` is the one of `count` numbers by that name.
+"""
+struct PackedArrays{T}
+    known::Dict{Tuple{Symbol, Int}, Matrix{Float64}}
 end
+PackedArrays{T}() where {T} = PackedArrays{T}(Dict{Tuple{Symbol, Int}, Matrix{Float64}}())
 
-empty_pack(::Type{T}, count) where {T} =
-    Matrix{Float64}(undef, count, 1 + direction_count(T))
+function (arrays::PackedArrays{T})(name::Symbol, count, part=0) where {T}
+    known = get(arrays.known, (name, part), nothing)
+    !isnothing(known) && size(known, 1) == count && return known
+    return arrays.known[(name, part)] = empty_pack(T, count)
+end
 
 # ---- structures of the interface ----
 
@@ -150,7 +211,7 @@ struct PanelPointers
 end
 
 """
-    PanelArrays(T, count)
+    PanelArrays{T}
 
 What the library knows of a row of `count` panels of numbers `T`, [`pack`](@ref)ed: the axes
 `x`, `y` and `z`, `chord` and `width`, and the points of the horseshoe vortex.
@@ -170,12 +231,19 @@ struct PanelArrays{T}
     te_2::Matrix{Float64}
 end
 
-function PanelArrays(::Type{T}, count) where {T}
-    vectors() = empty_pack(T, 3count)
-    scalars() = empty_pack(T, count)
-    return PanelArrays{T}(count, vectors(), vectors(), vectors(), scalars(), scalars(),
-        (vectors() for _ in 1:6)...)
-end
+"""
+    PanelArrays(T, count)
+    PanelArrays(arrays::PackedArrays, count, part=0)
+
+Panels to be written, in new arrays or in those that `arrays` keeps for a `part`.
+"""
+PanelArrays(::Type{T}, count) where {T} = PanelArrays(PackedArrays{T}(), count)
+PanelArrays(arrays::PackedArrays{T}, count, part=0) where {T} = PanelArrays{T}(count,
+    arrays(:x, 3count, part), arrays(:y, 3count, part), arrays(:z, 3count, part),
+    arrays(:chord, count, part), arrays(:width, count, part),
+    arrays(:aero_centre, 3count, part), arrays(:control_point, 3count, part),
+    arrays(:bound_1, 3count, part), arrays(:bound_2, 3count, part),
+    arrays(:te_1, 3count, part), arrays(:te_2, 3count, part))
 
 panel_arrays(panels::PanelArrays) = (panels.x, panels.y, panels.z, panels.chord,
     panels.width, panels.aero_centre, panels.control_point, panels.bound_1,
@@ -183,15 +251,22 @@ panel_arrays(panels::PanelArrays) = (panels.x, panels.y, panels.z, panels.chord,
 Base.cconvert(::Type{Ptr{PanelPointers}}, panels::PanelArrays) =
     Rooted(Ref(PanelPointers(map(pointer, panel_arrays(panels))...)), panels)
 
-"The packed vectors `chosen` of all the packed `vectors`."
-select_vectors(vectors, chosen) =
-    reshape(reshape(vectors, 3, :, size(vectors, 2))[:, chosen, :], :, size(vectors, 2))
+"Copy the packed vectors `chosen` of all the packed `vectors` into `selected`."
+function select_vectors!(selected, vectors, chosen)
+    for slab in axes(vectors, 2), (to, from) in enumerate(chosen), axis in 1:3
+        selected[3(to - 1) + axis, slab] = vectors[3(from - 1) + axis, slab]
+    end
+    return selected
+end
 
-"The `chosen` ones of `panels`."
-select_panels(panels::PanelArrays{T}, chosen) where {T} =
-    PanelArrays{T}(length(chosen), map(panel_arrays(panels)) do array
-        size(array, 1) == panels.count ? array[chosen, :] : select_vectors(array, chosen)
-    end...)
+"Copy the `chosen` ones of `panels` into `selected`."
+function select_panels!(selected::PanelArrays, panels::PanelArrays, chosen)
+    foreach(panel_arrays(selected), panel_arrays(panels)) do to, from
+        size(from, 1) == panels.count ? copyto!(to, view(from, chosen, :)) :
+            select_vectors!(to, from, chosen)
+    end
+    return selected
+end
 
 """`struct vsm_polar`."""
 struct PolarPointers
@@ -201,28 +276,59 @@ struct PolarPointers
     cl::Ptr{Cdouble}
     cd::Ptr{Cdouble}
     cm::Ptr{Cdouble}
+    stall_angle::Cdouble
 end
 
 """
-    PolarArrays(alpha, cl, cd, cm)
+    PolarArrays
 
 One panel's coefficients for the library: values at the angles `alpha` [rad], or, without
-any `alpha`, the factors of the powers of the angle. Columns after the first are
-derivatives.
+any `alpha`, the factors of the powers of the angle, which hold up to `stall_angle` [rad]
+where that is not 0. Columns after the first are derivatives.
 """
-struct PolarArrays
-    alpha::Vector{Float64}
-    cl::VecOrMat{Float64}
-    cd::VecOrMat{Float64}
-    cm::VecOrMat{Float64}
+@with_kw mutable struct PolarArrays
+    alpha::Vector{Float64} = Float64[]
+    cl::Matrix{Float64} = zeros(0, 1)
+    cd::Matrix{Float64} = zeros(0, 1)
+    cm::Matrix{Float64} = zeros(0, 1)
+    stall_angle::Float64 = 0.0
 end
 
-Base.cconvert(::Type{Ptr{PolarPointers}}, polars::Vector{PolarArrays}) =
-    (PolarPointers[PolarPointers(size(polar.cl, 1), size(polar.cl, 2) > 1,
-        isempty(polar.alpha) ? C_NULL : pointer(polar.alpha), pointer(polar.cl),
-        pointer(polar.cd), pointer(polar.cm)) for polar in polars], polars)
-Base.unsafe_convert(::Type{Ptr{PolarPointers}},
-        rooted::Tuple{Vector{PolarPointers}, Vector{PolarArrays}}) = pointer(rooted[1])
+"""
+    resize_polar!(polar::PolarArrays, n_angles, n_values, n_slabs=1; stall_angle=0.0)
+
+Make room in `polar` for that many angles, and coefficients with derivatives.
+"""
+function resize_polar!(polar::PolarArrays, n_angles, n_values, n_slabs=1; stall_angle=0.0)
+    polar.stall_angle = stall_angle
+    length(polar.alpha) == n_angles || resize!(polar.alpha, n_angles)
+    if size(polar.cl) != (n_values, n_slabs)
+        polar.cl, polar.cd, polar.cm = (zeros(n_values, n_slabs) for _ in 1:3)
+    end
+    return polar
+end
+
+"""
+    PolarRow(count)
+
+The [`PolarArrays`](@ref) of a row of `count` panels.
+"""
+struct PolarRow
+    polars::Vector{PolarArrays}
+    pointers::Vector{PolarPointers}
+end
+PolarRow(count) =
+    PolarRow([PolarArrays() for _ in 1:count], Vector{PolarPointers}(undef, count))
+
+function Base.cconvert(::Type{Ptr{PolarPointers}}, row::PolarRow)
+    for (i, polar) in enumerate(row.polars)
+        row.pointers[i] = PolarPointers(size(polar.cl, 1), size(polar.cl, 2) > 1,
+            isempty(polar.alpha) ? C_NULL : pointer(polar.alpha), pointer(polar.cl),
+            pointer(polar.cd), pointer(polar.cm), polar.stall_angle)
+    end
+    return row
+end
+Base.unsafe_convert(::Type{Ptr{PolarPointers}}, row::PolarRow) = pointer(row.pointers)
 
 """`struct vsm_circulation_settings`."""
 @with_kw struct CirculationSettings
@@ -235,7 +341,6 @@ Base.unsafe_convert(::Type{Ptr{PolarPointers}},
     damped::Cint = 1
     patience::Cint = 0
     improvement::Cdouble = 0.05
-    viscosity::Cdouble = 0.0
     anderson_depth::Cint = 5
     anderson_mixing::Cdouble = 1.0
     pseudo_time_step::Cdouble = 0.03
@@ -259,28 +364,31 @@ struct FlowPointers
     chord::Ptr{Cdouble}
     width::Ptr{Cdouble}
     polars::Ptr{PolarPointers}
+    viscosity::Ptr{Cdouble}
 end
 
 """
-    WingFlow(panels, polars, inflow, induction)
+    WingFlow(panels, polars, inflow, induction, viscosity)
 
-`panels` in the `inflow` (3 per panel) [m/s], with the velocity `induction` that unit
-circulation on each of them causes at their control points, as [`ring_induction`](@ref)
-gives it.
+`panels` with their `polars` in the `inflow` (3 per panel) [m/s], with the velocity
+`induction` that unit circulation on each of them causes at their control points, as
+[`ring_induction`](@ref) gives it, and the factor of the artificial `viscosity`.
 """
 struct WingFlow{T}
     panels::PanelArrays{T}
-    polars::Vector{PolarArrays}
+    polars::PolarRow
     inflow::Matrix{Float64}
     induction::Matrix{Float64}
+    viscosity::Matrix{Float64}
 end
 
 function Base.cconvert(::Type{Ptr{FlowPointers}}, flow::WingFlow)
-    (; panels, inflow, induction) = flow
-    polars = Base.cconvert(Ptr{PolarPointers}, flow.polars)
+    (; panels, inflow, induction, viscosity) = flow
+    polars = Base.unsafe_convert(Ptr{PolarPointers},
+        Base.cconvert(Ptr{PolarPointers}, flow.polars))
     return Rooted(Ref(FlowPointers(pointer(induction), pointer(inflow), pointer(panels.x),
-        pointer(panels.z), pointer(panels.chord), pointer(panels.width),
-        Base.unsafe_convert(Ptr{PolarPointers}, polars))), (flow, polars))
+        pointer(panels.z), pointer(panels.chord), pointer(panels.width), polars,
+        pointer(viscosity))), flow)
 end
 
 """`struct vsm_section_loads`."""
@@ -322,7 +430,7 @@ their leading edges `le` by the `angle` [rad] of each, nose up.
 """
 function twisted_edge(::Type{T}, le, te, angle) where {T}
     out = similar(te)
-    checked(@ccall library.vsm_twist(size(angle, 1)::Cint, direction_count(T)::Cint,
+    checked(@ccall library.vsm_twist(size(angle, 1)::Cint, directions_of(T)::Directions,
         le::Ptr{Cdouble}, te::Ptr{Cdouble}, angle::Ptr{Cdouble}, out::Ptr{Cdouble})::Cint)
     return out
 end
@@ -335,7 +443,7 @@ vortex and control point at those shares of the chord.
 """
 function make_panels(::Type{T}, le, te, aero_centre, control_point) where {T}
     panels = PanelArrays(T, size(le, 1) ÷ 3 - 1)
-    checked(@ccall library.vsm_make_panels(panels.count::Cint, direction_count(T)::Cint,
+    checked(@ccall library.vsm_make_panels(panels.count::Cint, directions_of(T)::Directions,
         le::Ptr{Cdouble}, te::Ptr{Cdouble}, aero_centre::Cdouble, control_point::Cdouble,
         panels::Ptr{PanelPointers})::Cint)
     return panels
@@ -345,13 +453,14 @@ end
     turn_legs!(panels::PanelArrays, te, aero_centre, control_point, direction=nothing)
 
 Let the wake of `panels` between sections with the trailing edges `te` leave where legs
-square to the bound vortex, or along `direction`, reach the trailing edge, and move the
-control points between those legs.
+square to the bound vortex, or along the packed `direction`, reach the trailing edge, and
+move the control points between those legs.
 """
-function turn_legs!(panels::PanelArrays, te, aero_centre, control_point, direction=nothing)
+function turn_legs!(panels::PanelArrays{T}, te, aero_centre, control_point,
+        direction=nothing) where {T}
     along = isnothing(direction) ? C_NULL : direction
-    checked(@ccall library.vsm_turn_legs(panels.count::Cint, te::Ptr{Cdouble},
-        aero_centre::Cdouble, control_point::Cdouble, along::Ptr{Cdouble},
+    checked(@ccall library.vsm_turn_legs(panels.count::Cint, directions_of(T)::Directions,
+        te::Ptr{Cdouble}, aero_centre::Cdouble, control_point::Cdouble, along::Ptr{Cdouble},
         panels::Ptr{PanelPointers})::Cint)
     return panels
 end
@@ -359,74 +468,74 @@ end
 # ---- induced velocity ----
 
 """
-    ring_induction(rings, points, panels, inflow, core_fraction)
+    ring_induction(rings, points, panels, inflow, core_fraction, induction=empty_pack(...))
+        -> induction
 
 Velocity at the packed `points` of unit circulation on each of `panels`, whose wake leaves
-along their `inflow`: packed, by panel, point and axis. `rings` is `WHOLE_RINGS`,
-`RINGS_WITHOUT_BOUND` for points on the bound vortex or `RINGS_WITHOUT_OWN_2D` for the
-control points of `panels`, which do not see the 2-D vortex of their own section.
+along their `inflow` and whose bound vortex has a core of the packed `core_fraction` of its
+length: packed, by panel, point and axis. `rings` is `WHOLE_RINGS`, `RINGS_WITHOUT_BOUND`
+for points on the bound vortex or `RINGS_WITHOUT_OWN_2D` for the control points of `panels`,
+which do not see the 2-D vortex of their own section.
 """
-function ring_induction(rings, points, panels::PanelArrays{T}, inflow,
-        core_fraction) where {T}
-    n_points = size(points, 1) ÷ 3
-    induction = empty_pack(T, 3n_points * panels.count)
-    checked(@ccall library.vsm_induction(rings::Cint, n_points::Cint, panels.count::Cint,
-        direction_count(T)::Cint, points::Ptr{Cdouble}, panels::Ptr{PanelPointers},
-        inflow::Ptr{Cdouble}, core_fraction::Cdouble, induction::Ptr{Cdouble})::Cint)
+function ring_induction(rings, points, panels::PanelArrays{T}, inflow, core_fraction,
+        induction=empty_pack(T, size(points, 1) * panels.count)) where {T}
+    checked(@ccall library.vsm_induction(rings::Cint, (size(points, 1) ÷ 3)::Cint,
+        panels.count::Cint, directions_of(T)::Directions, points::Ptr{Cdouble},
+        panels::Ptr{PanelPointers}, inflow::Ptr{Cdouble}, core_fraction::Ptr{Cdouble},
+        induction::Ptr{Cdouble})::Cint)
     return induction
 end
 
 """
-    curved_bound_induction(panels, inflow, aero_centre, core_fraction)
+    curved_bound_induction(panels, inflow, aero_centre, core_fraction,
+                           induction=empty_pack(...)) -> induction
 
 What the bound vortex of the one wing of `panels` being curved, swept or cut by oblique ribs
 adds to the induction of its rings without bound vortex at its aerodynamic centres.
 """
-function curved_bound_induction(panels::PanelArrays{T}, inflow, aero_centre,
-        core_fraction) where {T}
-    induction = empty_pack(T, 3panels.count^2)
+function curved_bound_induction(panels::PanelArrays{T}, inflow, aero_centre, core_fraction,
+        induction=empty_pack(T, 3panels.count^2)) where {T}
     checked(@ccall library.vsm_curved_bound_induction(panels.count::Cint,
-        direction_count(T)::Cint, panels::Ptr{PanelPointers}, inflow::Ptr{Cdouble},
-        aero_centre::Cdouble, core_fraction::Cdouble, induction::Ptr{Cdouble})::Cint)
+        directions_of(T)::Directions, panels::Ptr{PanelPointers}, inflow::Ptr{Cdouble},
+        aero_centre::Cdouble, core_fraction::Ptr{Cdouble}, induction::Ptr{Cdouble})::Cint)
     return induction
 end
 
 """
-    induced_velocity(induction, circulation)
+    add_induced!(T, velocity, induction, circulation) -> velocity
 
-Packed velocity [m/s] at the points of `induction`, see [`ring_induction`](@ref), from the
-packed `circulation` [m²/s].
+Add to the packed `velocity` [m/s] at the points of `induction`, see
+[`ring_induction`](@ref), what the packed `circulation` [m²/s] of the panels induces.
 """
-function induced_velocity(induction, circulation)
-    n_panels, n_slabs = size(circulation)
-    from_panels(slab) = transpose(reshape(view(induction, :, slab), n_panels, :))
-    by_axis = from_panels(1) * circulation
-    for slab in 2:n_slabs
-        @views mul!(by_axis[:, slab], from_panels(slab), circulation[:, 1], 1, 1)
-    end
-    by_point = permutedims(reshape(by_axis, :, 3, n_slabs), (2, 1, 3))
-    return reshape(by_point, :, n_slabs)
+function add_induced!(::Type{T}, velocity, induction, circulation) where {T}
+    checked(@ccall library.vsm_add_induced((size(velocity, 1) ÷ 3)::Cint,
+        size(circulation, 1)::Cint, directions_of(T)::Directions, induction::Ptr{Cdouble},
+        circulation::Ptr{Cdouble}, velocity::Ptr{Cdouble})::Cint)
+    return velocity
 end
 
 # ---- circulation ----
 
 """
-    solve_circulation(flow::WingFlow, settings, circulation)
+    solve_circulation(flow::WingFlow, settings, start, arrays=PackedArrays{T}())
         -> (; circulation, alpha, speed, report)
 
-The packed circulation [m²/s] of the panels in `flow`, solved from the values `circulation`,
-and the angle of attack [rad] and speed across the span [m/s] it was last evaluated at.
+The packed circulation [m²/s] of the panels in `flow`, solved from the values `start`, and
+the angle of attack [rad] and speed across the span [m/s] it was last evaluated at, in
+`arrays`.
 """
-function solve_circulation(flow::WingFlow{T}, settings::CirculationSettings,
-        circulation) where {T}
+function solve_circulation(flow::WingFlow{T}, settings::CirculationSettings, start,
+        arrays=PackedArrays{T}()) where {T}
     n = flow.panels.count
-    found, alpha, speed = empty_pack(T, n), empty_pack(T, n), empty_pack(T, n)
-    found[:, 1] .= circulation
+    circulation = arrays(:circulation, n)
+    alpha, speed = arrays(:alpha, n), arrays(:speed, n)
+    circulation[:, 1] .= start
     report = Ref{CirculationReport}()
-    checked(@ccall library.vsm_solve_circulation(n::Cint, direction_count(T)::Cint,
-        flow::Ptr{FlowPointers}, settings::Ref{CirculationSettings}, found::Ptr{Cdouble},
-        alpha::Ptr{Cdouble}, speed::Ptr{Cdouble}, report::Ptr{CirculationReport})::Cint)
-    return (; circulation=found, alpha, speed, report=report[])
+    checked(@ccall library.vsm_solve_circulation(n::Cint, directions_of(T)::Directions,
+        flow::Ptr{FlowPointers}, settings::Ref{CirculationSettings},
+        circulation::Ptr{Cdouble}, alpha::Ptr{Cdouble}, speed::Ptr{Cdouble},
+        report::Ptr{CirculationReport})::Cint)
+    return (; circulation, alpha, speed, report=report[])
 end
 
 """
@@ -445,119 +554,105 @@ end
 # ---- loads ----
 
 """
-    section_flow(panels, velocity) -> (; alpha, speed)
+    section_flow(panels, velocity, arrays=PackedArrays{T}()) -> (; alpha, speed)
 
 Packed angle of attack [rad] and speed across the span [m/s] of the packed `velocity` at
-each of `panels`.
+each of `panels`, in `arrays`.
 """
-function section_flow(panels::PanelArrays{T}, velocity) where {T}
+function section_flow(panels::PanelArrays{T}, velocity, arrays=PackedArrays{T}()) where {T}
     n = panels.count
-    alpha, speed = empty_pack(T, n), empty_pack(T, n)
-    checked(@ccall library.vsm_section_flow(n::Cint, direction_count(T)::Cint,
+    alpha, speed = arrays(:flow_alpha, n), arrays(:flow_speed, n)
+    checked(@ccall library.vsm_section_flow(n::Cint, directions_of(T)::Directions,
         velocity::Ptr{Cdouble}, panels.x::Ptr{Cdouble}, panels.z::Ptr{Cdouble},
         alpha::Ptr{Cdouble}, speed::Ptr{Cdouble})::Cint)
     return (; alpha, speed)
 end
 
 """
-    section_loads(panels, polars, alpha, speed, direction, rho, viscosity; velocity=nothing,
-                  pitch_rate=nothing)
+    section_loads(panels, polars, alpha, speed, direction, rho, viscosity,
+                  arrays=PackedArrays{T}(); velocity=nothing, pitch_rate=nothing)
         -> (; cl, cd, cm, friction_drag, friction_span, force, moment)
 
 Packed coefficients at the angle `alpha` and `speed`, forces [N] turned by the angle
-`direction` and moments [N m] about the aerodynamic centres. The `velocity` at the control
-points adds the friction of the flow along the span, `pitch_rate` the moment of pitching.
+`direction` and moments [N m] about the aerodynamic centres, in air of the packed density
+`rho` and `viscosity`, in `arrays`. The `velocity` at the control points adds the friction
+of the flow along the span, `pitch_rate` the moment of pitching.
 """
-function section_loads(panels, polars, alpha, speed, direction, rho, viscosity;
-        velocity=nothing, pitch_rate=nothing)
-    kinematic = viscosity / rho
-    at_unit_density(; kwargs...) = section_loads_at_unit_density(panels, polars, alpha,
-        speed, direction, ForwardDiff.value(kinematic); pitch_rate, kwargs...)
-    (; cl, cd, cm, friction_drag, friction_span, force, moment) = at_unit_density(; velocity)
-    if !isnothing(velocity) && has_derivatives(kinematic)
-        # friction goes with Re^(-1/7)
-        growth = (kinematic / ForwardDiff.value(kinematic))^(1 / 7)
-        friction_force = force .- at_unit_density().force
-        force = force .+ scaled(friction_force, growth - 1)
-        friction_drag, friction_span =
-            scaled(friction_drag, growth), scaled(friction_span, growth)
-    end
-    return (; cl, cd, cm, friction_drag, friction_span, force=scaled(force, rho),
-        moment=scaled(moment, rho))
-end
-
-"[`section_loads`](@ref) in a fluid of density 1 and the given `viscosity`."
-function section_loads_at_unit_density(panels::PanelArrays{T}, polars, alpha, speed,
-        direction, viscosity; velocity=nothing, pitch_rate=nothing) where {T}
+function section_loads(panels::PanelArrays{T}, polars, alpha, speed, direction, rho,
+        viscosity, arrays=PackedArrays{T}(); velocity=nothing, pitch_rate=nothing
+        ) where {T}
     n = panels.count
-    scalars() = empty_pack(T, n)
-    out = (cl=scalars(), cd=scalars(), cm=scalars(), friction_drag=scalars(),
-        friction_span=scalars(), force=empty_pack(T, 3n), moment=empty_pack(T, 3n))
+    out = (cl=arrays(:cl, n), cd=arrays(:cd, n), cm=arrays(:cm, n),
+        friction_drag=arrays(:friction_drag, n), friction_span=arrays(:friction_span, n),
+        force=arrays(:force, 3n), moment=arrays(:moment, 3n))
     pointers = Ref(LoadPointers(map(pointer, values(out))...))
-    along = isnothing(velocity) ? C_NULL : velocity
-    pitching = isnothing(pitch_rate) ? C_NULL : pitch_rate
-    GC.@preserve out checked(@ccall library.vsm_make_section_loads(n::Cint,
-        direction_count(T)::Cint, panels::Ptr{PanelPointers}, polars::Ptr{PolarPointers},
-        alpha::Ptr{Cdouble}, speed::Ptr{Cdouble}, direction::Ptr{Cdouble},
-        along::Ptr{Cdouble}, pitching::Ptr{Cdouble}, 1.0::Cdouble, viscosity::Cdouble,
-        pointers::Ptr{LoadPointers})::Cint)
+    along = isnothing(velocity) ? C_NULL : pointer(velocity)
+    pitching = isnothing(pitch_rate) ? C_NULL : pointer(pitch_rate)
+    GC.@preserve out velocity pitch_rate checked(@ccall library.vsm_make_section_loads(
+        n::Cint, directions_of(T)::Directions, panels::Ptr{PanelPointers},
+        polars::Ptr{PolarPointers}, alpha::Ptr{Cdouble}, speed::Ptr{Cdouble},
+        direction::Ptr{Cdouble}, along::Ptr{Cdouble}, pitching::Ptr{Cdouble},
+        rho::Ptr{Cdouble}, viscosity::Ptr{Cdouble}, pointers::Ptr{LoadPointers})::Cint)
     return out
 end
 
 """
-    section_legs(panels, along) -> (; leg, point)
+    section_legs(panels, along, arrays=PackedArrays{T}(), part=0) -> (; leg, point)
 
 The packed legs from bound vortex to trailing edge at the sections of the one wing of
-`panels`, and the point at the share `along` of each.
+`panels`, and the point at the share `along` of each, in `arrays`.
 """
-function section_legs(panels::PanelArrays{T}, along) where {T}
-    leg, point = empty_pack(T, 3panels.count + 3), empty_pack(T, 3panels.count + 3)
-    checked(@ccall library.vsm_legs(panels.count::Cint, direction_count(T)::Cint,
+function section_legs(panels::PanelArrays{T}, along, arrays=PackedArrays{T}(), part=0
+        ) where {T}
+    count = 3(panels.count + 1)
+    leg, point = arrays(:leg, count, part), arrays(:leg_point, count, part)
+    checked(@ccall library.vsm_legs(panels.count::Cint, directions_of(T)::Directions,
         panels::Ptr{PanelPointers}, along::Cdouble, leg::Ptr{Cdouble},
         point::Ptr{Cdouble})::Cint)
     return (; leg, point)
 end
 
 """
-    leg_forces(T, leg, inflow, induced, circulation, rho)
+    leg_forces(T, leg, inflow, induced, circulation, rho, force=similar(leg)) -> force
 
 Packed force [N] on each `leg` of [`section_legs`](@ref) in the `inflow` of the panels and
 the velocity `induced` at the legs' points.
 """
-function leg_forces(::Type{T}, leg, inflow, induced, circulation, rho) where {T}
-    force = similar(leg)
+function leg_forces(::Type{T}, leg, inflow, induced, circulation, rho, force=similar(leg)
+        ) where {T}
     checked(@ccall library.vsm_leg_forces(size(circulation, 1)::Cint,
-        direction_count(T)::Cint, leg::Ptr{Cdouble}, inflow::Ptr{Cdouble},
-        induced::Ptr{Cdouble}, circulation::Ptr{Cdouble}, 1.0::Cdouble,
+        directions_of(T)::Directions, leg::Ptr{Cdouble}, inflow::Ptr{Cdouble},
+        induced::Ptr{Cdouble}, circulation::Ptr{Cdouble}, rho::Ptr{Cdouble},
         force::Ptr{Cdouble})::Cint)
-    return scaled(force, rho)
+    return force
 end
 
 """
-    trefftz_drag(panels, inflow, circulation, rho) -> Float64
+    trefftz_drag(panels, inflow, circulation, rho, drag=empty_pack(T, 1)) -> drag
 
-Induced drag [N] of the one wing of `panels` in the uniform `inflow`, from its wake far
+Packed induced drag [N] of all `panels` in the uniform `inflow`, from their wakes far
 behind.
 """
-function trefftz_drag(panels::PanelArrays, inflow, circulation, rho)
-    drag = Ref(0.0)
-    checked(@ccall library.vsm_trefftz_drag(panels.count::Cint, panels::Ptr{PanelPointers},
-        inflow::Ptr{Cdouble}, circulation::Ptr{Cdouble}, rho::Cdouble,
-        drag::Ptr{Cdouble})::Cint)
-    return drag[]
+function trefftz_drag(panels::PanelArrays{T}, inflow, circulation, rho,
+        drag=empty_pack(T, 1)) where {T}
+    checked(@ccall library.vsm_trefftz_drag(panels.count::Cint,
+        directions_of(T)::Directions, panels::Ptr{PanelPointers}, inflow::Ptr{Cdouble},
+        circulation::Ptr{Cdouble}, rho::Ptr{Cdouble}, drag::Ptr{Cdouble})::Cint)
+    return drag
 end
 
 """
-    cable_drag(end_1, end_2, diameter, inflow, cd, cf, rho) -> Matrix
+    cable_drag(T, end_1, end_2, diameter, inflow, cd, cf, rho, force=similar(end_1))
+        -> force
 
-Force (3 × n) [N] on cables between the points `end_1` and `end_2` (3 × n) in the `inflow`
-(3 × n) with the drag coefficient `cd` across them and the friction `cf` along them.
+Packed force [N] on cables between the points `end_1` and `end_2` in the `inflow`, with the
+drag coefficient `cd` across them and the friction `cf` along them.
 """
-function cable_drag(end_1::Matrix{Float64}, end_2::Matrix{Float64},
-        diameter::Vector{Float64}, inflow::Matrix{Float64}, cd, cf, rho)
-    force = similar(end_1)
-    checked(@ccall library.vsm_cable_drag(length(diameter)::Cint, end_1::Ptr{Cdouble},
-        end_2::Ptr{Cdouble}, diameter::Ptr{Cdouble}, inflow::Ptr{Cdouble}, cd::Cdouble,
-        cf::Cdouble, 1.0::Cdouble, force::Ptr{Cdouble})::Cint)
-    return force .* rho
+function cable_drag(::Type{T}, end_1, end_2, diameter, inflow, cd, cf, rho,
+        force=similar(end_1)) where {T}
+    checked(@ccall library.vsm_cable_drag(size(diameter, 1)::Cint,
+        directions_of(T)::Directions, end_1::Ptr{Cdouble}, end_2::Ptr{Cdouble},
+        diameter::Ptr{Cdouble}, inflow::Ptr{Cdouble}, cd::Cdouble, cf::Cdouble,
+        rho::Ptr{Cdouble}, force::Ptr{Cdouble})::Cint)
+    return force
 end

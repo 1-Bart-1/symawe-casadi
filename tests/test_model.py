@@ -3,34 +3,34 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import pytest
 
-from conftest import SETTINGS, hanging_line
+from conftest import SETTINGS, at_rest, hanging_line
 from symawe_casadi import LibraryError, Model, VortexSettings
 
 G = SETTINGS["system"]["g_earth"]
 
 
-def trimmed(system, *fields):
+def resting(system, *fields):
     model = Model(system)
     p = model.parameters()
-    return model.evaluate(model.find_trim(model.state(), p), p, *fields)
+    return model.evaluate(at_rest(model, p), p, *fields)
 
 
 def test_hanging_line_carries_the_weight_below_each_segment(line):
-    out = trimmed(line, "mass", "tension")
+    out = resting(line, "mass", "tension")
     weight_below = G * np.cumsum(out["mass"][::-1])[::-1][1:]
     assert np.allclose(out["tension"][:, 0], weight_below, rtol=1e-9)
 
 
-def test_flight_settles_where_the_trim_says(line):
+def test_flight_settles_in_the_state_at_rest(line):
     model = Model(line)
     p = model.parameters()
     model.start(model.state())
     states = model.fly([p] * 20, 0.5)
-    assert np.abs(states[-1] - model.find_trim(model.state(), p)).max() < 1e-6
+    assert np.abs(states[-1] - at_rest(model, p)).max() < 1e-6
 
 
 def test_crosswind_drag_blows_the_line_downwind():
-    pos = trimmed(hanging_line(10, wind=(10.0, 0.0, 0.0)), "pos")["pos"]
+    pos = resting(hanging_line(10, wind=(10.0, 0.0, 0.0)), "pos")["pos"]
     assert np.all(np.diff(pos[:, 0]) > 0)
     assert np.allclose(pos[:, 1], 0)
 
@@ -39,7 +39,7 @@ def test_split_line_keeps_its_mass_and_stiffness():
     whole, split = hanging_line(10), hanging_line(10)
     split.split_lines(4)
     assert len(split.names("segments")) == 4 * len(whole.names("segments"))
-    outputs = [trimmed(system, "mass", "pos") for system in (whole, split)]
+    outputs = [resting(system, "mass", "pos") for system in (whole, split)]
     masses = [out["mass"].sum() for out in outputs]
     tips = [out["pos"][system.names("points").index("10"), 2]
             for out, system in zip(outputs, (whole, split))]

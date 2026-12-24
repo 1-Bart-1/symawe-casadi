@@ -72,9 +72,9 @@ needed by `KiteModels.jl`.
   `is_with_attached_trailed_force` [N]
 - `bridle_line_forces`, `bridle_line_midpoints`: drag of each of the body's bridle lines [N]
   and where it acts [m] (3 × lines), part of `force` and `moment`
-- `drag_induced_trefftz`¹: Induced drag from the wake far behind the wing, to compare with
-  the drag on it; `NaN` for several wings, a turning body or an inflow by panel, where it is
-  not defined, and in a solve with derivatives [N]
+- `drag_induced_trefftz`¹: Induced drag from the wakes far behind the wings, to compare with
+  the drag on them; `NaN` for a turning body or an inflow by panel, where it is not defined
+  [N]
 
 ¹ Kept at its last value when the solver's `calc_only_f_and_gamma` is set.
 """
@@ -136,7 +136,7 @@ needed by `KiteModels.jl`.
     F_attached_trailed_distribution::Matrix{T} = zeros(T, 3, 0)
     bridle_line_forces::Matrix{T} = zeros(T, 3, 0)
     bridle_line_midpoints::Matrix{Float64} = zeros(3, 0)
-    drag_induced_trefftz::Float64 = NaN
+    drag_induced_trefftz::T = T(NaN)
 end
 
 """
@@ -171,6 +171,7 @@ end
 @with_kw struct BaseResult{P, T}
     va_dist::MVector{P, T} = zeros(MVector{P, T})
     va_unit_dist::Matrix{T} = zeros(T, P, 3)
+    gamma_initial::Vector{Float64} = zeros(P)
 end
 
 @inline function check_reference_point(reference_point, ::Type{T}=Float64) where {T}
@@ -397,7 +398,7 @@ a non-finite *derivative* of a solve is caught as well as a non-finite value.
 """
 finite_full(x::Real) = isfinite(x)
 finite_full(x::ForwardDiff.Dual) =
-    isfinite(ForwardDiff.value(x)) && all(isfinite, ForwardDiff.partials(x))
+    finite_full(ForwardDiff.value(x)) && all(finite_full, ForwardDiff.partials(x))
 
 """
     solve!(solver::Solver, body_aero::BodyAerodynamics, gamma_distribution=nothing; 
@@ -465,7 +466,8 @@ function calc_forces!(solver::Solver{P, U, T}, body_aero::BodyAerodynamics;
         reference_point=solver.reference_point, moment_frac=0.1) where {P, U, T}
     (; sol, lr, density) = solver
     (; panels) = body_aero
-    packed, polars = pack_panels(body_aero), map(polar_arrays, panels)
+    (; arrays) = body_aero
+    packed, polars = pack_panels(body_aero), pack_polars(body_aero)
 
     for (i, panel) in enumerate(panels)
         sol.width_dist[i] = panel.width
@@ -477,19 +479,21 @@ function calc_forces!(solver::Solver{P, U, T}, body_aero::BodyAerodynamics;
     # The angle that turns the forces
     if solver.correct_aoa && solver.aerodynamic_model_type == VSM
         update_effective_angle_of_attack!(sol.alpha_dist, body_aero, lr.gamma_new,
-            without_derivatives("the core radius", solver.core_radius_fraction))
+            solver.core_radius_fraction)
     else
         sol.alpha_dist .= lr.alpha_dist
     end
 
-    velocity = solver.is_with_viscous_drag_correction ? pack(transpose(
-        sol.va_vec_dist .+ stack(k -> view(body_aero.AIC, :, :, k) * lr.gamma_new, 1:3))) :
-        nothing
-    loads = section_loads(packed, polars, pack(lr.alpha_dist), pack(lr.v_rel_dist),
-        pack(sol.alpha_dist), density, solver.mu; velocity,
-        pitch_rate=solver.flow_curvature ? pack(body_aero.pitch_rate_dist) : nothing)
+    loads = section_loads(packed, polars, pack!(arrays(:alpha, P), lr.alpha_dist),
+        pack!(arrays(:speed, P), lr.v_rel_dist),
+        pack!(arrays(:direction, P), sol.alpha_dist), pack_number(body_aero, :rho, density),
+        pack_number(body_aero, :mu, solver.mu), arrays;
+        velocity=solver.is_with_viscous_drag_correction ? arrays(:velocity, 3P) : nothing,
+        pitch_rate=solver.flow_curvature ?
+            pack!(arrays(:pitch_rate, P), body_aero.pitch_rate_dist) : nothing)
     unpack!(sol.cl_dist, loads.cl)
-    unpack!(sol.cd_dist, loads.cd .+ loads.friction_drag)
+    loads.cd .+= loads.friction_drag
+    unpack!(sol.cd_dist, loads.cd)
     unpack!(sol.cm_dist, loads.cm)
 
     for (i, panel) in enumerate(panels)
@@ -505,15 +509,14 @@ function calc_forces!(solver::Solver{P, U, T}, body_aero::BodyAerodynamics;
             (moment_frac - body_aero.aerodynamic_center_location) +
                 dot(moment, panel.y_airf)
     end
+    sol.F_attached_trailed_distribution =
+        sized(sol.F_attached_trailed_distribution, P + length(body_aero.wings))
     if solver.is_with_attached_trailed_force
-        attached = attached_trailed_loads(body_aero, lr.gamma_new, density,
-            without_derivatives("the core radius", solver.core_radius_fraction),
-            reference_point)
-        sol.f_body_3D .+= attached.force
-        sol.m_body_3D .+= attached.moment
-        sol.F_attached_trailed_distribution = attached.section_force
+        attached_trailed_loads!(sol.f_body_3D, sol.m_body_3D,
+            sol.F_attached_trailed_distribution, body_aero, lr.gamma_new, density,
+            solver.core_radius_fraction, reference_point)
     else
-        sol.F_attached_trailed_distribution = zeros(T, 3, P + length(body_aero.wings))
+        fill!(sol.F_attached_trailed_distribution, zero(T))
     end
 
     (; projected_area, c_ref) = body_aero
@@ -612,13 +615,22 @@ function calc_forces!(solver::Solver{P, U, T}, body_aero::BodyAerodynamics;
         end
     end
 
-    bridle = bridle_line_loads(body_aero, va_ref_vec, density)
-    sol.bridle_line_forces, sol.bridle_line_midpoints = bridle.force, bridle.midpoint
-    sol.force .= vec(sum(sol.f_body_3D; dims=2)) .+ vec(sum(bridle.force; dims=2))
-    sol.moment .= vec(sum(sol.m_body_3D; dims=2))
-    for (force, midpoint) in zip(eachcol(bridle.force), eachcol(bridle.midpoint))
-        sol.moment .+= cross(midpoint .- reference_point, force)
+    n_lines = length(body_aero.bridle_lines)
+    sol.bridle_line_forces = sized(sol.bridle_line_forces, n_lines)
+    sol.bridle_line_midpoints = sized(sol.bridle_line_midpoints, n_lines)
+    bridle_line_loads!(sol.bridle_line_forces, sol.bridle_line_midpoints, body_aero,
+        va_ref_vec, density)
+    column(matrix, i) = SVector{3}(matrix[1, i], matrix[2, i], matrix[3, i])
+    force = sum(i -> column(sol.f_body_3D, i), 1:P)
+    moment = sum(i -> column(sol.m_body_3D, i), 1:P)
+    for i in 1:n_lines
+        on_line = column(sol.bridle_line_forces, i)
+        force += on_line
+        moment += cross(
+            column(sol.bridle_line_midpoints, i) - SVector{3}(reference_point), on_line)
     end
+    sol.force .= force
+    sol.moment .= moment
     sol.force_coeffs .= sol.force ./ (q_ref * projected_area)
     sol.moment_coeffs .= sol.moment ./ (q_ref * projected_area * c_ref)
     sol.alpha_uncorrected .= lr.alpha_dist
@@ -631,6 +643,10 @@ function calc_forces!(solver::Solver{P, U, T}, body_aero::BodyAerodynamics;
 
     return sol
 end
+
+"`matrix` where it has `n_columns` of three numbers, or a new one that has."
+sized(matrix::Matrix, n_columns) =
+    size(matrix) == (3, n_columns) ? matrix : similar(matrix, 3, n_columns)
 
 """
     analysis_fields!(sol::VSMSolution, body_aero::BodyAerodynamics, density,
@@ -692,20 +708,21 @@ function analysis_fields!(sol::VSMSolution, body_aero::BodyAerodynamics, density
 end
 
 """
-    induced_drag(sol::VSMSolution, body_aero::BodyAerodynamics, density) -> Float64
+    induced_drag(sol::VSMSolution, body_aero::BodyAerodynamics, density)
 
 The field `drag_induced_trefftz` of [`VSMSolution`](@ref).
 """
-function induced_drag(sol::VSMSolution{P, U, Float64}, body_aero::BodyAerodynamics,
-        density) where {P, U}
-    is_defined = length(body_aero.wings) == 1 && !body_aero.has_distributed_va &&
-        iszero(body_aero.omega)
-    is_defined || return NaN
-    own = running_panels(body_aero, 1)
-    return trefftz_drag(select_panels(pack_panels(body_aero), own),
-        Vector(body_aero.va_vec), sol.gamma_distribution[own], density)
+function induced_drag(sol::VSMSolution{P, U, T}, body_aero::BodyAerodynamics, density
+        ) where {P, U, T}
+    is_defined = !body_aero.has_distributed_va && iszero(body_aero.omega)
+    is_defined || return T(NaN)
+    (; arrays) = body_aero
+    drag = trefftz_drag(pack_panels(body_aero),
+        pack!(arrays(:uniform_inflow, 3), body_aero.va_vec),
+        pack!(arrays(:gamma, P), sol.gamma_distribution),
+        pack_number(body_aero, :rho, density), arrays(:trefftz_drag, 1))
+    return packed_number(T, drag, 1)
 end
-induced_drag(::VSMSolution, ::BodyAerodynamics, density) = NaN
 
 """
     fill_skipped_analysis!(sol::VSMSolution, solver::Solver, body_aero::BodyAerodynamics)
@@ -758,23 +775,28 @@ function solve_base!(solver::Solver{P, U, T}, body_aero::BodyAerodynamics,
 
     panels, inflow = pack_panels(body_aero), pack_inflow(body_aero)
     induction = model_induction(body_aero, solver.aerodynamic_model_type, panels, inflow,
-        without_derivatives("the core radius", solver.core_radius_fraction))
+        pack_number(body_aero, :core_fraction, solver.core_radius_fraction))
     unpack_induction!(body_aero.AIC, induction)
-    flow = WingFlow{T}(panels, map(polar_arrays, body_aero.panels), inflow, induction)
+    flow = WingFlow{T}(panels, pack_polars(body_aero), inflow, induction,
+        pack_number(body_aero, :viscosity_factor, solver.is_with_artificial_viscosity ?
+            solver.artificial_viscosity_factor : zero(T)))
 
-    gamma_initial = zeros(T, P)
+    gamma_initial = solver.lr.gamma_new
     if !isnothing(gamma_distribution)
         length(gamma_distribution) == P ||
             throw(ArgumentError("gamma_distribution length must match number of panels"))
         gamma_initial .= gamma_distribution
     elseif solver.type_initial_gamma_distribution == ELLIPTIC
         calculate_circulation_distribution_elliptical_wing(gamma_initial, body_aero)
+    else
+        gamma_initial .= zero(T)
     end
-    start = ForwardDiff.value.(gamma_initial)
+    start = solver.br.gamma_initial
+    start .= plain_value.(gamma_initial)
 
     (; solver_type) = solver
     if solver_type != LOOP
-        gamma_loop!(solver, flow, start, solver_type; log)
+        gamma_loop!(solver, body_aero, flow, start, solver_type; log)
         falls_back = solver_type == NONLIN ? solver.newton_fallback_to_base :
             solver.anderson_fallback_to_base
         solver.lr.converged || !falls_back || (solver_type = LOOP)
@@ -782,11 +804,11 @@ function solve_base!(solver::Solver{P, U, T}, body_aero::BodyAerodynamics,
     if solver_type == LOOP
         relaxation_factor = isnothing(solver.relaxation_factor) ?
             0.8 * relaxation_limit(flow, solver.aerodynamic_model_type == LLT) :
-            Float64(ForwardDiff.value(solver.relaxation_factor))
-        gamma_loop!(solver, flow, start, LOOP; relaxation_factor, log)
+            plain_value(solver.relaxation_factor)
+        gamma_loop!(solver, body_aero, flow, start, LOOP; relaxation_factor, log)
         if !solver.lr.converged && relaxation_factor > 1e-3
             log && @warn "Running again with half the relaxation_factor"
-            gamma_loop!(solver, flow, start, LOOP;
+            gamma_loop!(solver, body_aero, flow, start, LOOP;
                 relaxation_factor=relaxation_factor / 2, log)
         end
     end
@@ -803,20 +825,17 @@ function circulation_settings(solver::Solver, solver_type, relaxation_factor)
     return CirculationSettings(; loop,
         max_iterations=solver_type == NONLIN ? solver.newton_max_iterations :
             solver.max_iterations,
-        tolerance=ForwardDiff.value(solver.rtol),
-        smallest_circulation=ForwardDiff.value(solver.tol_reference_error),
+        tolerance=plain_value(solver.rtol),
+        smallest_circulation=plain_value(solver.tol_reference_error),
         unrelaxed=1, relaxation=relaxation_factor,
         patience=solver.stagnation_patience, improvement=solver.stagnation_rtol,
-        viscosity=solver.is_with_artificial_viscosity ?
-            without_derivatives("the artificial viscosity",
-                solver.artificial_viscosity_factor) : 0.0,
         anderson_depth=solver.anderson_depth, anderson_mixing=solver.anderson_beta,
         pseudo_time_step=solver.newton_pseudo_time_step)
 end
 
 """
-    gamma_loop!(solver::Solver, flow::WingFlow, gamma_initial, solver_type;
-                relaxation_factor=0.03, log=false)
+    gamma_loop!(solver::Solver, body_aero::BodyAerodynamics, flow::WingFlow, gamma_initial,
+                solver_type; relaxation_factor=0.03, log=false)
 
 Solve the circulation of the panels in `flow` from `gamma_initial` [m²/s] and leave it with
 the flow it causes in `solver.lr`, see [`LoopResult`](@ref).
@@ -826,31 +845,32 @@ circulation, below `solver.rtol`; `NONLIN` also accepts what adds `solver.atol` 
 root counts as converged only where it is physical: every panel's induced speed is below its
 onset speed.
 """
-function gamma_loop!(solver::Solver{P, U, T}, flow::WingFlow, gamma_initial, solver_type;
-        relaxation_factor=0.03, log=false) where {P, U, T}
+function gamma_loop!(solver::Solver{P, U, T}, body_aero::BodyAerodynamics, flow::WingFlow,
+        gamma_initial, solver_type; relaxation_factor=0.03, log=false) where {P, U, T}
     (; lr) = solver
-    found = solve_circulation(flow,
-        circulation_settings(solver, solver_type, relaxation_factor), gamma_initial)
-    (; report) = found
-    unpack!(lr.gamma_new, found.circulation)
-    unpack!(lr.alpha_dist, found.alpha)
-    unpack!(lr.v_rel_dist, found.speed)
-    induced = induced_velocity(flow.induction, found.circulation)
-    velocity = flow.inflow .+ induced
+    (; arrays) = body_aero
+    (; circulation, alpha, speed, report) = solve_circulation(flow,
+        circulation_settings(solver, solver_type, relaxation_factor), gamma_initial, arrays)
+    unpack!(lr.gamma_new, circulation)
+    unpack!(lr.alpha_dist, alpha)
+    unpack!(lr.v_rel_dist, speed)
+    velocity = copyto!(arrays(:velocity, 3P), flow.inflow)
+    add_induced!(T, velocity, flow.induction, circulation)
+    is_below_onset = true
     for i in 1:P
-        lr.v_span_dist[i] =
-            dot(packed_vector(T, velocity, i), packed_vector(T, flow.panels.y, i))
+        at_panel = packed_vector(T, velocity, i)
+        lr.v_span_dist[i] = dot(at_panel, packed_vector(T, flow.panels.y, i))
+        onset = packed_vector(Float64, flow.inflow, i)
+        is_below_onset &= norm(packed_vector(Float64, velocity, i) - onset) < norm(onset)
     end
     lr.iterations, lr.change = report.iterations, report.change
     lr.stagnated, lr.relaxation_factor = report.stagnated != 0, relaxation_factor
 
-    largest = max(maximum(abs, view(found.circulation, :, 1)),
-        ForwardDiff.value(solver.tol_reference_error))
+    largest = max(maximum(abs, view(circulation, :, 1)),
+        plain_value(solver.tol_reference_error))
     is_root = report.converged != 0 || (solver_type == NONLIN &&
         report.change * largest < solver.atol + solver.rtol * largest)
-    speed_of(velocities, i) = norm(packed_vector(Float64, velocities, i))
-    lr.physical = !is_root ||
-        all(i -> speed_of(induced, i) < speed_of(flow.inflow, i), 1:P)
+    lr.physical = !is_root || is_below_onset
     lr.converged = is_root && lr.physical
     if log && lr.converged
         @info "Converged after $(lr.iterations) iterations"

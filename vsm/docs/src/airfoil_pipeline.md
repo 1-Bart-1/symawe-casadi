@@ -26,7 +26,7 @@ flowchart TD
 `aero_solver` chooses the backend:
 
 - [`NeuralFoilSolver`](@ref VortexStepMethod.AirfoilAero.NeuralFoilSolver), the default, fits Kulfan's class-shape weights to the contour with [`fit_kulfan_parameters`](@ref VortexStepMethod.AirfoilAero.fit_kulfan_parameters) and evaluates a neural network that was trained on XFoil. It is fast, answers at every angle and gives an `analysis_confidence` with its coefficients.
-- [`XFoilSolver`](@ref VortexStepMethod.AirfoilAero.XFoilSolver) runs XFoil on the contour, and needs `using Xfoil`. It is slower and does not converge at every angle; those points are `NaN`. The contour is paneled well as it is, so `repanel` is `false` by default.
+- [`XFoilSolver`](@ref VortexStepMethod.AirfoilAero.XFoilSolver) runs XFoil on the contour, and needs the package Xfoil in the environment. It is slower and does not converge at every angle; those points are `NaN`. The contour is paneled well as it is, so `repanel` is `false` by default.
 
 With the same transition settings and Reynolds number the two agree within NeuralFoil's own accuracy.
 

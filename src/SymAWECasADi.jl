@@ -1,6 +1,6 @@
 """
-Kite systems from awesIO structure documents, flown, linearized and trimmed by the compiled
-library `symawe_casadi`.
+Kite systems from awesIO structure documents, flown, linearized and put in balance by the
+compiled library `symawe_casadi`.
 
 Arrays hold one column per point, segment, panel or other component.
 """
@@ -8,15 +8,21 @@ module SymAWECasADi
 
 using SparseArrays
 using symawe_casadi_jll: libsymawe_casadi
+import CommonSolve: step! # the one of SciML's solvers, so that both can be used together
 
 export System, read_system, read_project, project_file, write_system, component_names,
-    split_lines!, split_tubes!, remove_wing!, use_live_polars!, place!
-export Model, VortexSettings, fields, free_points, state, parameters, part, column_names
-export evaluate, rate, linearize, find_trim, find_equilibrium, find_steady_state,
-    Equilibrium, reposition, start!, step!, fly!, set_timed!, statistics
+    property_names, add_mesh!, split_lines!, split_tubes!, remove_wing!, use_live_polars!,
+    place!
+export Model, VortexSettings, fields, free_points, state, present_state, parameters, part,
+    column_names
+export evaluate, rate, linearize, find_equilibrium, steer, find_steady_state, Equilibrium,
+    reposition, start!, step!, fly!, set_timed!, statistics
+export rate!, jacobian!, jacobian_prototype, refresh!, holds_anything
+export snapshot_aero!, solve_aero!, use_aero!
 export check_run, simulate!, save_state, load_state
 
 const library = libsymawe_casadi
+const networks = joinpath(dirname(@__DIR__), "vsm", "data", "neuralfoil")
 
 last_error() = unsafe_string(@ccall library.symawe_last_error()::Cstring)
 
@@ -37,6 +43,8 @@ end
 abstract type Handle end
 Base.unsafe_convert(::Type{Ptr{Cvoid}}, object::Handle) = object.handle
 
+include("components.jl")
+
 """`array` as doubles, refused unless it has the `shape`."""
 function doubles(array, shape, what)
     size(array) == shape ||
@@ -48,36 +56,74 @@ end
 # ---- kite systems ----
 
 """
-    System(structure, settings; conditions=nothing)
+    System(structure, settings; conditions=nothing, strict=true)
 
-The kite system of the YAML text `structure`, with defaults from the YAML text `settings`.
+The kite system of the YAML text `structure`, as the YAML text `settings` starts it.
+
+A text that is not as `schema/` defines it is refused with all that is wrong. Unless
+`strict`, a column of the structure that is not defined there changes nothing and is
+written back.
 
 `conditions`, a JSON or YAML text, may give the wind (`wind_ground`, `wind_field`,
 `profile_law`, `h_ref`, `alpha`, `z0`, `rho_0`, `g`), the brakes of the winches
 (`winch_brake`), the wing's aerodynamic mesh (`mesh`), how its loads are found (`aero_mode`)
 and what its motion adds (`unsteady`). The `wind_field` is `profile`, the ground wind along
 the height profile, or `per_point`, a wind of each point's own.
+
+The `points`, `segments`, `pulleys`, `tethers`, `winches`, `bodies`, `tubes`, `stations` and
+`flaps` of a system are properties of it, by index or name, and so are its `environment` and
+its `wing`, `nothing` where there is none. Their numbers are those that a model is built
+from, and of `model.system` those of the model: `system.segments["kcu"].diameter` reads and
+sets one, `system.points[1].pos[3]` an element of an array.
 """
 mutable struct System <: Handle
     handle::Ptr{Cvoid}
-    function System(structure, settings; conditions=nothing)
+    version::Int
+    function System(structure, settings; conditions=nothing, strict=true)
         handle = @ccall library.symawe_read_system(
             structure::Cstring, settings::Cstring,
-            something(conditions, "")::Cstring)::Ptr{Cvoid}
-        return finalizer(new(checked(handle))) do system
+            something(conditions, "")::Cstring, strict::Cint)::Ptr{Cvoid}
+        return finalizer(new(checked(handle), 0)) do system
             @ccall library.symawe_free_system(system::Ptr{Cvoid})::Cvoid
         end
     end
 end
 
-"""
-    read_system(structure, settings; conditions=nothing)
+version(system::System) = getfield(system, :version)
+Base.getproperty(system::System, name::Symbol) = component_property(system, name)
+Base.propertynames(::System) = (KINDS..., :environment, :wing)
 
-The [`System`](@ref) of the files at these paths.
 """
-function read_system(structure, settings; conditions=nothing)
+    read_system(structure, settings; conditions=nothing, strict=true, aero_geometry=nothing,
+                vsm_settings=nothing)
+
+The [`System`](@ref) of the files at these paths, with the aerodynamic mesh of the last two
+([`add_mesh!`](@ref)) if the conditions give none.
+"""
+function read_system(structure, settings; conditions=nothing, strict=true,
+                     aero_geometry=nothing, vsm_settings=nothing)
     text = isnothing(conditions) ? nothing : read(conditions, String)
-    return System(read(structure, String), read(settings, String); conditions=text)
+    system = System(read(structure, String), read(settings, String); conditions=text, strict)
+    isnothing(aero_geometry) && isnothing(vsm_settings) && return system
+    return add_mesh!(system; aero_geometry, vsm_settings)
+end
+
+"""
+    add_mesh!(system; aero_geometry=nothing, vsm_settings=nothing)
+
+Give the wing its aerodynamic mesh from files, unless it has one or flies without panels.
+
+`aero_geometry` is an awesIO aerodynamic geometry or an .obj file, by default the one the
+settings name; `vsm_settings` a VortexStepMethod settings file, whose first wing says how
+panels are laid. An .obj file also gives a rigid wing the centre and inertia of its mass
+where the structure does not.
+"""
+function add_mesh!(system::System; aero_geometry=nothing, vsm_settings=nothing)
+    setfield!(system, :version, version(system) + 1)
+    checked(@ccall library.symawe_add_mesh(
+        system::Ptr{Cvoid}, something(aero_geometry, "")::Cstring,
+        something(vsm_settings, "")::Cstring, networks::Cstring)::Cint)
+    return system
 end
 
 """
@@ -100,16 +146,23 @@ end
     read_project(project; conditions=nothing)
 
 The [`System`](@ref) of the `structural_geometry` and `sim_settings` that a project file
-names, with the `conditions` at a path.
+names, with the `conditions` at a path and, if these give no aerodynamic mesh, that of the
+`aero_geometry` and `vsm_settings` it names, if any.
 """
-read_project(project; conditions=nothing) =
-    read_system(project_file(project, "structural_geometry"),
-                project_file(project, "sim_settings"); conditions)
+function read_project(project; conditions=nothing)
+    system = read_system(project_file(project, "structural_geometry"),
+                         project_file(project, "sim_settings"); conditions)
+    setfield!(system, :version, version(system) + 1)
+    checked(@ccall library.symawe_add_project_mesh(
+        system::Ptr{Cvoid}, project::Cstring, networks::Cstring)::Cint)
+    return system
+end
 
 """
     write_system(path, system, name)
 
-Write the `system`, which must have no wing, as the structure document `name`.
+Write the `system` as it is placed, as the structure document `name`, with all that others
+put in the one it was read from.
 """
 function write_system(path, system::System, name)
     write(path, taken(@ccall library.symawe_write_system(system::Ptr{Cvoid},
@@ -121,13 +174,12 @@ end
     component_names(system, kind)
 
 The names of the components of a `kind`, in order: "points", "segments", "pulleys",
-"tethers", "winches", "bodies", "tubes" or "stations".
+"tethers", "winches", "bodies", "tubes", "stations", "flaps" or "wing".
 """
-function component_names(system::System, kind)
-    count = checked(@ccall library.symawe_count(system::Ptr{Cvoid}, kind::Cstring)::Cint)
+function component_names(system::Handle, kind)
     name(k) =
         @ccall library.symawe_name(system::Ptr{Cvoid}, kind::Cstring, k::Cint)::Cstring
-    return [unsafe_string(checked(name(k))) for k in 0:count-1]
+    return [unsafe_string(checked(name(k))) for k in 0:count_of(system, kind)-1]
 end
 
 """
@@ -137,6 +189,7 @@ Split every line that carries drag and runs over no pulley into `n_parts` segmen
 and as heavy together as the line.
 """
 function split_lines!(system::System, n_parts)
+    setfield!(system, :version, version(system) + 1)
     checked(@ccall library.symawe_split_lines(system::Ptr{Cvoid}, n_parts::Cint)::Cint)
     return system
 end
@@ -148,6 +201,7 @@ Split every tube into `n_parts` elements of equal length, joined by new bodies t
 have `1/n_parts` of the mean mass of the tube's end bodies.
 """
 function split_tubes!(system::System, n_parts)
+    setfield!(system, :version, version(system) + 1)
     checked(@ccall library.symawe_split_tubes(system::Ptr{Cvoid}, n_parts::Cint)::Cint)
     return system
 end
@@ -158,6 +212,7 @@ end
 Take the wing's frame and aerodynamics off, leaving its points and lines.
 """
 function remove_wing!(system::System)
+    setfield!(system, :version, version(system) + 1)
     checked(@ccall library.symawe_remove_wing(system::Ptr{Cvoid})::Cint)
     return system
 end
@@ -170,8 +225,8 @@ of `model_size`, "xxsmall" to "xxxlarge", gives as its ribs bend, in place of th
 tables.
 """
 function use_live_polars!(system::System; model_size="xlarge")
-    directory = joinpath(dirname(@__DIR__), "vsm", "data", "neuralfoil")
-    checked(@ccall library.symawe_use_live_polars(system::Ptr{Cvoid}, directory::Cstring,
+    setfield!(system, :version, version(system) + 1)
+    checked(@ccall library.symawe_use_live_polars(system::Ptr{Cvoid}, networks::Cstring,
                                                   model_size::Cstring)::Cint)
     return system
 end
@@ -239,8 +294,14 @@ model is evaluated and at the start of every step; without, the parameters `p.in
 and `p.chord_weight` give its effect.
 
 The model's quantities are [`fields`](@ref) by name: `x.*` make up the state, `p.*` the
-parameters and `d.*` the state's rate. A model is used by one task at a time; give each its
-own `copy`.
+parameters, `c.*` further constants and `d.*` the state's rate. A model is used by one task
+at a time; give each its own `copy`.
+
+A model has numbers of its own: the state its flight is at, its parameters and constants.
+They are read and changed where they are through its `system`, as in
+`model.system.segments[1].unit_stiffness = 5e4`, which the next step goes by. Wherever a
+state `x` or parameters `p` are taken, `nothing` stands for the model's own; others that are
+given leave the model's own alone.
 """
 mutable struct Model <: Handle
     handle::Ptr{Cvoid}
@@ -255,14 +316,69 @@ mutable struct Model <: Handle
     end
 end
 
-function Model(system::System; vortex=nothing)
+function Model(system::System; vortex=nothing, aero_solve=:now)
     options = isnothing(vortex) ? C_NULL : Ref(vortex.options)
-    return Model(@ccall library.symawe_build_model(
+    model = Model(@ccall library.symawe_build_model(
         system::Ptr{Cvoid}, options::Ptr{VortexOptions})::Ptr{Cvoid})
+    model.aero_solve = aero_solve
+    return model
 end
+
+const AERO_SOLVES = (:now, :lagged, :threaded)
+
+function Base.getproperty(model::Model, name::Symbol)
+    name === :system && return ModelSystem(model)
+    name === :run && return RunSettings(model)
+    name === :aero_solve &&
+        return AERO_SOLVES[1 + @ccall library.symawe_aero_solve_of(model::Ptr{Cvoid})::Cint]
+    return getfield(model, name)
+end
+Base.propertynames(::Model) = (:system, :run, :aero_solve, :n_states, :n_parameters)
+
+function Base.setproperty!(model::Model, name::Symbol, value)
+    name === :aero_solve || return setfield!(model, name, value)
+    when = findfirst(==(Symbol(value)), AERO_SOLVES)
+    isnothing(when) && throw(ArgumentError("aero_solve is one of $AERO_SOLVES"))
+    checked(@ccall library.symawe_set_aero_solve(model::Ptr{Cvoid}, (when - 1)::Cint)::Cint)
+    return value
+end
+
+Base.unsafe_convert(::Type{Ptr{Cvoid}}, system::ModelSystem) =
+    @ccall library.symawe_model_system(getfield(system, :model)::Ptr{Cvoid})::Ptr{Cvoid}
 
 Base.copy(model::Model) =
     Model(@ccall library.symawe_copy_model(model::Ptr{Cvoid})::Ptr{Cvoid})
+
+"""
+How a [`Model`](@ref) is flown, as `model.run` has it from the settings until it is changed:
+the bounds `abs_tol` and `rel_tol` of the local error of every state, the steps per second
+`sample_freq` [Hz] and the time `sim_time` [s] of a simulation.
+"""
+struct RunSettings
+    model::Model
+end
+
+const RUN_SETTINGS = (:abs_tol, :rel_tol, :sample_freq, :sim_time)
+Base.propertynames(::RunSettings) = RUN_SETTINGS
+
+function run_setting(run, name)
+    index = findfirst(==(name), RUN_SETTINGS)
+    isnothing(index) && throw(ArgumentError("the run settings are $RUN_SETTINGS"))
+    numbers = @ccall library.symawe_run(getfield(run, :model)::Ptr{Cvoid})::Ptr{Cdouble}
+    return numbers, index
+end
+
+function Base.getproperty(run::RunSettings, name::Symbol)
+    model = getfield(run, :model)
+    return GC.@preserve model unsafe_load(run_setting(run, name)...)
+end
+
+function Base.setproperty!(run::RunSettings, name::Symbol, value)
+    numbers, index = run_setting(run, name)
+    model = getfield(run, :model)
+    GC.@preserve model unsafe_store!(numbers, value, index)
+    return value
+end
 
 """
     fields(model)
@@ -342,8 +458,8 @@ end
 """
     state(model; parts...)
 
-The state of the system as given, at rest, but for the `parts` given by name, such as `vel`;
-one number fills its part.
+The state of the system as given but for the `parts` given by name, such as `vel`; one number
+fills its part.
 """
 function state(model::Model; parts...)
     x = zeros(model.n_states)
@@ -352,20 +468,32 @@ function state(model::Model; parts...)
 end
 
 """
+    present_state(model)
+
+The state that the model's flight is at.
+"""
+function present_state(model::Model)
+    x = zeros(model.n_states)
+    checked(@ccall library.symawe_present_state(model::Ptr{Cvoid}, x::Ptr{Cdouble})::Cint)
+    return x
+end
+
+"""
     parameters(model; parts...)
 
-The parameters of the system as given but for the `parts` given by name, such as `torque`;
+The parameters that the model now has but for the `parts` given by name, such as `torque`;
 one number fills its part.
 """
 function parameters(model::Model; parts...)
     p = zeros(model.n_parameters)
-    checked(@ccall library.symawe_initial_parameters(model::Ptr{Cvoid},
-                                                     p::Ptr{Cdouble})::Cint)
+    checked(@ccall library.symawe_parameters(model::Ptr{Cvoid}, p::Ptr{Cdouble})::Cint)
     return with_parts(model, p, "p.", parts)
 end
 
 given_state(model, x) = doubles(x, (model.n_states,), "states")
+given_state(model, ::Nothing) = present_state(model)
 given_parameters(model, p) = doubles(p, (model.n_parameters,), "parameters")
+given_parameters(model, ::Nothing) = parameters(model)
 
 """
     evaluate(model, x, p, fields...)
@@ -405,8 +533,9 @@ struct SparseView
     value::Ptr{Cdouble}
 end
 
+one_based(from, n) = Int.(unsafe_wrap(Array, from, n)) .+ 1
+
 function SparseArrays.SparseMatrixCSC(matrix::SparseView)
-    one_based(from, n) = Int.(unsafe_wrap(Array, from, n)) .+ 1
     starts = one_based(matrix.column_start, matrix.n_columns + 1)
     n_entries = last(starts) - 1
     values = copy(unsafe_wrap(Array, matrix.value, n_entries))
@@ -434,50 +563,194 @@ function linearize(model::Model, x, p, fields...)
 end
 
 """
-    find_trim(model, x_guess, p; tolerance=1e-6)
+    rate!(dx, model, x; solved=false)
 
-The state at rest near `x_guess` where every free point, pulley rope and body is in
-equilibrium to within an acceleration of `tolerance` [m/s^2]; the tethers keep their
-lengths.
+Fill `dx` with the rate of the state at `x` with the model's own parameters, for a solver of
+others. What the model holds over a step, the wing's circulation above all, is `solved` at
+every call, or stays as [`refresh!`](@ref) last found it; then nothing is allocated.
 """
-function find_trim(model::Model, x_guess, p; tolerance=1e-6)
-    x = zeros(model.n_states)
-    x_guess, p = given_state(model, x_guess), given_parameters(model, p)
-    checked(@ccall library.symawe_find_trim(model::Ptr{Cvoid}, x_guess::Ptr{Cdouble},
-                                            p::Ptr{Cdouble}, tolerance::Cdouble,
-                                            x::Ptr{Cdouble})::Cint)
-    return x
+function rate!(dx::Vector{Float64}, model::Model, x::Vector{Float64}; solved=false)
+    length(dx) == length(x) == model.n_states || throw(DimensionMismatch("states"))
+    checked(@ccall library.symawe_rate(model::Ptr{Cvoid}, x::Ptr{Cdouble}, solved::Cint,
+                                       dx::Ptr{Cdouble})::Cint)
+    return dx
 end
 
 """
-How [`find_equilibrium`](@ref) went: whether it `converged`, its Newton `iterations`, the
-largest load left unbalanced, `residual` [N], [N m], and the `moment` [N m] about the base
-point that the pose is held against.
+    refresh!(model, x)
+
+Find what the model holds over a step anew, at the state `x`.
+"""
+function refresh!(model::Model, x)
+    checked(@ccall library.symawe_refresh(model::Ptr{Cvoid},
+                                          given_state(model, x)::Ptr{Cdouble})::Cint)
+    return model
+end
+
+"""
+    snapshot_aero!(model)
+
+Take the state the flight is at and the model's own numbers as what [`solve_aero!`](@ref)
+starts from.
+"""
+function snapshot_aero!(model::Model)
+    checked(@ccall library.symawe_snapshot_aero(model::Ptr{Cvoid})::Cint)
+    return model
+end
+
+"""
+    solve_aero!(model)
+
+What a step holds of the wing's aerodynamics, solved at the snapshot. It works in memory of
+its own, so another thread may call it while the model flies on.
+"""
+function solve_aero!(model::Model)
+    solved = zeros(@ccall library.symawe_n_solved(model::Ptr{Cvoid})::Cint)
+    checked(@ccall library.symawe_solve_aero(model::Ptr{Cvoid}, solved::Ptr{Cdouble})::Cint)
+    return solved
+end
+
+"""
+    use_aero!(model, solved)
+
+Let the next step go by what [`solve_aero!`](@ref) gave in place of a solve of its own.
+"""
+function use_aero!(model::Model, solved)
+    n_solved = @ccall library.symawe_n_solved(model::Ptr{Cvoid})::Cint
+    solved = doubles(solved, (Int(n_solved),), "solved numbers")
+    checked(@ccall library.symawe_use_aero(model::Ptr{Cvoid}, solved::Ptr{Cdouble})::Cint)
+    return model
+end
+
+"""
+    holds_anything(model)
+
+Whether the model holds anything over a step, so that it matters where it is refreshed.
+"""
+holds_anything(model::Model) =
+    (@ccall library.symawe_holds_anything(model::Ptr{Cvoid})::Cint) != 0
+
+"""
+    jacobian_prototype(model; solved=false)
+
+A sparse matrix of the pattern that the Jacobian of [`rate!`](@ref) has at every state.
+"""
+function jacobian_prototype(model::Model; solved=false)
+    pattern = Ref{SparseView}()
+    checked(@ccall library.symawe_jacobian_pattern(model::Ptr{Cvoid}, solved::Cint,
+                                                   pattern::Ref{SparseView})::Cint)
+    GC.@preserve model begin
+        starts = one_based(pattern[].column_start, model.n_states + 1)
+        rows = one_based(pattern[].row, last(starts) - 1)
+    end
+    return SparseMatrixCSC(model.n_states, model.n_states, starts, rows, zeros(length(rows)))
+end
+
+"""
+    jacobian!(jacobian, model, x; solved=false)
+
+Fill the `jacobian`, of the pattern of [`jacobian_prototype`](@ref), with that of
+[`rate!`](@ref) at the state `x`.
+"""
+function jacobian!(jacobian::SparseMatrixCSC{Float64}, model::Model, x::Vector{Float64};
+                   solved=false)
+    length(x) == model.n_states || throw(DimensionMismatch("states"))
+    values = nonzeros(jacobian)
+    pattern = Ref{SparseView}()
+    checked(@ccall library.symawe_jacobian_pattern(model::Ptr{Cvoid}, solved::Cint,
+                                                   pattern::Ref{SparseView})::Cint)
+    length(values) == unsafe_load(pattern[].column_start, model.n_states + 1) ||
+        throw(DimensionMismatch("the matrix has another pattern than the Jacobian"))
+    checked(@ccall library.symawe_jacobian(model::Ptr{Cvoid}, x::Ptr{Cdouble}, solved::Cint,
+                                           values::Ptr{Cdouble})::Cint)
+    return jacobian
+end
+
+"""
+How [`find_equilibrium`](@ref) went: whether it `converged`, its Newton `iterations` and the
+largest load left unbalanced, `residual` [N], [N m].
+
+The pose is held against the `moment` [N m] about the base point, of which steering has to
+supply the `steering_moment` about the tether. The kite's centre of mass has the `velocity`
+[m/s], and the `sideslip` [rad] is from where a flying wing's nose points to its course, else
+`NaN`.
 """
 struct Equilibrium
     converged::Cint
     iterations::Cint
     residual::Cdouble
     moment::NTuple{3, Cdouble}
+    velocity::NTuple{3, Cdouble}
+    steering_moment::Cdouble
+    sideslip::Cdouble
+end
+
+struct EquilibriumSettings
+    hold_pose::Cint
+    base_point::Cstring
+    flying::Cint
+    turn_rate::Cdouble
+    branch::Cstring
+    rtol::Cdouble
+    max_iterations::Cint
 end
 
 """
-    find_equilibrium(model, x_guess, p; base_point=nothing, rtol=1e-4, max_iterations=200)
+    find_equilibrium(model, x_guess, p; base_point=nothing, hold_pose=true, flying=false,
+                     turn_rate=0, branch=nothing, rtol=1e-4, max_iterations=200)
 
-The state at rest near `x_guess` where the kite is out of balance by nothing but a turn as
-one piece about the `base_point`, by default the one the wing flies about, and an
-[`Equilibrium`](@ref). It is converged where no load is left of more than `rtol` times the
-kite's weight and the air's load on it.
+The quasi-steady state near `x_guess` and an [`Equilibrium`](@ref) that says how it went.
+
+The kite's pose, its elevation, azimuth and heading, is held about the `base_point`, by
+default the one the wing flies about; without `hold_pose` everything is in balance. The kite
+is at rest or, `flying`, moves as one piece at the velocity that keeps it from speeding up,
+starting from that in `x_guess`, while it turns about its tether at `turn_rate` [rad/s], 0 on
+a great circle. The tethers keep their lengths, so a held pose needs the winches' brakes on;
+damping against the ground and the wing's lag take no part.
+
+Where the wing's circulation has several solutions, `branch` `"attached"` or `"stalled"`
+starts the search from that of the wing as given at 5 or 20 degrees angle of attack, and again
+where it has found balance; each other solve follows on from the last, without a branch the
+first from what the model holds. It is converged where no load is left of more than `rtol`
+times the kite's weight, the air's load and the external loads.
 """
-function find_equilibrium(model::Model, x_guess, p; base_point=nothing, rtol=1e-4,
+function find_equilibrium(model::Model, x_guess, p; base_point=nothing, hold_pose=true,
+                          flying=false, turn_rate=0, branch=nothing, rtol=1e-4,
                           max_iterations=200)
-    x, found = similar(given_state(model, x_guess)), Ref{Equilibrium}()
-    name = isnothing(base_point) ? C_NULL : String(base_point)
-    checked(@ccall library.symawe_find_equilibrium(
-        model::Ptr{Cvoid}, given_state(model, x_guess)::Ptr{Cdouble},
-        given_parameters(model, p)::Ptr{Cdouble}, name::Cstring, rtol::Cdouble,
-        max_iterations::Cint, x::Ptr{Cdouble}, found::Ref{Equilibrium})::Cint)
+    x, found = zeros(model.n_states), Ref{Equilibrium}()
+    names = map(name -> isnothing(name) ? nothing : String(name), (base_point, branch))
+    x_guess, p = given_state(model, x_guess), given_parameters(model, p)
+    GC.@preserve names begin
+        base, start = map(names) do name
+            isnothing(name) ? Cstring(C_NULL) : Base.unsafe_convert(Cstring, name)
+        end
+        settings = Ref(EquilibriumSettings(hold_pose, base, flying, turn_rate, start, rtol,
+                                           max_iterations))
+        checked(@ccall library.symawe_find_equilibrium(
+            model::Ptr{Cvoid}, x_guess::Ptr{Cdouble}, p::Ptr{Cdouble},
+            settings::Ref{EquilibriumSettings}, x::Ptr{Cdouble},
+            found::Ref{Equilibrium})::Cint)
+    end
     return x, found[]
+end
+
+"""
+    steer(model, x, p, moment; base_point=nothing)
+
+The parameters `p` with external loads added that turn the kite with the `moment` [N m]
+about the line from the `base_point`, by default the one the wing flies about, to its centre
+of mass in the state `x`, shared by inertia.
+
+The `steering_moment` of an [`Equilibrium`](@ref), applied anew at every step, flies the kite
+along its path.
+"""
+function steer(model::Model, x, p, moment; base_point=nothing)
+    steered = copy(given_parameters(model, p))
+    name = isnothing(base_point) ? C_NULL : String(base_point)
+    checked(@ccall library.symawe_steer(
+        model::Ptr{Cvoid}, given_state(model, x)::Ptr{Cdouble}, name::Cstring,
+        moment::Cdouble, steered::Ptr{Cdouble})::Cint)
+    return steered
 end
 
 """
@@ -510,17 +783,21 @@ function reposition(model::Model, x, transforms...; update_vel=false)
 end
 
 """
-    simulate!(model, x, p, torque, dt; torque_damp=0.9, reposition_every=0, transforms=())
+    simulate!(model, x, p, torque=nothing, dt=1 / model.run.sample_freq; torque_damp=0.9,
+              reposition_every=0, transforms=())
 
 The states after each step of `dt` [s] from `x`, a column each. Every winch gets the torque
 that holds it, of which the share `torque_damp` is that of the step before, and its number
-of the step's column of `torque` [N m]. After every `reposition_every` steps, unless that is 0,
-the kite is put back where the `transforms` say, as by [`reposition`](@ref).
+of the step's column of `torque` [N m]. After every `reposition_every` steps, unless that is
+0, the kite is put back where the `transforms` say, as by [`reposition`](@ref). Without a
+`torque`, it is nothing for the `sim_time` of `model.run`.
 """
-function simulate!(model::Model, x, p, torque::AbstractMatrix, dt; torque_damp=0.9,
-                   reposition_every=0, transforms=())
+function simulate!(model::Model, x, p, torque=nothing, dt=1 / model.run.sample_freq;
+                   torque_damp=0.9, reposition_every=0, transforms=())
+    n_winches = layout(model, "p.torque")[2]
+    torque = @something torque zeros(n_winches, round(Int, model.run.sim_time / dt))
     n_steps = size(torque, 2)
-    torque = doubles(torque, (layout(model, "p.torque")[2], n_steps), "torques")
+    torque = doubles(torque, (n_winches, n_steps), "torques")
     states = zeros(model.n_states, n_steps)
     checked(@ccall library.symawe_simulate(
         model::Ptr{Cvoid}, given_state(model, x)::Ptr{Cdouble},
@@ -569,34 +846,49 @@ function load_state(path, model::Model)
 end
 
 """
-    start!(model, x; abstol=1e-6, reltol=1e-6)
+    start!(model, x=nothing; abstol=model.run.abs_tol, reltol=model.run.rel_tol, warm=false)
 
-Begin a flight at the state `x`; the tolerances bound the local error of every state.
+Begin a flight at the state `x`, by default the one the model is at; the tolerances bound the
+local error of every state. A `warm` one takes the wing's circulation from where the model
+was last evaluated, as at the state that [`find_equilibrium`](@ref) found; others solve it
+from none.
 """
-function start!(model::Model, x; abstol=1e-6, reltol=1e-6)
+function start!(model::Model, x=nothing; abstol=model.run.abs_tol,
+                reltol=model.run.rel_tol, warm=false)
     x = given_state(model, x)
     checked(@ccall library.symawe_start(model::Ptr{Cvoid}, x::Ptr{Cdouble}, abstol::Cdouble,
-                                        reltol::Cdouble)::Cint)
+                                        reltol::Cdouble, warm::Cint)::Cint)
     return model
 end
 
 """
-    step!(model, p, duration)
+    step!(model, duration=1 / model.run.sample_freq)
+    step!(model, p, duration=1 / model.run.sample_freq)
 
-The state after `duration` [s] more, the parameters `p` held.
+The state after `duration` [s] more, the parameters `p` held, by default the model's own.
 """
-step!(model::Model, p, duration) =
+step!(model::Model, duration::Real=1 / model.run.sample_freq) =
+    vec(fly!(model, 1, duration))
+step!(model::Model, p::AbstractVector, duration=1 / model.run.sample_freq) =
     vec(fly!(model, reshape(given_parameters(model, p), :, 1), duration))
 
 """
-    fly!(model, parameters, duration)
+    fly!(model, n_steps, duration=1 / model.run.sample_freq)
+    fly!(model, parameters, duration=1 / model.run.sample_freq)
 
-The state after each further step of `duration` [s], a column each, step k with column k of
-`parameters` held.
+The state after each further step of `duration` [s], a column each: `n_steps` with the
+model's own parameters, or step k with column k of `parameters` held.
 """
-function fly!(model::Model, parameters::AbstractMatrix, duration)
+fly!(model::Model, n_steps::Integer, duration=1 / model.run.sample_freq) =
+    fly_with!(model, C_NULL, n_steps, duration)
+function fly!(model::Model, parameters::AbstractMatrix,
+              duration=1 / model.run.sample_freq)
     n_steps = size(parameters, 2)
     p = doubles(parameters, (model.n_parameters, n_steps), "parameters")
+    return fly_with!(model, p, n_steps, duration)
+end
+
+function fly_with!(model, p, n_steps, duration)
     states = zeros(model.n_states, n_steps)
     checked(@ccall library.symawe_fly(model::Ptr{Cvoid}, n_steps::Cint, duration::Cdouble,
                                       p::Ptr{Cdouble}, states::Ptr{Cdouble})::Cint)

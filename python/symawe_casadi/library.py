@@ -30,13 +30,38 @@ class VortexSettings(ctypes.Structure):
             raise TypeError(f"VortexSettings has no {', '.join(given)}")
 
 
+class EquilibriumSettings(ctypes.Structure):
+    _fields_ = [("hold_pose", c_int), ("base_point", c_char_p), ("flying", c_int),
+                ("turn_rate", c_double), ("branch", c_char_p), ("rtol", c_double),
+                ("max_iterations", c_int)]
+
+
 class Equilibrium(ctypes.Structure):
-    """How `Model.find_equilibrium` went: whether it `converged`, its Newton `iterations`, the
-    largest load left unbalanced, `residual` [N], [N m], and the `moment` [N m] about the base
-    point that the pose is held against."""
+    """How `Model.find_equilibrium` went: whether it `converged`, its Newton `iterations` and the
+    largest load left unbalanced, `residual` [N], [N m].
+
+    The pose is held against the `moment` [N m] about the base point, of which steering has to
+    supply the `steering_moment` about the tether. The kite's centre of mass has the `velocity`
+    [m/s], and the `sideslip` [rad] is from where a flying wing's nose points to its course, else
+    not a number."""
 
     _fields_ = [("converged", c_int), ("iterations", c_int), ("residual", c_double),
-                ("moment", c_double * 3)]
+                ("moment", c_double * 3), ("velocity", c_double * 3),
+                ("steering_moment", c_double), ("sideslip", c_double)]
+
+
+class Property(ctypes.Structure):
+    TYPES = (float, bool, int)
+    _fields_ = [("numbers", POINTER(c_double)), ("size", c_int), ("count", c_int),
+                ("kind", c_int), ("refusal", c_char_p)]
+
+
+class RunSettings(ctypes.Structure):
+    """How a model is flown, from the settings until it is changed: the bounds `abs_tol` and
+    `rel_tol` of the local error of every state, the steps per second `sample_freq` [Hz] and the
+    time `sim_time` [s] of a simulation."""
+
+    _fields_ = [(name, c_double) for name in ("abs_tol", "rel_tol", "sample_freq", "sim_time")]
 
 
 class SparseMatrix(ctypes.Structure):
@@ -68,11 +93,13 @@ def taken(text):
 
 
 def array_of(number, name):
-    """The type of an argument that takes a contiguous array of `number`s."""
+    """The type of an argument that takes a contiguous array of `number`s, or None."""
 
     class Array:
         @staticmethod
         def from_param(array):
+            if array is None:
+                return None
             if array.dtype != number or not (array.flags.c_contiguous
                                              or array.flags.f_contiguous):
                 raise TypeError(f"the library takes a contiguous array of {name}")
@@ -90,10 +117,12 @@ def load():
     handle, settings = c_void_p, POINTER(VortexSettings)
     signatures = {
         "last_error": (c_char_p,),
-        "read_system": (handle, c_char_p, c_char_p, c_char_p),
+        "read_system": (handle, c_char_p, c_char_p, c_char_p, c_int),
         "free_system": (None, handle),
         "write_system": (c_void_p, handle, c_char_p),
         "free_text": (None, c_void_p),
+        "add_mesh": (c_int, handle, c_char_p, c_char_p, c_char_p),
+        "add_project_mesh": (c_int, handle, c_char_p, c_char_p),
         "split_lines": (c_int, handle, c_int),
         "split_tubes": (c_int, handle, c_int),
         "remove_wing": (c_int, handle),
@@ -101,14 +130,19 @@ def load():
         "place": (c_int, handle, c_char_p),
         "count": (c_int, handle, c_char_p),
         "name": (c_char_p, handle, c_char_p, c_int),
+        "n_properties": (c_int, c_char_p),
+        "property_name": (c_void_p, c_char_p, c_int),
+        "find_property": (c_int, handle, c_char_p, c_int, c_char_p, POINTER(Property)),
         "default_vortex_settings": (VortexSettings,),
         "build_model": (handle, handle, settings),
         "copy_model": (handle, handle),
         "free_model": (None, handle),
+        "model_system": (handle, handle),
         "n_states": (c_int, handle),
         "n_parameters": (c_int, handle),
         "initial_state": (c_int, handle, doubles),
-        "initial_parameters": (c_int, handle, doubles),
+        "present_state": (c_int, handle, doubles),
+        "parameters": (c_int, handle, doubles),
         "n_fields": (c_int, handle),
         "field_name": (c_char_p, handle, c_int),
         "field_shape": (c_int, handle, c_char_p, *[POINTER(c_int)] * 3),
@@ -118,9 +152,14 @@ def load():
         "read_field": (c_int, handle, c_char_p, doubles),
         "linearize": (c_int, handle, doubles, doubles, POINTER(c_char_p), c_int,
                       *[POINTER(SparseMatrix)] * 2),
-        "find_trim": (c_int, handle, doubles, doubles, c_double, doubles),
-        "find_equilibrium": (c_int, handle, doubles, doubles, c_char_p, c_double, c_int, doubles,
-                             POINTER(Equilibrium)),
+        "rate": (c_int, handle, doubles, c_int, doubles),
+        "refresh": (c_int, handle, doubles),
+        "holds_anything": (c_int, handle),
+        "jacobian_pattern": (c_int, handle, c_int, POINTER(SparseMatrix)),
+        "jacobian": (c_int, handle, doubles, c_int, doubles),
+        "find_equilibrium": (c_int, handle, doubles, doubles, POINTER(EquilibriumSettings),
+                             doubles, POINTER(Equilibrium)),
+        "steer": (c_int, handle, doubles, c_char_p, c_double, doubles),
         "find_steady_state": (c_int, handle, doubles, doubles, c_double, c_double, doubles),
         "reposition": (c_int, handle, c_char_p, c_int, doubles),
         "simulate": (c_int, handle, doubles, doubles, c_int, c_double, doubles, c_double, c_int,
@@ -129,8 +168,15 @@ def load():
         "write_state": (c_void_p, handle, doubles, doubles),
         "read_state": (c_int, handle, c_char_p, doubles, doubles),
         "project_file": (c_void_p, c_char_p, c_char_p),
-        "start": (c_int, handle, doubles, c_double, c_double),
+        "run": (POINTER(RunSettings), handle),
+        "start": (c_int, handle, doubles, c_double, c_double, c_int),
         "fly": (c_int, handle, c_int, c_double, doubles, doubles),
+        "set_aero_solve": (c_int, handle, c_int),
+        "aero_solve_of": (c_int, handle),
+        "n_solved": (c_int, handle),
+        "snapshot_aero": (c_int, handle),
+        "solve_aero": (c_int, handle, doubles),
+        "use_aero": (c_int, handle, doubles),
         "set_timed": (None, handle, c_int),
         "flight_statistics": (Statistics, handle),
     }

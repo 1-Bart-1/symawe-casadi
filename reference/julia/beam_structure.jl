@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: MPL-2.0
 # Writes the V3 beam kite as V3Kite.jl places it, before settling, as a structure document:
 # the rigid bodies, Timoshenko tubes and riding points the beam scaling study refines.
+# scripts/convert_settings.py adds what V3Kite.jl has in its settings; the depower tape is
+# power_tape, 0.2 m to 5.2 m long.
 #
 #   julia --project=reference/julia reference/julia/beam_structure.jl [out.yml]
 

@@ -3,11 +3,14 @@ module AirfoilAero
 using LinearAlgebra
 using Parameters
 using Statistics
+using StaticArrays: MMatrix
 using Printf: @sprintf
 using ..VortexStepMethod: SectionAero, interpolate_matrix_nans!, delta_suffix,
                           write_node_rows, csv_fields, section_surface, set_polar!,
                           read_dat_coordinates, KulfanParameters, calculate_cl,
-                          calculate_cd, calculate_cm, library, checked
+                          calculate_cd, calculate_cm, library, checked, Directions,
+                          directions_of, slab_count, empty_pack, pack, store!,
+                          packed_number, unpack!
 
 include("library.jl")
 include("kulfan.jl")

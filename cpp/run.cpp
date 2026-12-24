@@ -50,8 +50,7 @@ public:
                 add(errors, "body_mass", k, "must be positive");
                 continue;
             }
-            Eigen::Vector<double, 6> i = model.read("body_inertia").col(k);
-            Eigen::Matrix3d tensor{{i[0], i[3], i[4]}, {i[3], i[1], i[5]}, {i[4], i[5], i[2]}};
+            Eigen::Matrix3d tensor = matrix_of(model.read("body_inertia").col(k));
             double least =
                 Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d>(tensor).eigenvalues()[0];
             if (!(least > 0))
@@ -111,15 +110,6 @@ std::string text_of(double number) {
     return {buffer, std::to_chars(buffer, buffer + sizeof buffer, number).ptr};
 }
 
-std::string quoted(const std::string &text) {
-    std::string found = "\"";
-    for (char character : text) {
-        if (character == '"' || character == '\\') found += '\\';
-        found += character;
-    }
-    return found + "\"";
-}
-
 } // namespace
 
 std::string check_run(Model &model, const VectorXd &x, const VectorXd &p) {
@@ -153,12 +143,12 @@ MatrixXd simulate(Model &model, const VectorXd &x_start, VectorXd p, const Simul
         model.evaluate(x, p);
         return model.read("holding_torque").row(0).transpose();
     };
-    model.start(x, {});
+    model.start(x);
     VectorXd held = holding();
     for (int step = 0; step < n_steps; step++) {
         if (simulation.reposition_every && step && step % simulation.reposition_every == 0) {
             x = model.reposition(x, simulation.transforms, false);
-            model.start(x, {});
+            model.start(x);
         }
         held = simulation.torque_damp * held + (1 - simulation.torque_damp) * holding();
         for (int k = 0; k < torque.count; k++)

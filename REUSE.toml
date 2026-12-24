@@ -10,6 +10,18 @@ path = "tests/data/v3/**"
 SPDX-FileCopyrightText = "2026 Bart van de Lint"
 SPDX-License-Identifier = "MPL-2.0"
 
+# the aerodynamic geometry and polars of V3Kite.jl
+[[annotations]]
+path = ["tests/data/v3/cfd_aero_geometry.yaml", "tests/data/v3/2D_polars_drag_adjusted/**"]
+SPDX-FileCopyrightText = "2025 Jelle Poland, Bart van de Lint"
+SPDX-License-Identifier = "MPL-2.0"
+
+# awesIO's own, unchanged; schema/structure_columns.yml says of which commit
+[[annotations]]
+path = "schema/structure_schema.yml"
+SPDX-FileCopyrightText = "2025 Airborne Wind Energy Research Group"
+SPDX-License-Identifier = "MIT"
+
 # carried over or ported from the Vortex-Step-Method and VortexStepMethod.jl
 [[annotations]]
 path = "vsm/**"

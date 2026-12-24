@@ -1,0 +1,227 @@
+# The settings file of a simulation, in the language of awesIO's schemas: what is simulated and
+# from where. The structure file holds everything about the structure. `movedKeys` says where a
+# key of KiteUtils.jl's settings belongs that is not one of these.
+title: Simulation settings
+type: object
+required: [environment]
+additionalProperties: false
+properties:
+  system:
+    type: object
+    additionalProperties: false
+    properties:
+      sim_time:
+        description: Time that `simulate` flies [s].
+        type: number
+        minimum: 0
+        default: 60
+      sample_freq:
+        description: Steps per second [Hz].
+        type: number
+        exclusiveMinimum: 0
+        default: 20
+      g_earth:
+        description: Gravity [m/s^2].
+        type: number
+        minimum: 0
+        default: 9.81
+    movedKeys:
+      log_file: belongs to the program that replays logs
+      log_level: belongs to the program that prints
+      time_lapse: belongs to the viewer
+      segments: "belongs to the structure: its segments are all in there"
+      zoom: belongs to the viewer
+      kite_scale: belongs to the viewer
+      fixed_font: belongs to the viewer
+  solver:
+    type: object
+    additionalProperties: false
+    properties:
+      abs_tol:
+        description: Bound of the local error of every state [m, m/s, rad, rad/s].
+        type: number
+        exclusiveMinimum: 0
+        default: 1.0e-6
+      rel_tol:
+        description: The same over the state's size [-].
+        type: number
+        exclusiveMinimum: 0
+        default: 1.0e-6
+    movedKeys:
+      solver: "is dropped: the library steps with Rodas5P"
+      linear_solver: "is dropped: the library solves by sparse blocks"
+      max_order: "is dropped: the method is of order five"
+      max_iter: "belongs to the call of find_equilibrium, as max_iterations"
+      relaxation: "is dropped: that of the circulation is in VortexSettings"
+      dtmax: "is dropped: the tolerances bound the step"
+  initial:
+    description: Where the flight starts; what is not given stays as the structure has it.
+    type: object
+    additionalProperties: false
+    properties:
+      l_tethers:
+        description: Length [m] that the tethers of each winch are placed at.
+        type: array
+        minItems: 1
+        items: {type: number, exclusiveMinimum: 0}
+      elevations:
+        description: Elevation of the kite, seen from its winch [deg].
+        type: array
+        minItems: 1
+        maxItems: 1
+        items: {type: number, minimum: -90, maximum: 90}
+      v_reel_outs:
+        description: Reel-out speed of each winch [m/s].
+        type: array
+        minItems: 1
+        items: {type: number}
+      depowers:
+        description: >
+          Depower [%], which sets the rest length of the segments that have `depower_lengths`.
+        type: array
+        minItems: 1
+        maxItems: 1
+        items: {type: number, minimum: 0, maximum: 100}
+    movedKeys:
+      elevation_rates: belongs to the call of reposition, as elevation_vel
+      azimuths: belongs to the call of place, as azimuth
+      azimuth_rates: belongs to the call of reposition, as azimuth_vel
+      headings: belongs to the call of place, as heading
+      heading_rates: belongs to the call of reposition, as turn_rate
+      kite_distances: "is dropped: the structure and l_tethers give it"
+      steerings: "belongs to the controller, which sets the steering tapes' rest lengths"
+      delta: "belongs to the structure: the column init_stretch_frac of tethers"
+      stiffness_factor: "is dropped: find_equilibrium needs none"
+  environment:
+    type: object
+    required: [wind_vec]
+    additionalProperties: false
+    properties:
+      wind_vec:
+        description: Wind at the reference height, east, north and up [m/s].
+        type: array
+        items: {type: number}
+        minItems: 3
+        maxItems: 3
+      wind_field:
+        description: The wind along the height profile, or one of each point's own.
+        enum: [profile, per_point]
+        default: profile
+      profile_law:
+        description: 0 constant, 1 exponential, 2 logarithmic, 3 exponential-logarithmic.
+        enum: [0, 1, 2, 3]
+        default: 0
+      h_ref:
+        description: Reference height of the wind [m].
+        type: number
+        exclusiveMinimum: 0
+        default: 6
+      alpha:
+        description: Exponent of the exponential profile [-].
+        type: number
+        default: 0.08163
+      z0:
+        description: Surface roughness of the logarithmic profile [m].
+        type: number
+        exclusiveMinimum: 0
+        default: 0.0002
+      rho_0:
+        description: Density of the air at sea level and 15 degC [kg/m^3].
+        type: number
+        minimum: 0
+        default: 1.225
+      temp_ref:
+        description: Temperature at the reference height [degC].
+        type: number
+        default: 15
+      height_gnd:
+        description: Height of the ground station above sea level [m].
+        type: number
+        default: 0
+    movedKeys:
+      v_wind: "is dropped: wind_vec gives speed and direction"
+      upwind_dir: "is dropped: wind_vec gives speed and direction"
+      upwind_elevation: "is dropped: wind_vec gives speed and direction"
+      use_wind_vec: "is dropped: there is only wind_vec"
+      heights: "is dropped: there is no custom wind profile"
+      speeds: "is dropped: there is no custom wind profile"
+      use_turbulence: &turbulence belongs to the program that makes the wind field
+      v_wind_gnds: *turbulence
+      avg_height: *turbulence
+      rel_turbs: *turbulence
+      i_ref: *turbulence
+      v_ref: *turbulence
+      grid: *turbulence
+      height_step: *turbulence
+      grid_step: *turbulence
+movedKeys:
+  kite:
+    model: belongs to the viewer
+    foil_file: &geometry "is dropped: the aerodynamic mesh has the sections"
+    physical_model: &choice "is dropped: the structure says what is modelled"
+    version: *choice
+    quasi_static: *choice
+    mass: "belongs to the structure: the column extra_mass of points and bodies"
+    area: *geometry
+    rel_side_area: *geometry
+    height: *geometry
+    alpha_cl: &polar "belongs to the structure: the column plate_polar of wings"
+    cl_list: *polar
+    alpha_cd: *polar
+    cd_list: *polar
+    top_bridle_points: "belongs to the structure: its points"
+    crease_frac: "belongs to the structure: the flaps in spanwise_stations"
+    bridle_fracs: "belongs to the structure: its points"
+    fixed_index: "belongs to the structure: the column moment_frac of spanwise_stations"
+    bridle_tether_diameter: &diameter "belongs to the structure: the column diameter of segments"
+    power_tether_diameter: *diameter
+    steering_tether_diameter: *diameter
+  tether:
+    d_tether: *diameter
+    cd_tether: "belongs to the structure: the column drag_coeff of segments"
+    damping: &damping "belongs to the structure: the column unit_damping of segments"
+    axial_damping: *damping
+    rel_damping: "belongs to the structure: the column damping_per_stiffness of segments"
+    c_spring: &stiffness "belongs to the structure: the materials of its segments"
+    axial_stiffness: *stiffness
+    rho_tether: *stiffness
+    e_tether: *stiffness
+  winch:
+    winch_model: "belongs to the structure: the column dynamics of winches"
+    drum_radius: "belongs to the structure: the column drum_radius of winches"
+    gear_ratio: "belongs to the structure: the column gear_ratio of winches"
+    inertia_total: "belongs to the structure: the column inertia_total of winches"
+    f_coulomb: "belongs to the structure: the column coulomb_friction of winches"
+    c_vf: "belongs to the structure: the column viscous_coefficient of winches"
+    max_force: &controller belongs to the winch controller
+    v_ro_max: *controller
+    v_ro_min: *controller
+    v_min: *controller
+    max_acc: *controller
+    p_speed: *controller
+    i_speed: *controller
+  bridle:
+    d_line: *diameter
+    l_bridle: "belongs to the structure: its segments"
+    h_bridle: "belongs to the structure: its points"
+    rel_compr_stiffness: "belongs to the structure: the column compression_frac of segments"
+    rel_damping: "belongs to the structure: the column damping_per_stiffness of segments"
+  kcu:
+    kcu_model: &kcu belongs to the controller
+    kcu_mass: "belongs to the structure: the column extra_mass of points"
+    kcu_diameter: "belongs to the structure: the column area of points"
+    cd_kcu: "belongs to the structure: the column drag_coeff of points"
+    power2steer_dist: "belongs to the structure: its points"
+    depower_zero: *kcu
+    degrees_per_percent_power: *kcu
+    depower_drum_diameter: *kcu
+    tape_thickness: *kcu
+    v_depower: *kcu
+    v_steering: *kcu
+    depower_gain: *kcu
+    steering_gain: *kcu
+  steering: "is dropped: it belongs to the one point kite model"
+  depower: "is dropped: it belongs to the one point kite model"
+  kps4: "is dropped: it belongs to the four point kite model"
+  kps4_3l: "is dropped: it belongs to the four point kite model"
+  kps5: "is dropped: it belongs to the five point kite model"

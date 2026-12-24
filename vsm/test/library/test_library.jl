@@ -1,8 +1,9 @@
 using VortexStepMethod
-using VortexStepMethod: SolverError, make_panels, pack, packed_vector, panel_axes,
+using VortexStepMethod: SolverError, empty_pack, make_panels, pack, packed_number,
+    packed_vector, panel_axes,
     panel_chord_weight, panel_force_directions, panel_loads, dynamic_pressure,
-    flow_curvature_cm, polar_arrays, section_loads, spanwise_flow_drag, unpack!,
-    without_derivatives
+    flow_curvature_cm, directions_of, pack_polars, section_loads, spanwise_flow_drag,
+    unpack!, without_derivatives
 using ForwardDiff
 using LinearAlgebra
 using StaticArrays
@@ -20,8 +21,13 @@ end
         duals = ForwardDiff.Dual{:tag}.([1.0, 2.0], [3.0, 4.0], [5.0, 6.0])
         @test pack(duals) == [1.0 3.0 5.0; 2.0 4.0 6.0]
         @test all(unpack!(similar(duals), pack(duals)) .=== duals)
-        nested = ForwardDiff.Dual{:outer}.(duals, duals)
-        @test_throws ArgumentError pack(nested)
+        nested = ForwardDiff.Dual{:outer}.(duals, 10 .* duals)
+        @test pack(nested) ==
+            [1.0 3.0 5.0 10.0 30.0 50.0; 2.0 4.0 6.0 20.0 40.0 60.0]
+        @test all(unpack!(similar(nested), pack(nested)) .=== nested)
+        third = ForwardDiff.Dual{:third}(nested[1], nested[1])
+        @test_throws ArgumentError directions_of(typeof(third))
+        @test pack(eltype(duals), 7.0) == [7.0 0.0 0.0]
         @test without_derivatives("it", ForwardDiff.Dual(2.0, 0.0)) == 2.0
         @test_throws "with respect to it" without_derivatives("it",
             ForwardDiff.Dual(2.0, 1.0))
@@ -59,8 +65,9 @@ end
             sin(alpha[i]) .* panel.z_airf) .+ along_span[i] .* panel.y_airf
             for (i, panel) in enumerate(panels))
         loads = section_loads(VortexStepMethod.pack_panels(body_aero),
-            map(polar_arrays, panels), pack(alpha), pack(speed), pack(direction), rho,
-            viscosity; velocity=pack(velocity), pitch_rate=pack(pitch_rate))
+            pack_polars(body_aero), pack(alpha), pack(speed), pack(direction),
+            pack(Float64, rho), pack(Float64, viscosity); velocity=pack(velocity),
+            pitch_rate=pack(pitch_rate))
         for (i, panel) in enumerate(panels)
             axes = panel_axes(panel)
             friction = spanwise_flow_drag(speed[i], along_span[i], panel.chord, rho,
@@ -81,11 +88,21 @@ end
     @testset "a polar goes to the library as the panel evaluates it" begin
         coefficients(panel, alpha) = [VortexStepMethod.calculate_cl(panel, alpha),
             VortexStepMethod.calculate_cd_cm(panel, alpha)...]
-        function at(polar, alpha)
-            i = searchsortedlast(polar.alpha, alpha)
-            share = (alpha - polar.alpha[i]) / (polar.alpha[i + 1] - polar.alpha[i])
-            return [(1 - share) * values[i] + share * values[i + 1]
-                for values in (polar.cl, polar.cd, polar.cm)]
+        function given(body_aero, alpha)
+            T = typeof(alpha)
+            found = [empty_pack(T, 1) for _ in 1:3]
+            VortexStepMethod.checked(@ccall VortexStepMethod.library.vsm_coefficients(
+                1::Cint, directions_of(T)::VortexStepMethod.Directions,
+                pack_polars(body_aero)::Ptr{VortexStepMethod.PolarPointers},
+                pack(T, alpha)::Ptr{Cdouble}, found[1]::Ptr{Cdouble},
+                found[2]::Ptr{Cdouble}, found[3]::Ptr{Cdouble})::Cint)
+            return [packed_number(T, values, 1) for values in found]
+        end
+        "Value, slope and curvature of the coefficients at `alpha`."
+        function expansion(coefficients_at, alpha)
+            slopes(x) = ForwardDiff.derivative(coefficients_at, x)
+            return [coefficients_at(alpha); slopes(alpha);
+                ForwardDiff.derivative(slopes, alpha)]
         end
         poly = Wing(1)
         for y in (1.0, -1.0)
@@ -93,13 +110,11 @@ end
                 ([0.1, 0.08, -1e-3], [0.02, 0.0, 3e-4], [-0.05, 1e-3]))
         end
         refine!(poly)
-        panel = only(BodyAerodynamics([poly]).panels)
-        # straight lines between points 0.1° apart, and 1° apart past stall
-        for alpha in deg2rad.((-19.96, -3.33, 0.0, 12.34))
-            @test at(polar_arrays(panel), alpha) ≈ coefficients(panel, alpha) atol = 1e-5
-        end
-        for alpha in deg2rad.((-90.5, 20.01, 45.5, 170.5))
-            @test at(polar_arrays(panel), alpha) ≈ coefficients(panel, alpha) atol = 4e-4
+        body_aero = BodyAerodynamics([poly])
+        panel = only(body_aero.panels)
+        for alpha in deg2rad.((-170.0, -90.5, -19.96, -3.33, 0.0, 12.34, 20.01, 45.5))
+            @test expansion(x -> given(body_aero, x), alpha) ≈
+                expansion(x -> coefficients(panel, x), alpha) rtol = 1e-12
         end
 
         alphas, deltas = deg2rad.([-10.0, 0.0, 10.0]), deg2rad.([-5.0, 0.0, 5.0])
@@ -111,9 +126,17 @@ end
         end
         refine!(flapped)
         flapped.delta_dist .= deg2rad(2.0)
-        polar = polar_arrays(only(BodyAerodynamics([flapped]).panels))
+        polar = only(pack_polars(BodyAerodynamics([flapped])).polars)
         # not a number where the table says nothing
         @test isnan(polar.cl[1]) && isnan(polar.cl[end])
         @test polar.cl[2:4] ≈ 2π .* alphas .+ deg2rad(2.0)
+        for delta in deg2rad.((-5.0, -1.0, 0.0, 4.0, 5.0))
+            flapped.delta_dist .= delta
+            body_aero = BodyAerodynamics([flapped])
+            for alpha in deg2rad.((-10.0, -3.0, 0.0, 9.0))
+                @test given(body_aero, alpha) ≈
+                    coefficients(only(body_aero.panels), alpha) atol = 1e-15
+            end
+        end
     end
 end

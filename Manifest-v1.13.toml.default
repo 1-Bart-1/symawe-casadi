@@ -2,11 +2,18 @@
 
 julia_version = "1.13.5"
 manifest_format = "2.1"
-project_hash = "1ef34da43946e97ed487868ffa830eab8f0981e7"
+project_hash = "9a146703917ceb3e6176fca5ffe969cc4ccac7d5"
 
 [[deps.Artifacts]]
 uuid = "56f22d72-fd6d-98f1-02f0-08ddc0907c33"
 version = "1.11.0"
+
+[[deps.CommonSolve]]
+deps = ["PrecompileTools"]
+git-tree-sha1 = "6c389fa857f6ca5a95474b52a52023fd77f24cb7"
+registries = "General"
+uuid = "38540f10-b2f7-11e9-35d8-d573e4eb0ff2"
+version = "0.2.14"
 
 [[deps.CompilerSupportLibraries_jll]]
 deps = ["Artifacts", "Libdl"]
@@ -38,6 +45,13 @@ version = "1.13.0"
 deps = ["Artifacts", "CompilerSupportLibraries_jll", "Libdl"]
 uuid = "4536629a-c528-5b80-bd46-f80d51c5b363"
 version = "0.3.30+1"
+
+[[deps.PrecompileTools]]
+deps = ["Preferences"]
+git-tree-sha1 = "1e697ad6f68af89cd3651bbe9b4a7b5d800adf5a"
+registries = "General"
+uuid = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
+version = "1.4.0"
 
 [[deps.Preferences]]
 deps = ["TOML"]
@@ -75,10 +89,16 @@ uuid = "bea87d4a-7f5b-5778-9afe-8cc45184846c"
 version = "7.10.1+0"
 
 [[deps.SymAWECasADi]]
-deps = ["SparseArrays", "symawe_casadi_jll"]
+deps = ["CommonSolve", "SparseArrays", "symawe_casadi_jll"]
 path = "."
 uuid = "8825b5f1-1523-4a40-a010-134de28e6172"
 version = "0.1.0"
+
+    [deps.SymAWECasADi.extensions]
+    SymAWECasADiSciMLBaseExt = "SciMLBase"
+
+    [deps.SymAWECasADi.weakdeps]
+    SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
 
 [[deps.TOML]]
 deps = ["Dates"]

@@ -3,7 +3,7 @@ import pytest
 
 from conftest import SETTINGS, system_of
 from symawe_casadi import Model
-from test_model import trimmed
+from test_model import resting
 
 LENGTH = 2.0
 TIP_MASS = 1.0
@@ -31,7 +31,7 @@ def cantilever(n_elements, inner_mass=NODE_MASS, clamped=True, riders=None):
 
 @pytest.mark.parametrize("n_elements", [1, 4])
 def test_cantilever_tip_deflects_as_timoshenko_beam_theory(n_elements):
-    tip = trimmed(cantilever(n_elements), "pos")["pos"][0]
+    tip = resting(cantilever(n_elements), "pos")["pos"][0]
     nodes = np.linspace(0, LENGTH, n_elements + 1)[1:]
     loads = G * (NODE_MASS + TIP_MASS * (nodes == LENGTH))
     expected = np.sum(loads * (nodes**2 * (3 * LENGTH - nodes) / (6 * EI)
@@ -42,7 +42,7 @@ def test_cantilever_tip_deflects_as_timoshenko_beam_theory(n_elements):
 def test_split_cantilever_bends_as_one_built_that_fine():
     built, split = cantilever(4, inner_mass=NODE_MASS / 4), cantilever(1)
     split.split_tubes(4)
-    tips = [trimmed(system, "pos")["pos"] for system in (built, split)]
+    tips = [resting(system, "pos")["pos"] for system in (built, split)]
     assert np.allclose(*tips, rtol=0, atol=1e-9)
 
 

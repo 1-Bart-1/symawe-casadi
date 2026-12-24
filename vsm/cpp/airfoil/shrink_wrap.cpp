@@ -358,37 +358,6 @@ std::optional<std::pair<int, int>> crossing_panels(const Contour &contour) {
     return {};
 }
 
-std::pair<double, double> surface_heights(const Contour &contour, double x) {
-    check_contour(contour, 2);
-    double lower = INFINITE, upper = -INFINITE;
-    int n_crossings = 0;
-    for (int i = 0; i + 1 < contour.size(); i++) {
-        auto [least, most] = std::minmax({contour.x(i), contour.x(i + 1)});
-        if (x < least || x >= most) continue;
-        double share = (x - contour.x(i)) / (contour.x(i + 1) - contour.x(i));
-        double height = contour.y(i) + share * (contour.y(i + 1) - contour.y(i));
-        lower = std::min(lower, height);
-        upper = std::max(upper, height);
-        n_crossings++;
-    }
-    if (n_crossings < 2)
-        throw std::invalid_argument("a contour with " + std::to_string(n_crossings) +
-                                    " surfaces at x = " + std::to_string(x) +
-                                    ", where a closed one has two");
-    return {lower, upper};
-}
-
-Contour turn_trailing_edge(Contour contour, double angle, double hinge_x, double hinge_y) {
-    double cosine = std::cos(angle), sine = std::sin(angle);
-    for (int i = 0; i < contour.size(); i++) {
-        double along = contour.x(i) - hinge_x, up = contour.y(i) - hinge_y;
-        if (along <= 0) continue;
-        contour.x(i) = hinge_x + along * cosine + up * sine;
-        contour.y(i) = hinge_y - along * sine + up * cosine;
-    }
-    return contour;
-}
-
 DeformedSection deform_section(const Contour &contour, double delta,
                                const Deflection &deflection, const ShrinkWrap &wrap) {
     ShrinkWrap tight = wrap;
@@ -397,9 +366,9 @@ DeformedSection deform_section(const Contour &contour, double delta,
     if (delta != 0) {
         double height = deflection.thickness_frac;
         if (deflection.flip_thickness_neg && delta < 0) height = 1 - height;
-        auto [lower, upper] = surface_heights(contour, deflection.crease_frac);
-        turned = turn_trailing_edge(contour, delta, deflection.crease_frac,
-                                    lower + height * (upper - lower));
+        auto [lower, upper] = surface_heights(contour.x, contour.y, deflection.crease_frac);
+        turn_trailing_edge(turned.x, turned.y, delta, deflection.crease_frac,
+                           lower + height * (upper - lower));
     }
     Contour wrapped = shrink_wrap(turned, tight);
     KulfanFit fit = fit_kulfan(wrapped);

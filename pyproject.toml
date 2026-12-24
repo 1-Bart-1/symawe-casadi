@@ -13,7 +13,7 @@ requires-python = ">=3.11"
 dependencies = ["numpy", "scipy"]
 
 [project.optional-dependencies]
-test = ["pytest", "pytest-xdist", "pyyaml"]
+test = ["pytest", "pytest-xdist", "pyyaml", "awesio"]
 figures = ["matplotlib"]
 
 [tool.scikit-build]
@@ -28,6 +28,10 @@ build-dir = "build/python"
 [tool.scikit-build.cmake.define]
 VSM_ARCH = { env = "VSM_ARCH", default = "native" }
 SYMAWE_CASADI_LIBRARY = { env = "SYMAWE_CASADI_LIBRARY", default = "" }
+
+[tool.uv.sources]
+# the commit of schema/structure_schema.yml
+awesio = { git = "https://github.com/1-Bart-1/awesIO", rev = "b2ec826a45a1a9fa72f117cfe7303488d9a87012" }
 
 [tool.uv.workspace]
 members = ["vsm"]

@@ -96,12 +96,17 @@ const DefineTube energy_tube("energy_tube", SOFT_TUBE,
                              });
 
 const std::vector<Quantity> ELASTIC_TUBE = {{"anchor_a", 3}, {"anchor_b", 3},
-                                            {"rest_offset", 3}, {"rest_rotation", 9}};
+                                            {"rest_origin_offset", 3}, {"rest_rotation", 9}};
 
+/// The springs of a tube whose second body's origin is at rest at `rest_origin_offset` [m] of
+/// the first's, in its axes.
 ElasticTube elastic(const Symbols &q) {
+    SX rest_rotation = q.square("rest_rotation");
     return {vertcat(q["axial_stiffness"], q["shear_stiffness"], q["shear_stiffness"],
                     q["torsion_stiffness"], q["bending_stiffness_y"], q["bending_stiffness_z"]),
-            q["damping"], q["rest_offset"], q.square("rest_rotation")};
+            q["damping"],
+            q["rest_origin_offset"] + mtimes(rest_rotation, q["anchor_b"]) - q["anchor_a"],
+            rest_rotation};
 }
 
 const DefineTube elastic_tube("elastic_tube", ELASTIC_TUBE,
@@ -226,17 +231,19 @@ const Define section_twist{{
     }}};
 
 /// A rider's load on its body and what it adds to the body's inertia against translation: its
-/// apparent mass and, riding a tube between two bodies, its mass.
+/// apparent mass and, riding a tube between two bodies, its mass. Of a rider at `tube_frac` of a
+/// tube the body at `tube_end` 0 or 1 takes the part it is near to, of any other all.
 const Define rider_load{{
     "rider_load",
     {{"pos", 3}, {"body_pos", 3}, {"force", 3}, {"mass"}, {"apparent_mass"}},
-    {{"share"}, {"on_tube"}, {"turns_body"}},
+    {{"on_tube"}, {"tube_end"}, {"tube_frac"}, {"on_station"}, {"turned_by_stations"}},
     [](const Symbols &q) -> std::vector<Output> {
-        SX force = q["share"] * q["force"];
+        SX far = q["on_tube"] * q["tube_frac"], at_end = q["tube_end"];
+        SX share = at_end * far + (1 - at_end) * (1 - far), force = share * q["force"];
+        SX turns = 1 - q["on_station"] * (1 - q["turned_by_stations"]);
         return {{"force", force},
-                {"moment", q["turns_body"] * cross(q["pos"] - q["body_pos"], force)},
-                {"apparent_mass",
-                 q["share"] * (q["apparent_mass"] + q["on_tube"] * q["mass"])}};
+                {"moment", turns * cross(q["pos"] - q["body_pos"], force)},
+                {"apparent_mass", share * (q["apparent_mass"] + q["on_tube"] * q["mass"])}};
     }}};
 
 const Define rider_mass{{

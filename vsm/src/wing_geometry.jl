@@ -164,7 +164,7 @@ end
 The points `edge` (`:LE_point` or `:TE_point`) of `sections`, see [`pack`](@ref).
 """
 pack_points(sections::AbstractVector{Section{T}}, edge) where {T} =
-    pack(T, 3length(sections),
+    pack!(empty_pack(T, 3length(sections)),
         (getfield(section, edge)[axis] for section in sections for axis in 1:3))
 
 """
@@ -1005,38 +1005,18 @@ function compute_refined_section_interpolation!(wing::AbstractWing{T};
         return nothing
     end
 
-    @inline qc(s, j) = s.LE_point[j] + 0.25 * (s.TE_point[j] - s.LE_point[j])
-
-    for i in 1:n_sections
-        r = wing.refined_sections[i]
-        p1, p2, p3 = qc(r, 1), qc(r, 2), qc(r, 3)
-        best_left = 1
-        best_t = 0.0
-        best_d2 = Inf
-        for k in 1:(n_unref - 1)
-            ua = wing.unrefined_sections[k]
-            ub = wing.unrefined_sections[k + 1]
-            a1, a2, a3 = qc(ua, 1), qc(ua, 2), qc(ua, 3)
-            e1, e2, e3 = qc(ub, 1) - a1, qc(ub, 2) - a2, qc(ub, 3) - a3
-            len2 = e1 * e1 + e2 * e2 + e3 * e3
-            t = len2 > 1e-30 ?
-                ((p1 - a1) * e1 + (p2 - a2) * e2 + (p3 - a3) * e3) / len2 : 0.0
-            t = clamp(t, 0.0, 1.0)
-            d1, d2, d3 = p1 - (a1 + t * e1), p2 - (a2 + t * e2), p3 - (a3 + t * e3)
-            dist2 = d1 * d1 + d2 * d2 + d3 * d3
-            # strict improvement: a point on a shared section stays in the first bay
-            if dist2 < best_d2 - 1e-24
-                best_left, best_t, best_d2 = k, t, dist2
-            end
-        end
-        wing.refined_section_left_idx[i] = Int16(best_left)
-        wing.refined_section_weight[i] = T(1.0 - best_t)
-    end
-
-    wing.refined_section_left_idx[1] = Int16(1)
-    wing.refined_section_weight[1] = one(T)
-    wing.refined_section_left_idx[n_sections] = Int16(n_unref - 1)
-    wing.refined_section_weight[n_sections] = zero(T)
+    given, refined = wing.unrefined_sections, wing.refined_sections
+    corners(edge, sections) = [Float64(ForwardDiff.value(getproperty(section, edge)[axis]))
+                               for axis in 1:3, section in sections]
+    left, weight = Vector{Cint}(undef, n_sections), Vector{Float64}(undef, n_sections)
+    checked(@ccall library.vsm_follow_sections(
+        n_unref::Cint, corners(:LE_point, given)::Ptr{Cdouble},
+        corners(:TE_point, given)::Ptr{Cdouble}, n_sections::Cint,
+        corners(:LE_point, refined)::Ptr{Cdouble},
+        corners(:TE_point, refined)::Ptr{Cdouble}, left::Ptr{Cint},
+        weight::Ptr{Cdouble})::Cint)
+    wing.refined_section_left_idx .= left .+ 1
+    wing.refined_section_weight .= weight
 
     keep = reuse_aero_data && can_reuse_prior_refined_surface_tables(wing)
     keep || interpolate_section_aero_to_refined!(wing)

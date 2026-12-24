@@ -17,7 +17,7 @@ struct Pose {
     std::vector<Quaternion> body_quat;
     std::vector<Vector3d> body_spin; ///< [rad/s], world frame
 
-    /// The pose of the system as given, at rest.
+    /// The pose and motion of the system as given.
     explicit Pose(const KiteSystem &system);
 };
 
@@ -52,6 +52,10 @@ std::vector<Transform> read_transforms(std::string_view text, const KiteSystem &
 /// Move the base points of `transforms` to their `base_pos` with all that turns about them, and
 /// turn the system, transform by transform.
 void place(KiteSystem &system, const std::vector<Transform> &transforms);
+
+/// Turn the system in the vertical plane it stands in, until its wing, or the end of the first
+/// winch's first tether where it has none, is at an `elevation` [rad] seen from the winch.
+void raise(KiteSystem &system, double elevation);
 
 /// Turn the `pose` of a system, transform by transform, each about its base where it stands,
 /// velocities included.

@@ -11,20 +11,6 @@ namespace vsm {
 
 namespace {
 
-/// Where a value lies on a grid: from node `low` on by `share` of the way to the next.
-struct Place {
-    int low;
-    double share;
-};
-
-/// The place of `value` in ascending `grid`, extrapolated beyond its ends.
-Place place_in(const VectorXd &grid, double value) {
-    if (grid.size() == 1) return {0, 0};
-    int next = std::upper_bound(grid.begin(), grid.end(), value) - grid.begin();
-    int low = std::clamp<int>(next - 1, 0, grid.size() - 2);
-    return {low, (value - grid(low)) / (grid(low + 1) - grid(low))};
-}
-
 /// Shares of a place's node and of the next one.
 Eigen::RowVector2d shares(double share) { return {1 - share, share}; }
 
@@ -72,6 +58,13 @@ double neighbour_mean(const Eigen::Ref<MatrixXd> &table, int row, int column) {
 
 } // namespace
 
+GridPlace place_in(const VectorXd &grid, double value) {
+    if (grid.size() == 1) return {0, 0};
+    int next = std::upper_bound(grid.begin(), grid.end(), value) - grid.begin();
+    int low = std::clamp<int>(next - 1, 0, grid.size() - 2);
+    return {low, (value - grid(low)) / (grid(low + 1) - grid(low))};
+}
+
 SectionAero::SectionAero(VectorXd alpha, VectorXd delta, MatrixXd x, MatrixXd y, MatrixXd cp,
                          MatrixXd cf)
     : alpha(std::move(alpha)), delta(std::move(delta)), x(std::move(x)), y(std::move(y)),
@@ -86,7 +79,7 @@ SectionAero::SectionAero(VectorXd alpha, VectorXd delta, MatrixXd x, MatrixXd y,
 }
 
 SurfaceState SectionAero::at(double alpha, double delta) const {
-    Place pitch = place_in(this->alpha, alpha), turn = place_in(this->delta, delta);
+    GridPlace pitch = place_in(this->alpha, alpha), turn = place_in(this->delta, delta);
     int n_alpha = this->alpha.size(), corner = pitch.low + n_alpha * turn.low;
     Eigen::RowVector2d along_pitch = shares(pitch.share), along_turn = shares(turn.share);
     Eigen::RowVector2d in_pitch = shares(std::clamp(pitch.share, 0.0, 1.0));
@@ -137,7 +130,8 @@ SectionSweep sweep_section(const NeuralFoil &network, const Contour &contour,
         x.col(turn) = section.contour.x;
         y.col(turn) = section.contour.y;
         cf.middleCols(turn * n_alpha, n_alpha).colwise() =
-            flat_plate_friction(section.contour.x, reynolds);
+            section.contour.x.unaryExpr(
+                [&](double fraction) { return flat_plate_friction(fraction, reynolds); }).eval();
 
         MatrixXf inputs(NeuralFoil::N_INPUTS, n_alpha);
         for (int pitch = 0; pitch < n_alpha; pitch++)

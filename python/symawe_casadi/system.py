@@ -6,6 +6,7 @@ import weakref
 from importlib import resources
 from pathlib import Path
 
+from .components import Component, Components
 from .library import LibraryError, library, taken
 
 
@@ -20,54 +21,107 @@ def read_text(path):
     return gzip.decompress(content) if str(path).endswith(".gz") else content
 
 
+def networks():
+    """The directory of NeuralFoil's networks, while it is open."""
+    return resources.as_file(resources.files(__package__) / "neuralfoil")
+
+
 class System:
-    """The kite system of the YAML text `structure`, with defaults from the YAML text
-    `settings`.
+    """The kite system of the YAML text `structure`, as the YAML text `settings` starts it.
+
+    A text that is not as `schema/` defines it is refused with all that is wrong. Unless `strict`,
+    a column of the structure that is not defined there changes nothing and is written back.
 
     `conditions`, a JSON or YAML text, may give the wind (`wind_ground`, `wind_field`,
     `profile_law`, `h_ref`, `alpha`, `z0`, `rho_0`, `g`), the brakes of the winches
     (`winch_brake`), the wing's aerodynamic mesh (`mesh`), how its loads are found (`aero_mode`)
     and what its motion adds (`unsteady`). The `wind_field` is `profile`, the ground wind along
     the height profile, or `per_point`, a wind of each point's own.
+
+    The components of each of `System.KINDS` are an attribute, by index or name, and so are the
+    `environment` and the `wing`, None where there is none. Their numbers are those that a model
+    is built from, and of `Model.system` those of the model: `system.segments["kcu"].diameter`
+    reads and sets one, `system.points[0].pos[2]` an element of an array.
     """
 
     KINDS = ("points", "segments", "pulleys", "tethers", "winches", "bodies", "tubes",
-             "stations")
+             "stations", "flaps")
 
-    def __init__(self, structure, settings, conditions=None):
+    def __init__(self, structure, settings, conditions=None, strict=True):
         texts = (text.encode() if isinstance(text, str) else text
                  for text in (structure, settings, conditions))
-        self.handle = library.symawe_read_system(*texts)
+        self.adopt(library.symawe_read_system(*texts, strict))
         weakref.finalize(self, library.symawe_free_system, self.handle)
 
+    def adopt(self, handle):
+        self.handle = handle
+        self.arrays = weakref.WeakSet()
+        "Arrays in use over the system's numbers."
+
+    @classmethod
+    def of_model(cls, model):
+        """The system of a `model`, whose numbers are the model's."""
+        system = cls.__new__(cls)
+        system.adopt(library.symawe_model_system(model.handle))
+        system.model = model
+        return system
+
+    def __getattr__(self, name):
+        if name in self.KINDS:
+            return Components(self, name)
+        if name == "environment":
+            return Component(self, name, 0)
+        if name == "wing":
+            return Component(self, name, 0) if self.names(name) else None
+        raise AttributeError(f"a system has no {name}")
+
+    def __dir__(self):
+        return [*super().__dir__(), *self.KINDS, "environment", "wing"]
+
+    def whole(self):
+        """The handle to change the system as a whole by, which would move numbers in use."""
+        if self.arrays:
+            raise BufferError("arrays over the system's numbers are still in use")
+        return self.handle
+
     def names(self, kind):
-        """The names of the components of a `kind`, one of `System.KINDS`, in
-        order."""
+        """The names of the components of a `kind`, one of `System.KINDS`, in order."""
         count = library.symawe_count(self.handle, kind.encode())
         return [library.symawe_name(self.handle, kind.encode(), k).decode()
                 for k in range(count)]
 
+    def add_mesh(self, aero_geometry=None, vsm_settings=None):
+        """Give the wing its aerodynamic mesh from files, unless it has one or flies without
+        panels.
+
+        `aero_geometry` is an awesIO aerodynamic geometry or an .obj file, by default the one the
+        settings name; `vsm_settings` a VortexStepMethod settings file, whose first wing says how
+        panels are laid. An .obj file also gives a rigid wing the centre and inertia of its mass
+        where the structure does not."""
+        paths = (path and bytes(Path(path)) for path in (aero_geometry, vsm_settings))
+        with networks() as directory:
+            library.symawe_add_mesh(self.whole(), *paths, bytes(directory))
+
     def split_lines(self, n_parts):
         """Split every line that carries drag and runs over no pulley into `n_parts` segments,
         as stiff and as heavy together as the line."""
-        library.symawe_split_lines(self.handle, n_parts)
+        library.symawe_split_lines(self.whole(), n_parts)
 
     def split_tubes(self, n_parts):
         """Split every tube into `n_parts` elements of equal length, joined by new bodies
         that each have 1/n_parts of the mean mass of the tube's end bodies."""
-        library.symawe_split_tubes(self.handle, n_parts)
+        library.symawe_split_tubes(self.whole(), n_parts)
 
     def remove_wing(self):
         """Take the wing's frame and aerodynamics off, leaving its points and lines."""
-        library.symawe_remove_wing(self.handle)
+        library.symawe_remove_wing(self.whole())
 
     def use_live_polars(self, model_size="xlarge"):
         """Fly the wing, one of `aero_mode` pressure, by polars and pressures that NeuralFoil's
         network of `model_size`, "xxsmall" to "xxxlarge", gives as its ribs bend, in place of the
         mesh's tables."""
-        with resources.as_file(resources.files(__package__) / "neuralfoil") as directory:
-            library.symawe_use_live_polars(self.handle, str(directory).encode(),
-                                           model_size.encode())
+        with networks() as directory:
+            library.symawe_use_live_polars(self.whole(), bytes(directory), model_size.encode())
 
     def place(self, *transforms):
         """Turn the system about its base to where the `transforms` put it.
@@ -81,19 +135,25 @@ class System:
         library.symawe_place(self.handle, transform_text(transforms))
 
     def document(self, name):
-        """The system, which must have no wing, as the text of the structure document
-        `name`."""
+        """The system as it is placed, as the text of the structure document `name`, with all that
+        others put in the one it was read from."""
         return taken(library.symawe_write_system(self.handle, name.encode()))
 
     def write(self, path, name):
-        """Write the system, which must have no wing, as the structure document `name`."""
+        """Write the `document` `name` of the system."""
         Path(path).write_text(self.document(name))
 
 
-def read_system(structure, settings, conditions=None):
-    """The `System` of the files at these paths, each decompressed where it ends in .gz."""
-    return System(read_text(structure), read_text(settings),
-                  None if conditions is None else read_text(conditions))
+def read_system(structure, settings, conditions=None, strict=True, aero_geometry=None,
+                vsm_settings=None):
+    """The `System` of the files at these paths, the first three decompressed where they end in
+    .gz, with the aerodynamic mesh of the last two (`System.add_mesh`) if the conditions give
+    none."""
+    system = System(read_text(structure), read_text(settings),
+                    None if conditions is None else read_text(conditions), strict)
+    if aero_geometry or vsm_settings:
+        system.add_mesh(aero_geometry, vsm_settings)
+    return system
 
 
 def project_file(project, entry):
@@ -108,6 +168,10 @@ def project_file(project, entry):
 
 def read_project(project, conditions=None):
     """The `System` of the `structural_geometry` and `sim_settings` that a project file names,
-    with the `conditions` at a path."""
-    return read_system(project_file(project, "structural_geometry"),
-                       project_file(project, "sim_settings"), conditions)
+    with the `conditions` at a path and, if these give no aerodynamic mesh, that of the
+    `aero_geometry` and `vsm_settings` it names, if any."""
+    system = read_system(project_file(project, "structural_geometry"),
+                         project_file(project, "sim_settings"), conditions)
+    with networks() as directory:
+        library.symawe_add_project_mesh(system.whole(), bytes(Path(project)), bytes(directory))
+    return system
