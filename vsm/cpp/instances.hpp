@@ -2,6 +2,7 @@
 #pragma once
 
 #include <map>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -10,24 +11,27 @@
 
 namespace vsm {
 
-/// A kernel and, for second derivatives, the kernel of its derivative in a direction.
+/// A kernel and, for second derivatives, the kernel of its derivative in a direction. `far` has
+/// the kernel's inputs and outputs and then `is_far`: its values are the kernel's in the
+/// instances where that is not zero, for less work.
 struct DifferentiableKernel {
     const compiled_kernel &values, &tangent;
+    const compiled_kernel *far = nullptr;
 };
 
 /// What a kernel reads of an array of `count` columns of `size` numbers in slabs: its own column
-/// for each instance, or those of `columns`.
+/// for each instance, or those of `columns`, which outlive the kernel's evaluation.
 struct Given {
     const double *data;
     int size, count;
-    Indices columns;
+    std::span<const int> columns;
 };
 
 /// Where a kernel adds its output, times a weight for each instance.
 struct Added {
     double *data;
     int size, count;
-    Indices columns;
+    std::span<const int> columns;
     std::vector<double> weights = {1};
 };
 
@@ -42,6 +46,7 @@ struct PointsAndRings {
     Indices point, ring;
 
     PointsAndRings(int n_points, int n_rings) {
+        point.reserve(size_t(n_points) * n_rings), ring.reserve(point.capacity());
         for (int i = 0; i < n_points; i++)
             for (int j = 0; j < n_rings; j++) point.push_back(i), ring.push_back(j);
     }

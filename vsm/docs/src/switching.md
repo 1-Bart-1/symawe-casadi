@@ -27,7 +27,9 @@ Converged forces at 10 m/s, except for the swept wing at 15 m/s:
 - `XFoilSolver` needs the package Xfoil in the environment (`import Pkg; Pkg.add("Xfoil")`) and loads it on first use; `using Xfoil` is not needed. The package does not install it, because Xfoil brings the XFoil binary under the GPL, which a program that only uses this LGPL package would otherwise load.
 - `solver_type=NONLIN` has derivatives, and finds the physical circulation from starts that led 6.3.1 to a root thirty times too large.
 - `shrink_wrap` spaces its nodes by the cosine and puts more where the outline turns. In 6.3.1 they crowded at some places and left gaps at others. The outline is the same.
-- `solve!` and [`calc_forces!`](@ref VortexStepMethod.calc_forces!) allocate nothing, where a `solve!` of 6.3.1 allocated 0.9 to 3.5 kB. A cold start takes 0.6 to 0.8 of the time of 6.3.1, a warm start of the default loop 1.6 to 1.9 times as long: see `examples/bench.jl`.
+- `solve!` and [`calc_forces!`](@ref VortexStepMethod.calc_forces!) allocate nothing, where a `solve!` of 6.3.1 allocated 0.9 to 3.5 kB. A cold start takes 0.3 to 0.6 of the time of 6.3.1 and a warm start of the default loop 0.4 to 0.85 (20 to 100 panels, least and median times alike): `examples/bench_solve.jl` measures both.
+- `drag_induced_trefftz` of a solution is found when it is first read, from the wake the solve left, so that a `solve!` does not pay for it.
+- A default loop that fails tries again with the smaller of half its `relaxation_factor` and 0.8 times the largest stable one, not always with half. An inviscid plate of 40 panels spaced by the cosine, whose tip panels are 80 times narrower than the chord, converges; in 6.3.1 its forces are `NaN`.
 - The forces depend on `core_radius_fraction` where `correct_aoa` is on. In 6.3.1 they did not.
 
 ## Derivatives

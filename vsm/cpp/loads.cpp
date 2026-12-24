@@ -325,12 +325,12 @@ int vsm_leg_forces(int n, vsm_directions directions, const double *leg, const do
     });
 }
 
-int vsm_trefftz_drag(int n, vsm_directions directions, const vsm_panels *panels,
+int vsm_trefftz_drag(int n, vsm_directions directions, const double *te_1, const double *te_2,
                      const double *inflow, const double *circulation, const double *rho,
                      double *drag) {
     return guarded([&] {
         auto trace_1 = slabs(3, n, directions), trace_2 = trace_1;
-        for (auto [te, trace] : {std::pair(panels->te_1, &trace_1), {panels->te_2, &trace_2}})
+        for (auto [te, trace] : {std::pair(te_1, &trace_1), {te_2, &trace_2}})
             add_kernel({kernel_wake_trace, kernel_wake_trace_tangent}, n, directions,
                        {{"te", {te, 3, n, {}}}, {"inflow", {inflow, 3, 1, Indices(n, 0)}}}, {},
                        {{"trace", {trace->data(), 3, n, {}}}});

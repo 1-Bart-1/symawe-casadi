@@ -1,5 +1,26 @@
 
 """
+    FarWake{T}(n_panels)
+
+What the induced drag in the Trefftz plane of a solution of numbers `T` is found from, kept
+[`pack!`](@ref)ed as the solve left it: the trailing edge points `te_1` and `te_2` of the
+panels, the uniform `inflow`, the `circulation` and `rho`; and the `drag` once it
+`is_found`. The drag `is_defined` for a body that does not turn in a uniform inflow.
+"""
+@with_kw mutable struct FarWake{T}
+    te_1::Matrix{Float64}
+    te_2::Matrix{Float64}
+    inflow::Matrix{Float64} = empty_pack(T, 3)
+    circulation::Matrix{Float64}
+    rho::Matrix{Float64} = empty_pack(T, 1)
+    drag::Matrix{Float64} = empty_pack(T, 1)
+    is_defined::Bool = false
+    is_found::Bool = false
+end
+FarWake{T}(n_panels::Integer) where {T} = FarWake{T}(; te_1=empty_pack(T, 3n_panels),
+    te_2=empty_pack(T, 3n_panels), circulation=empty_pack(T, n_panels))
+
+"""
     VSMSolution
 
 Struct for storing the solution of the [`solve!`](@ref) function. Must contain all info
@@ -74,7 +95,7 @@ needed by `KiteModels.jl`.
   and where it acts [m] (3 × lines), part of `force` and `moment`
 - `drag_induced_trefftz`¹: Induced drag from the wakes far behind the wings, to compare with
   the drag on them; `NaN` for a turning body or an inflow by panel, where it is not defined
-  [N]
+  [N]. A property found from the solution's `wake` when it is first read, not in the solve
 
 ¹ Kept at its last value when the solver's `calc_only_f_and_gamma` is set.
 """
@@ -136,8 +157,12 @@ needed by `KiteModels.jl`.
     F_attached_trailed_distribution::Matrix{T} = zeros(T, 3, 0)
     bridle_line_forces::Matrix{T} = zeros(T, 3, 0)
     bridle_line_midpoints::Matrix{Float64} = zeros(3, 0)
-    drag_induced_trefftz::T = T(NaN)
+    wake::FarWake{T} = FarWake{T}(P)
 end
+
+Base.propertynames(sol::VSMSolution) = (fieldnames(typeof(sol))..., :drag_induced_trefftz)
+Base.getproperty(sol::VSMSolution, name::Symbol) = name === :drag_induced_trefftz ?
+    induced_drag(getfield(sol, :wake)) : getfield(sol, name)
 
 """
     LoopResult
@@ -700,7 +725,7 @@ function analysis_fields!(sol::VSMSolution, body_aero::BodyAerodynamics, density
         drag += dot(force, va_ref_unit)
         side += dot(force, reference_dirs.dir_side)
     end
-    sol.drag_induced_trefftz = induced_drag(sol, body_aero, density)
+    leave_wake!(sol.wake, body_aero, sol.gamma_distribution, density)
     q_area_ref = sol.q_ref * sol.projected_area
     sol.lift, sol.drag, sol.side = lift, drag, side
     sol.cl, sol.cd, sol.cs = lift / q_area_ref, drag / q_area_ref, side / q_area_ref
@@ -708,20 +733,34 @@ function analysis_fields!(sol::VSMSolution, body_aero::BodyAerodynamics, density
 end
 
 """
-    induced_drag(sol::VSMSolution, body_aero::BodyAerodynamics, density)
+    leave_wake!(wake::FarWake, body_aero::BodyAerodynamics, circulation, density)
 
-The field `drag_induced_trefftz` of [`VSMSolution`](@ref).
+Keep in `wake` what the induced drag of `body_aero` with the `circulation` of its panels is
+found from, for [`induced_drag`](@ref).
 """
-function induced_drag(sol::VSMSolution{P, U, T}, body_aero::BodyAerodynamics, density
-        ) where {P, U, T}
-    is_defined = !body_aero.has_distributed_va && iszero(body_aero.omega)
-    is_defined || return T(NaN)
-    (; arrays) = body_aero
-    drag = trefftz_drag(pack_panels(body_aero),
-        pack!(arrays(:uniform_inflow, 3), body_aero.va_vec),
-        pack!(arrays(:gamma, P), sol.gamma_distribution),
-        pack_number(body_aero, :rho, density), arrays(:trefftz_drag, 1))
-    return packed_number(T, drag, 1)
+function leave_wake!(wake::FarWake, body_aero::BodyAerodynamics, circulation, density)
+    wake.is_defined = !body_aero.has_distributed_va && iszero(body_aero.omega)
+    wake.is_found = false
+    wake.is_defined || return wake
+    pack_vectors!(wake.te_1, panel -> panel.trailing_point_1, body_aero.panels)
+    pack_vectors!(wake.te_2, panel -> panel.trailing_point_2, body_aero.panels)
+    pack!(wake.inflow, body_aero.va_vec)
+    pack!(wake.circulation, circulation)
+    pack!(wake.rho, (density,))
+    return wake
+end
+
+"""
+    induced_drag(wake::FarWake)
+
+The property `drag_induced_trefftz` of the [`VSMSolution`](@ref) that left `wake`.
+"""
+function induced_drag(wake::FarWake{T}) where {T}
+    wake.is_defined || return T(NaN)
+    wake.is_found || trefftz_drag(T, wake.te_1, wake.te_2, wake.inflow, wake.circulation,
+        wake.rho, wake.drag)
+    wake.is_found = true
+    return packed_number(T, wake.drag, 1)
 end
 
 """
@@ -759,7 +798,8 @@ end
 Converge the circulation distribution and leave it in `solver.lr.gamma_new`, without
 turning it into forces. Builds the AIC matrices, starts from `gamma_distribution` (or an
 elliptical/zero guess when it is `nothing`) and iterates as `solver.solver_type` says. A
-`LOOP` that fails to converge retries once with half the relaxation factor; `NONLIN` and
+`LOOP` that fails to converge retries once with half the relaxation factor, or with 0.8
+times the largest that is stable in attached flow where that is less; `NONLIN` and
 `ANDERSON` hand over to it where their `_fallback_to_base` is set. The circulation half of
 [`solve!`](@ref), paired with [`calc_forces!`](@ref). Returns `nothing`.
 """
@@ -807,9 +847,10 @@ function solve_base!(solver::Solver{P, U, T}, body_aero::BodyAerodynamics,
             plain_value(solver.relaxation_factor)
         gamma_loop!(solver, body_aero, flow, start, LOOP; relaxation_factor, log)
         if !solver.lr.converged && relaxation_factor > 1e-3
-            log && @warn "Running again with half the relaxation_factor"
-            gamma_loop!(solver, body_aero, flow, start, LOOP;
-                relaxation_factor=relaxation_factor / 2, log)
+            log && @warn "Running again with half the relaxation_factor or the stable one"
+            gamma_loop!(solver, body_aero, flow, start, LOOP; log,
+                relaxation_factor=min(relaxation_factor / 2, 0.8 * relaxation_limit(flow,
+                    solver.aerodynamic_model_type == LLT)))
         end
     end
     return nothing

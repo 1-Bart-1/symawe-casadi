@@ -93,6 +93,18 @@ const DefineTwice trailed_velocity{{
                  trailed_system(q["point"], corners_of(q), q["wake_dir"], q["speed"])}};
     }}};
 
+/// A kernel's velocity without the cores of its filaments, to take where all of a block `is_far`.
+std::vector<Output> outputs_of(const Far &far) {
+    return {{"velocity", far.velocity}, {"is_far", far.is_far}};
+}
+
+const Define trailed_velocity_far{{
+    "trailed_velocity_far", RING, {},
+    [](const Symbols &q) {
+        return outputs_of(far_trailed_system(q["point"], corners_of(q), q["wake_dir"], q["speed"]));
+    },
+    Derivatives::NEVER_TAKEN}};
+
 /// The three vortices a ring is made of, each on its own.
 const std::vector<Quantity> FILAMENT = {{"point", 3}, {"start", 3}, {"end", 3}, {"shape"}};
 
@@ -101,6 +113,13 @@ const DefineTwice bound_velocity{{
     [](const Symbols &q) -> std::vector<Output> {
         return {{"velocity", bound_filament(q["point"], q["start"], q["end"], q["shape"])}};
     }}};
+
+const Define bound_velocity_far{{
+    "bound_velocity_far", FILAMENT, {},
+    [](const Symbols &q) {
+        return outputs_of(far_bound_filament(q["point"], q["start"], q["end"], q["shape"]));
+    },
+    Derivatives::NEVER_TAKEN}};
 
 const DefineTwice leg_velocity{{
     "leg_velocity", FILAMENT, {},

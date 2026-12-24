@@ -142,6 +142,21 @@ end
         @test sol.drag_induced_trefftz > 2.2 * solve!(solver, alone).drag_induced_trefftz
     end
 
+    @testset "the drag of the far wake is found when it is read, as the solve left it" begin
+        wing = swept_wing(12)
+        body_aero = BodyAerodynamics([wing])
+        set_va!(body_aero, [15.0, 1.0, 2.0])
+        solver = Solver(12, wing.n_unrefined_sections)
+        sol = solve!(solver, body_aero)
+        @test !sol.wake.is_found
+        drag = sol.drag_induced_trefftz
+        @test sol.wake.is_found && drag > 0
+        set_va!(body_aero, [10.0, 0.0, 3.0])
+        @test sol.drag_induced_trefftz == drag
+        @test solve!(solver, body_aero).drag_induced_trefftz != drag
+        @test (solve!(solver, body_aero); !sol.wake.is_found)
+    end
+
     @testset "$name have derivatives" for (body, name) in
             (((; leg_direction=STREAMWISE), "streamwise legs"),
             ((; bridle_lines=[([0.5, 1.0, -0.2], [0.3, 0.1, -4.0], 0.004)]), "bridle lines"))
