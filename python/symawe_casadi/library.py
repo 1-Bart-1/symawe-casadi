@@ -81,8 +81,8 @@ class RunSettings(ctypes.Structure):
     A step solves what it holds of the wing's aerodynamics where it is the first of its flight
     or `aero_interval` steps after the last that did, 0 for never again; others go by that last
     solve. So does, with `aero_keep_last`, a step whose solve fails, with a `FlightWarning` once
-    a flight. In an apparent wind of less than `min_wind` [m/s] a wing that holds its forces has
-    none."""
+    a flight. In an apparent wind of less than `min_wind` [m/s] a wing has no wake, and no forces
+    where it holds them."""
 
     _fields_ = [(name, c_double) for name in ("abs_tol", "rel_tol", "sample_freq", "sim_time",
                                               "aero_interval", "aero_keep_last", "min_wind")]
@@ -202,9 +202,11 @@ def load():
         "simulate": (c_int, handle, doubles, doubles, c_int, c_double, doubles, c_double, c_int,
                      c_char_p, doubles),
         "check_run": (c_void_p, handle, doubles, doubles),
+        "segment_stretch_stats": (c_int, handle, doubles, doubles, doubles, ints),
         "write_state": (c_void_p, handle, doubles, doubles),
         "read_state": (c_int, handle, c_char_p, doubles, doubles),
         "project_file": (c_void_p, c_char_p, c_char_p),
+        "tube_mass": (c_double, c_double, c_double, c_double),
         "run": (POINTER(RunSettings), handle),
         "start": (c_int, handle, doubles, c_double, c_double, c_int),
         "fly": (c_int, handle, c_int, c_double, doubles, doubles),

@@ -19,7 +19,8 @@ export evaluate, rate, linearize, find_equilibrium, steer, find_steady_state, Eq
     reposition, start!, step!, fly!, set_timed!, statistics
 export rate!, jacobian!, jacobian_prototype, refresh!, holds_anything
 export snapshot_aero!, solve_aero!, use_aero!
-export check_run, simulate!, save_state, load_state, check_live_polar
+export check_run, segment_stretch_stats, simulate!, save_state, load_state, tube_mass
+export check_live_polar
 export FlightFailed, Log, keep_log!, save_log, load_log, save_flight, load_flight!
 
 const library = libsymawe_casadi
@@ -68,15 +69,17 @@ written back.
 
 `conditions`, a JSON or YAML text, may give the wind (`wind_ground`, `wind_field`,
 `profile_law`, `h_ref`, `alpha`, `z0`, `rho_0`, `g`), the brakes of the winches
-(`winch_brake`), the wing's aerodynamic mesh (`mesh`), how its loads are found (`aero_mode`)
-and what its motion adds (`unsteady`). The `wind_field` is `profile`, the ground wind along
-the height profile, or `per_point`, a wind of each point's own.
+(`winch_brake`), the aerodynamic mesh of the wing or a list of one for each wing (`mesh`),
+how the wings' loads are found (`aero_mode`) and what their motion adds (`unsteady`). The
+`wind_field` is `profile`, the ground wind along the height profile, or `per_point`, a wind
+of each point's own.
 
 The `points`, `segments`, `pulleys`, `tethers`, `winches`, `bodies`, `tubes`, `stations` and
-`flaps` of a system are properties of it, by index or name, and so are its `environment` and
-its `wing`, `nothing` where there is none. Their numbers are those that a model is built
-from, and of `model.system` those of the model: `system.segments["kcu"].diameter` reads and
-sets one, `system.points[1].pos[3]` an element of an array.
+`flaps` of a system are properties of it, by index or name, and so are its `environment`,
+its `wings` and the first of them, its `wing`, `nothing` where there is none. Their numbers
+are those that a model is built from, and of `model.system` those of the model:
+`system.segments["kcu"].diameter` reads and sets one, `system.points[1].pos[3]` an element
+of an array.
 """
 mutable struct System <: Handle
     handle::Ptr{Cvoid}
@@ -93,7 +96,7 @@ end
 
 version(system::System) = getfield(system, :version)
 Base.getproperty(system::System, name::Symbol) = component_property(system, name)
-Base.propertynames(::System) = (KINDS..., :environment, :wing)
+Base.propertynames(::System) = (KINDS..., :environment, :wings, :wing)
 
 """
     read_system(structure, settings; conditions=nothing, strict=true, aero_geometry=nothing,
@@ -126,6 +129,18 @@ function add_mesh!(system::System; aero_geometry=nothing, vsm_settings=nothing)
         system::Ptr{Cvoid}, something(aero_geometry, "")::Cstring,
         something(vsm_settings, "")::Cstring, networks::Cstring)::Cint)
     return system
+end
+
+"""
+    tube_mass(radius, len; areal_density)
+
+Mass [kg] of the fabric of an inflated tube of a `radius` and length `len` [m], of
+`areal_density` [kg/m²], to give to the bodies at its ends, as in SymbolicAWEModels.jl.
+"""
+function tube_mass(radius, len; areal_density)
+    mass = @ccall library.symawe_tube_mass(radius::Cdouble, len::Cdouble,
+                                           areal_density::Cdouble)::Cdouble
+    return mass < 0 ? error(last_error()) : mass
 end
 
 """
@@ -394,8 +409,8 @@ the bounds `abs_tol` and `rel_tol` of the local error of every state, the steps 
 A step solves what it holds of the wing's aerodynamics where it is the first of its flight
 or `aero_interval` steps after the last that did, 0 for never again; others go by that last
 solve. So does, with `aero_keep_last` not 0, a step whose solve fails, with a warning once a
-flight. In an apparent wind of less than `min_wind` [m/s] a wing that holds its forces has
-none.
+flight. In an apparent wind of less than `min_wind` [m/s] a wing has no wake, and no forces
+where it holds them.
 """
 struct RunSettings
     model::Model
@@ -871,6 +886,22 @@ function flown(model, states, result)
     result == -1 || return states
     stored = @ccall library.symawe_n_stored(model::Ptr{Cvoid})::Cint
     throw(FlightFailed(last_error(), states[:, 1:stored]))
+end
+
+"""
+    segment_stretch_stats(model, x, p)
+
+The largest and the mean stretch of the segments in tension at a state, as shares of their
+rest lengths, and the index of the most stretched one, 0 where none is in tension, as in
+SymbolicAWEModels.jl. The two segments of a pulley count as one, the first.
+"""
+function segment_stretch_stats(model::Model, x, p)
+    stretch, segment = zeros(2), Ref{Cint}(0)
+    checked(@ccall library.symawe_segment_stretch_stats(
+        model::Ptr{Cvoid}, given_state(model, x)::Ptr{Cdouble},
+        given_parameters(model, p)::Ptr{Cdouble}, stretch::Ptr{Cdouble},
+        segment::Ptr{Cint})::Cint)
+    return stretch[1], stretch[2], Int(segment[]) + 1
 end
 
 """

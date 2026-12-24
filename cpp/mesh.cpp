@@ -155,7 +155,8 @@ void read_slicing(const Value &mesh, Settings &settings) {
     }
 }
 
-Settings read_settings(const std::string &path) {
+/// The settings at `path` of the wing `index`, or of the first where they have fewer wings.
+Settings read_settings(const std::string &path, size_t index) {
     Settings settings;
     if (path.empty()) return settings;
     Document document = read_document(path);
@@ -164,7 +165,7 @@ Settings read_settings(const std::string &path) {
     if (document["solver_settings"].given())
         settings.solver = read_solver(document["solver_settings"]);
     if (wings.empty()) return settings;
-    const Value &wing = wings.front();
+    const Value &wing = wings[index < wings.size() ? index : 0];
     auto text = [&](const char *key) { return wing[key].given() ? wing[key].text() : ""; };
     settings.geometry = text("geometry_file"), settings.obj = text("obj_file");
     if (!settings.geometry.empty() && !settings.obj.empty())
@@ -472,9 +473,8 @@ void add_airfoils(AeroMesh &mesh, const Sections &sections, const Laid &laid) {
     }
 }
 
-/// The rotation and origin of the wing's frame in the world.
-std::pair<Matrix3d, Vector3d> frame_of(const KiteSystem &system) {
-    const Wing &wing = *system.wing;
+/// The rotation and origin of the frame of a `wing` in the world.
+std::pair<Matrix3d, Vector3d> frame_of(const KiteSystem &system, const Wing &wing) {
     std::vector<Vector3d> pos = column(system.points, &Point::pos);
     if (wing.body >= 0) {
         const Body &body = system.bodies[wing.body];
@@ -485,38 +485,45 @@ std::pair<Matrix3d, Vector3d> frame_of(const KiteSystem &system) {
     return {fitted_axes(wing, pos), origin};
 }
 
-/// The index of the point `name` riding the wing's body at `pos` [m] in its frame, which is added
-/// where there is none.
-int riding_point(KiteSystem &system, const std::string &name, const Vector3d &pos) {
+/// The index of the point `name` riding the body of a `wing` at `pos` [m] in its frame, which is
+/// added where there is none.
+int riding_point(KiteSystem &system, const Wing &wing, const std::string &name,
+                 const Vector3d &pos) {
     auto found = std::ranges::find(system.points, name, &Point::name);
     if (found != system.points.end()) return found - system.points.begin();
-    auto [axes, origin] = frame_of(system);
-    Point point{.name = name, .pos = origin + axes * pos, .wind = system.wing->wind};
-    point.body = system.wing->body;
+    auto [axes, origin] = frame_of(system, wing);
+    Point point{.name = name, .pos = origin + axes * pos, .wind = wing.wind};
+    point.body = wing.body;
     system.points.push_back(point);
     return system.points.size() - 1;
 }
 
-/// A point of no mass that rides with `point`, the panels' offset above it.
-int lifted(KiteSystem &system, int point) {
+/// A point of no mass that rides with `point`, the offset of the panels of a `wing` above it.
+int lifted(KiteSystem &system, const Wing &wing, int point) {
     const Point &below = system.points[point];
-    Vector3d up = frame_of(system).first.col(2);
+    Vector3d up = frame_of(system, wing).first.col(2);
     Point above{.name = below.name + "_aero",
-                .pos = below.pos + system.wing->aero_z_offset * up,
+                .pos = below.pos + wing.aero_z_offset * up,
                 .wind = below.wind};
     above.body = below.body, above.station = below.station;
     system.points.push_back(above);
     return system.points.size() - 1;
 }
 
-/// The points at the edges of the wing's struts: the foremost and the rearmost of each station
-/// or, of a rigid wing with fewer than two of them, points of no mass at its outermost sections.
-/// Where the panels of a rigid wing lie above its geometry, so do the points their forces act on.
-void find_struts(AeroMesh &mesh, KiteSystem &system, const Sections &sections) {
-    std::vector<std::vector<int>> chords = system.wing->chords;
-    if (system.wing->body >= 0) chords = column(system.stations, &Station::points);
+/// The points at the edges of the struts of the wing `index`: the foremost and the rearmost of
+/// each station or, of a rigid wing with fewer than two of them, points of no mass at its
+/// outermost sections. Where the panels of a rigid wing lie above its geometry, so do the points
+/// their forces act on.
+void find_struts(AeroMesh &mesh, KiteSystem &system, int index, const Sections &sections) {
+    const Wing wing = system.wings[index];
+    std::vector<std::vector<int>> chords = wing.chords;
+    if (wing.body >= 0) {
+        chords.clear();
+        for (const Station &station : system.stations)
+            if (station.wing == index) chords.push_back(station.points);
+    }
     std::erase_if(chords, [](const std::vector<int> &chord) { return chord.size() < 2; });
-    auto [axes, origin] = frame_of(system);
+    auto [axes, origin] = frame_of(system, wing);
     Vector3d chordwise = axes.col(0);
     auto along = [&](int point) { return chordwise.dot(system.points[point].pos); };
     if (chords.size() >= 2) {
@@ -524,33 +531,35 @@ void find_struts(AeroMesh &mesh, KiteSystem &system, const Sections &sections) {
             mesh.strut_le.push_back(std::ranges::min(chord, {}, along));
             mesh.strut_te.push_back(std::ranges::max(chord, {}, along));
         }
-        if (system.wing->aero_z_offset != 0)
+        if (wing.aero_z_offset != 0)
             for (std::vector<int> *edge : {&mesh.strut_le, &mesh.strut_te})
-                for (int &point : *edge) point = lifted(system, point);
+                for (int &point : *edge) point = lifted(system, wing, point);
         return;
     }
-    const std::string &name = system.wing->name;
-    if (system.wing->body < 0)
+    const std::string &name = wing.name;
+    if (wing.body < 0)
         throw std::invalid_argument("the wing " + name + " needs two stations or more, each with "
                                     "a point at its leading and its trailing edge");
     int last = sections.size() - 1;
     for (auto [end, section] : {std::pair("_first_", 0), std::pair("_last_", last)}) {
-        mesh.strut_le.push_back(riding_point(system, name + end + "le", sections.le.col(section)));
-        mesh.strut_te.push_back(riding_point(system, name + end + "te", sections.te.col(section)));
+        mesh.strut_le.push_back(
+            riding_point(system, wing, name + end + "le", sections.le.col(section)));
+        mesh.strut_te.push_back(
+            riding_point(system, wing, name + end + "te", sections.te.col(section)));
     }
 }
 
-/// The places of `points` in the wing's frame.
-Matrix3Xd seen(const KiteSystem &system, const std::vector<int> &points) {
-    auto [axes, origin] = frame_of(system);
+/// The places of `points` in the frame of a `wing`.
+Matrix3Xd seen(const KiteSystem &system, const Wing &wing, const std::vector<int> &points) {
+    auto [axes, origin] = frame_of(system, wing);
     Matrix3Xd found(3, points.size());
     for (size_t k = 0; k < points.size(); k++)
         found.col(k) = axes.transpose() * (system.points[points[k]].pos - origin);
     return found;
 }
 
-AeroMesh lay_mesh(KiteSystem &system, Sections sections, const Settings &settings) {
-    const Wing &wing = *system.wing;
+AeroMesh lay_mesh(KiteSystem &system, int index, Sections sections, const Settings &settings) {
+    const Wing wing = system.wings[index];
     bool rigid = wing.body >= 0;
     if (rigid) {
         Vector3d origin = wing.geometry_pos_b + wing.aero_z_offset * Vector3d::UnitZ();
@@ -560,8 +569,9 @@ AeroMesh lay_mesh(KiteSystem &system, Sections sections, const Settings &setting
     AeroMesh mesh{.inflow_le_frac = INFLOW_LE_FRAC,
                   .spanwise_b = Vector3d::UnitY(),
                   .force_scale = wing.force_scale};
-    find_struts(mesh, system, sections);
-    Matrix3Xd strut_le = seen(system, mesh.strut_le), strut_te = seen(system, mesh.strut_te);
+    find_struts(mesh, system, index, sections);
+    Matrix3Xd strut_le = seen(system, wing, mesh.strut_le);
+    Matrix3Xd strut_te = seen(system, wing, mesh.strut_te);
     int n_struts = strut_le.cols();
     if (strut_le(1, 0) < strut_le(1, n_struts - 1))
         throw std::invalid_argument("the stations of the wing " + wing.name
@@ -596,10 +606,9 @@ AeroMesh lay_mesh(KiteSystem &system, Sections sections, const Settings &setting
     return mesh;
 }
 
-/// Give a rigid wing the centre and inertia of its mass, as it is spread over `mesh`, where the
+/// Give a rigid `wing` the centre and inertia of its mass, as it is spread over `mesh`, where the
 /// structure leaves them open.
-void weigh(KiteSystem &system, const SurfaceMesh &mesh) {
-    const Wing &wing = *system.wing;
+void weigh(KiteSystem &system, const Wing &wing, const SurfaceMesh &mesh) {
     if (wing.body < 0 || wing.has_inertia) return;
     Body &body = system.bodies[wing.body];
     UnitMass unit = unit_mass_of(mesh);
@@ -632,27 +641,29 @@ void check_mesh(const Wing &wing) {
 
 void add_mesh(KiteSystem &system, const std::string &geometry, const std::string &settings_path,
               const std::string &directory) {
-    if (!system.wing) return;
-    bool needs_mesh = !system.wing->mesh && system.wing->flies_by_panels();
-    if (!needs_mesh && (system.wing->body < 0 || system.wing->has_inertia)) return;
-    Settings settings = read_settings(settings_path);
-    Path path = geometry.empty() ? named_geometry(settings, settings_path) : Path(geometry);
-    std::optional<SurfaceMesh> surface;
-    if (path.extension() == ".obj") {
-        surface = read_obj(path.string());
-        weigh(system, *surface);
-    }
-    if (!needs_mesh) return;
     Networks networks(directory);
-    Sections sections = surface ? slice(*surface, networks[settings.model_size], settings)
-                                : read_sections(path, networks, settings);
-    order(sections);
-    AeroMesh mesh = lay_mesh(system, std::move(sections), settings);
-    mesh.solver = settings.solver;
-    mesh.live = {settings.live_offsets, settings.sweep.n_crit, settings.sweep.xtr_upper,
-                 settings.sweep.xtr_lower};
-    system.wing->mesh = std::move(mesh);
-    check_mesh(*system.wing);
+    for (size_t index = 0; index < system.wings.size(); index++) {
+        const Wing &wing = system.wings[index];
+        bool needs_mesh = !wing.mesh && wing.flies_by_panels();
+        if (!needs_mesh && (wing.body < 0 || wing.has_inertia)) continue;
+        Settings settings = read_settings(settings_path, index);
+        Path path = geometry.empty() ? named_geometry(settings, settings_path) : Path(geometry);
+        std::optional<SurfaceMesh> surface;
+        if (path.extension() == ".obj") {
+            surface = read_obj(path.string());
+            weigh(system, wing, *surface);
+        }
+        if (!needs_mesh) continue;
+        Sections sections = surface ? slice(*surface, networks[settings.model_size], settings)
+                                    : read_sections(path, networks, settings);
+        order(sections);
+        AeroMesh mesh = lay_mesh(system, index, std::move(sections), settings);
+        mesh.solver = settings.solver;
+        mesh.live = {settings.live_offsets, settings.sweep.n_crit, settings.sweep.xtr_upper,
+                     settings.sweep.xtr_lower};
+        system.wings[index].mesh = std::move(mesh);
+        check_mesh(system.wings[index]);
+    }
 }
 
 void add_project_mesh(KiteSystem &system, const std::string &project,

@@ -11,6 +11,7 @@
 #include "properties.hpp"
 #include "structure.hpp"
 #include "symawe_casadi.h"
+#include "tube_laws.hpp"
 
 using namespace symawe;
 using Eigen::Map;
@@ -113,8 +114,7 @@ auto with_list(const KiteSystem &system, const std::string &kind, With with) {
     if (kind == "tubes") return with(system.tubes);
     if (kind == "stations") return with(system.stations);
     if (kind == "flaps") return with(system.flaps);
-    if (kind == "wing") return with(std::span(system.wing ? &*system.wing : nullptr,
-                                              system.wing ? 1 : 0));
+    if (kind == "wing") return with(system.wings);
     throw std::invalid_argument("there is no kind of component named " + kind);
 }
 
@@ -138,10 +138,10 @@ const KiteSystem &document_of(const symawe_system &system) {
 
 /// The point named `base_point`, else the one the wing flies about.
 int base_of(const KiteSystem &system, const char *base_point) {
-    if (!base_point && !system.wing)
-        throw std::invalid_argument("a system without a wing needs the base point named that its "
-                                    "pose is held about");
-    if (!base_point) return system.wing->base_point;
+    if (!base_point && (system.wings.empty() || system.wings[0].base_point < 0))
+        throw std::invalid_argument("a system without a wing that hangs from a point needs the "
+                                    "base point named that its pose is held about");
+    if (!base_point) return system.wings[0].base_point;
     for (size_t k = 0; k < system.points.size(); k++)
         if (system.points[k].name == base_point) return k;
     throw std::invalid_argument(std::string("no point named ") + base_point);
@@ -270,8 +270,9 @@ int symawe_find_property(symawe_system *system, const char *kind, int index, con
 symawe_vortex_settings symawe_default_vortex_settings(void) { return given_as({}); }
 
 symawe_vortex_settings symawe_vortex_settings_of(const symawe_system *system) {
-    const std::optional<Wing> &wing = system->system().wing;
-    return given_as(wing && wing->mesh ? wing->mesh->solver : VortexSettings());
+    for (const Wing &wing : system->system().wings)
+        if (wing.mesh) return given_as(wing.mesh->solver);
+    return given_as({});
 }
 
 symawe_model *symawe_build_model(const symawe_system *system,
@@ -467,6 +468,15 @@ char *symawe_check_run(symawe_model *model, const double *x, const double *p) {
         nullptr);
 }
 
+int symawe_segment_stretch_stats(symawe_model *model, const double *x, const double *p,
+                                 double *stretch, int *segment) {
+    return succeeds([&] {
+        Model &of = model->model;
+        StretchStats stats = segment_stretch_stats(of, state_of(of, x), parameters_of(of, p));
+        stretch[0] = stats.largest, stretch[1] = stats.mean, *segment = stats.segment;
+    });
+}
+
 char *symawe_write_state(const symawe_model *model, const double *x, const double *p) {
     return guarded(
         [&] {
@@ -483,6 +493,10 @@ int symawe_read_state(const symawe_model *model, const char *text, double *x, do
         store(state, x);
         store(parameters, p);
     });
+}
+
+double symawe_tube_mass(double radius, double length, double areal_density) {
+    return guarded([&] { return tube_mass(radius, length, areal_density); }, -1.0);
 }
 
 char *symawe_project_file(const char *text, const char *entry) {

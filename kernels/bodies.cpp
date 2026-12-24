@@ -109,6 +109,18 @@ ElasticTube elastic(const Symbols &q) {
             rest_rotation};
 }
 
+/// Those whose springs about the axes soften.
+ElasticTube soft_elastic(const Symbols &q) {
+    ElasticTube tube = elastic(q);
+    tube.laws = {q["torsion_law"], q["bending_law"]};
+    return tube;
+}
+
+std::vector<Quantity> with_laws(std::vector<Quantity> constants) {
+    constants.insert(constants.end(), {{"torsion_law", 5}, {"bending_law", 5}});
+    return constants;
+}
+
 const DefineTube elastic_tube("elastic_tube", ELASTIC_TUBE,
                               [](const Symbols &q, const AnchoredTube &tube) {
                                   return elastic(q).loads(tube.ends);
@@ -117,6 +129,14 @@ const DefineTube elastic_energy_tube("elastic_energy_tube", ELASTIC_TUBE,
                                      [](const Symbols &q, const AnchoredTube &tube) {
                                          return elastic(q).energy_loads(tube.ends);
                                      });
+const DefineTube soft_elastic_tube("soft_elastic_tube", with_laws(ELASTIC_TUBE),
+                                   [](const Symbols &q, const AnchoredTube &tube) {
+                                       return soft_elastic(q).loads(tube.ends);
+                                   });
+const DefineTube soft_elastic_energy_tube("soft_elastic_energy_tube", with_laws(ELASTIC_TUBE),
+                                          [](const Symbols &q, const AnchoredTube &tube) {
+                                              return soft_elastic(q).energy_loads(tube.ends);
+                                          });
 
 /// Position [m] and velocity [m/s] of a point riding a body or a tube.
 struct Riding {

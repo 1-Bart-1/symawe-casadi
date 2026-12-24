@@ -6,6 +6,7 @@
 
 #include <Eigen/Geometry>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <string>
 #include <utility>
@@ -64,7 +65,7 @@ struct RunSettings {
     double aero_interval = 1;
     /// Whether a step whose solve fails goes by the last that did not, with a warning.
     double aero_keep_last = 0;
-    double min_wind = 0.5; ///< [m/s] below which a wing that holds its forces has none
+    double min_wind = 0.5; ///< [m/s] below which a wing has no wake
 };
 
 /// Refuse the number of a wind profile that there is none of.
@@ -89,6 +90,7 @@ struct Point {
     int body = -1; ///< body the point rides rigidly, where it is placed
     int tube = -1; ///< tube whose deflected centreline it rides, where it is placed
     int station = -1; ///< station of a rigid wing it turns with, besides riding its body
+    int wing = -1;    ///< wing it is a point of, where it says so itself
 
     /// Whether the point moves on its own, with a state of its own.
     bool free() const { return !fixed && body < 0 && tube < 0; }
@@ -246,6 +248,7 @@ struct Station {
     double stiffness = 0;   ///< [N m/rad] against its turning
     double mass = 0;        ///< [kg] that turns with it besides its points'
     double area = 0;        ///< [m^2] of its plate
+    int wing = 0;           ///< the wing it is a section of
 };
 
 /// A hinged trailing edge of a wing of points. It deflects by the angle between two bodies, or
@@ -257,6 +260,7 @@ struct Flap {
     Vector3d axis = Vector3d::UnitY(); ///< in the frame of the wing, or of the first body
     Vector3d chord_a = Vector3d::UnitX(), chord_b = Vector3d::UnitX(); ///< in each body's frame
     double rest_angle = NAN; ///< [rad], or NaN that of the system as it is placed
+    int wing = 0;            ///< the wing it deflects the panels of
 };
 
 /// A wing whose body frame is that of a rigid body or fitted from weighted groups of points.
@@ -266,7 +270,8 @@ struct Wing {
     Vector3d wind = Vector3d::Zero(); ///< [m/s] of its own, for `WindField::PER_POINT`
     int body = -1; ///< the body it is, or -1 for a wing of points
     WeightedPoints origin, z_from, z_to, y_from, y_to; ///< of a wing of points
-    int base_point; ///< point the frame following the wing turns about
+    int base_point = -1; ///< point the frame following the wing turns about, or -1 for the
+                         ///< world's origin
     AeroMode aero_mode = AeroMode::CONTINUOUS;
     std::optional<AeroMesh> mesh;
     std::vector<std::vector<int>> chords; ///< the points of each station of a wing of points
@@ -317,6 +322,7 @@ struct Body {
     Vector3d damping_w = Vector3d::Zero(); ///< [1/s] per world axis against the ground
     Flag fix_static = false;               ///< held where it is
     Flag fix_sphere = false; ///< moving only towards and from the world's origin
+    int wing = -1; ///< the wing whose frame damps it, or -1 for the one it is, else the only one
 };
 
 /// How a tube's rigidity in bending or torsion softens with the moment, up to a limit: not at
@@ -372,9 +378,9 @@ struct KiteSystem {
     std::vector<Winch> winches;
     std::vector<Body> bodies;
     std::vector<Tube> tubes;
-    std::optional<Wing> wing;
-    std::vector<Station> stations; ///< of the wing, those that turn or carry a plate
-    std::vector<Flap> flaps;       ///< of the wing
+    std::vector<Wing> wings;
+    std::vector<Station> stations; ///< of the wings, those that turn or carry a plate
+    std::vector<Flap> flaps;       ///< of the wings
     RunSettings run;
     /// The structure document it was read from, for what of it is not here.
     std::shared_ptr<const Document> document;
@@ -388,6 +394,26 @@ auto column(const std::vector<Component> &list, Value Component::*member) {
     for (const Component &one : list) values.push_back(one.*member);
     return values;
 }
+
+/// The indices of those of `list` that meet the `condition`.
+template <typename Component, typename Condition>
+std::vector<int> indices_where(const std::vector<Component> &list, Condition condition) {
+    std::vector<int> found;
+    for (size_t k = 0; k < list.size(); k++)
+        if (condition(list[k])) found.push_back(k);
+    return found;
+}
+
+/// Groups of indices that are joined pair by pair.
+class Groups {
+public:
+    explicit Groups(int count) : parents(count) { std::iota(parents.begin(), parents.end(), 0); }
+    int of(int k) const { return parents[k] == k ? k : of(parents[k]); }
+    void join(int a, int b) { parents[of(a)] = of(b); }
+
+private:
+    std::vector<int> parents;
+};
 
 /// The unit quaternion along the scalar-first `quat`, and back.
 Eigen::Quaterniond quaternion_of(const Vector4d &quat);
@@ -425,8 +451,26 @@ void split_lines(KiteSystem &system, int n_parts);
 /// Points riding a tube ride the element they lie on.
 void split_tubes(KiteSystem &system, int n_parts);
 
-/// Take the wing's frame and aerodynamics off, as a structure document without a wing has it:
-/// its points stay, and every segment has line drag.
+/// Take the wings' frames and aerodynamics off, as a structure document without a wing has it:
+/// their points stay, and every segment has line drag.
 void remove_wing(KiteSystem &system);
+
+/// The points of the wing `index`: those that say so, those of its frame, stations and struts,
+/// and those riding its body.
+std::vector<int> wing_points(const KiteSystem &system, int index);
+
+/// The wing whose frame damps each point, or -1 for none: the wing it is a point of or rides
+/// the body of, else the one wing that the free points it is joined to by segments, not through
+/// a point that is held, touch. Throws for a free point with such damping that has none.
+std::vector<int> damping_wings(const KiteSystem &system);
+
+/// The wing whose frame damps each body, or -1 for none: the one its row names, else the one it
+/// is the body of, else the only one.
+std::vector<int> damping_wings_of_bodies(const KiteSystem &system);
+
+/// The point a wing of the points `members` flies about: that of the first winch joined to them
+/// by segments, bodies and tubes, else the first fixed point that is, else -1 for the world's
+/// origin.
+int base_point_of(const KiteSystem &system, const std::vector<int> &members);
 
 } // namespace symawe

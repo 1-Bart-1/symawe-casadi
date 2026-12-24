@@ -57,7 +57,7 @@ properties:
         type: boolean
         default: false
       min_wind:
-        description: Apparent wind below which a wing that holds its forces over a step has none [m/s].
+        description: Apparent wind below which a wing has no wake, and no forces where it holds them [m/s].
         type: number
         minimum: 0
         default: 0.5

@@ -1,5 +1,5 @@
-/// What follows from where the panels of a wing of points are as it is placed: the flap each
-/// belongs to, and how the pressure on them loads the points of the wing's ribs.
+/// What follows from where the panels of a wing are as it is placed: the flap each belongs to,
+/// and how the pressure on those of a system's one wing loads the points of its ribs.
 #pragma once
 
 #include "network.hpp"
@@ -24,9 +24,9 @@ struct PanelRow {
     std::vector<double> chord;          ///< [m]
 };
 
-/// The panels of the wing as it is placed, in its frame at the world's origin.
+/// The panels of the wing `index` as it is placed, in its frame at the world's origin.
 struct PlacedPanels : PanelRow {
-    explicit PlacedPanels(const KiteSystem &system);
+    PlacedPanels(const KiteSystem &system, int index);
 
     /// A vector of the world in the wing's frame.
     Vector3d seen(const Vector3d &vector) const { return axes.transpose() * vector; }
@@ -47,8 +47,8 @@ StrutPlace place_among_struts(const AeroMesh &mesh, int panel);
 /// both its edges, one where several are placed alike, or else the two edges.
 std::vector<std::vector<int>> ribs_of(const KiteSystem &system);
 
-/// The flap nearest to each panel along the span.
-std::vector<int> nearest_flaps(const KiteSystem &system, const PlacedPanels &placed);
+/// The flap of the wing `index` nearest to each of its panels along the span.
+std::vector<int> nearest_flaps(const KiteSystem &system, int index, const PlacedPanels &placed);
 
 /// How the surface of every panel loads the points of the ribs it lies between.
 ///

@@ -121,3 +121,18 @@ def test_columns_are_known_by_the_components_they_belong_to():
     assert model.names("winch_force") == ["drum"]
     with pytest.raises(RuntimeError, match="no named component"):
         model.names("axes")
+
+
+def test_the_stretch_of_the_segments_in_tension_counts_a_pulley_as_one_line():
+    model = Model(rigged())
+    p = model.parameters()
+    over_pulley = 2 * np.sqrt(2) / 2.8 - 1  # the tether, 1.43 m, is slack
+    assert model.segment_stretch_stats(model.state(), p) == pytest.approx(
+        (over_pulley, over_pulley, "left"))
+    lower = model.state(pos=np.array([[0, 0, -1.1]]))
+    stretches = [2 * np.sqrt(2.21) / 2.8 - 1, np.sqrt(2.21) / 1.43 - 1]
+    largest, mean, name = model.segment_stretch_stats(lower, p)
+    assert (largest, mean) == pytest.approx((stretches[0], np.mean(stretches)))
+    assert name == "left"
+    slack = model.state(pos=np.array([[0, 0, -0.5]]))
+    assert model.segment_stretch_stats(slack, p) == (0.0, 0.0, None)

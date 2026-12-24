@@ -81,10 +81,13 @@ public:
     }
 
     void look_at_wing() {
-        const std::optional<Wing> &wing = system.wing;
-        if (wing && wing->body >= 0 && wing->panels() && system.stations.empty())
-            warnings += (warnings.empty() ? "" : "\n") + std::string("the wing ") + wing->name
-                        + " is a rigid body without stations";
+        for (size_t k = 0; k < system.wings.size(); k++) {
+            const Wing &wing = system.wings[k];
+            auto of_it = [&](const Station &station) { return station.wing == int(k); };
+            if (wing.body >= 0 && wing.panels() && std::ranges::none_of(system.stations, of_it))
+                warnings += (warnings.empty() ? "" : "\n") + std::string("the wing ") + wing.name
+                            + " is a rigid body without stations";
+        }
     }
 
 private:
@@ -342,6 +345,27 @@ FlightLog read_log(std::string_view text) {
             log.numbers.insert(log.numbers.end(), numbers.begin(), numbers.end());
         }
     return log;
+}
+
+StretchStats segment_stretch_stats(Model &model, const VectorXd &x, const VectorXd &p) {
+    model.evaluate(x, p);
+    Eigen::RowVectorXd length = model.read("length"), rest = model.read("rest_length");
+    std::vector<char> counted(length.size(), 1);
+    for (const Pulley &pulley : model.system().pulleys) {
+        length[pulley.first] += length[pulley.second];
+        rest[pulley.first] += rest[pulley.second];
+        counted[pulley.second] = 0;
+    }
+    StretchStats stats;
+    int n_stretched = 0;
+    for (int k = 0; k < length.size(); k++) {
+        double stretch = length[k] / rest[k] - 1;
+        if (!counted[k] || stretch <= 0) continue;
+        stats.mean += stretch, n_stretched++;
+        if (stretch > stats.largest) stats.largest = stretch, stats.segment = k;
+    }
+    if (n_stretched) stats.mean /= n_stretched;
+    return stats;
 }
 
 std::string project_file(std::string_view text, const std::string &entry) {

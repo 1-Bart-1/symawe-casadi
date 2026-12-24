@@ -107,7 +107,7 @@ private:
 
     Vector3d nose() const {
         if (transform.body >= 0) return pose.body_quat[transform.body] * Vector3d::UnitX();
-        return fitted_axes(*system.wing, pose.pos).col(0);
+        return fitted_axes(system.wings[transform.wing], pose.pos).col(0);
     }
 
     Pose &pose;
@@ -153,13 +153,16 @@ private:
 
     void read_object(const Value &row, Transform &transform) const {
         Value body = row["body"], rot_point = row["rot_point"];
-        bool of_wing = system.wing && (!body.given() || body.text() == system.wing->name);
+        auto named = std::ranges::find(system.wings, body.given() ? body.text() : "", &Wing::name);
+        if (!body.given() && !system.wings.empty()) named = system.wings.begin();
+        bool of_wing = named != system.wings.end();
+        if (of_wing) transform.wing = named - system.wings.begin();
         if (body.given() && !of_wing) transform.body = find(bodies, body);
-        if (of_wing && !rot_point.given()) transform.body = system.wing->body;
+        if (of_wing && !rot_point.given()) transform.body = named->body;
         if (rot_point.given())
             transform.object = {{find(points, rot_point), 1.0}};
         else if (of_wing)
-            transform.object = system.wing->origin; // none for a rigid wing, its body
+            transform.object = named->origin; // none for a rigid wing, its body
         else if (!body.given())
             row.refuse("must give the rot_point or the body it turns");
         transform.heads = body.given() || (of_wing && !rot_point.given());
@@ -174,8 +177,8 @@ private:
         }
         if (row["base_point"].given())
             transform.base_point = find(points, row["base_point"]);
-        else if (system.wing)
-            transform.base_point = system.wing->base_point;
+        else if (!system.wings.empty() && system.wings[transform.wing].base_point >= 0)
+            transform.base_point = system.wings[transform.wing].base_point;
         else
             row.refuse("must give the base_point it turns about");
         if (!row["base_pos"].given()) return;
@@ -252,20 +255,22 @@ void place(KiteSystem &system, const std::vector<Transform> &transforms) {
 }
 
 void raise(KiteSystem &system, double elevation) {
-    if (system.winches.empty())
-        throw std::invalid_argument("an initial elevation needs a winch, from where it is seen");
-    const Winch &winch = system.winches[0];
+    int base = system.wings.empty() ? -1 : system.wings[0].base_point;
+    if (base < 0 && !system.winches.empty()) base = system.winches[0].point;
+    if (base < 0)
+        throw std::invalid_argument("an initial elevation needs a winch or a fixed point that "
+                                    "the wing's lines lead to, from where it is seen");
     Transform transform{.name = "elevation",
                         .elevation = elevation,
-                        .base_point = winch.point,
+                        .base_point = base,
                         .heads = false,
                         .bodies = range(system.bodies.size())};
-    if (system.wing) {
-        transform.object = system.wing->origin; // none for a rigid wing, its body
-        transform.body = system.wing->body;
+    if (!system.wings.empty()) {
+        transform.object = system.wings[0].origin; // none for a rigid wing, its body
+        transform.body = system.wings[0].body;
     } else {
-        const Tether &tether = system.tethers[winch.tethers[0]];
-        transform.object = {{tether.start == winch.point ? tether.end : tether.start, 1.0}};
+        const Tether &tether = system.tethers[system.winches[0].tethers[0]];
+        transform.object = {{tether.start == base ? tether.end : tether.start, 1.0}};
     }
     for (size_t k = 0; k < system.points.size(); k++)
         if (!system.points[k].fixed) transform.points.push_back(k);

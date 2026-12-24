@@ -58,7 +58,7 @@ Component &component_of(KiteSystem &system, int index) {
     if constexpr (std::is_same_v<Component, Environment>)
         return system.environment;
     else if constexpr (std::is_same_v<Component, Wing>)
-        return system.wing.value();
+        return system.wings.at(index);
     else
         return list_of(system, static_cast<Component *>(nullptr)).at(index);
 }
@@ -73,8 +73,8 @@ std::function<Place(KiteSystem &, int)> in(Value Component::*member) {
 
 /// The place of a number of the wing's mesh.
 std::function<Place(KiteSystem &, int)> in_mesh(double AeroMesh::*member) {
-    return [member](KiteSystem &system, int) {
-        return place_of(system.wing.value().mesh.value().*member);
+    return [member](KiteSystem &system, int index) {
+        return place_of(system.wings.at(index).mesh.value().*member);
     };
 }
 
@@ -192,15 +192,15 @@ const std::map<std::string, Rows> &table() {
              {{"wind", in(&Wing::wind), {"p.wing_wind", "wing_air"},
                "it follows the environment's wind_ground, but in a wind_field per_point"},
               {"force_scale",
-               [](KiteSystem &system, int) {
-                   Wing &wing = system.wing.value(); // its mesh takes the number as it is laid
+               [](KiteSystem &system, int index) {
+                   Wing &wing = system.wings.at(index); // its mesh takes the number as it is laid
                    return place_of(wing.mesh ? wing.mesh->force_scale : wing.force_scale);
                },
                {"c.wing_force_scale"}},
               {"inflow_le_frac", in_mesh(&AeroMesh::inflow_le_frac), {"c.wing_inflow_le_frac"}},
               {"chord_weight",
-               [](KiteSystem &system, int) {
-                   std::vector<double> &weights = system.wing.value().mesh.value().chord_weight;
+               [](KiteSystem &system, int index) {
+                   std::vector<double> &weights = system.wings.at(index).mesh.value().chord_weight;
                    return Place{weights.data(), 1, int(weights.size())};
                },
                {"p.chord_weight"}, "it is found with the circulation", true},
@@ -227,7 +227,7 @@ const Rows &rows_of_kind(const std::string &kind) {
 
 /// What a model is built as, which none of its numbers can change.
 const std::set<std::string> STRUCTURE = {
-    "name", "fixed", "body", "tube", "station", "wind_field", "src", "dst", "law", "first",
+    "name", "fixed", "body", "tube", "station", "wing", "wind_field", "src", "dst", "law", "first",
     "second", "segments", "tethers", "point", "points", "model", "body_a", "body_b",
     "torsion_law", "bending_law", "turns", "aero_mode", "mesh", "chords", "plate", "origin",
     "base_point", "wagner", "flow_curvature", "apparent_mass_share", "depower_lengths",
@@ -273,9 +273,13 @@ std::vector<Columns> columns_of(const KiteNetwork &network, const Row &row, int 
             if (owner == owners->second.end()) continue;
             column = owner - owners->second.begin();
         }
-        if (row.of_all) column = 0;
-        if (column < field->count)
-            found.push_back({&*field, column, row.of_all ? field->count : 1});
+        int count = 1;
+        if (row.of_all) { // the panels of the wing
+            const Indices &panels = network.wings.at(index).panels;
+            if (panels.empty()) continue;
+            column = panels.front(), count = panels.size();
+        }
+        if (column < field->count) found.push_back({&*field, column, count});
     }
     return found;
 }

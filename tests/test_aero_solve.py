@@ -129,6 +129,7 @@ def test_a_wing_keeps_its_last_solve_when_one_fails_and_warns_of_it_once(aero_so
     few = VortexSettings(relaxation=0.1, rtol=1e-12, max_iterations=120)
     kept, solved, held = wing(few, aero_solve=aero_solve), wing(), wing(None)
     kept.run.aero_keep_last = True
+    kept.run.min_wind = 0  # so that the wing has a wake to solve in the lull as well
     states = [kept.state(), *kept.fly(3, DT)]
     wind = kept.system.environment.wind_ground
     lull = 0.02 * np.array(wind)  # that so few iterations miss
@@ -143,6 +144,7 @@ def test_a_wing_keeps_its_last_solve_when_one_fails_and_warns_of_it_once(aero_so
         warnings.simplefilter("error")
         np.testing.assert_allclose(kept.step(DT), held.step(p, DT), rtol=1e-7, atol=1e-9)
     strict = wing(few, aero_solve=aero_solve)
+    strict.run.min_wind = 0
     strict.fly(3, DT)
     strict.system.environment.wind_ground[:] = lull
     with pytest.raises(LibraryError, match="did not converge"):
@@ -199,13 +201,13 @@ def test_an_error_of_a_solve_is_that_of_the_step_that_would_go_by_it(which):
     now, late = wing(few), wing(few, aero_solve=which)
     for model in (now, late):
         model.fly(3, DT)
-        model.system.environment.wind_ground[:] *= 0.02  # a lull that so few iterations miss
+        model.system.environment.wind_ground[:] *= 0.06  # a lull that so few iterations miss
     with pytest.raises(LibraryError, match="did not converge") as error:
         now.step(DT)
     late.step(DT)  # in the wake from before the lull
     with pytest.raises(LibraryError, match=re.escape(str(error.value))):
         late.step(DT)
-    late.system.environment.wind_ground[:] /= 0.02
+    late.system.environment.wind_ground[:] /= 0.06
     late.fly(2, DT)
 
 

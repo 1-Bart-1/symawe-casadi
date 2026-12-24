@@ -7,7 +7,8 @@ Arrays hold one row per point, segment, panel or other component.
 from .library import FlightFailed, FlightWarning, LibraryError, VortexSettings
 from .log import Log, load_log
 from .model import Model, RightHandSide
-from .system import System, project_file, read_project, read_system
+from .system import System, project_file, read_project, read_system, tube_mass
 
 __all__ = ["FlightFailed", "FlightWarning", "LibraryError", "Log", "Model", "RightHandSide",
-           "System", "VortexSettings", "load_log", "project_file", "read_project", "read_system"]
+           "System", "VortexSettings", "load_log", "project_file", "read_project", "read_system",
+           "tube_mass"]

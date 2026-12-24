@@ -129,8 +129,8 @@ typedef struct {
 } symawe_vortex_settings;
 
 SYMAWE_API symawe_vortex_settings symawe_default_vortex_settings(void);
-/* Those of the `solver_settings` of the VortexStepMethod settings that the system's wing got its
- * mesh with: `relaxation_factor`, `rtol`, `max_iterations`, `core_radius_fraction`, `solver_type`
+/* Those of the `solver_settings` of the VortexStepMethod settings that the system's wings got their
+ * meshes with: `relaxation_factor`, `rtol`, `max_iterations`, `core_radius_fraction`, `solver_type`
  * LOOP, ANDERSON or NONLIN, `is_with_artificial_viscosity` and `artificial_viscosity_factor`,
  * `type_initial_gamma_distribution` ZEROS or ELLIPTIC and `aerodynamic_model_type` VSM or LLT.
  * The defaults where it got none. */
@@ -275,7 +275,7 @@ SYMAWE_API int symawe_reposition(symawe_model *model, const char *transforms, in
  * the first of its flight or `aero_interval` steps after the last that did, 0 for never again;
  * others go by the numbers of that last solve. So does, with `aero_keep_last` not 0, a step whose
  * solve fails, of which `symawe_warnings` tells once a flight. In an apparent wind of less than
- * `min_wind` [m/s] a wing that holds its forces has none. */
+ * `min_wind` [m/s] a wing has no wake, and no forces where it holds them. */
 typedef struct {
     double abs_tol, rel_tol;
     double sample_freq, sim_time;
@@ -380,12 +380,22 @@ SYMAWE_API int symawe_live_coefficients(const symawe_model *model, const double 
  * panels and no stations. `symawe_simulate` does the same first, and warns of those lines. */
 SYMAWE_API char *symawe_check_run(symawe_model *model, const double *x, const double *p);
 
+/* How far the segments in tension are stretched at a state, as shares of their rest lengths:
+ * the largest and the mean in `stretch`, and in `segment` the index of the most stretched one,
+ * -1 where none is in tension. The two segments of a pulley count as one, the first. */
+SYMAWE_API int symawe_segment_stretch_stats(symawe_model *model, const double *x,
+                                            const double *p, double *stretch, int *segment);
+
 /* A state and parameters as a JSON document that gives, per field, the names of its components
  * and their numbers; and the numbers of one read back, refused unless it is of the same fields
  * and components. */
 SYMAWE_API char *symawe_write_state(const symawe_model *model, const double *x, const double *p);
 SYMAWE_API int symawe_read_state(const symawe_model *model, const char *text, double *x,
                                  double *p);
+
+/* Mass [kg] of the fabric of an inflated tube of a `radius` and `length` [m], of `areal_density`
+ * [kg/m^2], to give to the bodies at its ends; -1 where a number is negative. */
+SYMAWE_API double symawe_tube_mass(double radius, double length, double areal_density);
 
 /* The file that the text of a project document names under `system` `entry`, such as
  * `structural_geometry`. */

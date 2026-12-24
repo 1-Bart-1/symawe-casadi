@@ -72,7 +72,7 @@ struct FlightLog {
 /// circulation before and that of a branch, if any.
 struct AeroSnapshot {
     VectorXd state, numbers, circulation, branch;
-    double min_wind; ///< [m/s] below which a wing that holds its forces has none
+    double min_wind; ///< [m/s] below which a wing has no wake
 };
 
 /// Where a flight is: all that going on with it depends on.
@@ -96,12 +96,13 @@ struct FlightState {
 /// at, its parameters `p.*`, and the constants `c.*`, that every call goes by. Calls that are
 /// given parameters, or a state, go by those instead and leave the model's own alone.
 ///
-/// With `VortexSettings` the wing's circulation follows the state: it is solved wherever the
-/// model is evaluated or linearized, and at the start of every step, over which the induced
-/// velocity is held. The parameters `induced_vel` and `chord_weight` then have no effect. The
-/// forces a wing of `AeroMode::DIRECT` holds are likewise those of the state wherever the model is
-/// evaluated or linearized, and of the start of every step; so are the coefficients of a wing of
-/// `AeroMode::LINEARIZED` and their derivatives.
+/// With `VortexSettings` the circulation of every wing that flies by panels follows the state,
+/// each wing in a wake of its own: it is solved wherever the model is evaluated or linearized,
+/// and at the start of every step, over which the induced velocity is held. The parameters
+/// `induced_vel` and `chord_weight` then have no effect. The forces a wing of `AeroMode::DIRECT`
+/// holds are likewise those of the state wherever the model is evaluated or linearized, and of
+/// the start of every step; so are the coefficients of a wing of `AeroMode::LINEARIZED` and
+/// their derivatives.
 ///
 /// Live polars are sampled with the circulation: about the angles of attack of the step before,
 /// or anew wherever the model is evaluated. A linearization leaves them as they are.
@@ -195,7 +196,7 @@ public:
     void rate(const double *x, bool solved, double *rate);
     void refresh(const double *x);
     /// Whether the model holds anything over a step.
-    bool holds_anything() const { return vortex_wing || !plan->held_fields.empty(); }
+    bool holds_anything() const { return solves() || !plan->held_fields.empty(); }
     /// The Jacobian of `rate` to the state, its entries as `jacobian_pattern` places them. Where
     /// it is `solved`, it includes the response of what is found anew.
     void jacobian(const double *x, bool solved, double *values);
@@ -242,7 +243,8 @@ private:
         KiteSystem system;
         KiteNetwork network;
         std::shared_ptr<const SteppingPlan> stepping;
-        std::shared_ptr<const VortexPlan> vortex;
+        Indices paneled; ///< the wings that fly by panels
+        std::vector<std::shared_ptr<const VortexPlan>> vortex; ///< of each of these, if solved
         std::optional<const LiveSections> live;
         std::vector<std::string> held_fields, holding_parameters;
         std::vector<std::string> section_fields;
@@ -272,14 +274,21 @@ private:
     void set(const VectorXd &x, const double *p);
     const VectorXd &step_with(const double *p, double duration);
     void run(const Indices &stages, const double *x);
-    WingFlow wing_flow();
+    /// Whether the model solves its wings' circulation.
+    bool solves() const { return !vortex_wings.empty(); }
+    /// The circulation of the wings that fly by panels, one after the other.
+    VectorXd circulation() const;
+    void set_circulation(const VectorXd &of_all);
+    WingFlow wing_flow(int wing);
     void solve_circulation();
-    void solve(const WingFlow &flow);
+    void solve(VortexWing &wing, const WingFlow &flow);
     void solve_live(const WingFlow &flow);
     void look_at_live_polars();
+    MatrixXd sensitivity();
     void hold(const double *x);
     void record();
     MatrixXd coefficient_slopes();
+    Indices held_rows(int wing) const;
     SparseMatrix derivative(const std::vector<std::string> &from,
                             const std::vector<std::string> &to);
     /// The derivatives of all parameters that follow the others and the state to the fields
@@ -288,9 +297,9 @@ private:
 
     std::shared_ptr<const Plan> plan;
     Integrator flight;
-    std::optional<VortexWing> vortex_wing;
+    std::vector<VortexWing> vortex_wings; ///< of the wings that fly by panels, where solved
     std::optional<LiveSections> live;
-    bool becalmed = false; ///< a wing that holds forces, in too little wind to have any
+    std::vector<char> becalmed; ///< each wing in too little wind to have a wake
     VectorXd state, step_start, flown_circulation;
     double flown_time = 0;
     long flown_steps = 0;
