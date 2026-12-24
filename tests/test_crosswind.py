@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 from scipy.spatial.distance import pdist
 
+from agreement import read_recording
 from conftest import hanging_line
 from symawe_casadi import LibraryError, Model, VortexSettings
 from test_aerodynamics import v3_with
@@ -30,7 +31,9 @@ def placed(model, stretch=1.0, **changed):
 @pytest.fixture(scope="module", params=[0.0, 0.144])
 def found_flying(v3, request):
     model, p = v3[0].copy(), v3[1]
-    x, found = model.find_equilibrium(placed(model), p, flying=True, turn_rate=request.param)
+    # to a hundredth of the load that steering a great circle takes
+    x, found = model.find_equilibrium(placed(model), p, flying=True, turn_rate=request.param,
+                                      rtol=1e-6)
     assert found.converged
     return model, p, x, found, request.param
 
@@ -126,7 +129,9 @@ def test_damping_against_the_ground_does_not_slow_the_kite_found(v3):
     damped = p.copy()
     model.part(damped, "p.damping_w")[:] = 5.0
     given = damped.copy()
-    states = [model.find_equilibrium(placed(model), q, flying=True)[0] for q in (p, damped)]
+    # each from the circulation the model has: a search follows on from it
+    states = [model.copy().find_equilibrium(placed(model), q, flying=True)[0]
+              for q in (p, damped)]
     np.testing.assert_allclose(*states, rtol=1e-9)
     np.testing.assert_array_equal(damped, given)
 
@@ -147,31 +152,72 @@ def test_a_pendulum_circles_as_a_conical_one():
 
 
 # elevation [deg], wind [m/s], branch and the tether force [N] that the finder of pull request
-# 510 of SymbolicAWEModels.jl converges to on this kite
-PREDECESSOR = [(50.0, 15.51, "stalled", 2769.2), (60.0, 15.4, "attached", 2499.6),
-               (30.0, 10.0, "stalled", 1424.1), (70.0, 15.51, "stalled", 2630.8),
-               (70.0, 15.51, "attached", 2821.6)]
+# 510 of SymbolicAWEModels.jl converges to on this kite, flown on this repository's vsm
+PREDECESSOR = [(30.0, 10.0, "stalled", 1261.4), (40.0, 15.51, "stalled", 3087.8),
+               (50.0, 15.51, "stalled", 2631.4), (50.0, 15.51, "attached", 2631.1),
+               (55.0, 15.51, "attached", 2548.1), (60.0, 15.4, "attached", 2463.0),
+               (65.0, 15.51, "attached", 2492.2), (70.0, 12.0, "attached", 1520.7),
+               (70.0, 20.0, "attached", 4814.1), (75.0, 15.51, "stalled", 1877.3)]
+
+
+def at_rest(model, elevation):
+    return model.reposition(model.state(), dict(elevation=elevation, azimuth=0.0, heading=0.0))
 
 
 @pytest.mark.parametrize("elevation, wind, branch, tether_force", PREDECESSOR)
 def test_a_kite_at_rest_pulls_as_its_predecessor_found(v3, elevation, wind, branch, tether_force):
     model = v3[0].copy()
     p = model.parameters(wind_ground=[[wind, 0, 0]])
-    x = model.reposition(model.state(), dict(elevation=elevation, azimuth=0.0, heading=0.0))
-    x, found = model.find_equilibrium(x, p, branch=branch)
+    x, found = model.find_equilibrium(at_rest(model, elevation), p, branch=branch)
     assert found.converged
     assert model.evaluate(x, p, "tension")["tension"].max() == pytest.approx(tether_force, rel=0.03)
 
 
+def test_past_stall_the_load_the_predecessor_found_is_one_of_those_the_wing_has(v3):
+    """At 70 deg in 15.51 m/s the predecessor's stalled search ends where the air's load on one
+    shape depends on the circulation it is solved from, so no state of it is a reference."""
+    found = read_recording("v3_past_stall")
+    model = v3[0].copy()
+    x = model.state()
+    model.part(x, "x.pos")[:] = np.array(found["pos"])[
+        [found["points"].index(name) for name in model.names("x.pos")]]
+    model.part(x, "x.pulley_len")[:, 0] = found["pulley_len"]
+
+    def load(pitches):
+        """The load [N] with the wind turned through `pitches` [deg], each solved from the last."""
+        flown = model.copy()
+        for pitch in np.radians(pitches):
+            wind = found["wind"] * np.array([np.cos(pitch), 0, -np.sin(pitch)])
+            force = flown.evaluate(x, flown.parameters(wind_ground=[wind]), "aero_force_b")
+        return np.linalg.norm(force["aero_force_b"])
+
+    from_below, from_above = load(np.linspace(-20, 0, 41)), load(np.linspace(20, 0, 41))
+    assert from_below < 0.9 * found["aero_force"] and found["aero_force"] < from_above
+    assert from_above < 1.05 * found["aero_force"]
+
+
 def test_the_branch_chooses_between_the_circulations_of_one_pose(v3):
     model = v3[0].copy()
-    p = model.parameters(wind_ground=[[15.51, 0, 0]])
-    x = model.reposition(model.state(), dict(elevation=70.0, azimuth=0.0, heading=0.0))
+    p = model.parameters(wind_ground=[[20.0, 0, 0]])
+    x = at_rest(model, 70.0)
     lift = {}
     for branch in ("stalled", "attached"):
         y, found = model.find_equilibrium(x, p, branch=branch)
+        assert found.converged
         lift[branch] = np.linalg.norm(model.evaluate(y, p, "aero_force_b")["aero_force_b"])
     assert lift["attached"] > 1.04 * lift["stalled"]
+
+
+def test_a_branch_makes_the_state_at_rest_independent_of_where_the_search_starts(v3):
+    """In 15.51 m/s at 40 deg the circulation that follows on from the start's ends 8 mm apart."""
+    model = v3[0].copy()
+    p = model.parameters(wind_ground=[[15.51, 0, 0]])
+    x = at_rest(model, 40.0)
+    stretched = x.copy()
+    model.part(stretched, "x.pos")[:] *= 1.01
+    shapes = [shape(model, model.find_equilibrium(start, p, branch="stalled")[0])
+              for start in (x, stretched)]
+    np.testing.assert_allclose(*shapes, atol=2e-4)
 
 
 def test_what_cannot_fly_as_asked_is_refused(v3):
