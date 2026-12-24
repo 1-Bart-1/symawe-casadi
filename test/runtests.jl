@@ -47,8 +47,8 @@ const HANGING_LINE = """
     flight = JSON.parse(unzipped("v3_flight.json.gz"))
 
     @testset "the V3 kite flies as SymbolicAWEModels.jl logged it" begin
-        recording = JSON.parse(read(`gzip -dc $(joinpath(V3, "..", "agreement", "v3.json.gz"))`,
-                                    String))
+        archive = joinpath(V3, "..", "agreement", "v3.json.gz")
+        recording = JSON.parse(read(`gzip -dc $archive`, String))
         model = Model(System(document("v3_structure.yml"), document("v3_settings.yml");
                              conditions=JSON.json(recording["conditions"])))
         after = Dict(entry["step"] => [entry] for entry in recording["log"])
@@ -60,7 +60,8 @@ const HANGING_LINE = """
                    for k in steps)
         start!(model, logged_state(model, after[first(steps)], 1))
         states = fly!(model, p, 0.05)
-        expected = reshape(logged(after[last(steps) + 1], "pos", 1), 3, :)[:, free_points(model)]
+        positions = reshape(logged(after[last(steps) + 1], "pos", 1), 3, :)
+        expected = positions[:, free_points(model)]
         @test part(model, states[:, end], "x.pos") ≈ expected atol = 1e-3
         @test statistics(model).steps >= length(steps)
         @test all(==(-50.0), part(model, parameters(model; torque=-50.0), "p.torque"))
@@ -412,19 +413,22 @@ const HANGING_LINE = """
         length_hung = hypot((part(model, x, "x.pos") - [0, 0, 10])...)
         @test turned ≈ [0, cosd(60) * length_hung, 10 - sind(60) * length_hung] atol = 1e-9
         colourful = replace(HANGING_LINE, "diameter, material" => "diameter, material, dye",
-                            "m, m, \"-\"" => "m, m, \"-\", \"-\"", "0.004, line" => "0.004, line, red")
+                            "m, m, \"-\"" => "m, m, \"-\", \"-\"",
+                            "0.004, line" => "0.004, line, red")
         @test_throws "segments has the column dye" System(colourful, settings)
         placed = place!(System(colourful, settings; strict=false), aside)
         @test part(model, state(Model(placed)), "x.pos")[2] ≈ cosd(60) * 1.01
 
         mktempdir() do directory
-            file = save_state(joinpath(directory, "state.json"), model, x, parameters(model))
+            file = save_state(joinpath(directory, "state.json"), model, x,
+                              parameters(model))
             @test load_state(file, model) == (x, parameters(model))
             log = keep_log!(model, "tension")
             p = parameters(model)
             flown = fly!(start!(model, x), 3, 0.05)
             @test log.states == flown && log.time ≈ 0.05 * (1:3)
-            @test model.flight_time == log.time[end] && column_names(log, "tension") == ["line"]
+            @test model.flight_time == log.time[end]
+            @test column_names(log, "tension") == ["line"]
             @test vec(log["tension"]) ==
                   [only(evaluate(model, flown[:, k], p, "tension")["tension"]) for k in 1:3]
             kept = load_log(save_log(joinpath(directory, "log.json"), log))
@@ -453,8 +457,9 @@ const HANGING_LINE = """
             @test_throws message System(replace(HANGING_LINE, changes...), settings)
         refused("points units item 4 must be m, not mm", "\"-\", m, kg" => "\"-\", mm, kg")
         refused("must be pos_ENU", "body, pos_ENU" => "body, pos_CAD")
-        refused("segments row 1 (line) material is missing", "diameter, material" => "diameter",
-                "m, m, \"-\"" => "m, m", "0.004, line" => "0.004")
+        refused("segments row 1 (line) material is missing",
+                "diameter, material" => "diameter", "m, m, \"-\"" => "m, m",
+                "0.004, line" => "0.004")
         refused("segments row 1 (line) points names hook, which is not there in points",
                 "[top, end]" => "[top, hook]")
         refused("(end) extra_mass is -5", "8.99], 5" => "8.99], -5")

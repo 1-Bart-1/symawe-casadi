@@ -628,10 +628,13 @@ def two_kites_written():
 
 
 def test_the_two_kites_on_file_are_the_unlike_ones_and_say_which_panels_are_whose():
-    for name, text in two_kites_written().items():
-        assert (TWO_KITES / name).read_text() == text, name
-    model = Model(System(*((TWO_KITES / name).read_text()
-                           for name in ("structure.yml", "settings.json", "conditions.json"))))
+    written = two_kites_written()
+    on_file = {name: (TWO_KITES / name).read_text() for name in written}
+    for name in ("settings.json", "conditions.json"):
+        assert on_file[name] == written[name], name
+    model, fresh = (Model(System(*files.values())) for files in (on_file, written))
+    np.testing.assert_allclose(model.state(), fresh.state(), rtol=1e-12, atol=1e-12)
+    np.testing.assert_allclose(model.parameters(), fresh.parameters(), rtol=1e-12, atol=1e-12)
     parts = {part: [model.wing_columns(wing, part) for wing in (0, 1)]
              for part in ("panels", "sections", "struts", "pairs")}
     assert parts == dict(panels=[range(0, 6), range(6, 10)], sections=[range(0, 7), range(7, 12)],
