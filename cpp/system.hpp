@@ -5,6 +5,7 @@
 #pragma once
 
 #include <Eigen/Geometry>
+#include <array>
 #include <map>
 #include <memory>
 #include <numeric>
@@ -90,11 +91,15 @@ struct Point {
 };
 
 /// The equations a component follows, by the name a structure document gives them, and what is
-/// theirs alone, by the names their kernel reads it by: their numbers, and their states as they
-/// are at the start.
+/// theirs alone, by the names their kernel reads it by: their numbers, their states as they are
+/// at the start, and the numbers that their kernel takes for constant.
 struct LawChoice {
     std::string name;
-    std::map<std::string, std::vector<double>> numbers = {}, states = {};
+    std::map<std::string, std::vector<double>> numbers = {}, states = {}, constants = {};
+
+    /// The numbers, constants and states, in this order.
+    auto all() { return std::array{&numbers, &constants, &states}; }
+    auto all() const { return std::array{&numbers, &constants, &states}; }
 };
 
 /// Elastic force [N] of a line over its strain, straight between the rising strains and on
@@ -251,7 +256,9 @@ struct Wing {
     int base_point = -1; ///< point the frame following the wing turns about, or -1 for the
                          ///< world's origin
     AeroMode aero_mode = AeroMode::CONTINUOUS;
-    LawChoice law = {}; ///< that loads it with `AeroMode::LAW`
+    /// that loads it as a whole with `AeroMode::LAW`, else each of its panels in place of the
+    /// polars' forces; without a name none
+    LawChoice law = {};
     std::optional<AeroMesh> mesh;
     std::vector<std::vector<int>> chords; ///< the points of each station of a wing of points
     std::optional<PlatePolar> plate;

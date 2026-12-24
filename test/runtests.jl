@@ -174,6 +174,10 @@ const HANGING_LINE = """
         gain = only(part(braked, 1:length(parameters(braked)), "p.winch_generator_gain"))
         speed = only(part(braked, 1:length(moving), "x.winch_vel"))
         @test linearize(braked, moving, nothing)[2][speed, gain] ≈ -0.5 / winch.inertia
+        lagged = reeling("model: LaggedWinch, motor_lag: 0.2, motor_torque: -50.0")
+        @test lagged.system.winches[1].motor_torque == -50.0
+        @test :motor_torque in propertynames(lagged.system.winches[1])
+        @test only(part(lagged, state(lagged), "x.winch_motor_torque")) == -50.0
         @test_throws "generator_gain is missing" v3_on("model: GeneratorWinch")
         @test_throws "is SailWinch, none of the winch laws" v3_on("model: SailWinch")
     end

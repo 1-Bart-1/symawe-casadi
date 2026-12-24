@@ -45,6 +45,13 @@ const std::vector<LawKind> KINDS = {
      {{"inflow_b", 3}, {"rho", 1}, {"omega_b", 3}, {"axes", 9}, {"alpha", 1}, {"beta", 1}},
      {},
      {{"force_b", 3}, {"moment_b", 3}},
+     held_names<Wing>()},
+    {"panel",
+     {{"le_1", 3}, {"te_1", 3}, {"le_2", 3}, {"te_2", 3}, {"chord_weight", 1}, {"inflow", 3},
+      {"induced_vel", 3}, {"rho", 1}, {"polar_lines", 6}, {"alpha", 1}, {"deficiency", 1},
+      {"inflow_gap", 3}},
+     {{"spanwise", 3}, {"force_scale", 1}},
+     {{"force_le", 3}, {"force_te", 3}},
      held_names<Wing>()}};
 
 struct Law {
@@ -117,13 +124,17 @@ void require_law(const LawKind &kind, const std::string &name, const compiled_ke
             if (const kernel_quantity *read = find(quantities, n, one.name);
                 read && read->size != one.size)
                 refuse("it reads " + sized(*read) + ", which is " + sized(one));
+    auto of_wings = [](const std::string &name) { return name == "aero" || name == "panel"; };
     for (const Law &other : others) {
-        if (other.kind != kind.name) continue;
-        for (const Own &theirs : own_of(kind, *other.kernel))
+        // their numbers lie in the same fields
+        if (other.kind != kind.name && !(of_wings(other.kind) && of_wings(kind.name))) continue;
+        for (const Own &theirs : own_of(law_kind(other.kind), *other.kernel))
             for (const Own &own : own_of(kind, kernel))
                 if (own.name == theirs.name && own != theirs)
                     refuse("its " + own.name + " is another number of the law " + other.name);
     }
+    if (kind.name == "panel" && !own_states(kind, kernel).empty())
+        refuse("a panel has no state: a wing holds the numbers of its panels' law");
     for (const kernel_quantity &state : own_states(kind, kernel))
         if (find(kernel.outputs, kernel.n_outputs, rate_of(state.name))->size != state.size)
             refuse("the rate of its state " + sized(state) + " is of another size");

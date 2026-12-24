@@ -13,4 +13,5 @@ SYMAWE_API const symawe_law symawe_laws[] = {
     {"line", "stiffening", &kernel_stiffening_line},
     {"tube", "tie", &kernel_tie},
     {"aero", "slender", &kernel_slender_wing},
+    {"panel", "polars", &kernel_polar_panel},
     {0}};

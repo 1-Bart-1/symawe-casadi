@@ -212,8 +212,8 @@ void for_each_held(const KiteSystem &system, bool constant, With with) {
         for (const Held<Component> &held : constant ? Of::CONSTANTS : Of::LIST)
             with(prefix + Of::PREFIX + held.name, values_of(list, held), names);
     };
-    auto of_laws = [&]<typename Component>(const char *kind, const std::vector<Component> &list) {
-        for (const auto &[name, values] : law_numbers(kind, list, constant))
+    auto of_laws = [&]<typename Component>(const std::vector<Component> &list) {
+        for (const auto &[name, values] : law_numbers(list, constant))
             with(prefix + Parameters<Component>::PREFIX + name, values, names_of(list));
     };
     of_kind(std::vector{system.environment}, {"environment"});
@@ -225,12 +225,12 @@ void for_each_held(const KiteSystem &system, bool constant, With with) {
     of_kind(system.tubes, names_of(system.tubes));
     of_kind(system.stations, names_of(system.stations));
     of_kind(system.flaps, names_of(system.flaps));
-    of_laws("line", system.segments);
-    of_laws("winch", system.winches);
-    of_laws("tube", system.tubes);
+    of_laws(system.segments);
+    of_laws(system.winches);
+    of_laws(system.tubes);
     const std::vector<Wing> &wings = system.wings;
     of_kind(wings, names_of(wings));
-    of_laws("aero", wings);
+    of_laws(wings);
     if (!constant && system.environment.wind_field == WindField::PER_POINT) {
         with("p.wind", values_of(system.points, {"wind", &Point::wind}), names_of(system.points));
         with("p.wing_wind", values_of(wings, {"wind", &Wing::wind}), names_of(wings));

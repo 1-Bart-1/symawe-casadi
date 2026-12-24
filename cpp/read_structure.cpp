@@ -116,7 +116,7 @@ LawChoice chosen_law(const std::string &kind, const Value &name, const Value &nu
     };
     for (bool constant : {false, true})
         for (const kernel_quantity &own : own_numbers(law_kind(kind), *kernel, constant))
-            choice.numbers[own.name] = read(own);
+            (constant ? choice.constants : choice.numbers)[own.name] = read(own);
     for (const kernel_quantity &state : own_states(law_kind(kind), *kernel))
         choice.states[state.name] = numbers.is_map() && numbers[state.name].given()
                                         ? read(state)
@@ -142,7 +142,9 @@ const std::map<std::string, bool> TWISTS = {{"STATIC", false}, {"DYNAMIC", true}
 const char *const FLAP_TYPE = "KINEMATIC"; ///< of a station that is a flap
 
 /// Give a `wing` the aero mode that `mode` names, SymbolicAWEModels.jl's own names for it
-/// included, or the aero law of that name, alone or in a map under `mode` with its numbers.
+/// included, or the aero law of that name, alone or in a map under `mode` with its numbers. In a
+/// map with a mode of panels, `panel_law` may name the law of the panels' loads, with its
+/// numbers.
 void read_aero_mode(const Value &mode, Wing &wing) {
     Value name = mode.is_map() ? mode["mode"] : mode;
     std::string short_name;
@@ -154,6 +156,13 @@ void read_aero_mode(const Value &mode, Wing &wing) {
     wing.aero_mode = choose(modes, name, modes.contains(name.text()) ? name.text() : short_name);
     wing.law = {};
     if (wing.aero_mode == AeroMode::LAW) wing.law = chosen_law("aero", name, mode, {"mode"});
+    if (wing.aero_mode == AeroMode::LAW || !mode.is_map() || !mode["panel_law"].given()) return;
+    static const std::set<AeroMode> of_polars = {AeroMode::CONTINUOUS, AeroMode::DIRECT,
+                                                 AeroMode::LINEARIZED};
+    if (!of_polars.contains(wing.aero_mode))
+        mode["panel_law"].refuse("is given for the mode " + name.text() + ", and loads the "
+                                 "panels of the modes continuous, direct and linearized");
+    wing.law = chosen_law("panel", mode["panel_law"], mode, {"mode", "panel_law"});
 }
 
 /// The natural cubic spline through `values` at the rising `knots`, at every one of `at`.

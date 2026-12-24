@@ -25,8 +25,8 @@ SYMAWE_API const char *symawe_last_error(void);
 
 struct compiled_kernel; /* what `add_compiled_kernels` of the CMake package makes of a kernel */
 
-/* A law that structure documents may name: of a `kind`, "winch", "line", "tube" or "aero", under
- * a `name`, with the kernel of its equations. */
+/* A law that structure documents may name: of a `kind`, "winch", "line", "tube", "aero" or
+ * "panel", under a `name`, with the kernel of its equations. */
 typedef struct symawe_law {
     const char *kind, *name;
     const struct compiled_kernel *kernel;
@@ -34,9 +34,9 @@ typedef struct symawe_law {
 
 /* Let the documents read from now on name the `laws`, the last of which has no kind: a winch's
  * under `model` of its `dynamics`, a line's as the `law` of its material, a tube's as its `model`,
- * a rigid wing's as its `aero_mode`. A library of laws holds this list as `symawe_laws`, and must
- * stay loaded. A kernel that is not what its kind takes is refused, and so is a name that another
- * kernel has. */
+ * a rigid wing's as its `aero_mode`, that of a wing's panels as the `panel_law` of that. A
+ * library of laws holds this list as `symawe_laws`, and must stay loaded. A kernel that is not
+ * what its kind takes is refused, and so is a name that another kernel has. */
 SYMAWE_API int symawe_add_laws(const symawe_law *laws);
 
 /* ---- kite systems ---- */

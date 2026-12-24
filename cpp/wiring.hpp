@@ -51,8 +51,9 @@ struct KiteNetwork : Network {
 ///
 /// The state holds the free points' positions and velocities, the pulleys' split and rope
 /// speed, the tethers' rest lengths, the winches' reel-out speeds, the bodies' poses and
-/// motions and last the states of the laws that components follow; the parameters what `Parameters` lists, the winches' torques and set lengths, and
-/// last the wings' induced velocity (body frames) and chord weights.
+/// motions and last the states of the laws that components follow; the parameters what
+/// `Parameters` lists, the winches' torques and set lengths, and last the wings' induced
+/// velocity (body frames) and chord weights.
 KiteNetwork wire(const KiteSystem &system);
 
 /// Indices of the points that move on their own, in the order the state holds them.

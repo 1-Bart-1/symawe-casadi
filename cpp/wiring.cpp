@@ -33,15 +33,16 @@ MatrixXd columns_at(const MatrixXd &matrix, const Indices &indices) {
     return matrix(Eigen::all, indices);
 }
 
-/// Those of `sources` that are inputs of `kernel`.
-std::map<std::string, Source> read_by(const compiled_kernel &kernel,
-                                      std::map<std::string, Source> sources) {
+/// Those of `given` that are among the `count` `quantities` of a kernel.
+template <typename Given>
+std::map<std::string, Given> read_of(const kernel_quantity *quantities, int count,
+                                     std::map<std::string, Given> given) {
     auto is_read = [&](const std::string &name) {
-        return std::any_of(kernel.inputs, kernel.inputs + kernel.n_inputs,
-                           [&](const kernel_quantity &input) { return name == input.name; });
+        return std::any_of(quantities, quantities + count,
+                           [&](const kernel_quantity &one) { return name == one.name; });
     };
-    std::erase_if(sources, [&](const auto &source) { return !is_read(source.first); });
-    return sources;
+    std::erase_if(given, [&](const auto &one) { return !is_read(one.first); });
+    return given;
 }
 
 /// Call `with(kernel, members)` for the kernel of every `kind` of law that some of the components
@@ -433,13 +434,14 @@ private:
     }
 
     /// Apply the `kernel` of a law to the components `which` of a kind: it reads what of
-    /// `given` it declares and its states, whose rates it gives besides the `outputs`.
+    /// `given` and the `constants` it declares and its states, whose rates it gives besides the
+    /// `outputs`.
     template <typename Component>
     void apply_law(const compiled_kernel &kernel, const Indices &which,
                    const std::map<std::string, Source> &given,
                    const std::map<std::string, Constant> &constants,
                    std::map<std::string, std::vector<Target>> outputs) {
-        std::map<std::string, Source> inputs = read_by(kernel, given);
+        std::map<std::string, Source> inputs = read_of(kernel.inputs, kernel.n_inputs, given);
         for (int k = 0; k < kernel.n_inputs; k++) {
             std::string name = kernel.inputs[k].name;
             std::string field = Parameters<Component>::PREFIX + name;
@@ -451,7 +453,8 @@ private:
             inputs.insert({name, {"x." + field, columns}});
             outputs.insert({rate_of(name), {{"d." + field, columns}}});
         }
-        apply<Component>(kernel, which, inputs, constants, outputs);
+        apply<Component>(kernel, which, inputs,
+                         read_of(kernel.constants, kernel.n_constants, constants), outputs);
     }
 
     static bool output_of(const compiled_kernel &kernel, const std::string &name) {
@@ -1109,11 +1112,18 @@ private:
             panel.insert({"deficiency", {"wake_deficiency", of_panels}});
             panel.insert({"inflow_gap", {"inflow_gap", panels}});
         }
-        net.apply(unsteady ? kernel_unsteady_panel_load : kernel_panel_load, n, panel,
-                  {{"spanwise", mesh.spanwise_b},
-                   {"force_scale", Source("c.wing_force_scale", of_panels)}},
-                  {{"force_le", {{"panel_force_le", panels}}},
-                   {"force_te", {{"panel_force_te", panels}}}});
+        std::map<std::string, Constant> constants = {
+            {"spanwise", mesh.spanwise_b},
+            {"force_scale", Source("c.wing_force_scale", of_panels)}};
+        std::map<std::string, std::vector<Target>> loads = {
+            {"force_le", {{"panel_force_le", panels}}}, {"force_te", {{"panel_force_te", panels}}}};
+        if (const std::string &own = system.wings[wing].law.name; !own.empty()) {
+            panel.insert({"alpha", {"alpha", panels}});
+            apply_law<Wing>(law("panel", own), of_panels, panel, constants, loads);
+        } else {
+            net.apply(unsteady ? kernel_unsteady_panel_load : kernel_panel_load, n, panel,
+                      constants, loads);
+        }
         if (flies_by(wing, AeroMode::PRESSURE)) return add_surface_loads(panel);
         // a rigid wing that holds its forces holds its share of their drag, as its inflow has it
         bool shares_drag = flies_by(wing, AeroMode::DIRECT) && system.wings[wing].body >= 0;

@@ -251,15 +251,16 @@ std::invalid_argument not_of_its_law(const std::string &kind, const std::string 
                                  + ", except those whose law has one");
 }
 
-/// A kind of component that follows a law: the kind of that law and the prefix of its fields.
+/// A kind of component that follows a law: the kinds of that law and the prefix of its fields.
 struct LawFollower {
-    const char *law_kind, *prefix;
+    std::vector<const char *> law_kinds;
+    const char *prefix;
 };
 const std::map<std::string, LawFollower> LAW_FOLLOWERS = {
-    {"segments", {"line", Parameters<Segment>::PREFIX}},
-    {"winches", {"winch", Parameters<Winch>::PREFIX}},
-    {"tubes", {"tube", Parameters<Tube>::PREFIX}},
-    {"wing", {"aero", Parameters<Wing>::PREFIX}}};
+    {"segments", {{"line"}, Parameters<Segment>::PREFIX}},
+    {"winches", {{"winch"}, Parameters<Winch>::PREFIX}},
+    {"tubes", {{"tube"}, Parameters<Tube>::PREFIX}},
+    {"wing", {{"aero", "panel"}, Parameters<Wing>::PREFIX}}};
 
 /// The law that component `index` of a `kind` follows, null for a kind that follows none.
 LawChoice *law_of(KiteSystem &system, const std::string &kind, int index) {
@@ -277,11 +278,14 @@ std::optional<Row> own_row(const std::string &kind, const std::string &name) {
     auto follower = LAW_FOLLOWERS.find(kind);
     if (std::ranges::find(rows, name, &Row::name) != rows.end() || follower == LAW_FOLLOWERS.end())
         return {};
-    std::vector<std::string> own = own_names(follower->second.law_kind);
-    if (std::ranges::find(own, name) == own.end()) return {};
+    auto has_it = [&](const char *law_kind) {
+        std::vector<std::string> own = own_names(law_kind);
+        return std::ranges::find(own, name) != own.end();
+    };
+    if (std::ranges::none_of(follower->second.law_kinds, has_it)) return {};
     auto in_law = [kind, name](KiteSystem &system, int index) {
         LawChoice &law = *law_of(system, kind, index);
-        for (auto *held : {&law.numbers, &law.states})
+        for (auto *held : law.all())
             if (auto found = held->find(name); found != held->end())
                 return Place{found->second.data(), int(found->second.size())};
         throw not_of_its_law(kind, name);
@@ -346,7 +350,7 @@ std::vector<std::string> own_property_names(const KiteSystem &system, const std:
                                             int index) {
     std::vector<std::string> names;
     if (const LawChoice *law = law_of(const_cast<KiteSystem &>(system), kind, index))
-        for (const auto *held : {&law->numbers, &law->states})
+        for (const auto *held : law->all())
             for (const auto &[name, values] : *held) names.push_back(name);
     return names;
 }

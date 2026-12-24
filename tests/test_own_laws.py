@@ -15,6 +15,7 @@ from conftest import SETTINGS, at_rest, ribbed_mesh, ribbed_wing, system_of
 from symawe_casadi import LibraryError, Model, System, cmake_dir, load_laws
 from symawe_casadi.library import library
 from symawe_casadi.system import read_text
+from test_linearized_wing import moving_state, rigid_model
 from test_rigid_wing import TURNED, wing_of
 from v3_run import logged_state, read_flight, run_file
 
@@ -305,6 +306,55 @@ def test_an_aero_law_of_ones_own_loads_a_rigid_wing_as_a_whole():
     np.testing.assert_allclose(out["aero_force_b"][0], slender_force(inflow, rho, 2.0), rtol=1e-12)
 
 
+def v3_by(aero_mode):
+    """The V3 kite whose wing flies by an `aero_mode`."""
+    conditions = json.loads(read_text(run_file(V3, "v3_conditions.json")))
+    conditions["aero_mode"] = aero_mode
+    return System(read_text(V3 / "v3_structure.yml"), read_text(V3 / "v3_settings.yml"),
+                  json.dumps(conditions))
+
+
+def test_the_v3_kite_flies_the_same_on_a_panel_law_that_is_the_librarys_polars():
+    own_mode = dict(mode="direct", panel_law="polars", lift_gain=1.0)
+    flight, rates, states = read_flight(V3), [], []
+    for model in (Model(v3_by("direct")), Model(v3_by(own_mode))):
+        x = logged_state(model, flight, 60)
+        rates.append(model.rate(x))
+        model.start(x, 1e-8, 1e-8)
+        states.append(model.fly([model.parameters()] * 4, 0.05))
+    assert abs(states[0][-1] - states[0][0]).max() > 0.1
+    np.testing.assert_allclose(rates[1], rates[0], rtol=1e-12, atol=1e-12 * abs(rates[0]).max())
+    # the circulation is iterated to 1e-6, which lets rounding grow to that
+    np.testing.assert_allclose(states[1], states[0], rtol=1e-5, atol=1e-5)
+    assert model.system.wing.lift_gain == 1.0 and "lift_gain" in dir(model.system.wing)
+    x = logged_state(model, flight, 60)
+    lift = model.evaluate(x, None, "aero_force_b")["aero_force_b"][0]
+    model.system.wing.lift_gain = 0.5
+    less = model.evaluate(x, None, "aero_force_b")["aero_force_b"][0]
+    assert 0.5 < np.linalg.norm(less) / np.linalg.norm(lift) < 0.75
+    written = System(v3_by(own_mode).document("v3"), read_text(V3 / "v3_settings.yml"))
+    assert written.wing.lift_gain == 1.0
+
+
+@pytest.mark.parametrize("mode", ["continuous", "direct", "linearized"])
+def test_a_panel_law_twists_the_stations_of_a_rigid_wing_as_the_librarys_polars_do(mode):
+    twists = []
+    for aero_mode in (mode, dict(mode=mode, panel_law="polars", lift_gain=1.0),
+                      dict(mode=mode, panel_law="polars", lift_gain=1.3)):
+        model = rigid_model(aero_mode)
+        twists.append(model.part(model.rate(moving_state(model)), "x.station_twist_vel")[0])
+    assert abs(twists[0]).min() > 0.1
+    np.testing.assert_allclose(twists[1], twists[0], rtol=1e-11)
+    assert abs(twists[2] - twists[0]).min() > 0.01 * abs(twists[0]).max()
+
+
+def test_a_panel_law_is_refused_where_no_panels_follow_polars():
+    with pytest.raises(LibraryError, match="panel_law is given for the mode pressure"):
+        v3_by(dict(mode="pressure", panel_law="polars", lift_gain=1.0))
+    with pytest.raises(LibraryError, match="lift_gain is missing"):
+        v3_by(dict(mode="continuous", panel_law="polars"))
+
+
 def test_an_aero_law_is_refused_for_a_wing_of_points():
     with pytest.raises(LibraryError, match="the aero law slender .* needs a rigid wing"):
         ribbed_wing(TURNED, ribbed_mesh(), aero_mode=SLENDER)
@@ -338,7 +388,7 @@ class Law(ctypes.Structure):
     ("winch", "Line", "straight_line", "cannot be the winch law Line: it has no output acc of 1"),
     ("winch", "GeneratorWinch", "plain_torque_winch", "there is a winch law GeneratorWinch"),
     ("sail", "Line", "straight_line",
-     "there are no laws of a sail, only of a winch, line, tube, aero")])
+     "there are no laws of a sail, only of a winch, line, tube, aero, panel")])
 def test_a_kernel_that_is_no_law_of_its_kind_is_refused(own_laws, kind, name, kernel, message):
     address = ctypes.addressof(ctypes.c_char.in_dll(own_laws, f"kernel_{kernel}"))
     laws = (Law * 2)(Law(kind.encode(), name.encode(), address), Law())
