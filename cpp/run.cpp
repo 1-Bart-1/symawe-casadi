@@ -75,7 +75,7 @@ public:
             const Segment &segment = system.segments[k];
             if (segment.has_drag && !(diameter(0, k) > 0 && diameter(0, k) < 1))
                 add(warnings, "p.diameter", k, "is not between 0 and 1 m");
-            if (!segment.law && !(stiffness(0, k) > 0))
+            if (segment.law.name.empty() && !(stiffness(0, k) > 0))
                 add(warnings, "p.unit_stiffness", k, "is not positive");
         }
     }

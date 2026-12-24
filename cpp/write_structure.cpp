@@ -35,6 +35,17 @@ std::string yaml(const Eigen::MatrixBase<Derived> &vector) {
     return list(numbers);
 }
 
+/// A law as a document names it, in a map under `key` with the numbers of its own.
+std::string yaml(const LawChoice &law, const char *key) {
+    std::string text = std::string("{") + key + ": " + yaml(law.name);
+    for (const auto &[name, numbers] : law.numbers) {
+        std::vector<std::string> each;
+        for (double number : numbers) each.push_back(yaml(number));
+        text += ", " + name + ": " + (each.size() == 1 ? each[0] : list(each));
+    }
+    return text + "}";
+}
+
 const char *const UNSET = "null";
 
 /// The cells of a row by their headers, and the row of the document that has its others.
@@ -172,7 +183,7 @@ private:
                         {"damping", yaml(tube.damping)},
                         {"anchor_a", yaml(tube.anchor_a)},
                         {"anchor_b", yaml(tube.anchor_b)}};
-            if (tube.model == TubeModel::ELASTIC || tube.model == TubeModel::ELASTIC_ENERGY)
+            if (tube.is_of_springs())
                 for (auto [header, stiffness] :
                      {std::pair("stiffness_axial", tube.axial_stiffness),
                       std::pair("stiffness_shear", tube.shear_stiffness),
@@ -216,10 +227,13 @@ private:
             {AeroMode::DIRECT, "direct"},     {AeroMode::PRESSURE, "pressure"},
             {AeroMode::LINEARIZED, "linearized"}, {AeroMode::PLATE, "plate"}};
         Rows rows;
-        for (size_t wing = 0; wing < system.wings.size(); wing++) {
-            Cells cells = moved(table, wing, wing);
-            cells.emplace_back("aero_mode", yaml(MODES.at(system.wings[wing].aero_mode)));
-            rows.push_back({int(wing), cells});
+        for (size_t k = 0; k < system.wings.size(); k++) {
+            const Wing &wing = system.wings[k];
+            Cells cells = moved(table, k, k);
+            cells.emplace_back("aero_mode", wing.aero_mode == AeroMode::LAW
+                                                ? yaml(wing.law, "mode")
+                                                : yaml(MODES.at(wing.aero_mode)));
+            rows.push_back({int(k), cells});
         }
         return rows;
     }

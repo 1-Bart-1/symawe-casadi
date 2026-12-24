@@ -12,7 +12,7 @@ import CommonSolve: step! # the one of SciML's solvers, so that both can be used
 
 export System, read_system, read_project, project_file, write_system, component_names,
     property_names, ends, add_mesh!, split_lines!, split_tubes!, remove_wing!,
-    use_live_polars!, place!
+    use_live_polars!, place!, load_laws
 export Model, VortexSettings, fields, free_points, state, present_state, parameters, part,
     column_names
 export evaluate, rate, linearize, find_equilibrium, steer, find_steady_state, Equilibrium,
@@ -44,6 +44,19 @@ end
 """An object of the library, freed with its last reference here."""
 abstract type Handle end
 Base.unsafe_convert(::Type{Ptr{Cvoid}}, object::Handle) = object.handle
+
+"""
+    load_laws(path)
+
+Let the structure documents read from now on name the laws of the library at `path`, one
+built as `examples/own_laws` is: a winch's under `model` of its `dynamics`, a line's as the
+`law` of its material, a tube's as its `model`, a rigid wing's as its `aero_mode`.
+"""
+function load_laws(path)
+    laws = Base.Libc.Libdl.dlsym(Base.Libc.Libdl.dlopen(path), :symawe_laws)
+    checked(@ccall library.symawe_add_laws(laws::Ptr{Cvoid})::Cint)
+    return nothing
+end
 
 include("components.jl")
 include("plots.jl")

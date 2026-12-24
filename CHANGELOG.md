@@ -20,6 +20,7 @@
 - `scripts/convert_settings.py`: a KiteUtils.jl settings file and its structure document as the two files this library reads.
 - `Model.linearize`: the sparse derivatives of the state's rate to the state and to the parameters, the response of the wing's circulation included.
 - `VortexSettings`: with it a `Model` solves the wing's circulation itself, by the Vortex-Step-Method, wherever it is evaluated and at the start of every step.
+- Laws of one's own: a winch law, a line law, a tube law or the law of the air on a rigid wing written as a kernel outside the library, compiled with `add_compiled_kernels` (`cmake/laws.cmake`) into a library of the user's own and loaded with `load_laws` (`symawe_add_laws` in C), is named in the structure document like the library's own, under `model` of a winch's `dynamics`, as the `law` of a line's material, as a tube's `model` or as a wing's `aero_mode`. Its own numbers stand beside the name and are parameters of the model. `examples/own_laws` is a library to copy.
 - `add_compiled_kernels`: a CMake function that compiles kernels written outside the library, for systems that are not kites; `scripts/kernel_mwe` does so for a chain of point masses.
 - Parameters in flight: wind, loads, masses, damping, stiffness, brakes, constraints and the data of winches, pulleys, bodies, tubes and wings are `p.*` fields with a named column per component.
 - Constraints and loads: `fix_static`, `fix_sphere`, external forces and moments, apparent mass, damping against the world and the wing, pulley brakes, winches of set speed, of cascaded length control and of several tethers, wind per point.
@@ -67,6 +68,7 @@
 - The settings hold the simulation and its start only. Mass, line drag, winch data and plate polars stand in the structure document, and `p.cd_tether` has a column per segment.
 - The columns `init_stretched_length`, `init_tether_force` and `init_stretch_frac` of tethers place them.
 - A document that names a body, point, segment or material it does not define is refused, as is an unknown name of a model, law or mode.
+- A line follows the law that its material names, `linear` or `force_over_strain`, where the presence of `strain` in the material's parameters decided before; a material of another law that no loaded library has is refused for a line.
 
 ### Fixed
 

@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include <tuple>
 
+#include "laws.hpp"
 #include "mesh.hpp"
 #include "place_tethers.hpp"
 #include "schema.hpp"
@@ -92,14 +93,35 @@ Choice choose(const std::map<std::string, Choice> &choices, const Value &name) {
     return choose(choices, name, name.text());
 }
 
-const std::map<std::string, WinchModel> WINCH_MODELS = {
-    {"TorqueWinch", WinchModel::TORQUE},
-    {"CascadedLengthWinch", WinchModel::CASCADED_LENGTH}};
-const std::map<std::string, TubeModel> TUBE_MODELS = {
-    {"timoshenko", TubeModel::TIMOSHENKO},
-    {"timoshenko_energy", TubeModel::TIMOSHENKO_ENERGY},
-    {"elastic", TubeModel::ELASTIC},
-    {"elastic_energy", TubeModel::ELASTIC_ENERGY}};
+/// The law of a `kind` that `name` names, with the numbers of its own from the map `numbers`,
+/// which may hold nothing else but what is `known` besides.
+LawChoice chosen_law(const std::string &kind, const Value &name, const Value &numbers,
+                   std::set<std::string> known) {
+    const compiled_kernel *kernel = nullptr;
+    try {
+        kernel = &law(kind, name.text());
+    } catch (const std::invalid_argument &missing) {
+        name.refuse(std::string("is ") + missing.what());
+    }
+    LawChoice choice{name.text()};
+    for (bool constant : {false, true})
+        for (const kernel_quantity &own : own_numbers(law_kind(kind), *kernel, constant)) {
+            Value value = numbers[own.name];
+            std::vector<double> given =
+                value.is_list() ? value.numbers() : std::vector{value.number()};
+            if (int(given.size()) != own.size)
+                value.refuse("must be " + std::to_string(own.size) + " numbers, as the law "
+                             + choice.name + " reads it");
+            choice.numbers[own.name] = given;
+            known.insert(own.name);
+        }
+    if (numbers.is_map())
+        for (Node given : numbers.raw().children())
+            if (!known.contains(key_of(given)))
+                numbers[key_of(given)].refuse("is no number of the law " + choice.name);
+    return choice;
+}
+
 const std::map<std::string, Softening> SOFTENINGS = {{"none", Softening::NONE},
                                                      {"arctangent", Softening::ARCTANGENT},
                                                      {"exponential", Softening::EXPONENTIAL},
@@ -113,13 +135,19 @@ const std::map<std::string, bool> WING_DYNAMICS = {{"PARTICLE_DYNAMICS", false},
 const std::map<std::string, bool> TWISTS = {{"STATIC", false}, {"DYNAMIC", true}};
 const char *const FLAP_TYPE = "KINEMATIC"; ///< of a station that is a flap
 
-/// The aero mode `name` names, SymbolicAWEModels.jl's own names for it included.
-AeroMode aero_mode(const Value &name) {
+/// Give a `wing` the aero mode that `mode` names, SymbolicAWEModels.jl's own names for it
+/// included, or the aero law of that name, alone or in a map under `mode` with its numbers.
+void read_aero_mode(const Value &mode, Wing &wing) {
+    Value name = mode.is_map() ? mode["mode"] : mode;
     std::string short_name;
     for (char letter : name.text())
         if (letter != '_') short_name += std::tolower(letter);
     if (size_t at = short_name.find("aero"); at != std::string::npos) short_name.erase(at, 4);
-    return choose(AERO_MODES, name, short_name);
+    std::map<std::string, AeroMode> modes = AERO_MODES;
+    for (const std::string &own : law_names("aero")) modes.insert({own, AeroMode::LAW});
+    wing.aero_mode = choose(modes, name, modes.contains(name.text()) ? name.text() : short_name);
+    wing.law = {};
+    if (wing.aero_mode == AeroMode::LAW) wing.law = chosen_law("aero", name, mode, {"mode"});
 }
 
 /// The natural cubic spline through `values` at the rising `knots`, at every one of `at`.
@@ -223,7 +251,9 @@ private:
         for (int row = 0; row < segments.size(); row++) {
             auto at = [&](const char *header) { return segments.at(row, header); };
             auto [src, dst] = find_pair(point_index, at("points"));
-            Value material = materials.at(find(material_index, at("material")), "parameters");
+            int material_row = find(material_index, at("material"));
+            Value material = materials.at(material_row, "parameters");
+            Value law = materials.at(material_row, "law");
             Segment segment{.name = at("name").text(),
                             .part_of = "",
                             .src = src,
@@ -239,16 +269,19 @@ private:
                             .cd_tether = at("drag_coeff").number(),
                             .depower_lengths = {},
                             .has_drag = !(on_wing.contains(src) && on_wing.contains(dst))};
-            if (material["strain"].given()) {
-                segment.law = {material["strain"].numbers(), material["force"].numbers()};
-                bool rises = std::ranges::is_sorted(segment.law->strain, std::less_equal());
-                if (!rises || segment.law->strain.size() < 2
-                    || segment.law->strain.size() != segment.law->force.size())
-                    material["force"].refuse("must have a number for each of two or more rising "
-                                             "strains");
-            } else {
+            if (law.text() == "linear") {
                 segment.unit_stiffness =
                     material["youngs_modulus"].number() * segment.cross_section();
+            } else {
+                segment.law = chosen_law("line", law, material, {"density", "strain", "force"});
+            }
+            if (law.text() == "force_over_strain") {
+                segment.table = {material["strain"].numbers(), material["force"].numbers()};
+                bool rises = std::ranges::is_sorted(segment.table->strain, std::less_equal());
+                if (!rises || segment.table->strain.size() < 2
+                    || segment.table->strain.size() != segment.table->force.size())
+                    material["force"].refuse("must have a number for each of two or more rising "
+                                             "strains");
             }
             segment.unit_damping = at("unit_damping")
                                        .number(at("damping_per_stiffness").number()
@@ -359,8 +392,10 @@ private:
                       .damping = at("damping").number(),
                       .anchor_a = vector_of<3>(at("anchor_a")),
                       .anchor_b = vector_of<3>(at("anchor_b"))};
-            tube.model = choose(TUBE_MODELS, at("model"));
-            if (tube.model == TubeModel::ELASTIC || tube.model == TubeModel::ELASTIC_ENERGY) {
+            Value model = at("model");
+            tube.law =
+                chosen_law("tube", model.is_map() ? model["model"] : model, model, {"model"});
+            if (tube.is_of_springs()) {
                 tube.axial_stiffness = at("stiffness_axial").number();
                 tube.shear_stiffness = at("stiffness_shear").number();
                 tube.torsion_stiffness = at("stiffness_torsion").number();
@@ -478,8 +513,10 @@ private:
                 .initial_vel = at("init_vel").number(),
                 .brake = at("brake").truth(),
                 .speed_controlled = at("speed_controlled").truth()};
-            winch.model = choose(WINCH_MODELS, dynamics["model"]);
-            if (winch.model == WinchModel::CASCADED_LENGTH) {
+            winch.law = chosen_law("winch", dynamics["model"], dynamics,
+                                 {"model", "friction_epsilon", "v_max", "position_gain",
+                                  "velocity_gain"});
+            if (winch.law.name == "CascadedLengthWinch") {
                 winch.max_vel = dynamics["v_max"].number();
                 winch.position_gain = dynamics["position_gain"].number();
                 winch.velocity_gain = dynamics["velocity_gain"].number();
@@ -589,7 +626,7 @@ private:
         } else {
             read_frame(wing, row);
         }
-        wing.aero_mode = aero_mode(at("aero_mode"));
+        read_aero_mode(at("aero_mode"), wing);
         if (wing.aero_mode == AeroMode::PLATE) wing.plate = read_plate_polar(at("plate_polar"));
         wing.drag_corr = at("drag_corr").number();
         wing.force_scale = 1 + at("aero_scale_chord").number();
@@ -840,12 +877,15 @@ void apply_conditions(KiteSystem &system, const Document &conditions) {
             given.refuse("is given for a structure without a wing");
     for (Wing &wing : wings) {
         if (Value mode = conditions["aero_mode"]; mode.given()) {
-            wing.aero_mode = aero_mode(mode);
+            read_aero_mode(mode, wing);
             if (wing.aero_mode == AeroMode::PLATE && !wing.plate)
                 mode.refuse("is plate, which a wing's row must say for its stations to be read so");
         }
         if (wing.aero_mode == AeroMode::LINEARIZED && wing.body < 0)
             throw std::invalid_argument("the aero mode linearized needs a rigid wing");
+        if (wing.aero_mode == AeroMode::LAW && wing.body < 0)
+            throw std::invalid_argument("the aero law " + wing.law.name + " loads a wing as a "
+                                        "whole, which needs a rigid wing");
         if (Value unsteady = conditions["unsteady"]; unsteady.given())
             read_unsteady(unsteady, wing);
     }

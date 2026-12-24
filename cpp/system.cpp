@@ -114,7 +114,7 @@ void split_tubes(KiteSystem &system, int n_parts) {
     std::vector<Tube> elements;
     for (const Tube &tube : system.tubes) {
         const Body a = system.bodies[tube.body_a], b = system.bodies[tube.body_b];
-        bool springs = tube.model == TubeModel::ELASTIC || tube.model == TubeModel::ELASTIC_ENERGY;
+        bool springs = tube.is_of_springs();
         Vector3d start = a.pos + rotated(a.quat, tube.anchor_a);
         Vector3d chord = b.pos + rotated(b.quat, tube.anchor_b) - start;
         auto velocity = [](const Body &body, const Vector3d &anchor) -> Vector3d {

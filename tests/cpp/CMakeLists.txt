@@ -26,3 +26,9 @@ if(SYMAWE_HAS_THREAD_SANITIZER)
   target_link_options(test_aero_thread PRIVATE -fsanitize=thread)
 endif()
 add_test(NAME aero_thread COMMAND test_aero_thread ${v3} ${conditions})
+
+# a kite on the laws of the example, flown as a program of a user's own does
+add_subdirectory(${PROJECT_SOURCE_DIR}/examples/own_laws own_laws)
+add_executable(test_own_laws test_own_laws.cpp)
+target_link_libraries(test_own_laws PRIVATE symawe_casadi own_laws)
+add_test(NAME own_laws COMMAND test_own_laws ${v3} ${conditions})
