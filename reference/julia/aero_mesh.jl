@@ -10,7 +10,7 @@ function strut_points(sam, mode)
     edges = Dict(place => names[i] for (i, place) in something(mode.point_to_vsm_point, ()))
     isempty(edges) || return [[edges[(s, edge)] for s in 1:n_struts] for edge in (:LE, :TE)]
     ribs = [station.points for station in sam.definition.spanwise_stations]
-    return [[string(pick(rib)) for rib in ribs] for pick in (first, last)]
+    return [[names[pick(rib)] for rib in ribs] for pick in (first, last)]
 end
 
 """The mesh of the first wing: strut points, refined sections, and every panel's polars at
