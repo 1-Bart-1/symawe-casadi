@@ -101,8 +101,8 @@ The [`System`](@ref) of the files at these paths, with the aerodynamic mesh of t
 """
 function read_system(structure, settings; conditions=nothing, strict=true,
                      aero_geometry=nothing, vsm_settings=nothing)
-    text = isnothing(conditions) ? nothing : read(conditions, String)
-    system = System(read(structure, String), read(settings, String); conditions=text, strict)
+    conditions = isnothing(conditions) ? nothing : read(conditions, String)
+    system = System(read(structure, String), read(settings, String); conditions, strict)
     isnothing(aero_geometry) && isnothing(vsm_settings) && return system
     return add_mesh!(system; aero_geometry, vsm_settings)
 end
