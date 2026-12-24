@@ -8,13 +8,16 @@ version = "0.1.0"
 description = "Kite system models from awesIO structure documents: flown, linearized and trimmed by one compiled library"
 readme = "README.md"
 license = "LGPL-3.0-only"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "NOTICE", "vsm/LICENSE-MIT", "vsm/data/neuralfoil/LICENSE"]
 requires-python = ">=3.11"
 dependencies = ["numpy", "scipy"]
 
 [project.optional-dependencies]
 test = ["pytest", "pytest-xdist", "pyyaml"]
 figures = ["matplotlib"]
+
+[dependency-groups]
+dev = ["awesio"] # whose validator tests/test_documents.py compares with
 
 [tool.scikit-build]
 minimum-version = "build-system.requires"
@@ -27,21 +30,14 @@ build-dir = "build/python"
 
 [tool.scikit-build.cmake.define]
 VSM_ARCH = { env = "VSM_ARCH", default = "native" }
+SYMAWE_CASADI_LIBRARY = { env = "SYMAWE_CASADI_LIBRARY", default = "" }
+
+[tool.uv.sources]
+# the commit of schema/structure_schema.yml
+awesio = { git = "https://github.com/1-Bart-1/awesIO", rev = "b2ec826a45a1a9fa72f117cfe7303488d9a87012" }
 
 [tool.uv.workspace]
 members = ["vsm"]
-
-[tool.cibuildwheel]
-build = "cp313-manylinux*"
-build-frontend = "build[uv]"
-manylinux-x86_64-image = "manylinux_2_28"
-manylinux-aarch64-image = "manylinux_2_28"
-test-command = 'python -c "import symawe_casadi"'
-
-[tool.cibuildwheel.linux]
-environment-pass = ["VSM_ARCH"]
-before-all = "dnf install -y gcc-toolset-13-gcc-c++" # 14.2.1, the image's own, crashes on a kernel
-environment = { CC = "/opt/rh/gcc-toolset-13/root/usr/bin/gcc", CXX = "/opt/rh/gcc-toolset-13/root/usr/bin/g++" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

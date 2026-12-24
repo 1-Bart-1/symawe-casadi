@@ -96,9 +96,10 @@ symawe_sparse_matrix view(SparseMatrix &matrix) {
 const char *symawe_last_error(void) { return last_error.c_str(); }
 
 symawe_system *symawe_read_system(const char *structure, const char *settings,
-                                  const char *conditions) {
+                                  const char *conditions, int strict) {
     return guarded([&] {
-        return new symawe_system{read_system(structure, settings, conditions ? conditions : "")};
+        return new symawe_system{
+            read_system(structure, settings, conditions ? conditions : "", strict)};
     }, nullptr);
 }
 
@@ -332,7 +333,13 @@ char *symawe_project_file(const char *text, const char *entry) {
     return guarded([&] { return strdup(project_file(text, entry).c_str()); }, nullptr);
 }
 
-int symawe_start(symawe_model *model, const double *x, double abstol, double reltol, int warm) {
+symawe_run_settings *symawe_run(symawe_model *model) {
+    static_assert(sizeof(RunSettings) == sizeof(symawe_run_settings));
+    return reinterpret_cast<symawe_run_settings *>(&model->model.run_settings);
+}
+
+int symawe_start(symawe_model *model, const double *x, double abstol, double reltol,
+                 int warm) {
     return succeeds([&] {
         model->model.start(vector(x, model->model.n_states()), {abstol, reltol}, warm);
     });

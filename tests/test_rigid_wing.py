@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from conftest import SETTINGS, system_of
+from conftest import system_of
 from symawe_casadi import LibraryError, Model
 
 CHORD, MOMENT_FRAC = 1.5, 0.25
@@ -13,11 +13,11 @@ TURNED = Rotation.from_euler("xyz", [0.2, 0.4, -0.7])
 HIGH = np.array([3.0, 4.0, 100.0])
 
 
-def wing_of(turned=TURNED, station=(), settings=None, wind=(0, 0, 0), **wing):
+def wing_of(turned=TURNED, station=(), wind=(0, 0, 0), **wing):
     """A rigid wing with one station of a leading and a trailing edge point, 1 kg each."""
     places = {"le": [-0.4, 0.3, 0.1], "te": [CHORD - 0.4, 0.3, 0.1]}
     return system_of(
-        wind, settings=settings,
+        wind,
         points=[dict(name="ground", pos_ENU=[0, 0, 0], fixed=True, extra_mass=0.0),
                 dict(name="tied", pos_ENU=[0, 0, 1.0], fixed=False, extra_mass=1.0),
                 *(dict(name=name, fixed=False, extra_mass=1.0,
@@ -117,9 +117,9 @@ def test_a_rigid_wing_gives_the_outputs_of_its_body():
 
 
 def plate_wing(twist, wind, drag_corr):
-    kite = dict(mass=1.0, alpha_cl=ALPHA.tolist(), cl_list=CL.tolist(),
-                alpha_cd=ALPHA.tolist(), cd_list=CD.tolist())
-    system = wing_of(settings={**SETTINGS, "kite": kite}, wind=wind, turned=Rotation.identity(),
+    polar = dict(alpha_cl=ALPHA.tolist(), cl=CL.tolist(), alpha_cd=ALPHA.tolist(),
+                 cd=CD.tolist())
+    system = wing_of(wind=wind, turned=Rotation.identity(), plate_polar=polar,
                      station=dict(points=["le"], type="STATIC", twist=twist, chord=[2.0, 0, 0],
                                   y_airf=[0, 1.0, 0], area=3.0),
                      drag_corr=drag_corr, aero_mode="AeroPlate")
@@ -127,7 +127,7 @@ def plate_wing(twist, wind, drag_corr):
 
 
 @pytest.mark.parametrize("knot", [3, 4, 5])
-def test_a_plate_is_loaded_by_the_polar_of_the_settings_at_its_twisted_angle(knot):
+def test_a_plate_is_loaded_by_the_polar_of_its_wing_at_its_twisted_angle(knot):
     twist, speed, side, drag_corr = np.radians(ALPHA[knot] - 4.0), 12.0, 3.0, 0.9
     climb = np.radians(4.0)
     wind = np.array([speed * np.cos(climb), side, speed * np.sin(climb)])

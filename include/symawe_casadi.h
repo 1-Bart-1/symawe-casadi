@@ -25,16 +25,19 @@ SYMAWE_API const char *symawe_last_error(void);
 
 typedef struct symawe_system symawe_system;
 
-/* The system of the YAML document `structure`, with defaults from the YAML document `settings`.
+/* The system of the YAML document `structure`, as the YAML document `settings` starts it; a
+ * document that is not as the files in schema/ define it is refused with all that is wrong.
+ * Unless `strict`, a column that none of them defines is let be, and written back.
  * `conditions`, a JSON or YAML document or NULL, may give the wind (`wind_ground`,
  * `wind_field`, `profile_law`, `h_ref`, `alpha`, `z0`, `rho_0`, `g`), the brakes of the winches
  * (`winch_brake`), the wing's aerodynamic mesh (`mesh`), how its loads are found (`aero_mode`)
  * and what its motion adds (`unsteady`). These are texts, not paths. */
 SYMAWE_API symawe_system *symawe_read_system(const char *structure, const char *settings,
-                                             const char *conditions);
+                                             const char *conditions, int strict);
 SYMAWE_API void symawe_free_system(symawe_system *system);
 
-/* The structure document of a system without a wing, to be freed by `symawe_free_text`. */
+/* The structure document of a system as it is placed, with all that others put in the one it was
+ * read from; to be freed by `symawe_free_text`. */
 SYMAWE_API char *symawe_write_system(const symawe_system *system, const char *name);
 SYMAWE_API void symawe_free_text(char *text);
 
@@ -185,6 +188,16 @@ SYMAWE_API int symawe_find_steady_state(symawe_model *model, const double *x_sta
  * `elevation_vel`, `azimuth_vel` and `turn_rate` [deg/s] of the transforms. */
 SYMAWE_API int symawe_reposition(symawe_model *model, const char *transforms, int update_vel,
                                  double *x);
+
+/* How a model is flown, from the settings until it is changed: the bounds of the local error of
+ * every state, the steps per second [Hz] and the time of a simulation [s]. `symawe_simulate`
+ * takes the first two; the others are for the caller, who gives each call its steps. */
+typedef struct {
+    double abs_tol, rel_tol;
+    double sample_freq, sim_time;
+} symawe_run_settings;
+/* The model's own, which last as long as it. */
+SYMAWE_API symawe_run_settings *symawe_run(symawe_model *model);
 
 /* Begin a flight at the state `x`; the tolerances bound the local error of every state. A `warm`
  * one takes the wing's circulation from where the model was last evaluated, as at the state that

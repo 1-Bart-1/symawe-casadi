@@ -1,5 +1,6 @@
 #include "document.hpp"
 
+#include <cctype>
 #include <charconv>
 #include <cmath>
 #include <stdexcept>
@@ -13,8 +14,6 @@ namespace {
                                 + std::to_string(at.line + 1) + ": "
                                 + std::string(message, length));
 }
-
-std::string string_of(ryml::csubstr text) { return {text.str, text.len}; }
 
 /// The error callback holds the document's name only while the document is parsed; what is
 /// read later is checked here before it reaches the parser's library.
@@ -30,7 +29,116 @@ std::unique_ptr<ryml::Tree> parse(std::string_view text, std::string name) {
     return tree;
 }
 
+/// The value under `keyword` in a rule or in one that it refers to.
+Node told(Node rule, std::string_view keyword) {
+    if (rule.invalid()) return {};
+    Node found = entry(rule, keyword);
+    return found.invalid() ? told(referred(rule), keyword) : found;
+}
+
+/// The rule for the value of a map under `key` where `rule` is that for the map.
+Node rule_under(Node rule, std::string_view key) {
+    if (Node properties = told(rule, "properties"); !properties.invalid())
+        return entry(properties, key);
+    if (Node options = told(rule, "anyOf"); !options.invalid())
+        for (Node option : options.children())
+            if (Node found = rule_under(option, key); !found.invalid()) return found;
+    return {};
+}
+
+bool is_one_of(ryml::csubstr text, std::initializer_list<const char *> words) {
+    for (const char *word : words)
+        if (text == ryml::to_csubstr(word)) return true;
+    return false;
+}
+
 } // namespace
+
+std::string string_of(ryml::csubstr text) { return {text.str, text.len}; }
+
+std::string key_of(Node node) { return string_of(node.key()); }
+
+Node entry(Node map, std::string_view key) {
+    if (map.invalid() || !map.is_map()) return {};
+    return map.find_child(ryml::csubstr(key.data(), key.size()));
+}
+
+Node referred(Node rule) {
+    Node reference = entry(rule, "$ref");
+    if (reference.invalid()) return {};
+    std::string path = string_of(reference.val());
+    Node found = rule.tree()->crootref();
+    for (size_t start = 2; start < path.size();) { // after "#/"
+        size_t end = std::min(path.find('/', start), path.size());
+        found = entry(found, std::string_view(path).substr(start, end - start));
+        start = end + 1;
+    }
+    if (found.invalid()) throw std::logic_error("the schema has no " + path);
+    return found;
+}
+
+std::optional<double> number_in(Node node) {
+    if (!node.has_val() || node.is_val_quoted()) return {};
+    ryml::csubstr text = node.val();
+    const char *start = text.str, *end = text.str + text.len;
+    if (is_one_of(text, {".nan", ".NaN", ".NAN"})) return NAN;
+    if (is_one_of(text, {".inf", ".Inf", ".INF", "+.inf"})) return INFINITY;
+    if (is_one_of(text, {"-.inf", "-.Inf", "-.INF"})) return -INFINITY;
+    if (start != end && *start == '+') start++;
+    const char *digits = start != end && *start == '-' ? start + 1 : start;
+    if (digits == end || !(std::isdigit(static_cast<unsigned char>(*digits)) || *digits == '.'))
+        return {};
+    double value;
+    auto [stop, error] = std::from_chars(start, end, value);
+    if (error != std::errc() || stop != end) return {};
+    return value;
+}
+
+Kind kind_of(Node node) {
+    if (node.invalid()) return Kind::NONE;
+    if (node.is_map()) return Kind::MAP;
+    if (node.is_seq()) return Kind::LIST;
+    if (node.is_val_quoted()) return Kind::STRING;
+    if (!node.has_val() || node.val_is_null()) return Kind::NONE;
+    if (is_one_of(node.val(), {"true", "True", "TRUE", "false", "False", "FALSE"}))
+        return Kind::BOOLEAN;
+    return number_in(node) ? Kind::NUMBER : Kind::STRING;
+}
+
+std::string flow_text(Node node) {
+    auto joined = [&](char open, char close) {
+        std::string text(1, open);
+        for (Node child : node.children()) {
+            if (text.size() > 1) text += ", ";
+            if (node.is_map()) text += quoted(key_of(child)) + ": ";
+            text += flow_text(child);
+        }
+        return text + close;
+    };
+    switch (kind_of(node)) {
+    case Kind::NONE: return "null";
+    case Kind::STRING: return quoted(string_of(node.val()));
+    case Kind::LIST: return joined('[', ']');
+    case Kind::MAP: return joined('{', '}');
+    default: return string_of(node.val());
+    }
+}
+
+std::string quoted(const std::string &text) {
+    std::string found = "\"";
+    for (char character : text) {
+        if (character == '"' || character == '\\') found += '\\';
+        if (character == '\n') found += "\\n";
+        else if (character == '\t') found += "\\t";
+        else found += character;
+    }
+    return found + "\"";
+}
+
+Value::Value(Node node, std::string where, Node rule)
+    : node(node), where(std::move(where)), rule(rule) {
+    if (!given()) this->node = told(rule, "default");
+}
 
 bool Value::given() const {
     return !node.invalid() && !(node.has_val() && !node.is_val_quoted() && node.val_is_null());
@@ -42,8 +150,7 @@ void Value::refuse(const std::string &problem) const {
 
 Value Value::operator[](const std::string &key) const {
     if (given() && !node.is_map()) refuse("is not a map");
-    return {given() ? node.find_child(ryml::to_csubstr(key)) : ryml::ConstNodeRef(),
-            where + " " + key};
+    return {entry(node, key), where + " " + key, rule_under(rule, key)};
 }
 
 bool Value::is_list() const { return given() && node.is_seq(); }
@@ -52,30 +159,15 @@ bool Value::is_map() const { return given() && node.is_map(); }
 std::vector<Value> Value::items() const {
     if (!is_list()) refuse("must be a list");
     std::vector<Value> items;
-    for (ryml::ConstNodeRef child : node.children())
+    for (Node child : node.children())
         items.emplace_back(child, where + " item " + std::to_string(items.size() + 1));
     return items;
 }
 
-std::vector<ryml::ConstNodeRef> Value::children() const {
-    if (!is_list()) refuse("must be a list");
-    std::vector<ryml::ConstNodeRef> children;
-    for (ryml::ConstNodeRef child : node.children()) children.push_back(child);
-    return children;
-}
-
-double Value::number_of(ryml::ConstNodeRef scalar) const {
-    if (scalar.has_val()) {
-        ryml::csubstr text = scalar.val();
-        const char *start = text.str, *end = text.str + text.len;
-        if (start != end && *start == '+') start++;
-        double value;
-        auto [stop, error] = std::from_chars(start, end, value);
-        if (error == std::errc() && stop == end) return value;
-        if (text == ".nan" || text == ".NaN") return NAN;
-        if (text == ".inf" || text == "-.inf") return text.str[0] == '-' ? -INFINITY : INFINITY;
-    }
-    refuse("must be a number");
+double Value::number_of(Node scalar) const {
+    std::optional<double> number = number_in(scalar);
+    if (!number) refuse("must be a number");
+    return *number;
 }
 
 double Value::number() const {
@@ -90,9 +182,7 @@ int Value::integer() const {
 }
 
 bool Value::truth() const {
-    std::string value = text();
-    if (value == "true" || value == "True" || value == "TRUE") return true;
-    if (value == "false" || value == "False" || value == "FALSE") return false;
+    if (kind_of(node) == Kind::BOOLEAN) return is_one_of(node.val(), {"true", "True", "TRUE"});
     return number() > 0.5;
 }
 
@@ -105,7 +195,7 @@ std::string Value::text() const {
 std::vector<double> Value::numbers() const {
     if (!is_list()) refuse("must be a list of numbers");
     std::vector<double> numbers;
-    for (ryml::ConstNodeRef child : node.children()) numbers.push_back(number_of(child));
+    for (Node child : node.children()) numbers.push_back(number_of(child));
     return numbers;
 }
 
@@ -115,41 +205,7 @@ std::vector<std::string> Value::texts() const {
     return texts;
 }
 
-Document::Document(std::string_view text, const std::string &name)
-    : tree(parse(text, name)), root(tree->crootref(), name) {}
-
-Table::Table(const Document &document, const std::string &block) : block(block) {
-    Value table = document[block];
-    if (!table.given()) return;
-    for (const std::string &header : table["headers"].texts())
-        headers.emplace(header, headers.size());
-    if (!table["data"].given()) return;
-    for (const Value &row : table["data"].items()) rows.push_back(row.children());
-    for (size_t k = 0; k < rows.size(); k++)
-        if (rows[k].size() != headers.size())
-            throw std::invalid_argument(block + " row " + std::to_string(k + 1)
-                                        + " does not have one value per header");
-}
-
-Value Table::at(int row, const std::string &header) const {
-    auto found = headers.find(header);
-    return {found == headers.end() ? ryml::ConstNodeRef() : rows.at(row).at(found->second),
-            block + " row " + std::to_string(row + 1) + " " + header};
-}
-
-std::map<std::string, int> Table::index() const {
-    std::map<std::string, int> index;
-    for (int row = 0; row < size(); row++) {
-        Value name = at(row, "name");
-        if (!index.emplace(name.text(), row).second) name.refuse("is taken: " + name.text());
-    }
-    return index;
-}
-
-int find(const std::map<std::string, int> &index, const Value &name) {
-    auto found = index.find(name.text());
-    if (found == index.end()) name.refuse("names " + name.text() + ", which is not there");
-    return found->second;
-}
+Document::Document(std::string_view text, const std::string &name, Node rule)
+    : tree(parse(text, name)), whole(tree->crootref(), name, rule) {}
 
 } // namespace symawe

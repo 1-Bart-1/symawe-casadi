@@ -79,8 +79,12 @@ public:
     /// Go on solving it from the last.
     void solve_from_last() { branch_circulation.resize(0); }
 
-    /// Begin a flight at the state `x`. A `warm` one takes the wing's circulation from where the
-    /// model was last evaluated, others solve it from none.
+    /// How the model is flown, as the system's settings have it until it is changed.
+    RunSettings run_settings;
+    /// Begin a flight at the state `x`, with the tolerances of `run_settings` or others. A `warm`
+    /// one takes the wing's circulation from where the model was last evaluated, others solve it
+    /// from none.
+    void start(const VectorXd &x) { start(x, {run_settings.abs_tol, run_settings.rel_tol}); }
     void start(const VectorXd &x, Tolerances tolerances, bool warm = false);
     /// Fly on for `duration` [s] with the parameters `p` held, and return the state.
     const VectorXd &step(const VectorXd &p, double duration);

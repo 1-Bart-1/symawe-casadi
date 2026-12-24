@@ -7,6 +7,11 @@
 - A C++ library with a C interface, `include/symawe_casadi.h`, and a Python (`symawe_casadi`) and a Julia (`SymAWECasADi`) package on it. The component equations are written in CasADi and compiled with their Jacobians when the library is built; opening a structure document then needs neither CasADi nor a compiler.
 - `read_system`, `System`: the awesIO structure document KiteGeometry.jl writes and SymbolicAWEModels.jl reads, rigid bodies, tubes and the points riding them included, with a run's wind, brakes and aerodynamic mesh; `split_lines` and `split_tubes` refine it, `remove_wing` and `write` give it back as a document.
 - `Model`: segment, line and point drag, pulley, winch, wing frame, frame damping, panel aerodynamics, rigid body and inflated Timoshenko tube as one model x' = f(x, p). `evaluate` gives any of its quantities by name, `fly` steps it with the Rosenbrock method Rodas5P on its sparse Jacobian, `find_equilibrium` solves for the state at rest or flying crosswind, and `copy` gives every thread its own.
+- `read_system`, `System`: the awesIO structure document KiteGeometry.jl writes and SymbolicAWEModels.jl reads, rigid bodies, tubes and the points riding them included, with a run's wind, brakes and aerodynamic mesh; `split_lines` and `split_tubes` refine it, `write` gives it back as a document, its wing and the columns of other packages included, and `remove_wing` takes the wing off.
+- `schema/`: awesIO's structure schema, the columns this library adds to it and the settings it reads. Every document is held to them, with all that is wrong with it in one message.
+- `Model.run`: tolerances, sample rate and duration from the settings, which `start`, `step`, `fly` and `simulate` take where a call gives none.
+- `scripts/convert_settings.py`: a KiteUtils.jl settings file and its structure document as the two files this library reads.
+- `Model`: segment, line and point drag, pulley, winch, wing frame, frame damping, panel aerodynamics, rigid body and inflated Timoshenko tube as one model x' = f(x, p). `evaluate` gives any of its quantities by name, `fly` steps it with the Rosenbrock method Rodas5P on its sparse Jacobian, `find_trim` solves for the state at rest, and `copy` gives every thread its own.
 - `Model.linearize`: the sparse derivatives of the state's rate to the state and to the parameters, the response of the wing's circulation included.
 - `VortexSettings`: with it a `Model` solves the wing's circulation itself, by the Vortex-Step-Method, wherever it is evaluated and at the start of every step.
 - `add_compiled_kernels`: a CMake function that compiles kernels written outside the library, for systems that are not kites; `scripts/kernel_mwe` does so for a chain of point masses.
@@ -28,12 +33,15 @@
 
 - `vsm/`: the Vortex-Step-Method as a package of its own, one compiled solver with directional derivatives behind the Python package `VSM` and the Julia package `VortexStepMethod`. They take the place of awegroup's Vortex-Step-Method 2.3.0 and of VortexStepMethod.jl 6.3.1 under the same names, calls and defaults; `vsm/README.md` lists the numbers that change.
 - In that library: NeuralFoil, class-shape fits, shrink-wrapped contours and section pressures, which need none of the Python packages they came from.
-- Workflows that test the C++, Python and Julia sides, check the licence of every file, and build wheels for a fixed processor baseline, with checksums, for a release.
+- Workflows that test the C++, Python and Julia sides and check the licence of every file.
+- Releases with one compiled library per processor family, the same bytes from the same sources (`bin/build_libraries`), inside the Python wheels and downloaded by the Julia packages through `Artifacts.toml` (`bin/update_artifacts`), so that installing a release compiles nothing.
 - `uv.lock` and `Manifest-v<version>.toml.default` pin every dependency; `bin/install` installs from the latter.
 
 ### Changed
 
 - Both packages are under LGPL-3.0-only; the solver package keeps the MIT notices of the packages it carries over.
+- The settings hold the simulation and its start only. Mass, line drag, winch data and plate polars stand in the structure document, and `p.cd_tether` has a column per segment.
+- The columns `init_stretched_length`, `init_tether_force` and `init_stretch_frac` of tethers place them.
 - A document that names a body, point, segment or material it does not define is refused, as is an unknown name of a model, law or mode.
 
 ### Fixed
