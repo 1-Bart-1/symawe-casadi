@@ -1,0 +1,39 @@
+metadata:
+  name: custom_tape_winch
+  description: ''
+  note: ''
+  awesIO_version: 0.1.0
+  schema: structure_schema.yml
+  n_points: 2
+  connectivity_sha: d515a8af37debb0d04e7718442eac3160b21b2aac4546bba68e5aefcab5c68da
+
+materials:
+  headers: [name, law, parameters]
+  units: ['-', '-', '-']
+  data:
+    - [line, linear, {density: 724.0, youngs_modulus: 2546479089.4703255}]
+
+points:
+  headers: [name, fixed, body, pos_ENU, extra_mass]
+  units: ['-', '-', '-', m, kg]
+  data:
+    - [ground, true, null, [0.0, 0.0, 0.0], null]
+    - [mass, false, null, [0.0, 0.0, -50.0], 10.0]
+
+segments:
+  headers: [name, points, rest_length, diameter, material, unit_damping]
+  units: ['-', '-', m, m, '-', N*s]
+  data:
+    - [line, [ground, mass], 50.0, 0.005, line, 500.0]
+
+tethers:
+  headers: [name, start_point, end_point, segments, init_stretched_length]
+  units: ['-', '-', '-', '-', m]
+  data:
+    - [main, ground, mass, [line], 50.0]
+
+winches:
+  headers: [name, tethers, winch_point, drum_radius, gear_ratio, inertia_total, coulomb_friction, viscous_coefficient, dynamics]
+  units: ['-', '-', '-', m, '-', kg*m^2, N, N*s/m, '-']
+  data:
+    - [winch, [main], ground, 0.11, 1.0, 0.001, 122.0, 30.6, {model: CascadedLengthWinch, v_max: 1.0, position_gain: 50.0, velocity_gain: 10.0}]

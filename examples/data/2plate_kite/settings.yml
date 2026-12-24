@@ -1,0 +1,15 @@
+# The kite of two plates in the wind of SymbolicAWEModels.jl's data/2plate_kite.
+
+system:
+  sim_time: 10.0 # [s]
+  sample_freq: 20 # [Hz]
+  g_earth: 9.81 # [m/s^2]
+
+solver:
+  abs_tol: 1.0e-6 # [m, m/s]
+  rel_tol: 1.0e-6
+
+environment:
+  wind_vec: [15.51, 0.0, 0.0] # at the reference height, east, north and up [m/s]
+  profile_law: 0 # constant
+  rho_0: 1.225 # density of the air at sea level [kg/m^3]
