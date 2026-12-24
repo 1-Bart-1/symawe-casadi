@@ -9,3 +9,5 @@ LocalPreferences.toml
 /data/TUDELFT_V3_KITE/aero_geometry_neuralfoil.yaml
 *.arrow
 /docs/build/
+/jll/
+/build/
