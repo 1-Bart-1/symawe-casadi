@@ -64,6 +64,12 @@ New: `Wing.twist`, `Wing.billowing_percentage`, a pitch rate along the span, and
 
 Gone: `assemble_curved_bound_correction_AIC` and `thin_airfoil_strips` of `VSM.core.utils`, the dependencies on `numba`, `screeninfo` and `neuralfoil`, and the examples that no longer ran or that need the 2.3 GB of regression models. Airfoils of type `masure_regression` still work, with the models from [Zenodo](https://doi.org/10.5281/zenodo.16925758) in the folder given as `ml_models_dir`.
 
+### From the Julia package 6.3.1
+
+With default options the forces are now those of the Python package with both of its corrections off. They change by up to 1 % on straight wings and by 0.6 to 2.8 % on swept wings and the V3 kite, because vortex cores and wakes grow as in the Python package and the angle of attack is taken square to the bound vortex. [Switching from 6.3.1](docs/src/switching.md) has the table, the changes in behaviour and the derivatives that are no longer available.
+
+The two corrections are off in Julia and on in Python, as they were: `correct_aoa` and `is_with_attached_trailed_force` switch them.
+
 ## Develop
 
 ```bash

@@ -32,10 +32,8 @@ end
     LivePolars(base; settings=LivePolarSettings(), n_stations=60)
 
 Live polar source for a wing whose panels each carry one undeformed airfoil in `base`.
-Holds the fixed CST basis, the per-panel reference angles, the network and every buffer a
-refresh needs, so a refresh writes through storage that is already there and allocates
-nothing at all. A refresh is dominated by the forward pass itself; the deformation is a
-matvec against the constant basis, about half a microsecond a panel. Drive it with
+Holds the fixed CST basis, the per-panel reference angles, the network's name and every
+buffer a refresh needs, so that a refresh allocates nothing. Drive it with
 [`refresh_live_polars!`](@ref).
 """
 mutable struct LivePolars
@@ -49,38 +47,20 @@ mutable struct LivePolars
     deformed::Vector{KulfanParameters}
     "Reference angle [rad] the last refresh sampled about, per panel."
     alpha_ref::Vector{Float64}
-    "One panel's sample angles [rad], rebuilt per panel inside a refresh."
-    knots::Vector{Float64}
-    "`25 × (n_panels · n_samples)` network input scratch."
-    inputs::Matrix{Float32}
-    "`25 × n_panels` network input scratch for the surface-pressure pass."
-    pressure_inputs::Matrix{Float32}
     "Lowest confidence NeuralFoil reported over each panel's samples, last refresh."
     confidence::Vector{Float64}
-    "The network the settings name, held so a refresh never goes to the model cache."
+    "The network the settings name."
     model::NeuralFoilModel
-    "Forward-pass scratch, sized for the sampled batch and so wide enough for either pass."
-    work::NeuralFoilWorkspace
-    "Per-panel Reynolds number of the current pass."
-    reynolds::Vector{Float64}
-    "Per-panel angle [rad] the surface-pressure pass was evaluated at."
-    alpha_at::Vector{Float64}
-    "Lift coefficient of every sample of the last refresh."
-    sample_cl::Vector{Float64}
-    "Drag coefficient of every sample of the last refresh."
-    sample_cd::Vector{Float64}
-    "Moment coefficient of every sample of the last refresh."
-    sample_cm::Vector{Float64}
-    "Analysis confidence of every sample of the last refresh."
-    sample_confidence::Vector{Float64}
-    "Upper-surface edge velocity per station and panel, last surface-pressure pass."
-    ue_upper::Matrix{Float64}
-    "Lower-surface edge velocity per station and panel, last surface-pressure pass."
-    ue_lower::Matrix{Float64}
-    "Signed arc length of the contour one panel's pressure is being spread over."
-    arc::Vector{Float64}
-    "Buffers the pressure reconstruction walks from panel to panel through."
-    pressure_scratch::ContourPressureScratch
+    "Every sample of every panel, those of one panel after the other."
+    samples::AirfoilCases
+    "What the last refresh found at the samples."
+    sampled::AirfoilResponse
+    "Every panel at the angle its surface pressure is wanted at."
+    surfaces::AirfoilCases
+    "What the last surface-pressure pass found of them."
+    surface_flow::AirfoilResponse
+    "The network's station x/c, the axis a surface reconstruction reads."
+    stations::Vector{Float64}
     "The representable part of one panel's deflection."
     residual::Vector{Float64}
     "One panel's weight change off its base shape."
@@ -98,23 +78,17 @@ function LivePolars(base::AbstractVector{KulfanParameters};
     first(offsets) <= 0 <= last(offsets) || throw(ArgumentError(
         "LivePolars sample offsets must straddle zero, so the reference angle lies " *
         "inside the sampled range; got $(rad2deg.(extrema(offsets))) deg."))
-    n_panels, n_samples = length(base), length(offsets)
+    n_panels, n_cases = length(base), length(base) * length(offsets)
     n_weights = length(base[1].upper_weights)
-    n_cases = n_panels * n_samples
     model = load_neuralfoil_model(settings.model_size; weights_dir=settings.weights_dir)
-    work = NeuralFoilWorkspace(model, n_cases)
-    n_network_stations = length(work.stations)
+    stations = neuralfoil_stations(model)
     deformed = [KulfanParameters(copy(p.upper_weights), copy(p.lower_weights),
                                  p.leading_edge_weight, p.TE_thickness) for p in base]
-    return LivePolars(settings, KulfanBasis(; n_stations, n_weights),
-                      collect(base), deformed, zeros(n_panels), zeros(n_samples),
-                      zeros(Float32, 25, n_cases), zeros(Float32, 25, n_panels),
-                      zeros(n_panels), model, work, zeros(n_panels), zeros(n_panels),
-                      zeros(n_cases), zeros(n_cases), zeros(n_cases), zeros(n_cases),
-                      zeros(n_network_stations, n_panels),
-                      zeros(n_network_stations, n_panels),
-                      Float64[], ContourPressureScratch(), zeros(n_stations),
-                      zeros(n_weights))
+    return LivePolars(settings, KulfanBasis(; n_stations, n_weights), collect(base),
+                      deformed, zeros(n_panels), zeros(n_panels), model,
+                      AirfoilCases(n_cases), AirfoilResponse(n_cases),
+                      AirfoilCases(n_panels), AirfoilResponse(n_panels, length(stations)),
+                      stations, zeros(n_stations), zeros(n_weights))
 end
 
 """
@@ -213,9 +187,8 @@ or `nothing` to keep the base shape), evaluate NeuralFoil at `alpha_ref .+ offse
 hand those values straight to the panel.
 
 The write is in place — same knot count, same vectors — and so is everything around it:
-the shapes, the network inputs, both symmetries of the forward pass and the decoded
-coefficients all land in storage `live` already holds, so a refresh every solve costs the
-forward pass and nothing else.
+the shapes, the network's cases and its answers all land in storage `live` already holds,
+so a refresh every solve costs the forward pass and nothing else.
 
 Each panel keeps the deformed shape it was evaluated at as its `live_shape`, so a plot
 draws the airfoil the network actually saw.
@@ -234,33 +207,33 @@ function refresh_live_polars!(live::LivePolars, panels, alpha_ref, reynolds;
     length(panels) == n_panels || throw(ArgumentError(
         "refresh_live_polars!: $(length(panels)) panels for $n_panels base airfoils."))
     live.alpha_ref .= alpha_ref
-    live.reynolds .= reynolds
-
-    offsets = live.settings.offsets
-    n_samples = length(offsets)
     deform_live_shapes!(live, deflection)
+    (; samples, sampled) = live
+    (; offsets, n_crit) = live.settings
+    n_samples = length(offsets)
+    fill!(samples.n_crit, n_crit)
+    samples_of(panel) = ((panel - 1) * n_samples + 1):(panel * n_samples)
     for i in 1:n_panels
-        for k in 1:n_samples
-            fill_case_input!(live.inputs, (i - 1) * n_samples + k, live.deformed[i],
-                             rad2deg(live.alpha_ref[i] + offsets[k]), live.reynolds[i],
-                             live.settings.n_crit, 1.0, 1.0)
+        for (case, offset) in zip(samples_of(i), offsets)
+            write_airfoil!(samples.airfoils, case, live.deformed[i])
+            samples.alpha[case] = live.alpha_ref[i] + offset
+            samples.reynolds[case] = per_panel(reynolds, i)
         end
     end
-
-    decode_coefficients!(live.sample_cl, live.sample_cd, live.sample_cm,
-                         live.sample_confidence,
-                         fused_output!(live.work, live.inputs, live.model))
-
+    evaluate!(sampled, live.model, samples)
     for i in 1:n_panels
-        samples = ((i - 1) * n_samples + 1):(i * n_samples)
-        live.knots .= live.alpha_ref[i] .+ offsets
-        live.confidence[i] = minimum(view(live.sample_confidence, samples))
-        set_polar!(panels[i], live.knots, view(live.sample_cl, samples),
-                   view(live.sample_cd, samples), view(live.sample_cm, samples);
+        range = samples_of(i)
+        live.confidence[i] = minimum(view(sampled.confidence, range))
+        set_polar!(panels[i], view(samples.alpha, range), view(sampled.cl, range),
+                   view(sampled.cd, range), view(sampled.cm, range);
                    shape=live.deformed[i])
     end
-    return minimum(live.sample_confidence)
+    return minimum(sampled.confidence)
 end
+
+"What panel `i` has of a quantity given `per_panel` or as one number for all of them."
+per_panel(quantity::Number, i) = quantity
+per_panel(quantity::AbstractVector, i) = quantity[i]
 
 """
     live_xfoil_solver(live::LivePolars) -> XFoilSolver
@@ -336,16 +309,16 @@ end
                            reynolds) -> Vector{Vector{Float64}}
 
 Fill `cp[i]` with the surface pressure of panel `i`'s current deformed shape at
-`alpha[i]`, reconstructed on the contour nodes `(contour_x[i], contour_y[i])` (see
-[`contour_pressure`](@ref)). `cp` is written in place and returned.
+`alpha[i]`, reconstructed on the contour nodes `(contour_x[i], contour_y[i])`, of which
+`leading_edge[i]` is the foremost (see
+[`contour_pressure!`](@ref)). `cp` is written in place and returned.
 
 This is the pressure half of a live polar. [`refresh_live_polars!`](@ref) makes the
 panel forces follow the deformed shape; without this the pattern that spreads those
 forces over the structure would still come from the undeformed section, so a
 deformation would change how hard a panel pulls but not where it pulls.
 
-One batched forward pass over all panels — through the same workspace the polar refresh
-uses, whose inputs it has already consumed — at the converged angle of attack rather
+One batched forward pass over all panels at the converged angle of attack rather
 than at the sampled ones — a panel's `Cp` is wanted at exactly one angle, and
 evaluating there is both cheaper than storing the samples and exact. Call it after
 the solve has converged, with the contours the traction pattern is indexed on —
@@ -360,20 +333,20 @@ function refresh_live_pressure!(cp, live::LivePolars, contour_x, contour_y,
         length(leading_edge) == n_panels ||
         throw(ArgumentError("refresh_live_pressure!: $(length(cp)) pressure and " *
             "$(length(contour_x)) contour entries for $n_panels panels."))
-    live.alpha_at .= alpha
-    live.reynolds .= reynolds
+    all(leading_edge[i] == argmin(contour_x[i]) for i in 1:n_panels) || throw(ArgumentError(
+        "refresh_live_pressure!: a leading edge that is not the foremost node."))
+    (; surfaces, surface_flow) = live
+    fill!(surfaces.n_crit, live.settings.n_crit)
+    surfaces.alpha .= alpha
+    surfaces.reynolds .= reynolds
     for i in 1:n_panels
-        fill_case_input!(live.pressure_inputs, i, live.deformed[i],
-                         rad2deg(live.alpha_at[i]), live.reynolds[i],
-                         live.settings.n_crit, 1.0, 1.0)
+        write_airfoil!(surfaces.airfoils, i, live.deformed[i])
     end
-    decode_surface_velocity!(live.ue_upper, live.ue_lower,
-                             fused_output!(live.work, live.pressure_inputs, live.model))
+    evaluate!(surface_flow, live.model, surfaces)
     for i in 1:n_panels
-        arc = contour_arc!(live.arc, contour_x[i], contour_y[i], leading_edge[i])
-        contour_pressure!(cp[i], live.pressure_scratch, live.work.stations,
-                          view(live.ue_upper, :, i), view(live.ue_lower, :, i),
-                          contour_x[i], arc, leading_edge[i])
+        contour_pressure!(cp[i], contour_x[i], contour_y[i], live.stations,
+                          view(surface_flow.ue_upper, :, i),
+                          view(surface_flow.ue_lower, :, i))
     end
     return cp
 end
@@ -393,25 +366,9 @@ function live_surface_friction!(cf, contour_x, reynolds)
         "live_surface_friction!: $(length(cf)) friction and " *
         "$(length(contour_x)) contour entries."))
     for i in eachindex(cf)
-        re = reynolds isa Number ? float(reynolds) : float(reynolds[i])
-        nodes = contour_x[i]
-        @inbounds for k in eachindex(cf[i], nodes)
-            cf[i][k] = flat_plate_cf(clamp(nodes[k], 0.0, 1.0), re)
-        end
+        flat_plate_cf!(cf[i], contour_x[i], per_panel(reynolds, i))
     end
     return cf
-end
-
-"""
-    contour_shape_matrix(contour_x, n_weights) -> Matrix{Float64}
-
-The CST shape matrix `C(x)·B(x)` at chord fractions `contour_x`, mapping a change in
-Kulfan weights to the normal offset it produces there. Build it once per contour: the
-chord fractions of a panel's contour nodes never move, only the weights do.
-"""
-function contour_shape_matrix(contour_x, n_weights)
-    x = clamp.(collect(float.(contour_x)), 0.0, 1.0)
-    return class_function(x) .* bernstein_basis(x, n_weights - 1)
 end
 
 """

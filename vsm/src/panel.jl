@@ -605,8 +605,14 @@ function poly_arrays(panel::Panel)
     stalled =
         [nextfloat(POLY_STALL_ANGLE); deg2rad.(20.25:0.25:45); range(deg2rad(46), π, 135)]
     alphas = [-reverse(stalled); attached; stalled]
-    tabulated(coefficient) = [ForwardDiff.value(coefficient(panel, alpha, 0.0))
-        for alpha in alphas]
-    return PolarArrays(alphas, tabulated(calculate_cl), tabulated(calculate_cd),
-        tabulated(calculate_cm))
+    coefficients = (panel.cl_coeffs, panel.cd_coeffs, panel.cm_coeffs)
+    per_radian = zeros(maximum(length, coefficients), 3)
+    for (column, per_degree) in enumerate(coefficients), i in eachindex(per_degree)
+        per_radian[i, column] = per_degree[i] * rad2deg(1)^(i - 1)
+    end
+    cl, cd, cm = (similar(alphas) for _ in 1:3)
+    checked(@ccall library.vsm_stalling_polynomial(length(alphas)::Cint, 0::Cint,
+        size(per_radian, 1)::Cint, per_radian::Ptr{Cdouble}, POLY_STALL_ANGLE::Cdouble,
+        alphas::Ptr{Cdouble}, cl::Ptr{Cdouble}, cd::Ptr{Cdouble}, cm::Ptr{Cdouble})::Cint)
+    return PolarArrays(alphas, cl, cd, cm)
 end

@@ -1,9 +1,6 @@
 # The settings file
 
-A `vsm_settings.yaml` configures a whole run in one place: the flight condition, each
-wing and how it is discretised, and the numerical solver. [`VSMSettings`](@ref) reads
-it, and [`Wing`](@ref), [`Solver`](@ref) and [`set_va!`](@ref) are each built from the
-object it returns.
+A `vsm_settings.yaml` configures a whole run in one place: the flight condition, each wing and how it is discretised, and the numerical solver. [`VSMSettings`](@ref) reads it, and [`Wing`](@ref), [`Solver`](@ref) and [`set_va!`](@ref) are each built from the object it returns.
 
 ```julia
 settings = VSMSettings("ram_air_kite/vsm_settings.yaml")           # under data/
@@ -15,17 +12,11 @@ solver = Solver(settings)
 set_va!(body_aero, settings)
 ```
 
-The file has three top-level blocks — `condition:`, `wings:` and `solver_settings:` —
-and each may be left out, in which case its defaults apply. `wings:` is a list, so a
-multi-wing configuration repeats the entry.
+The file has three top-level blocks, `condition:`, `wings:` and `solver_settings:`, and each may be left out, in which case its defaults apply. `wings:` is a list, so a multi-wing configuration repeats the entry.
 
 ## An annotated file
 
-Every key below is optional except a wing's `name`, `n_panels`,
-`spanwise_panel_distribution`, `spanwise_direction` and `remove_nan`, and — whenever
-`solver_settings:` is present — its `aerodynamic_model_type` and
-`type_initial_gamma_distribution`. An omitted key keeps its default: the `condition:`
-values shown are those defaults, and the docstrings linked below carry the rest.
+Every key below is optional except a wing's `name`, `n_panels`, `spanwise_panel_distribution`, `spanwise_direction` and `remove_nan` and, whenever `solver_settings:` is present, its `aerodynamic_model_type` and `type_initial_gamma_distribution`. An omitted key keeps its default: the `condition:` values shown are those defaults, and the docstrings linked below carry the rest.
 
 ```yaml
 condition:
@@ -82,34 +73,16 @@ solver_settings:
   relaxation_factor: 0.01
 ```
 
-[`SolverSettings`](@ref) lists the rest of `solver_settings:`; a key left out keeps its
-default. `n_panels` given there is ignored — the total is summed from the wings.
+[`SolverSettings`](@ref) lists the rest of `solver_settings:`; a key left out keeps its default. `n_panels` given there is ignored: the total is summed from the wings.
 
 ## `mesh:`
 
-[`MeshSettings`](@ref) — which `.obj` mesh a wing's sections were cut from, and how.
-The block's `obj_file` is the mesh the sections are *generated from*, an input to the
-`geometry_file` the wing then flies; a wing's own top-level `obj_file` is a different
-route — straight from a mesh and a `.dat`, with no polar generation — and cannot be
-given alongside `geometry_file`.
+[`MeshSettings`](@ref): which `.obj` mesh a wing's sections were cut from, and how. The block's `obj_file` is the mesh the sections are *generated from*, an input to the `geometry_file` the wing then flies; a wing's own top-level `obj_file` is a different route, straight from a mesh and a `.dat` with no polar generation, and cannot be given alongside `geometry_file`.
 
-[`rotation_matrix`](@ref), [`slice_args`](@ref) and [`preview_args`](@ref) turn the
-block into the arguments
-[`obj_to_yaml`](@ref VortexStepMethod.ObjAdapter.obj_to_yaml) and
-[`plot_slices_3d`](@ref) take, and [`ShrinkWrap`](@ref) is built from `clearance` and
-`min_concave_radius`. A wing naming no `mesh:` block slices exactly as an
-unconfigured `obj_to_yaml` call does. [From CAD mesh to aerodynamic model](@ref)
-walks through what those arguments do.
+[`rotation_matrix`](@ref), [`slice_args`](@ref) and [`preview_args`](@ref) turn the block into the arguments [`obj_to_yaml`](@ref VortexStepMethod.ObjAdapter.obj_to_yaml) and [`plot_slices_3d`](@ref VortexStepMethod.ObjAdapter.plot_slices_3d) take, and [`ShrinkWrap`](@ref VortexStepMethod.AirfoilAero.ShrinkWrap) is built from `clearance` and `min_concave_radius`. A wing naming no `mesh:` block slices exactly as an unconfigured `obj_to_yaml` call does. [From CAD mesh to aerodynamic model](@ref) walks through what those arguments do.
 
 ## `airfoil:`
 
-[`AirfoilSettings`](@ref) — the 2D section backend and the polars it tabulates.
-`solver:` chooses the viscous panel code (`xfoil`) or the neural surrogate
-(`neuralfoil`) for a whole dataset from the file, and [`airfoil_solver`](@ref)
-returns the [`XFoilSolver`](@ref) or [`NeuralFoilSolver`](@ref) it names.
+[`AirfoilSettings`](@ref): the 2D section backend and the polars it tabulates. `solver:` chooses the viscous panel code (`xfoil`) or the neural surrogate (`neuralfoil`) for a whole dataset from the file, and [`airfoil_solver`](@ref) returns the [`XFoilSolver`](@ref VortexStepMethod.AirfoilAero.XFoilSolver) or [`NeuralFoilSolver`](@ref VortexStepMethod.AirfoilAero.NeuralFoilSolver) it names.
 
-One block answers for both the tables a mesh is sliced into and the live polars a
-deformed section is re-solved on, so the two cannot be generated at different
-transition settings or off different networks. [`alpha_range`](@ref),
-[`delta_range`](@ref) and [`reynolds`](@ref) turn the sweeps and the
-`density * va * chord_ref / mu` reference into what the polar generator takes.
+One block answers for both the tables a mesh is sliced into and the live polars a deformed section is re-solved on, so the two cannot be generated at different transition settings or off different networks. [`alpha_range`](@ref), [`delta_range`](@ref) and [`reynolds`](@ref) turn the sweeps and the `density * va * chord_ref / mu` reference into what the polar generator takes.

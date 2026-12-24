@@ -195,8 +195,7 @@ end
 
 @testset "solve! fills the reference inflow and the centers of pressure" begin
     body_aero = inviscid_plates_aero([(4.0, -4.0)])
-    # the force on the trailed legs acts behind the quarter chord
-    solver = Solver(length(body_aero.panels), 2; is_with_attached_trailed_force=false)
+    solver = Solver(length(body_aero.panels), 2)
     sol = solve!(solver, body_aero)
     @test sol.va_ref_vec ≈ 12.0 .* [cosd(5), 0.0, sind(5)]
     @test sol.q_ref ≈ 0.5 * solver.density * 12.0^2
@@ -297,8 +296,8 @@ end
     set_va!(body_aero, [10.0 * cosd(21), 0.0, 10.0 * sind(21)])
     sol = solve!(Solver(wing.n_panels, wing.n_unrefined_sections), body_aero)
     @test sol.solver_status == FEASIBLE
-    # The "stalled plate" of python_reference.yaml
-    @test sol.force[3] ≈ 198.5893755250145 rtol=1e-4
+    # The "stalled plate, plain forces" of python_reference.yaml
+    @test sol.force[3] ≈ 193.8067138678243 rtol=1e-4
     @test sol.gamma_distribution[1] ≈ 6.219536397440051 rtol=1e-4
 end
 

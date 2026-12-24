@@ -366,6 +366,23 @@ function march_edges(vertices, faces; step)
 end
 
 """
+    densify_contour(contour, max_edge) -> Vector
+
+Insert evenly spaced points along the edges of the point sequence `contour` longer
+than `max_edge`, at most 100 pieces per edge.
+"""
+function densify_contour(contour, max_edge)
+    out = eltype(contour)[]
+    for (point_1, point_2) in zip(contour, contour[2:end])
+        along = point_2 .- point_1
+        n_pieces = clamp(ceil(Int, norm(along) / max_edge), 1, 100)
+        append!(out, (point_1 .+ along .* (piece / n_pieces) for piece in 0:n_pieces-1))
+    end
+    push!(out, contour[end])
+    return out
+end
+
+"""
     build_section(vertices, faces, le, te, point, tangent) -> section or nothing
 
 Slice the mesh at one marched station ([`airfoil_frame`](@ref) drops the chordwise
@@ -380,7 +397,7 @@ function build_section(vertices, faces, le, te, point, tangent)
     isempty(segments) && return nothing
     contour = order_segments_to_contour(segments)
     length(contour) < 5 && return nothing
-    contour = AirfoilAero.densify_contour(contour, 0.005 * norm(te .- le))
+    contour = densify_contour(contour, 0.005 * norm(te .- le))
     af = plane_contour_to_airfoil(contour, le, x_af, z_af)
     af === nothing && return nothing
     return (; LE_point=le, TE_point=te, span_dir=y_af, contour3d=contour,

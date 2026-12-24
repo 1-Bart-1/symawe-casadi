@@ -2,56 +2,18 @@
 """
     interpolate_matrix_nans!(matrix::Matrix{Float64}; prn=true)
 
-Replace NaN values in a matrix by interpolating from nearest non-NaN neighbors.
-Uses an expanding search radius until valid neighbors are found.
-
-# Arguments
-- `matrix`: Matrix containing NaN values to be interpolated
+Replace each `NaN` in a matrix by the mean of its nearest neighbours that are numbers,
+weighted by the inverse of their distance; what is filled in counts as a number for the
+next. With `prn`, says how many there were.
 """
 function interpolate_matrix_nans!(matrix::Matrix{Float64}; prn=true)
     rows, cols = size(matrix)
-    nans_found = 0
-    while any(isnan, matrix)
-        for i in 1:rows, j in 1:cols
-            if isnan(matrix[i,j])
-                # Search in expanding radius until we find valid neighbors
-                radius = 1
-                values = Float64[]
-                weights = Float64[]
-                
-                while isempty(values) && radius < max(rows, cols)
-                    # Check all points at current Manhattan distance
-                    for di in -radius:radius, dj in -radius:radius
-                        # Points exactly at distance 'radius'
-                        if abs(di) + abs(dj) == radius
-                            ni, nj = i + di, j + dj
-                            if 1 ≤ ni ≤ rows && 1 ≤ nj ≤ cols && !isnan(matrix[ni,nj])
-                                # Weight by inverse distance
-                                dist = sqrt(di^2 + dj^2)
-                                push!(values, matrix[ni,nj])
-                                push!(weights, 1/dist)
-                            end
-                        end
-                    end
-                    radius += 1
-                end
-                
-                if !isempty(values)
-                    # Calculate weighted average of found values
-                    matrix[i,j] = sum(values .* weights) / sum(weights)
-                    nans_found += 1
-                else
-                    throw(ArgumentError("Could not remove NaN"))
-                end
-            end
-        end
-    end
-    if nans_found > 0 && prn
-        @info "Removed $nans_found NaNs from the matrix."
-    end
+    n_filled = Ref{Cint}(0)
+    checked(@ccall(library.vsm_fill_nans(1::Cint, rows::Cint, cols::Cint,
+        matrix::Ptr{Cdouble}, n_filled::Ptr{Cint})::Cint), ArgumentError)
+    n_filled[] > 0 && prn && @info "Removed $(n_filled[]) NaNs from the matrix."
     return matrix
 end
-
 
 """
     read_aero_matrix(filepath::AbstractString)

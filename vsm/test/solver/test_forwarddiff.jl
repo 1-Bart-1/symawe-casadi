@@ -1,5 +1,6 @@
 using VortexStepMethod
 using DifferentiationInterface
+using ForwardDiff
 using LinearAlgebra
 using Test
 
@@ -22,13 +23,15 @@ relative_error(jac, reference) = maximum(abs.(jac .- reference)) / maximum(abs, 
     y0 = [va_vec; omega]
 
     turns = ((omega, zeros(3)), ([0.0, 0.0, 0.2], [0.5, 4.0, 0.0]))
-    @testset "ForwardDiff matches FiniteDiff about $reference_point (LOOP, INVISCID)" for
-            (omega_op, reference_point) in turns
+    @testset "ForwardDiff matches FiniteDiff about $reference_point (INVISCID$with)" for
+            (omega_op, reference_point) in turns,
+            (with, corrects) in (("", false), (", forces corrected", true))
         pivot_body = BodyAerodynamics([wing])
         set_va!(pivot_body, va_vec, omega_op; reference_point)
         y_op = [va_vec; omega_op]
         solver = Solver(wing.n_panels, wing.n_unrefined_sections;
-            use_gamma_prev=false,
+            use_gamma_prev=false, correct_aoa=corrects,
+            is_with_attached_trailed_force=corrects,
             type_initial_gamma_distribution=ELLIPTIC)
 
         jac_fwd, _, fwd_converged = VortexStepMethod.linearize(
@@ -54,6 +57,42 @@ relative_error(jac, reference) = maximum(abs.(jac .- reference)) / maximum(abs, 
                 max_iterations=20_000, kwargs...), body_aero, y0;
             theta_idxs=nothing, va_vec_idxs=1:3, omega_idxs=4:6, aero_coeffs=true))
         @test relative_error(derivatives(; solver_type), derivatives()) < 1e-6
+    end
+
+    @testset "derivatives by $property match central differences" for (property, value) in
+            ((:density, 1.225), (:mu, 1.81e-5))
+        line = ([0.2, 0.0, 0.0], [0.0, 0.0, -5.0], 0.01)
+        body = BodyAerodynamics([wing]; bridle_lines=[line])
+        set_va!(body, [15.0, 3.0, 2.0])
+        flown = Solver(wing.n_panels, wing.n_unrefined_sections; rtol=1e-12,
+            use_gamma_prev=false, is_with_viscous_drag_correction=true, correct_aoa=true,
+            is_with_attached_trailed_force=true)
+        function loads(value, solver, body)
+            setproperty!(solver, property, value)
+            sol = solve!(solver, body)
+            return [sol.force; sol.moment]
+        end
+        one = ForwardDiff.Dual{:probe}(1.0, 1.0)
+        body_dual, solver_dual = VortexStepMethod.make_dual_shadow(flown, body, typeof(one))
+        derivative = ForwardDiff.partials.(loads(value * one, solver_dual, body_dual), 1)
+        step = 1e-3
+        difference = (loads(value * (1 + step), flown, body) .-
+            loads(value * (1 - step), flown, body)) ./ 2step
+        @test norm(difference) > 1e-4
+        @test derivative ≈ difference rtol = 1e-5
+    end
+
+    @testset "a derivative the library does not give is refused, not dropped" begin
+        one = ForwardDiff.Dual{:probe}(1.0, 1.0)
+        shadow() = VortexStepMethod.make_dual_shadow(
+            Solver(wing.n_panels, wing.n_unrefined_sections;
+                is_with_artificial_viscosity=true), body_aero, typeof(one))
+        for (field, value) in ((:artificial_viscosity_factor, 0.035),
+                (:core_radius_fraction, 0.05))
+            body_dual, solver_dual = shadow()
+            setproperty!(solver_dual, field, value * one)
+            @test_throws ArgumentError solve!(solver_dual, body_dual)
+        end
     end
 
     @testset "AutoForwardDiff matches AutoFiniteDiff (LOOP, POLAR_MATRICES)" begin

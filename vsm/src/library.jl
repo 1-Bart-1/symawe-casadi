@@ -21,12 +21,12 @@ end
 Base.showerror(io::IO, failure::SolverError) = print(io, failure.msg)
 
 """
-    checked(status)
+    checked(status, failure=SolverError)
 
-Throw what the library reports of a call that returned the `status` of a failure.
+Throw as a `failure` what the library reports of a call that returned the `status` of one.
 """
-checked(status) = status == 0 ? nothing :
-    throw(SolverError(unsafe_string(@ccall library.vsm_last_error()::Cstring)))
+checked(status, failure=SolverError) = status == 0 ? nothing :
+    throw(failure(unsafe_string(@ccall library.vsm_last_error()::Cstring)))
 
 # ---- numbers and their derivatives ----
 
@@ -68,15 +68,19 @@ The 3-vectors `vector(item)` of `items`, see [`pack`](@ref).
 pack_vectors(vector, items) = pack(eltype(vector(first(items))), 3length(items),
     (vector(item)[axis] for item in items for axis in 1:3))
 
+"Whether some partial of `number` is not zero."
+has_derivatives(number::Real) = false
+has_derivatives(number::ForwardDiff.Dual) = !all(iszero, ForwardDiff.partials(number))
+
 """
     without_derivatives(what, number)
 
 The value of a `number` the library takes without derivatives, or an `ArgumentError` naming
 `what` it is where some partial of it is not zero.
 """
-without_derivatives(what, number::Float64) = number
+without_derivatives(what, number::Real) = number
 function without_derivatives(what, number::ForwardDiff.Dual)
-    all(iszero, ForwardDiff.partials(number)) || throw(ArgumentError(
+    has_derivatives(number) && throw(ArgumentError(
         "the solver cannot follow derivatives with respect to $what"))
     return ForwardDiff.value(number)
 end
@@ -103,6 +107,20 @@ function unpack!(array::AbstractArray{T}, packed) where {T}
         array[place] = packed_number(T, packed, i)
     end
     return array
+end
+
+"""
+    scaled(packed, factor)
+
+A `packed` array times a number, which may have derivatives where the array has directions.
+"""
+scaled(packed, factor::Real) = packed .* factor
+function scaled(packed, factor::ForwardDiff.Dual)
+    product = packed .* ForwardDiff.value(factor)
+    for (k, partial) in enumerate(ForwardDiff.partials(factor))
+        product[:, 1 + k] .+= packed[:, 1] .* partial
+    end
+    return product
 end
 
 empty_pack(::Type{T}, count) where {T} =
@@ -286,8 +304,10 @@ end
 The edges of `n_panels + 1` sections over the ones with the edges `le` and `te` (3 × n), and
 the given section before each of them with its share.
 """
-function lay_sections(le::Matrix{Float64}, te::Matrix{Float64}, n_panels, spacing,
-        billowing=0.0)
+function lay_sections(le, te, n_panels, spacing, billowing=0.0)
+    le, te = map((le, te)) do edge
+        Matrix{Float64}(without_derivatives.("the edges of the unrefined sections", edge))
+    end
     le_out, te_out = zeros(3, n_panels + 1), zeros(3, n_panels + 1)
     left, weight = zeros(Cint, n_panels + 1), zeros(n_panels + 1)
     checked(@ccall library.vsm_refine(size(le, 2)::Cint, le::Ptr{Cdouble}, te::Ptr{Cdouble},
@@ -450,8 +470,27 @@ Packed coefficients at the angle `alpha` and `speed`, forces [N] turned by the a
 `direction` and moments [N m] about the aerodynamic centres. The `velocity` at the control
 points adds the friction of the flow along the span, `pitch_rate` the moment of pitching.
 """
-function section_loads(panels::PanelArrays{T}, polars, alpha, speed, direction, rho,
-        viscosity; velocity=nothing, pitch_rate=nothing) where {T}
+function section_loads(panels, polars, alpha, speed, direction, rho, viscosity;
+        velocity=nothing, pitch_rate=nothing)
+    kinematic = viscosity / rho
+    at_unit_density(; kwargs...) = section_loads_at_unit_density(panels, polars, alpha,
+        speed, direction, ForwardDiff.value(kinematic); pitch_rate, kwargs...)
+    (; cl, cd, cm, friction_drag, friction_span, force, moment) = at_unit_density(; velocity)
+    if !isnothing(velocity) && has_derivatives(kinematic)
+        # friction goes with Re^(-1/7)
+        growth = (kinematic / ForwardDiff.value(kinematic))^(1 / 7)
+        friction_force = force .- at_unit_density().force
+        force = force .+ scaled(friction_force, growth - 1)
+        friction_drag, friction_span =
+            scaled(friction_drag, growth), scaled(friction_span, growth)
+    end
+    return (; cl, cd, cm, friction_drag, friction_span, force=scaled(force, rho),
+        moment=scaled(moment, rho))
+end
+
+"[`section_loads`](@ref) in a fluid of density 1 and the given `viscosity`."
+function section_loads_at_unit_density(panels::PanelArrays{T}, polars, alpha, speed,
+        direction, viscosity; velocity=nothing, pitch_rate=nothing) where {T}
     n = panels.count
     scalars() = empty_pack(T, n)
     out = (cl=scalars(), cd=scalars(), cm=scalars(), friction_drag=scalars(),
@@ -462,7 +501,7 @@ function section_loads(panels::PanelArrays{T}, polars, alpha, speed, direction, 
     GC.@preserve out checked(@ccall library.vsm_make_section_loads(n::Cint,
         direction_count(T)::Cint, panels::Ptr{PanelPointers}, polars::Ptr{PolarPointers},
         alpha::Ptr{Cdouble}, speed::Ptr{Cdouble}, direction::Ptr{Cdouble},
-        along::Ptr{Cdouble}, pitching::Ptr{Cdouble}, rho::Cdouble, viscosity::Cdouble,
+        along::Ptr{Cdouble}, pitching::Ptr{Cdouble}, 1.0::Cdouble, viscosity::Cdouble,
         pointers::Ptr{LoadPointers})::Cint)
     return out
 end
@@ -491,9 +530,9 @@ function leg_forces(::Type{T}, leg, inflow, induced, circulation, rho) where {T}
     force = similar(leg)
     checked(@ccall library.vsm_leg_forces(size(circulation, 1)::Cint,
         direction_count(T)::Cint, leg::Ptr{Cdouble}, inflow::Ptr{Cdouble},
-        induced::Ptr{Cdouble}, circulation::Ptr{Cdouble}, rho::Cdouble,
+        induced::Ptr{Cdouble}, circulation::Ptr{Cdouble}, 1.0::Cdouble,
         force::Ptr{Cdouble})::Cint)
-    return force
+    return scaled(force, rho)
 end
 
 """
@@ -511,7 +550,7 @@ function trefftz_drag(panels::PanelArrays, inflow, circulation, rho)
 end
 
 """
-    cable_drag(end_1, end_2, diameter, inflow, cd, cf, rho) -> Matrix{Float64}
+    cable_drag(end_1, end_2, diameter, inflow, cd, cf, rho) -> Matrix
 
 Force (3 × n) [N] on cables between the points `end_1` and `end_2` (3 × n) in the `inflow`
 (3 × n) with the drag coefficient `cd` across them and the friction `cf` along them.
@@ -521,6 +560,6 @@ function cable_drag(end_1::Matrix{Float64}, end_2::Matrix{Float64},
     force = similar(end_1)
     checked(@ccall library.vsm_cable_drag(length(diameter)::Cint, end_1::Ptr{Cdouble},
         end_2::Ptr{Cdouble}, diameter::Ptr{Cdouble}, inflow::Ptr{Cdouble}, cd::Cdouble,
-        cf::Cdouble, rho::Cdouble, force::Ptr{Cdouble})::Cint)
-    return force
+        cf::Cdouble, 1.0::Cdouble, force::Ptr{Cdouble})::Cint)
+    return force .* rho
 end

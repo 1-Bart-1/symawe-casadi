@@ -18,13 +18,16 @@ const REFERENCE_POINT = [0.3, 0.0, -0.1]
 """
     solve_like_python(wing, va_vec, omega=zeros(3); body=(;), kwargs...)
 
-Solve `wing` to a residual that hides none of the digits compared.
+Solve `wing` to a residual that hides none of the digits compared, with the forces Python
+adds by default.
 """
-function solve_like_python(wing, va_vec, omega=zeros(3); body=(;), kwargs...)
+function solve_like_python(wing, va_vec, omega=zeros(3); body=(;), correct_aoa=true,
+        is_with_attached_trailed_force=true, kwargs...)
     body_aero = BodyAerodynamics([wing]; body...)
     set_va!(body_aero, va_vec, omega; reference_point=REFERENCE_POINT)
     solver = Solver(wing.n_panels, wing.n_unrefined_sections; rtol=1e-11,
-        max_iterations=50_000, reference_point=REFERENCE_POINT, kwargs...)
+        max_iterations=50_000, reference_point=REFERENCE_POINT, correct_aoa,
+        is_with_attached_trailed_force, kwargs...)
     return solve!(solver, body_aero; throw_on_fail=true)
 end
 
@@ -41,8 +44,12 @@ function test_against_python(sol::VSMSolution, name; rtol=1e-9)
     @test sol.gamma_distribution ≈ expected["gamma_distribution"] rtol = rtol
     @test sol.alpha_dist ≈ expected["alpha_at_ac"] rtol = rtol
     @test sol.f_body_3D ≈ table("F_distribution") rtol = rtol
-    @test sol.F_attached_trailed_distribution ≈
-          table("F_attached_trailed_distribution") rtol = rtol
+    if isempty(expected["F_attached_trailed_distribution"])
+        @test all(iszero, sol.F_attached_trailed_distribution)
+    else
+        @test sol.F_attached_trailed_distribution ≈
+              table("F_attached_trailed_distribution") rtol = rtol
+    end
     return nothing
 end
 
@@ -85,6 +92,11 @@ end
             "forces turned at the control points")
     end
 
+    plain = (; correct_aoa=false, is_with_attached_trailed_force=false)
+    @testset "plain forces" begin
+        test_against_python(solve_like_python(wing, turning...; plain...), "plain forces")
+    end
+
     @testset "bridle lines" begin
         bridle_lines = [([0.5, 1.0, -0.2], [0.3, 0.1, -4.0], 0.004),
             ([0.5, -1.0, -0.2], [0.3, -0.1, -4.0], 0.006)]
@@ -101,8 +113,10 @@ end
                 lei_poly_coeffs(0.1, 0.0))
         end
         refine!(plate)
-        sol = solve_like_python(plate, 10.0 .* [cosd(21), 0.0, sind(21)])
+        inflow = 10.0 .* [cosd(21), 0.0, sind(21)]
         # the two tabulate the polynomials at angles of their own
-        test_against_python(sol, "stalled plate"; rtol=3e-5)
+        test_against_python(solve_like_python(plate, inflow), "stalled plate"; rtol=3e-5)
+        test_against_python(solve_like_python(plate, inflow; plain...),
+            "stalled plate, plain forces"; rtol=3e-5)
     end
 end

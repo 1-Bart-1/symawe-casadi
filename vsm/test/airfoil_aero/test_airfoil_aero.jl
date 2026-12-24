@@ -4,8 +4,8 @@ using VortexStepMethod.AirfoilAero
 import VortexStepMethod
 using VortexStepMethod.AirfoilAero: KulfanParameters, LeastSquaresFit, ShrinkWrap,
                        shrink_wrap, fit_kulfan_parameters, kulfan_to_coordinates,
-                       neuralfoil_aero, class_function, bernstein_basis,
-                       leading_edge_basis, normalize_airfoil, crossing_panels
+                       neuralfoil_aero, contour_shape_matrix, normalize_airfoil,
+                       crossing_panels
 using VortexStepMethod: SectionAero, section_surface, read_section_aero
 using VortexStepMethod.AirfoilAero: write_section_aero, write_aero_matrix
 using VortexStepMethod: load_polar_data
@@ -49,7 +49,7 @@ end
     @testset "Fit to stations crowded into a narrow band stays airfoil-sized" begin
         spread = (1 .- cos.(range(0, pi, 121))) ./ 2
         crowded = vcat(0.0, range(0.30, 0.31, 118), 1.0)
-        surface(weights, xs) = class_function(xs) .* (bernstein_basis(xs, 7) * weights)
+        surface(weights, xs) = contour_shape_matrix(xs, 8) * weights
         y_upper = surface(fill(0.2, 8), crowded) .+ 0.005 .* sin.(40pi .* crowded)
         y_lower = surface(fill(-0.1, 8), spread)
         x = vcat(reverse(crowded), spread[2:end])

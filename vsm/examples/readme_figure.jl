@@ -1,4 +1,4 @@
-# Renders docs/TU_Delft_V3_Kite.png, the V3 kite figure shown in the README.
+# Renders docs/src/TU_Delft_V3_Kite.png, the V3 kite figure shown in the docs.
 using Pkg
 if Base.active_project() != joinpath(@__DIR__, "Project.toml")
     Pkg.activate(@__DIR__)
@@ -24,6 +24,6 @@ plot_combined_analysis(solver, body_aero, results;
     title="TU Delft V3 Kite",
     is_show=false,
     is_save=true,
-    save_path=joinpath(project_dir, "docs"),
+    save_path=joinpath(project_dir, "docs", "src"),
     data_type=".png",
 )

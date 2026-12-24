@@ -1834,7 +1834,7 @@ end
                   idxs=nothing, n_cols=3, is_show=true, is_save=false,
                   save_path=nothing, data_type=".png", show_title=true)
 
-Makie implementation of [`plot_airfoils`](@ref).
+Makie implementation of [`plot_airfoils`](@ref VortexStepMethod.ObjAdapter.plot_airfoils).
 
 With `overlay=false` each airfoil gets its own subplot; with `overlay=true` all
 airfoils are drawn on one axis coloured by section. By default (`overlay=nothing`)

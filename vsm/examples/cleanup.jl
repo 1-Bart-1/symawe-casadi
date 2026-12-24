@@ -1,13 +1,6 @@
-using Pkg
-if Base.active_project() != joinpath(@__DIR__, "Project.toml")
-    Pkg.activate(@__DIR__)
+# Delete what the examples generate from CAD meshes, so that they generate it anew.
+data_dir = joinpath(dirname(@__DIR__), "data")
+for generated in ("ram_air_kite/polars_xfoil", "ram_air_kite/polars_neuralfoil",
+        "TUDELFT_V3_KITE/generated_neuralfoil")
+    rm(joinpath(data_dir, generated); force=true, recursive=true)
 end
-# Delete the generated polars.
-# Useful if you want to benchmark the polar generation or if you have changed parameters.
-
-file1="data/ram_air_kite/ram_air_kite_foil_cl_polar.csv"
-file2="data/ram_air_kite/ram_air_kite_foil_cd_polar.csv"
-file3="data/ram_air_kite/ram_air_kite_foil_cm_polar.csv"
-isfile(file1) && rm(file1)
-isfile(file2) && rm(file2)
-isfile(file3) && rm(file3)

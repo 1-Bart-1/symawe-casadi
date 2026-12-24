@@ -34,17 +34,12 @@ struct KulfanBasis
     ridge::Float64
 end
 
-function KulfanBasis(; n_stations::Int=60, n_weights::Int=8, ridge::Real=1e-3)
-    n_stations > n_weights || throw(ArgumentError(
-        "KulfanBasis needs more stations than weights; got $n_stations and $n_weights."))
-    ridge >= 0 || throw(ArgumentError("KulfanBasis ridge must not be negative."))
-    theta = range(0, pi, n_stations)
-    x = @. (1 - cos(theta)) / 2
-    shape = class_function(x) .* bernstein_basis(x, n_weights - 1)
-    scale = maximum(svdvals(shape))^2
-    projection = iszero(ridge) ? pinv(shape) :
-        (shape' * shape + ridge * scale * I) \ shape'
-    return KulfanBasis(collect(x), projection, n_weights, Float64(ridge))
+function KulfanBasis(; n_stations::Int=60, n_weights::Int=NEURALFOIL_WEIGHTS,
+                     ridge::Real=1e-3)
+    x, projection = zeros(n_stations), zeros(n_weights, n_stations)
+    checked_input(@ccall library.vsm_deflection_basis(n_stations::Cint, n_weights::Cint,
+        ridge::Cdouble, x::Ptr{Cdouble}, projection::Ptr{Cdouble})::Cint)
+    return KulfanBasis(x, projection, n_weights, Float64(ridge))
 end
 
 """
@@ -127,8 +122,7 @@ chord_residual(basis::KulfanBasis, deflection::AbstractVector) =
 """
 function chord_residual!(residual::AbstractVector, basis::KulfanBasis,
                          deflection::AbstractVector)
-    offset, slope = chord_line(basis, deflection)
-    residual .= deflection .- (offset .+ slope .* basis.x)
+    remove_chord_line!(residual, basis, deflection)
     return residual
 end
 
@@ -140,13 +134,24 @@ the leading edge and `slope` is the chord rotation `atan(slope)` [rad] the calle
 its angle of attack, when the frame it measured the deflection in has not already
 absorbed it. It is the part [`chord_residual`](@ref) removes.
 """
-function chord_line(basis::KulfanBasis, deflection::AbstractVector)
-    length(deflection) == length(basis.x) || throw(ArgumentError(
+chord_line(basis::KulfanBasis, deflection::AbstractVector) =
+    remove_chord_line!(similar(basis.x), basis, deflection)
+
+"""
+    remove_chord_line!(residual, basis, deflection) -> (offset, slope)
+
+Fill `residual` with [`chord_residual`](@ref) and return the [`chord_line`](@ref) removed.
+"""
+function remove_chord_line!(residual::AbstractVector, basis::KulfanBasis,
+                            deflection::AbstractVector)
+    length(deflection) == length(residual) == length(basis.x) || throw(ArgumentError(
         "Deflection must be sampled on the basis' $(length(basis.x)) stations."))
-    span = basis.x[end] - basis.x[1]
-    abs(span) < eps() && return (deflection[1], 0.0)
-    slope = (deflection[end] - deflection[1]) / span
-    return (deflection[1] - slope * basis.x[1], slope)
+    offset, slope, written = Ref(0.0), Ref(0.0), dense(residual)
+    checked_input(@ccall library.vsm_chord_line(length(basis.x)::Cint,
+        basis.x::Ptr{Cdouble}, dense(deflection)::Ptr{Cdouble}, offset::Ptr{Cdouble},
+        slope::Ptr{Cdouble}, written::Ptr{Cdouble})::Cint)
+    write_back!(residual, written)
+    return (offset[], slope[])
 end
 
 deform_kulfan(basis::KulfanBasis, base::KulfanParameters,
@@ -172,14 +177,11 @@ function control_point_deflection(basis::KulfanBasis, fractions::AbstractVector,
     length(fractions) == length(deflections) || throw(ArgumentError(
         "control_point_deflection: $(length(fractions)) fractions for " *
         "$(length(deflections)) deflections."))
-    order = sortperm(collect(float.(fractions)))
-    knots = collect(float.(fractions))[order]
-    values = collect(float.(deflections))[order]
-    if length(knots) < 2
-        return fill(isempty(values) ? 0.0 : values[1], length(basis.x))
-    end
-    allunique(knots) || throw(ArgumentError(
-        "control_point_deflection: repeated chord fraction in $knots."))
-    interp = linear_interpolation(knots, values; extrapolation_bc=Flat())
-    return [interp(xi) for xi in basis.x]
+    resampled = zero(basis.x)
+    isempty(fractions) && return resampled
+    checked_input(@ccall library.vsm_resample_deflection(length(fractions)::Cint,
+        collect(Float64, fractions)::Ptr{Cdouble},
+        collect(Float64, deflections)::Ptr{Cdouble}, length(basis.x)::Cint,
+        basis.x::Ptr{Cdouble}, resampled::Ptr{Cdouble})::Cint)
+    return resampled
 end

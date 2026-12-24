@@ -94,6 +94,7 @@ def solve(wing, inflow, rates=None, body=None, **settings):
     return {name: np.asarray(values, dtype=float).tolist() for name, values in answer.items()}
 
 
+PLAIN = {"is_aoa_corrected": False, "is_with_attached_trailed_vortex_force": False}
 stalled = 10 * np.array([np.cos(np.deg2rad(21)), 0.0, np.sin(np.deg2rad(21))])
 reference = {
     **{
@@ -111,6 +112,7 @@ reference = {
     "forces turned at the control points": solve(
         swept_wing(), INFLOW, RATES, is_aoa_corrected=False
     ),
+    "plain forces": solve(swept_wing(), INFLOW, RATES, **PLAIN),
     "bridle lines": solve(swept_wing(), INFLOW, RATES, {"bridle_line_system": BRIDLE_LINES}),
     "elliptic wing": solve(
         elliptic_wing(),
@@ -120,6 +122,7 @@ reference = {
         is_with_attached_trailed_vortex_force=False,
     ),
     "stalled plate": solve(stalling_plate(), stalled),
+    "stalled plate, plain forces": solve(stalling_plate(), stalled, **PLAIN),
 }
 path = Path(__file__).parents[1] / "test" / "solver" / "python_reference.yaml"
 path.write_text(yaml.safe_dump(reference, default_flow_style=None, width=100))

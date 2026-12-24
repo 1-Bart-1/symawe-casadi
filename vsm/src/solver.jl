@@ -134,7 +134,7 @@ needed by `KiteModels.jl`.
     solver_status::SolverStatus = FAILURE
     gamma_converged::Bool = false
     F_attached_trailed_distribution::Matrix{T} = zeros(T, 3, 0)
-    bridle_line_forces::Matrix{Float64} = zeros(3, 0)
+    bridle_line_forces::Matrix{T} = zeros(T, 3, 0)
     bridle_line_midpoints::Matrix{Float64} = zeros(3, 0)
     drag_induced_trefftz::Float64 = NaN
 end
@@ -226,8 +226,9 @@ Both default to their [`SolverSettings`](@ref) values.
   [`InitialGammaDistribution`](@ref)
 - `use_gamma_prev`::Bool = true: start a solve handed no circulation from the previous
     solve's circulation, if that converged
-- `correct_aoa`::Bool = true: turn the forces of the `VSM` by the angle of attack at the
-    aerodynamic centres instead of the control points
+- `correct_aoa`::Bool = false: Turn the forces of the `VSM` by the angle of attack at the
+    aerodynamic centers instead of the control points, with what the bound vortex being
+    curved, swept or cut by oblique ribs induces there
 - `core_radius_fraction`::Float64 = 0.05: Bound vortex core cut-off, as a fraction of the
     filament length, following Damiani et al. (2019)
 - mu::Float64 = 1.81e-5: Dynamic viscosity [N·s/m²]
@@ -237,8 +238,9 @@ Both default to their [`SolverSettings`](@ref) values.
     increment `-(π/4) q̂` to each section, see: [`flow_curvature_cm`](@ref)
 - `is_with_viscous_drag_correction`::Bool = false: Add the spanwise-flow viscous drag
     and side force to each section, see: [`spanwise_flow_drag`](@ref)
-- `is_with_attached_trailed_force`::Bool = true: Add the force on the chordwise trailed
-    vortex segments bound to each panel, see: [`attached_trailed_loads`](@ref)
+- `is_with_attached_trailed_force`::Bool = false: Add the force on the chordwise vortex
+    segments between the bound vortex and the trailing edge, 3.5 % more lift on the TU Delft
+    V3 kite at 10°, see: [`attached_trailed_loads`](@ref)
 - `reference_point`::MVec3 = [0.0, 0.0, 0.0]: Moment reference point in body frame
 
 ## Solution
@@ -463,7 +465,6 @@ function calc_forces!(solver::Solver{P, U, T}, body_aero::BodyAerodynamics;
         reference_point=solver.reference_point, moment_frac=0.1) where {P, U, T}
     (; sol, lr, density) = solver
     (; panels) = body_aero
-    rho = without_derivatives("the air density", density)
     packed, polars = pack_panels(body_aero), map(polar_arrays, panels)
 
     for (i, panel) in enumerate(panels)
@@ -485,8 +486,7 @@ function calc_forces!(solver::Solver{P, U, T}, body_aero::BodyAerodynamics;
         sol.va_vec_dist .+ stack(k -> view(body_aero.AIC, :, :, k) * lr.gamma_new, 1:3))) :
         nothing
     loads = section_loads(packed, polars, pack(lr.alpha_dist), pack(lr.v_rel_dist),
-        pack(sol.alpha_dist), rho, without_derivatives("the viscosity", solver.mu);
-        velocity,
+        pack(sol.alpha_dist), density, solver.mu; velocity,
         pitch_rate=solver.flow_curvature ? pack(body_aero.pitch_rate_dist) : nothing)
     unpack!(sol.cl_dist, loads.cl)
     unpack!(sol.cd_dist, loads.cd .+ loads.friction_drag)
@@ -506,7 +506,7 @@ function calc_forces!(solver::Solver{P, U, T}, body_aero::BodyAerodynamics;
                 dot(moment, panel.y_airf)
     end
     if solver.is_with_attached_trailed_force
-        attached = attached_trailed_loads(body_aero, lr.gamma_new, rho,
+        attached = attached_trailed_loads(body_aero, lr.gamma_new, density,
             without_derivatives("the core radius", solver.core_radius_fraction),
             reference_point)
         sol.f_body_3D .+= attached.force
@@ -612,7 +612,7 @@ function calc_forces!(solver::Solver{P, U, T}, body_aero::BodyAerodynamics;
         end
     end
 
-    bridle = bridle_line_loads(body_aero, va_ref_vec, rho)
+    bridle = bridle_line_loads(body_aero, va_ref_vec, density)
     sol.bridle_line_forces, sol.bridle_line_midpoints = bridle.force, bridle.midpoint
     sol.force .= vec(sum(sol.f_body_3D; dims=2)) .+ vec(sum(bridle.force; dims=2))
     sol.moment .= vec(sum(sol.m_body_3D; dims=2))
@@ -808,7 +808,8 @@ function circulation_settings(solver::Solver, solver_type, relaxation_factor)
         unrelaxed=1, relaxation=relaxation_factor,
         patience=solver.stagnation_patience, improvement=solver.stagnation_rtol,
         viscosity=solver.is_with_artificial_viscosity ?
-            ForwardDiff.value(solver.artificial_viscosity_factor) : 0.0,
+            without_derivatives("the artificial viscosity",
+                solver.artificial_viscosity_factor) : 0.0,
         anderson_depth=solver.anderson_depth, anderson_mixing=solver.anderson_beta,
         pseudo_time_step=solver.newton_pseudo_time_step)
 end

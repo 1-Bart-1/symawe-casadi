@@ -13,13 +13,14 @@ const LEG_RATES = [0.1, 0.2, 0.3]
 """
     solve_wings(wings; va_vec=LEG_INFLOW, omega=LEG_RATES, body...)
 
-The solution of `wings` in one body, converged below the digits compared here.
+The solution of `wings` in one body with all forces on them, converged below the digits
+compared here.
 """
 function solve_wings(wings; va_vec=LEG_INFLOW, omega=LEG_RATES, body...)
     body_aero = BodyAerodynamics(wings; body...)
     set_va!(body_aero, va_vec, omega)
     solver = Solver(length(body_aero.panels), 5 * length(wings); rtol=1e-11,
-        max_iterations=50_000)
+        max_iterations=50_000, correct_aoa=true, is_with_attached_trailed_force=true)
     return solve!(solver, body_aero; throw_on_fail=true)
 end
 

@@ -178,14 +178,18 @@ Solver configuration, used within [`VSMSettings`](@ref).
 - `calc_only_f_and_gamma`: Leave the analysis fields of [`VSMSolution`](@ref) (`lift`,
     `cl`, their distributions, span and centers of pressure) at their last values
     (default `false`)
-- `correct_aoa`: Perform angle of attack correction (VSM model only)
-    (default `true`)
+- `correct_aoa`: Turn the forces of the `VSM` by the angle of attack at the aerodynamic
+    centers instead of the one at the control points the circulation is solved with. Adds
+    what the bound vortex being curved, swept or cut by oblique ribs induces there. The
+    circulation stays the same (default `false`)
 - `flow_curvature`: Add the thin-airfoil pitch-rate moment increment to each
     section (default `false`)
 - `is_with_viscous_drag_correction`: Add the spanwise-flow viscous drag and side
     force to each section (default `false`)
-- `is_with_attached_trailed_force`: Add the force on the chordwise trailed vortex
-    segments bound to each panel (default `true`)
+- `is_with_attached_trailed_force`: Add the force on the chordwise vortex segments
+    between the bound vortex and the trailing edge. A straight wing hardly has it below
+    stall; it adds 3.5 % to the lift of the TU Delft V3 kite at 10°. The Python package has
+    this and `correct_aoa` on (default `false`)
 """
 @with_kw mutable struct SolverSettings
     n_panels::Int64 = 40
@@ -212,10 +216,10 @@ Solver configuration, used within [`VSMSettings`](@ref).
     core_radius_fraction::Float64 = 0.05
     mu::Float64 = 1.81e-5                   # dynamic viscosity [N·s/m²]
     calc_only_f_and_gamma::Bool=false       # skip the analysis fields of VSMSolution
-    correct_aoa::Bool=true                  # perform aoa correction
+    correct_aoa::Bool=false                 # perform aoa correction
     flow_curvature::Bool=false              # thin-airfoil pitch-rate moment increment
     is_with_viscous_drag_correction::Bool=false # spanwise-flow viscous force (Gaunaa 2024)
-    is_with_attached_trailed_force::Bool=true # chordwise bound-vortex force (Gaunaa 2026)
+    is_with_attached_trailed_force::Bool=false # chordwise bound-vortex force (Gaunaa 2026)
 end
 
 """

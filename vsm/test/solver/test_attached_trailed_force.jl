@@ -42,11 +42,11 @@ function lift_and_oswald(wing, aspect_ratio, model, is_with_attached_trailed_for
 end
 
 @testset "Attached trailed vortex force" begin
-    @testset "defaults to on and follows the solver settings" begin
-        @test VortexStepMethod.SolverSettings().is_with_attached_trailed_force
-        @test Solver(4, 2).is_with_attached_trailed_force
-        settings = VortexStepMethod.SolverSettings(is_with_attached_trailed_force=false)
-        @test !solver_kwargs(settings).is_with_attached_trailed_force
+    @testset "defaults to off and follows the solver settings" begin
+        @test VortexStepMethod.SolverSettings().is_with_attached_trailed_force == false
+        @test Solver(4, 2).is_with_attached_trailed_force == false
+        settings = VortexStepMethod.SolverSettings(is_with_attached_trailed_force=true)
+        @test solver_kwargs(settings).is_with_attached_trailed_force
     end
 
     # Gaunaa, Li & Pirrung 2026 §5: without the force CL is ~2 % high on the curved wing.
@@ -72,7 +72,7 @@ end
         set_va!(body_aero, va_vec)
         reference_point = [0.1, 0.0, -0.2]
         solver_off = Solver(wing.n_panels, wing.n_unrefined_sections; use_gamma_prev=false,
-            reference_point, is_with_attached_trailed_force=false)
+            reference_point)
         solver_on = Solver(wing.n_panels, wing.n_unrefined_sections; use_gamma_prev=false,
             reference_point, is_with_attached_trailed_force=true)
         force_off = copy(solve!(solver_off, body_aero).f_body_3D)

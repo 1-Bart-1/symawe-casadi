@@ -97,65 +97,15 @@ clearance, bridging the crease with a `min_concave_radius` fillet. It runs for e
 """
 function deform_section(x, y, delta; crease_frac=0.9, thickness_frac=1.0,
                         flip_thickness_neg=true, wrap_method::ShrinkWrap=ShrinkWrap())
-    xd, yd = collect(float.(x)), collect(float.(y))
-    if !iszero(delta)
-        pivot = flip_thickness_neg && delta < 0 ? 1 - thickness_frac : thickness_frac
-        lower, upper = get_lower_upper(xd, yd, crease_frac)
-        turn_trailing_edge!(delta, xd, yd, lower, upper, crease_frac; thickness_frac=pivot)
-    end
-    rewrap = ShrinkWrap(; clearance=0.0,
-                        min_concave_radius=wrap_method.min_concave_radius,
-                        min_clearance=wrap_method.min_clearance,
-                        n_points=wrap_method.n_points,
-                        curvature_weight=wrap_method.curvature_weight)
-    xd, yd = shrink_wrap(xd, yd, rewrap)
-    kulfan = fit_kulfan_parameters(xd, yd, LeastSquaresFit())
-    return DeformedSection(kulfan, xd, yd)
-end
-
-"""
-    side_of_line(a, b, p)
-
-Twice the signed area of the triangle `a`, `b`, `p`: positive with `p` left of the
-line from `a` to `b`, negative right of it, zero on it.
-"""
-side_of_line(a, b, p) = (b[1] - a[1]) * (p[2] - a[2]) - (b[2] - a[2]) * (p[1] - a[1])
-
-"""
-    segments_cross(p, q, r, s) -> Bool
-
-Whether the segments `p`-`q` and `r`-`s` cross properly, each strictly separating
-the other's endpoints. Touching at an endpoint or lying along each other does not
-count, nor do segments whose coordinate extents do not overlap.
-"""
-segments_cross(p, q, r, s) =
-    extents_overlap(p[1], q[1], r[1], s[1]) && extents_overlap(p[2], q[2], r[2], s[2]) &&
-    side_of_line(p, q, r) * side_of_line(p, q, s) < 0 &&
-    side_of_line(r, s, p) * side_of_line(r, s, q) < 0
-
-"""
-    extents_overlap(a1, a2, b1, b2) -> Bool
-
-Whether the intervals spanned by `a1`, `a2` and by `b1`, `b2` overlap.
-"""
-extents_overlap(a1, a2, b1, b2) =
-    max(min(a1, a2), min(b1, b2)) <= min(max(a1, a2), max(b1, b2))
-
-"""
-    crossing_panels(x, y) -> Tuple{Int,Int} or nothing
-
-The first pair of non-neighbouring panels of the contour `(x, y)` that cross, or
-`nothing` when the contour is a simple closed curve. A contour that does not end on its
-first node is closed by a panel back to it, which carries the highest panel index.
-"""
-function crossing_panels(x, y)
-    nodes = collect(zip(x, y))
-    last(nodes) == first(nodes) || push!(nodes, first(nodes))
-    last_panel = length(nodes) - 1
-    for i in 1:last_panel, j in (i + 2):last_panel
-        segments_cross(nodes[i], nodes[i+1], nodes[j], nodes[j+1]) && return (i, j)
-    end
-    return nothing
+    x_out, y_out = wrapped_nodes(wrap_method)
+    deflection = DeflectionSettings(crease_frac, thickness_frac, flip_thickness_neg)
+    checked_input(@ccall library.vsm_deform_section(same_length(x, y)::Cint,
+        collect(Float64, x)::Ptr{Cdouble}, collect(Float64, y)::Ptr{Cdouble},
+        delta::Cdouble, deflection::Ref{DeflectionSettings},
+        library_settings(wrap_method)::Ref{ShrinkWrapSettings}, x_out::Ptr{Cdouble},
+        y_out::Ptr{Cdouble}, C_NULL::Ptr{Cdouble})::Cint)
+    warn_of_crossing(x_out, y_out)
+    return DeformedSection(fit_kulfan_parameters(x_out, y_out), x_out, y_out)
 end
 
 """
@@ -171,6 +121,7 @@ end
 
 """
     flat_plate_cf(xc, Re) -> Float64
+    flat_plate_cf(xc::Vector, Re) -> Vector{Float64}
 
 Approximate local skin-friction coefficient at chord fraction `xc` (0..1) for
 Reynolds number `Re` (`Re_x = Re·xc`), taking the larger of the two standard
@@ -180,7 +131,18 @@ e.g. White, *Viscous Fluid Flow*; Schlichting & Gersten, *Boundary-Layer Theory*
 A stand-in per-node `cf` for backends that do not expose one (NeuralFoil); XFoil
 returns the exact distribution via `bldump`.
 """
-function flat_plate_cf(xc, Re)
-    rex = max(Re * max(xc, 1e-3), 1.0)
-    return max(0.664 / sqrt(rex), 0.027 / rex^(1 / 7))
+flat_plate_cf(xc::Vector, Re) = flat_plate_cf!(similar(xc, Float64), xc, Re)
+flat_plate_cf(xc::Real, Re) = only(flat_plate_cf([Float64(xc)], Re))
+
+"""
+    flat_plate_cf!(cf, xc, Re) -> cf
+
+[`flat_plate_cf`](@ref) written into `cf`.
+"""
+function flat_plate_cf!(cf, xc, Re)
+    written = dense(cf)
+    checked_input(@ccall library.vsm_flat_plate_friction(same_length(cf, xc)::Cint,
+        dense(xc)::Ptr{Cdouble}, max(Re, floatmin())::Cdouble,
+        written::Ptr{Cdouble})::Cint)
+    return write_back!(cf, written)
 end

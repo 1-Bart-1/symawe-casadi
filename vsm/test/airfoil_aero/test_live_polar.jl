@@ -42,8 +42,7 @@ end
     camber = @. 0.05 * basis.x^2 * (1 - basis.x)
     deformed = deform_kulfan(basis, base, camber)
 
-    shape = AirfoilAero.class_function(basis.x) .*
-            AirfoilAero.bernstein_basis(basis.x, 7)
+    shape = contour_shape_matrix(basis.x, 8)
     for (weights, base_weights) in ((deformed.upper_weights, base.upper_weights),
                                     (deformed.lower_weights, base.lower_weights))
         residual = shape * (weights .- base_weights) .- camber
@@ -58,6 +57,29 @@ end
           (base.upper_weights .- base.lower_weights)
 
     @test_throws ArgumentError deform_kulfan(basis, base, camber[1:end-1])
+end
+
+@testset "Numbers of any kind and spacing in memory reach the library as they are" begin
+    basis = KulfanBasis()
+    base = KulfanParameters(fill(0.15, 8), fill(-0.05, 8), 0.0, 0.0)
+    camber = @. 0.05 * basis.x^2 * (1 - basis.x)
+    expected = deform_kulfan(basis, base, camber).upper_weights
+    by_row = permutedims([camber zero(camber)])
+    @test deform_kulfan(basis, base, view(by_row, 1, :)).upper_weights == expected
+    @test deform_kulfan(basis, base, Float32.(camber)).upper_weights ≈ expected rtol = 1e-6
+    residual = fill(NaN, 2, length(camber))
+    AirfoilAero.chord_residual!(view(residual, 2, :), basis, camber)
+    @test residual[2, :] == chord_residual(basis, camber) && all(isnan, residual[1, :])
+    @test AirfoilAero.flat_plate_cf(Float32[0.25, 0.5], 1e6) ==
+          AirfoilAero.flat_plate_cf([0.25, 0.5], 1e6)
+
+    x, y = kulfan_to_coordinates(base)
+    expected_x, expected_y = copy(x), copy(y)
+    turn_trailing_edge!(0.1, expected_x, expected_y, -0.01, 0.05, 0.7; thickness_frac=1.0)
+    contour = permutedims([x y])
+    turn_trailing_edge!(0.1, view(contour, 1, :), view(contour, 2, :), -0.01, 0.05, 0.7;
+        thickness_frac=1.0)
+    @test contour == permutedims([expected_x expected_y])
 end
 
 @testset "an unrepresentable chord line is removed, not projected" begin
@@ -196,10 +218,11 @@ end
     @test 0.0 < confidence <= 1.0
     @test all(p -> p.aero_model == POLAR_VECTORS, panels)
 
-    # Every sample is the network's own answer, not a fit through it.
+    # Every sample is the network's own answer, not a fit through it. The network works in
+    # single precision and rounds differently with the number of cases it is given at once.
     for (k, offset) in enumerate(live.settings.offsets)
         @test calculate_cl(panels[1], deg2rad(6.0) + offset) ≈
-              neuralfoil_aero(base, 6.0 + rad2deg(offset), 3e6).CL[1] rtol = 1e-6
+              neuralfoil_aero(base, 6.0 + rad2deg(offset), 3e6).CL[1] atol = 2e-6
     end
     # And between them it tracks a direct sweep. Two bounds, because they are two
     # different claims: away from the knee the polar is nearly straight and the
@@ -284,7 +307,7 @@ end
     solver = NeuralFoilSolver(; model_size="large", n_crit=settings.n_crit)
     section = analyze_section(solver, DeformedSection(base, contour_x, contour_y),
         deg2rad(6.0), 3e6)
-    @test cp[1] ≈ section.cp rtol = 1e-8
+    @test maximum(abs, cp[1] .- section.cp) < 5e-6   # single precision, as above
 
     # Suction over the upper surface, pressure under the lower one.
     @test minimum(cp[1][1:leading_edge]) < -0.5

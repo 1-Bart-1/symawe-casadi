@@ -106,8 +106,7 @@ end
         body_aero, solver = trimmable_wing(-0.05; reference_point=[1.0, 0.0, 0.0])
         trim = only(trim_angle(solver, body_aero, beta, va))
         trim_coeffs = coeffs_at_angles(solver, body_aero, trim.alpha, beta, va)
-        # `alpha` is found to 1e-5 rad
-        @test abs(trim_coeffs[5]) < 1e-5 * trim.dCMy_dalpha
+        @test abs(trim_coeffs[5]) < 1e-5
         @test trim.dCMy_dalpha > 0
     end
 
