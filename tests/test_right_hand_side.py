@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 from scipy.integrate import solve_ivp
+from scipy.spatial.transform import Rotation
 
 from symawe_casadi import Model
 from test_flaps import CIRCULATION
@@ -8,9 +9,17 @@ from test_properties import SYSTEMS, in_motion, moved, tube
 
 
 def model_of(which):
+    """A model of one of the systems in motion, the wing's circulation solved."""
     winged = "wing" in which
     model = Model(SYSTEMS[which](), CIRCULATION if winged else None)
-    model.start(moved(model))
+    x = moved(model)
+    if "tied" in model.names("x.pos"):  # off the kink of a line at its rest length
+        model.row(x, "x.pos", "tied")[2] += 1e-3
+    if "aft" in model.names("x.body_quat"):  # off the node of the polars at no deflection
+        quat = model.row(x, "x.body_quat", "aft")
+        turned = Rotation.from_quat(quat, scalar_first=True) * Rotation.from_rotvec([0, 0.03, 0])
+        quat[:] = turned.as_quat(scalar_first=True)
+    model.start(x)
     return model
 
 
