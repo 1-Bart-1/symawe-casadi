@@ -152,4 +152,3 @@ def test_the_frame_along_a_line_has_its_other_axis_toward_the_reference(frame_of
     np.testing.assert_allclose(frame_quaternion([1, 0, 0], [0, 0, 2]), [1, 0, 0, 0], atol=1e-15)
     with pytest.raises(LibraryError, match="not along it"):
         frame_of(x_dir, -2 * x_dir)
-
