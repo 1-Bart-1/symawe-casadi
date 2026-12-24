@@ -91,7 +91,7 @@ end
 
 version(system::System) = getfield(system, :version)
 Base.getproperty(system::System, name::Symbol) = component_property(system, name)
-Base.propertynames(::System) = (KINDS..., :environment, :wing)
+Base.propertynames(::System) = (KINDS..., :environment, :wings, :wing)
 
 """
     read_system(structure, settings; conditions=nothing, strict=true, aero_geometry=nothing,

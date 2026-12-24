@@ -64,11 +64,12 @@ columns:
       unit: "-"
       value: {type: boolean, default: false}
     wing_idx:
-      description: The wing whose frame damps the point. A model has one wing.
+      description: >
+        The wing that the point is a point of, whose frame damps it. Without it that is the wing
+        of the station it is on or of the body it rides, else the wing it hangs from.
       unit: "-"
       value: {$ref: "#/definitions/name"}
       reference: wings
-      read: false
     anchor_b:
       description: Place of the point in its body's frame, which its position gives here.
       unit: m

@@ -442,6 +442,7 @@ private:
             if (Value body = at("body"); body.given() && !of_wings.contains(body.text()))
                 point.body = find(body_index, body);
             if (Value tube = at("tube"); tube.given()) point.tube = find(tube_index, tube);
+            if (Value wing = at("wing_idx"); wing.given()) point.wing = find(wing_index, wing);
             system.points.push_back(point);
         }
     }

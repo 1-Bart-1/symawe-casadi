@@ -106,11 +106,17 @@ def ribbed_mesh(n_panels=6, alpha=np.radians(np.arange(-30.0, 31.0, 2.0)), delta
     return mesh if delta is None else {**mesh, "delta": list(delta)}
 
 
-def ribbed_wing(turned, mesh, fractions=(0.0, 0.6), heights=(0.0, 0.0), wind=(12.0, 1.0, 2.0),
-                stations=(), bodies=(), conditions=None, chord=1.2, **wing):
-    """A rectangular wing of free points: ribs with a point at each of the `fractions` of the
-    chord, at `heights` [chords] off it, and one at the trailing edge, and a mast for the frame's
-    z. `wind` is in the wing's frame."""
+def ribbed_wing(turned, mesh, wind=(12.0, 1.0, 2.0), conditions=None, **kite):
+    """The system of a `ribbed_kite` with a `mesh`, in a `wind` that is in the wing's frame."""
+    return system_of(turned.apply(wind), {"mesh": mesh, **(conditions or {})},
+                     **ribbed_kite(turned, **kite))
+
+
+def ribbed_kite(turned, fractions=(0.0, 0.6), heights=(0.0, 0.0), stations=(), bodies=(),
+                chord=1.2, **wing):
+    """The blocks of a rectangular wing of free points: ribs with a point at each of the
+    `fractions` of the chord, at `heights` [chords] off it, and one at the trailing edge, and a
+    mast for the frame's z."""
     ribs = [dict(name=f"rib{k}_{'te' if j == len(fractions) else j}", fixed=False, extra_mass=1.0,
                  pos_ENU=(HIGH + turned.apply([x * chord, y, z * chord])).tolist())
             for k, y in enumerate(RIBS)
@@ -118,8 +124,7 @@ def ribbed_wing(turned, mesh, fractions=(0.0, 0.6), heights=(0.0, 0.0), wind=(12
     ribs.append(dict(name="mast", fixed=False, extra_mass=1.0,
                      pos_ENU=(HIGH + turned.apply([0, 0, 0.5])).tolist()))
     blocks = dict(spanwise_stations=list(stations), bodies=list(bodies))
-    return system_of(
-        turned.apply(wind), {"mesh": mesh, **(conditions or {})},
+    return dict(
         points=[dict(name="ground", pos_ENU=[0, 0, 0], fixed=True, extra_mass=0.0),
                 dict(name="tied", pos_ENU=[0, 0, 1.0], fixed=False, extra_mass=1.0), *ribs],
         materials=[dict(name="line", law="linear",

@@ -1,0 +1,265 @@
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+from scipy.spatial.transform import Rotation
+
+from conftest import SETTINGS, ribbed_kite, ribbed_mesh, structure_of
+from documents import definition, load, rows
+from symawe_casadi import LibraryError, Model, System, VortexSettings
+from symawe_casadi.system import read_text
+from v3_run import STATE, V3_VSM, read_flight, run_file
+
+RUN = Path(__file__).parent / "data" / "v3"
+CIRCULATION = VortexSettings(relaxation=0.01, rtol=1e-12, max_iterations=20000)
+FAR = np.array([300.0, 2000.0, 0.0])
+"Between two kites [m], so that neither is in the other's place"
+
+
+def references(block):
+    """The columns of a `block` that name rows of other blocks than the materials."""
+    own = definition("structure_columns")
+    named = {**own["references"].get(block, {}),
+             **{header: column["reference"] for header, column in own["columns"][block].items()
+                if "reference" in column}}
+    return {header for header, target in named.items() if target != "materials"} | {"name"}
+
+
+def named_again(value, suffix):
+    """A name, or the names in lists, with a `suffix`."""
+    if isinstance(value, list):
+        return [named_again(item, suffix) for item in value]
+    return value + suffix if isinstance(value, str) else value
+
+
+def beside(blocks, shift=FAR, suffix="_b"):
+    """The rows of the `blocks` of a kite again, a `shift` [m] away and named with a `suffix`,
+    of the same materials."""
+    def again(block, header, value):
+        if header in references(block):
+            return named_again(value, suffix)
+        return (np.add(value, shift)).tolist() if header == "pos_ENU" else value
+    return {block: of_block if block == "materials" else
+            [{header: again(block, header, value) for header, value in row.items()}
+             for row in of_block]
+            for block, of_block in blocks.items()}
+
+
+def together(*kites):
+    """The blocks of several kites as those of one system, a material of a name once."""
+    blocks = {block: [row for kite in kites for row in kite.get(block, [])]
+              for block in dict.fromkeys(block for kite in kites for block in kite)}
+    materials = {row["name"]: row for row in blocks.get("materials", [])}
+    return {**blocks, "materials": list(materials.values())}
+
+
+def mesh_again(mesh, suffix="_b"):
+    return {**mesh, **{edge: named_again(mesh[edge], suffix) for edge in ("strut_le", "strut_te")}}
+
+
+def system_of_kites(kites, meshes, settings, **conditions):
+    return System(json.dumps(structure_of(**together(*kites))), settings,
+                  json.dumps({**conditions, "mesh": meshes}))
+
+
+def own_rows(whole, alone, field):
+    """The rows of a `field` of the model `whole` that belong to the components of `alone`."""
+    return [whole.names(field).index(name) for name in alone.names(field)]
+
+
+def state_fields(model):
+    return [field for field in model.fields if field.startswith("x.")]
+
+
+def put_together(whole, alones, vectors, prefix):
+    """The state, or with the prefix `p.` the parameters, of the model `whole` of several kites,
+    where each kite has those `vectors` of the models `alones` of it alone."""
+    joined = whole.state() if prefix == "x." else whole.parameters()
+    for alone, vector in zip(alones, vectors):
+        for field in (name for name in alone.fields if name.startswith(prefix)):
+            try:
+                rows_of_kite = own_rows(whole, alone, field)
+            except LibraryError:  # of panels, which have no names: the model solves them
+                continue
+            whole.part(joined, field)[rows_of_kite] = alone.part(vector, field)
+    return joined
+
+
+def assert_alike(whole, alones, of_whole, of_alones, fields, rtol=1e-9, atol=1e-9):
+    """Each kite has in `of_whole`, a vector or the fields of the model `whole`, what it has
+    alone."""
+    for alone, of_alone in zip(alones, of_alones):
+        for field in fields:
+            if isinstance(of_whole, dict):
+                found, expected = of_whole[field], of_alone[field]
+            else:
+                found, expected = whole.part(of_whole, field), alone.part(of_alone, field)
+            np.testing.assert_allclose(found[own_rows(whole, alone, field)], expected,
+                                       rtol=rtol, atol=atol, err_msg=field)
+
+
+def v3_kites():
+    document = load(read_text(run_file(RUN, "v3_structure.yml")))
+    blocks = {block: rows(document, block) for block in document if block != "metadata"}
+    return blocks, beside(blocks)
+
+
+@pytest.fixture(scope="module")
+def v3_pair():
+    """The V3 kite twice in one system, and each of the two alone."""
+    conditions = json.loads(read_text(run_file(RUN, "v3_conditions.json")))
+    mesh = conditions.pop("mesh")
+    brake = conditions.pop("winch_brake")
+    settings = read_text(run_file(RUN, "v3_settings.yml"))
+    kites, meshes = v3_kites(), [mesh, mesh_again(mesh)]
+    alones = [Model(system_of_kites([kite], [own], settings, winch_brake=brake, **conditions),
+                    V3_VSM) for kite, own in zip(kites, meshes)]
+    whole = Model(system_of_kites(kites, meshes, settings, winch_brake=brake * 2, **conditions),
+                  V3_VSM)
+    return whole, alones
+
+
+def logged(alones, flight, step=250):
+    """The state and parameters of each of two kites alone that the `flight` of the first logged
+    at a `step`."""
+    states, parameters = [], []
+    for alone, shift in zip(alones, (0, FAR)):
+        parts = {key: flight[key][step] for key in STATE}
+        parts["pos"] = (parts["pos"] + shift)[alone.free_points]
+        parts["vel"] = parts["vel"][alone.free_points]
+        states.append(alone.state(**parts))
+        parameters.append(alone.parameters(rest_length=flight["rest_length"][step]))
+    return states, parameters
+
+
+def test_two_kites_far_apart_fly_as_each_does_alone(v3_pair):
+    whole, alones = v3_pair
+    states, parameters = logged(alones, read_flight(RUN))
+    x = put_together(whole, alones, states, "x.")
+    p = put_together(whole, alones, parameters, "p.")
+    assert_alike(whole, alones, whole.rate(x, p),
+                 [alone.rate(*at) for alone, at in zip(alones, zip(states, parameters))],
+                 state_fields(whole))
+    fields = ["elevation", "azimuth", "heading", "angle_of_attack", "aero_force_b",
+              "aero_moment_b", "tether_force", "winch_force"]
+    for model, start in zip((whole, *alones), (x, *states)):
+        model.start(start, 1e-9, 1e-9)
+    for _ in range(10):
+        x = whole.step(p, 0.05)
+        states = [alone.step(own, 0.05) for alone, own in zip(alones, parameters)]
+    assert_alike(whole, alones, x, states, state_fields(whole), rtol=1e-6, atol=1e-6)
+    assert_alike(whole, alones, whole.evaluate(x, p, *fields),
+                 [alone.evaluate(state, own, *fields)
+                  for alone, state, own in zip(alones, states, parameters)],
+                 fields, rtol=1e-6, atol=1e-6)
+    forces = whole.evaluate(x, p, "aero_force_b")["aero_force_b"]
+    assert forces.shape == (2, 3) and np.linalg.norm(forces[0]) > 100
+
+
+def bob(damping):
+    """A mass hanging from the middle rib of a `ribbed_kite`, damped against its wing."""
+    return dict(points=[dict(name="bob", extra_mass=2.0, pos_ENU=[3.0, 4.0, 98.0],
+                             body_frame_damping=damping)],
+                segments=[dict(name="bridle", points=["rib1_0", "bob"], rest_length=2.0,
+                               diameter=0.002, material="line")])
+
+
+def unlike_kites(**second):
+    """Two kites that differ in their chord, panels, polars and in how they hold their loads, a
+    mass hanging from each, and their meshes."""
+    turned = Rotation.from_euler("zyx", [20, -10, 5], degrees=True)
+    def steeper(alpha):
+        return 4.0 * np.sin(alpha) + 0.3, 0.05 + alpha**2, -0.1 + 0 * alpha
+    kites = [together(ribbed_kite(turned), bob([4.0, 0.0, 1.0])),
+             beside(together(ribbed_kite(turned, chord=0.8, **second), bob(2.5)))]
+    return kites, [ribbed_mesh(), mesh_again(ribbed_mesh(n_panels=4, coefficients=steeper))]
+
+
+def models_of(kites, meshes, wind=(11.0, 1.5, 2.0)):
+    """The model of some kites in one system, and of each alone."""
+    settings = json.dumps({**SETTINGS, "environment": {**SETTINGS["environment"],
+                                                       "wind_vec": list(wind)}})
+    alones = [Model(system_of_kites([kite], [mesh], settings), CIRCULATION)
+              for kite, mesh in zip(kites, meshes)]
+    return Model(system_of_kites(kites, meshes, settings), CIRCULATION), alones
+
+
+@pytest.mark.parametrize("second", [{}, {"aero_mode": "direct"}])
+def test_two_unlike_kites_each_keep_their_own_loads_and_damping(second):
+    whole, alones = models_of(*unlike_kites(**second))
+    noise = np.random.default_rng(3)
+    states = [alone.state() for alone in alones]
+    for alone, state in zip(alones, states):
+        alone.part(state, "x.vel")[:] += noise.standard_normal(alone.shape("x.vel"))
+    parameters = [alone.parameters() for alone in alones]
+    x = put_together(whole, alones, states, "x.")
+    p = put_together(whole, alones, parameters, "p.")
+    fields = ["aero_force_b", "aero_moment_b", "force", "deceleration", "angle_of_attack"]
+    of_whole = whole.evaluate(x, p, *fields)
+    of_alones = [alone.evaluate(*at, *fields) for alone, at in zip(alones, zip(states, parameters))]
+    assert_alike(whole, alones, of_whole, of_alones, fields)
+    assert_alike(whole, alones, whole.rate(x, p),
+                 [alone.rate(*at) for alone, at in zip(alones, zip(states, parameters))],
+                 state_fields(whole))
+    assert [wing.name for wing in whole.system.wings] == ["wing", "wing_b"]
+    assert whole.system.wings["wing_b"].induced_vel.shape == (4, 3)
+    loads = np.linalg.norm(of_whole["aero_force_b"], axis=1)
+    assert loads.min() > 1 and abs(loads[0] - loads[1]) > 0.2 * loads.max()
+    damped = [np.linalg.norm(of["deceleration"][alone.names("deceleration").index(name)])
+              for of, alone, name in zip(of_alones, alones, ("bob", "bob_b"))]
+    assert min(damped) > 0.1
+
+
+def test_a_linearized_model_of_two_kites_answers_as_finite_differences_do():
+    whole, alones = models_of(*unlike_kites(aero_mode="direct"))
+    x, p = whole.state(), whole.parameters()
+    dx, dp = np.zeros_like(x), np.zeros_like(p)
+    noise = np.random.default_rng(5)
+    whole.part(dx, "x.vel")[:] = noise.standard_normal(whole.shape("x.vel"))
+    whole.part(dp, "p.wind_ground")[:] = noise.standard_normal(3)
+    by_state, by_parameters = whole.linearize(x, p)
+    for change, matrix in (((dx, 0 * dp), by_state), ((0 * dx, dp), by_parameters)):
+        ahead, behind = (whole.rate(x + sign * change[0], p + sign * change[1])
+                         for sign in (1e-6, -1e-6))
+        expected = (ahead - behind) / 2e-6
+        found = matrix @ change[matrix is by_parameters]
+        assert np.abs(found - expected).max() < 1e-5 * np.abs(expected).max()
+
+
+def test_a_damped_point_that_hangs_from_no_wing_or_from_two_is_refused():
+    kites, meshes = unlike_kites()
+    loose = together(kites[0], dict(points=[dict(name="loose", pos_ENU=[0, 0, 5.0],
+                                                 extra_mass=1.0, body_frame_damping=1.0)]))
+    with pytest.raises(LibraryError, match="loose is damped .* hangs from none or several"):
+        models_of([loose, kites[1]], meshes)
+    tied = dict(segments=[dict(name="between", points=["bob", "bob_b"], rest_length=2000.0,
+                               diameter=0.002, material="line")])
+    with pytest.raises(LibraryError, match="bob is damped .* hangs from none or several"):
+        models_of([*kites, tied], meshes)
+
+
+def test_a_body_is_damped_against_the_wing_it_names():
+    kites, meshes = unlike_kites()
+    def with_body(kite, wing):
+        body = dict(name="pod", pos_ENU=[1.0, 2.0, 50.0], Q_KA2ENU=[1, 0, 0, 0], extra_mass=3.0,
+                    extra_inertia_KA=np.eye(3).tolist(), body_frame_damping=[1.0, 2.0, 3.0],
+                    angular_damping=0.5, wing=wing)
+        return together(kite, dict(bodies=[body]))
+    rates = {}
+    for wing, kite in (("wing", 0), ("wing_b", 1)):
+        whole, alones = models_of([with_body(kites[0], wing), kites[1]] if kite == 0 else
+                                  [kites[0], with_body(kites[1], wing)], meshes)
+        noise = np.random.default_rng(7)
+        states = [alone.state() for alone in alones]
+        for alone, state in zip(alones, states):
+            for field in ("x.vel", "x.body_vel", "x.body_omega"):
+                alone.part(state, field)[:] += noise.standard_normal(alone.shape(field))
+        x = put_together(whole, alones, states, "x.")
+        rate = whole.rate(x, whole.parameters())
+        expected = alones[kite].rate(states[kite], alones[kite].parameters())
+        for field in ("x.body_vel", "x.body_omega"):
+            np.testing.assert_allclose(whole.part(rate, field), alones[kite].part(expected, field),
+                                       rtol=1e-9, atol=1e-9)
+            rates[wing, field] = whole.part(rate, field)
+    assert np.abs(rates["wing", "x.body_vel"] - rates["wing_b", "x.body_vel"]).max() > 0.1

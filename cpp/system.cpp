@@ -180,8 +180,10 @@ std::vector<int> wing_points(const KiteSystem &system, int index) {
             points.insert(edge->begin(), edge->end());
     for (const Station &station : system.stations)
         if (station.wing == index) points.insert(station.points.begin(), station.points.end());
-    for (size_t k = 0; k < system.points.size(); k++)
-        if (wing.body >= 0 && system.points[k].body == wing.body) points.insert(k);
+    for (size_t k = 0; k < system.points.size(); k++) {
+        const Point &point = system.points[k];
+        if (point.wing == index || (wing.body >= 0 && point.body == wing.body)) points.insert(k);
+    }
     return {points.begin(), points.end()};
 }
 

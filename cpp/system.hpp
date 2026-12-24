@@ -82,6 +82,7 @@ struct Point {
     int body = -1; ///< body the point rides rigidly, where it is placed
     int tube = -1; ///< tube whose deflected centreline it rides, where it is placed
     int station = -1; ///< station of a rigid wing it turns with, besides riding its body
+    int wing = -1;    ///< wing it is a point of, where it says so itself
 
     /// Whether the point moves on its own, with a state of its own.
     bool free() const { return !fixed && body < 0 && tube < 0; }
@@ -425,8 +426,8 @@ void split_tubes(KiteSystem &system, int n_parts);
 /// their points stay, and every segment has line drag.
 void remove_wing(KiteSystem &system);
 
-/// The points of the wing `index`: those of its frame, stations and struts, and those riding its
-/// body.
+/// The points of the wing `index`: those that say so, those of its frame, stations and struts,
+/// and those riding its body.
 std::vector<int> wing_points(const KiteSystem &system, int index);
 
 /// The wing whose frame damps each point, or -1 for none: the wing it is a point of or rides

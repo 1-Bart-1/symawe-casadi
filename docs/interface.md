@@ -93,7 +93,7 @@ The fields `c.*` are further numbers that may change between steps, to which `li
 
 ## Numbers in place
 
-`model.system.segments["kcu"].unit_stiffness = 5e4` changes the number that the next step reads, in the model's own memory: nothing is built again and nothing is copied. A component is found by its index, from 0 in Python and from 1 in Julia, or by its name, among the `points`, `segments`, `pulleys`, `tethers`, `winches`, `bodies`, `tubes`, `stations` and `flaps`; the `environment` and the `wing` are one each. A vector reads as an array over the same memory, so `model.system.points[0].pos[2] += 1` works too, and it keeps the model alive.
+`model.system.segments["kcu"].unit_stiffness = 5e4` changes the number that the next step reads, in the model's own memory: nothing is built again and nothing is copied. A component is found by its index, from 0 in Python and from 1 in Julia, or by its name, among the `points`, `segments`, `pulleys`, `tethers`, `winches`, `bodies`, `tubes`, `stations` and `flaps`; the `environment` is one, the `wings` are a list, and the `wing` is the first of them. A vector reads as an array over the same memory, so `model.system.points[0].pos[2] += 1` works too, and it keeps the model alive.
 
 - The parameters `p.*` and constants `c.*` above are properties under their names without the prefix and the kind: `p.winch_drum_radius` is `winches[...].drum_radius`. So is the state: `pos` and `vel` of free points, `first_length` and `vel` of pulleys, `length` of tethers, `vel` of winches, `pos`, `vel`, `quat` and `omega_b` of bodies, `twist` and `twist_vel` of turning stations, and the wing's `wake_lag`. A quaternion is to be of unit length.
 - What the model works out from them is read the same way, at the state the flight is at, with the circulation solved there: `tension`, `length` and `wind` of segments; `acc`, `force`, `mass`, `rho` and `wind` of points; `total_mass`, `acc` and loads of bodies; the wing's `elevation`, `heading`, `angle_of_attack`, `aero_force_b` and more. It cannot be set. `property_names` lists all of a kind.
@@ -238,6 +238,16 @@ A row of `spanwise_stations` of `type: KINEMATIC` on a wing of points is a flap.
 
 A mesh with a list `delta` [rad] has polars over the angle of attack and the deflection: `cl`, `cd` and `cm` then hold, for every panel and angle of attack, a list over `delta`. Each panel reads them at the deflection of the flap nearest to it along the span.
 
+## Several wings
+
+A system may have several rows of `wings`. A station and a canopy face name theirs in the column `wing`, a point may in `wing_idx`, and a body may in `wing`. Each wing has its own frame, aerodynamics, circulation and outputs: a field of a wing, such as `elevation` or `aero_force_b`, has a row for each, and the fields of panels, sections and struts hold those of all wings, one wing after the other, as do `p.induced_vel` and `p.chord_weight`. The wings do not induce velocity on each other.
+
+A free point with `body_frame_damping` is damped against the frame of its own wing, or of the one wing it hangs from: the wing reached over segments and free points that are not held, as in SymbolicAWEModels.jl. One that hangs from none, or from several, is refused. A body is damped against the wing it names, else the wing it is the body of, else the only wing; with several wings and none named it is damped in its own axes against the ground.
+
+A wing's `elevation`, `azimuth` and the other outputs are taken about the point of the winch that its lines lead to, else about the fixed point they lead to, else about the origin. So a kite on a fixed tether end needs no winch.
+
+`aero_mode: pressure` and `use_live_polars` fly a system of one wing, and are refused with more. A plate's angle of attack is the field `plate_alpha`.
+
 ## The mesh of a wing from its files
 
 Where the conditions give no `mesh`, a wing that flies by panels gets one from an `aero_geometry` and `vsm_settings`: those named to `read_system` or `add_mesh`, or in the project file. A given mesh wins, so a recorded flight is replayed on its own. The `aero_geometry` wins over the `geometry_file` or `obj_file` of the settings, which is looked for relative to these and then beside them.
@@ -255,7 +265,7 @@ An aerodynamic geometry in YAML has a table `wing_sections`, with `airfoil_id` a
 
 With `dat_file`, `cp_file` and `cf_file` an airfoil also has the pressure and friction that `aero_mode: pressure` spreads and that `use_live_polars` starts from. `masure_regression` is refused, since its models can be read by Python only.
 
-Of the settings the first of `wings` counts: `n_panels`, `spanwise_panel_distribution` (`LINEAR`, `COSINE`, `SPLIT_PROVIDED`, `BILLOWING` with `billowing_percentage`, or `UNCHANGED`), `use_prior_polar`, `crease_frac`, and the blocks `airfoil` and `mesh`.
+Of the settings a wing takes the entry of `wings` at its own place, or the first where there are fewer: `n_panels`, `spanwise_panel_distribution` (`LINEAR`, `COSINE`, `SPLIT_PROVIDED`, `BILLOWING` with `billowing_percentage`, or `UNCHANGED`), `use_prior_polar`, `crease_frac`, and the blocks `airfoil` and `mesh`.
 
 A wing of points has a strut at each station, from its foremost to its rearmost point, and stations run from +y to -y. The panels are laid between the struts as the structure places them, and each edge of a panel moves with the two struts beside it. If the geometry has as many sections as there are struts, each strut has the airfoil of its section. If it has others, or with `use_prior_polar: true`, the airfoils are laid over the span as the geometry has them; without that setting other numbers are refused. A rigid wing has its panels where the geometry has them.
 
@@ -290,7 +300,7 @@ The third document of `read_system` holds what belongs to a run instead of the s
 | `wind_field` | `profile`, or `per_point` for a wind of each point's own |
 | `g` | gravity [m/s²] |
 | `winch_brake` | whether each winch is held |
-| `mesh` | the wing's aerodynamic mesh, with `delta` its polars over the flaps' deflection, with `surface` the pressure on its struts' sections |
+| `mesh` | the wing's aerodynamic mesh, or a list of one for each wing, with `delta` its polars over the flaps' deflection, with `surface` the pressure on its struts' sections |
 | `aero_mode` | `continuous`: the panels' forces follow the motion; `direct`: they are held in the wing's frame over each step; `pressure`: each is spread over the chord as the pressure is; `linearized`: a rigid wing's coefficients are linear over each step; `plate`: a plate at every station; `none`. A wing may give its own in a column of this name. Without either it is `continuous`, the better model, where SymbolicAWEModels.jl has `direct` for a wing of points and `linearized` for a rigid one |
 | `unsteady` | a map of what the wing's motion adds: `wagner`, whether its circulation lags its angle of attack, with `wagner_gains` and `wagner_rates`; `apparent_mass`, the share of the air its panels carry along as flat plates that is added to its points; `flow_curvature`, whether a pitching section has the moment of a curved flow |
 

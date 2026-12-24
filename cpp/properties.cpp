@@ -225,7 +225,7 @@ const Rows &rows_of_kind(const std::string &kind) {
 
 /// What a model is built as, which none of its numbers can change.
 const std::set<std::string> STRUCTURE = {
-    "name", "fixed", "body", "tube", "station", "wind_field", "src", "dst", "law", "first",
+    "name", "fixed", "body", "tube", "station", "wing", "wind_field", "src", "dst", "law", "first",
     "second", "segments", "tethers", "point", "points", "model", "body_a", "body_b",
     "torsion_law", "bending_law", "turns", "aero_mode", "mesh", "chords", "plate", "origin",
     "base_point", "wagner", "flow_curvature", "apparent_mass_share", "depower_lengths",
