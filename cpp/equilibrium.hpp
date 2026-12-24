@@ -12,7 +12,9 @@ struct EquilibriumSettings {
     /// Whether the kite flies at the velocity that keeps it from speeding up, instead of resting.
     bool flying = false;
     double turn_rate = 0; ///< [rad/s] of a flying kite about its tether, 0 on a great circle
-    std::optional<Branch> branch = {}; ///< of the circulation; else each is solved from the last
+    /// Of the circulation the search starts from, and again where it has found balance; else it
+    /// starts from what the model holds. Each other solve follows on from the last.
+    std::optional<Branch> branch = {};
     double rtol = 1e-4; ///< load to be left over the weight, the air's and the external loads
     int max_iterations = 200; ///< Newton steps
     double move_limit = 0.25; ///< [m] a point moves in one of them

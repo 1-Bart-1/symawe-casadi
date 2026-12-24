@@ -258,6 +258,20 @@ end
 
         held, balance = find_equilibrium(model, x, parameters(model); base_point="top")
         @test Bool(balance.converged) && held ≈ x
+        angle, turn_rate = 0.6, -2.5
+        swung = state(model; pos=[sin(angle), 0, 10 - cos(angle)], vel=[0, 1.0, 0])
+        calm = parameters(model; wind_ground=0)
+        circling, found = find_equilibrium(model, swung, calm; base_point="top",
+                                           flying=true, turn_rate, rtol=1e-10)
+        @test Bool(found.converged)
+        @test part(model, circling, "x.vel")[2] ≈ -9.81 * sin(angle) / turn_rate rtol = 1e-6
+        @test collect(found.velocity) ≈ vec(part(model, circling, "x.vel"))
+        @test steer(model, circling, parameters(model), 0.0; base_point="top") ==
+              parameters(model)
+        @test steer(model, circling, parameters(model), 1.0; base_point="top") !=
+              parameters(model)
+        @test_throws "turn rate" find_equilibrium(model, x, parameters(model);
+                                                  base_point="top", turn_rate=0.1)
         settled = find_steady_state(model, x, parameters(model); duration=0.2)
         @test settled ≈ x atol = 1e-5
         states = simulate!(model, x, parameters(model), zeros(0, 4), 0.05)

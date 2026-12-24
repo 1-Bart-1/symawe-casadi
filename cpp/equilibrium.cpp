@@ -432,6 +432,9 @@ public:
         }
     }
 
+    /// Find the loads where the search stands anew, as after a change of the wing's circulation.
+    void look_again() { here = at(here.x, here.spin); }
+
     Place here;
     int iterations = 0;
 
@@ -480,6 +483,9 @@ private:
     bool step() {
         constexpr int MAX_TRIES = 30;
         Structure::Tangent tangent = structure.tangent(here.x, here.spin);
+        if (!tangent.stiffness.coeffs().allFinite())
+            throw std::domain_error("the loads have no finite derivatives in the state the search "
+                                    "is at, as those of a wing in no airflow");
         double smallest = 1e-6 * (tangent.stiffness.diagonal().array().abs()
                                   / structure.inertia.diagonal().array()).maxCoeff();
         for (int k = 0; k < MAX_TRIES; k++, damping = std::max(10 * damping, smallest)) {
@@ -650,7 +656,14 @@ Equilibrium find_equilibrium(Model &model, const VectorXd &x, const VectorXd &p,
     if (settings.base && structure.kite_mass.isZero(0))
         throw std::invalid_argument("there is nothing but tethers, no kite whose pose to hold");
     Search search(structure, x, settings);
+    model.solve_from_last();
     bool converged = search.run();
+    if (converged && settings.branch) {
+        model.solve_from(settings.branch);
+        search.look_again();
+        model.solve_from_last();
+        converged = search.run();
+    }
     Search::Place &found = search.here;
     model.evaluate(found.x, p);
     if (lags) model.network().field("x.wake_lag").write(model.read("steady_lag"), found.x.data());

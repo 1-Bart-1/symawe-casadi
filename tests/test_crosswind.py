@@ -28,11 +28,17 @@ def placed(model, stretch=1.0, **changed):
 
 
 @pytest.fixture(scope="module", params=[0.0, 0.144])
-def flying(v3, request):
-    model, p = v3
+def found_flying(v3, request):
+    model, p = v3[0].copy(), v3[1]
     x, found = model.find_equilibrium(placed(model), p, flying=True, turn_rate=request.param)
     assert found.converged
     return model, p, x, found, request.param
+
+
+@pytest.fixture
+def flying(found_flying):
+    """A kite found flying, the model with the circulation of that state."""
+    return found_flying[0].copy(), *found_flying[1:]
 
 
 def spin_of(model, x):
@@ -140,16 +146,45 @@ def test_a_pendulum_circles_as_a_conical_one():
     assert np.abs(vel[[0, 2]]).max() < 1e-4  # the drag of the line
 
 
+# elevation [deg], wind [m/s], branch and the tether force [N] that the finder of pull request
+# 510 of SymbolicAWEModels.jl converges to on this kite
+PREDECESSOR = [(50.0, 15.51, "stalled", 2769.2), (60.0, 15.4, "attached", 2499.6),
+               (30.0, 10.0, "stalled", 1424.1), (70.0, 15.51, "stalled", 2630.8),
+               (70.0, 15.51, "attached", 2821.6)]
+
+
+@pytest.mark.parametrize("elevation, wind, branch, tether_force", PREDECESSOR)
+def test_a_kite_at_rest_pulls_as_its_predecessor_found(v3, elevation, wind, branch, tether_force):
+    model = v3[0].copy()
+    p = model.parameters(wind_ground=[[wind, 0, 0]])
+    x = model.reposition(model.state(), dict(elevation=elevation, azimuth=0.0, heading=0.0))
+    x, found = model.find_equilibrium(x, p, branch=branch)
+    assert found.converged
+    assert model.evaluate(x, p, "tension")["tension"].max() == pytest.approx(tether_force, rel=0.03)
+
+
+def test_the_branch_chooses_between_the_circulations_of_one_pose(v3):
+    model = v3[0].copy()
+    p = model.parameters(wind_ground=[[15.51, 0, 0]])
+    x = model.reposition(model.state(), dict(elevation=70.0, azimuth=0.0, heading=0.0))
+    lift = {}
+    for branch in ("stalled", "attached"):
+        y, found = model.find_equilibrium(x, p, branch=branch)
+        lift[branch] = np.linalg.norm(model.evaluate(y, p, "aero_force_b")["aero_force_b"])
+    assert lift["attached"] > 1.04 * lift["stalled"]
+
+
 def test_what_cannot_fly_as_asked_is_refused(v3):
     model, p = v3
     x = placed(model)
-    loose, tied = p.copy(), p.copy()
+    loose, tied, still = p.copy(), p.copy(), model.parameters(wind_ground=[[0.0, 0, 0]])
     model.part(loose, "p.winch_brake")[:] = 0
     model.part(tied, "p.fix_sphere")[5] = 1
     for q, options, message in ((loose, dict(flying=True), "free to reel"),
                                 (loose, {}, "free to reel"),
                                 (tied, dict(flying=True), "sphere"),
                                 (p, dict(turn_rate=0.1), "turn rate"),
+                                (still, {}, "no airflow"),
                                 (p, dict(flying=True, hold_pose=False), "pose held"),
                                 (p, dict(branch="stall"), "attached or stalled")):
         with pytest.raises(LibraryError, match=message):

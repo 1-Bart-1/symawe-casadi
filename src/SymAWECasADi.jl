@@ -708,8 +708,9 @@ a great circle. The tethers keep their lengths, so a held pose needs the winches
 damping against the ground and the wing's lag take no part.
 
 Where the wing's circulation has several solutions, `branch` `"attached"` or `"stalled"`
-solves every state from that of the wing as given at 5 or 20 degrees angle of attack; without
-one each is solved from the last. It is converged where no load is left of more than `rtol`
+starts the search from that of the wing as given at 5 or 20 degrees angle of attack, and again
+where it has found balance; each other solve follows on from the last, without a branch the
+first from what the model holds. It is converged where no load is left of more than `rtol`
 times the kite's weight, the air's load and the external loads.
 """
 function find_equilibrium(model::Model, x_guess, p; base_point=nothing, hold_pose=true,
