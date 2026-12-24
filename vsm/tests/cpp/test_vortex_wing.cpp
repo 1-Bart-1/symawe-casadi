@@ -58,13 +58,14 @@ VectorXd by_the_c_functions(const WingFlow &flow, const Tabulated &polar) {
     settings.loop = VSM_NEWTON;
     settings.tolerance = 1e-13;
     vsm_circulation_report report;
+    double core = 0.05;
     VectorXd circulation = VectorXd::Zero(N), alpha(N), speed(N);
-    int failed = vsm_make_panels(N, 0, flow.le.data(), flow.te.data(), 0.25, 0.75, &panels);
-    failed |= vsm_induction(VSM_WITHOUT_OWN_2D, N, N, 0, panels.control_point, &panels,
-                            flow.inflow.data(), 0.05, induction.data());
+    int failed = vsm_make_panels(N, {}, flow.le.data(), flow.te.data(), 0.25, 0.75, &panels);
+    failed |= vsm_induction(VSM_WITHOUT_OWN_2D, N, N, {}, panels.control_point, &panels,
+                            flow.inflow.data(), &core, induction.data());
     vsm_wing_flow given{induction.data(), flow.inflow.data(), panels.x, panels.z, panels.chord,
                         panels.width, polars.data()};
-    failed |= vsm_solve_circulation(N, 0, &given, &settings, circulation.data(), alpha.data(),
+    failed |= vsm_solve_circulation(N, {}, &given, &settings, circulation.data(), alpha.data(),
                                     speed.data(), &report);
     if (failed) throw std::runtime_error(vsm_last_error());
     if (!report.converged) throw std::runtime_error("the circulation did not converge");

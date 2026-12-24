@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .library import call, library, numbers
+from .library import NO_DIRECTIONS, call, library, numbers
 
 SIZE = 18
 FOREMOST_TO_REAREST, TO_MIDDLE_OF_ENDS = range(2)
@@ -113,6 +113,6 @@ def breukels(t, kappa, alpha):
     `kappa`: lift, drag and moment coefficient at `alpha` [rad]."""
     coefficients, found = np.zeros((3, 4)), np.zeros((3, len(alpha)))
     call("vsm_breukels_polynomial", float(t), float(kappa), coefficients)
-    call("vsm_stalling_polynomial", len(alpha), 0, 4, coefficients, float(np.deg2rad(20.0)),
-         numbers(alpha), *found)
+    call("vsm_stalling_polynomial", len(alpha), NO_DIRECTIONS, 4, coefficients,
+         float(np.deg2rad(20.0)), numbers(alpha), *found)
     return found

@@ -1,4 +1,5 @@
 import gc
+import re
 import threading
 from pathlib import Path
 
@@ -93,6 +94,22 @@ def test_a_step_with_none_before_it_solves_at_its_own_state(which):
         again, expected = anew(change)
         np.testing.assert_array_equal(again[0], expected[0])
         assert (again[1] != expected[1]).any()
+
+
+@pytest.mark.parametrize("which", ["lagged", "threaded"])
+def test_an_error_of_a_solve_is_that_of_the_step_that_would_go_by_it(which):
+    few = VortexSettings(relaxation=0.1, rtol=1e-12, max_iterations=120)
+    now, late = wing(few), wing(few, aero_solve=which)
+    for model in (now, late):
+        model.fly(3, DT)
+        model.system.environment.wind_ground[:] *= 0.02  # a lull that so few iterations miss
+    with pytest.raises(LibraryError, match="did not converge") as error:
+        now.step(DT)
+    late.step(DT)  # in the wake from before the lull
+    with pytest.raises(LibraryError, match=re.escape(str(error.value))):
+        late.step(DT)
+    late.system.environment.wind_ground[:] /= 0.02
+    late.fly(2, DT)
 
 
 def test_the_thread_leaves_the_v3_flight_as_it_is_to_the_last_bit(v3):

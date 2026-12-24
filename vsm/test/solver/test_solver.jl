@@ -148,6 +148,29 @@ function unrelaxed_step(body_aero, gamma)
     return copy(probe.lr.gamma_new)
 end
 
+calc_forces_allocs(solver, body_aero) =
+    (calc_forces!(solver, body_aero); @allocated calc_forces!(solver, body_aero))
+
+@testset "calc_forces! is zero-alloc" begin
+    settings_file = create_temp_wing_settings(
+        "solver", "solver_test_wing.yaml";
+        alpha=5.0, beta=0.0, va=10.0,
+    )
+    try
+        settings = VSMSettings(settings_file)
+        wing = Wing(settings)
+        refine!(wing)
+        body_aero = BodyAerodynamics([wing])
+        solver = Solver(settings)
+        set_va!(body_aero, [10.0, 0.0, 0.0])
+        solve!(solver, body_aero)
+
+        @test calc_forces_allocs(solver, body_aero) == 0
+    finally
+        rm(settings_file; force=true)
+    end
+end
+
 @testset "LOOP converges on the residual, not on the relaxed step" begin
     settings_file = create_temp_wing_settings(
         "solver", "solver_test_wing.yaml";
@@ -251,7 +274,10 @@ poststall_wing = flat_plate_wing()
 
 roughness(v) = sum(abs, @views v[1:end-2] .- 2 .* v[2:end-1] .+ v[3:end])
 
-@testset "solve! viscosity: attached no-op; post-stall finite" begin
+solve_allocs(solver, body_aero) =
+    (solve!(solver, body_aero); @allocated solve!(solver, body_aero))
+
+@testset "solve! viscosity: attached no-op, allocation-free; post-stall finite" begin
     body_aero = BodyAerodynamics([poststall_wing])
     solver_off = Solver(poststall_wing.n_panels, poststall_wing.n_unrefined_sections;
         solver_type=LOOP, aerodynamic_model_type=VSM, is_with_artificial_viscosity=false)
@@ -264,6 +290,7 @@ roughness(v) = sum(abs, @views v[1:end-2] .- 2 .* v[2:end-1] .+ v[3:end])
     set_va!(body_aero, [10.0, 0.0, 0.0])
     gamma_on = copy(solve!(solver_on, body_aero).gamma_distribution)
     @test gamma_on == gamma_off
+    @test solve_allocs(solver_on, body_aero) == solve_allocs(solver_off, body_aero) == 0
 
     # High angle of attack: the viscosity path runs and stays finite.
     set_va!(body_aero, [10.0 * cosd(20), 0.0, 10.0 * sind(20)])

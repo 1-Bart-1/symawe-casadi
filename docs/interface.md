@@ -15,6 +15,8 @@ The C header `include/symawe_casadi.h` is the reference; the Python and Julia pa
 | numbers of a system or of a model, read and changed where they are | `symawe_find_property`, `symawe_property_name`, `symawe_model_system` | `System.segments[...]`, `Model.system` | `system.segments[...]`, `model.system`, `property_names` |
 | assemble a model, copy it | `symawe_build_model`, `symawe_copy_model` | `Model`, `Model.copy` | `Model`, `copy` |
 | how a model is flown | `symawe_run` | `Model.run` | `model.run` |
+| when a step solves the aerodynamics it holds | `symawe_set_aero_solve`, `symawe_aero_solve_of` | `Model.aero_solve` | `model.aero_solve` |
+| that solve by a worker of the caller | `symawe_n_solved`, `symawe_snapshot_aero`, `symawe_solve_aero`, `symawe_use_aero` | `Model.snapshot_aero`, `solve_aero`, `use_aero` | `snapshot_aero!`, `solve_aero!`, `use_aero!` |
 | settings of the circulation | `symawe_vortex_settings` | `VortexSettings` | `VortexSettings` |
 | state as given; state and parameters as they now are | `symawe_initial_state`; `symawe_present_state`, `symawe_parameters` | `Model.state`; `present_state`, `parameters` | `state`; `present_state`, `parameters` |
 | a part of either by name | `symawe_field_shape` | `Model.part`, `shape` | `part` |
@@ -22,8 +24,8 @@ The C header `include/symawe_casadi.h` is the reference; the Python and Julia pa
 | the model's quantities | `symawe_field_name`, `symawe_free_points` | `Model.fields`, `free_points` | `fields`, `free_points` |
 | evaluate them | `symawe_evaluate`, `symawe_read_field` | `Model.evaluate`, `rate` | `evaluate`, `rate` |
 | linearize its rate, or other quantities | `symawe_linearize` | `Model.linearize` | `linearize` |
-| state at rest | `symawe_find_trim` | `Model.find_trim` | `find_trim` |
-| state at rest with the kite's pose held | `symawe_find_equilibrium` | `Model.find_equilibrium` | `find_equilibrium`, `Equilibrium` |
+| quasi-steady state, at rest or flying crosswind | `symawe_find_equilibrium`, `symawe_default_equilibrium_settings` | `Model.find_equilibrium` | `find_equilibrium`, `Equilibrium` |
+| external loads that steer the kite | `symawe_steer` | `Model.steer` | `steer` |
 | state after flying with the winches braked | `symawe_find_steady_state` | `Model.find_steady_state` | `find_steady_state` |
 | turn a state as a system | `symawe_reposition` | `Model.reposition` | `reposition` |
 | check a state and parameters before a run | `symawe_check_run` | `Model.check_run` | `check_run` |
@@ -129,6 +131,34 @@ flown = solve(ODEProblem(model, (0.0, 10.0)), Rodas5P())
 The model is the problem's `p`, so that a callback changes its numbers in place: `integrator.p.system.winches[1].torque = 20.0`. What a step of the library holds, the wing's circulation above all, is found anew every `refresh_every` seconds, 0.05 unless given, or at every call where that is 0; `right_hand_side(solved=True)` likewise in Python, where `refresh(x)` finds it anew. With the circulation held neither function allocates. Solved at every call it is as exact as `rtol` of the `VortexSettings`, which must then lie well below the solver's tolerance.
 
 The rate of a quaternion draws it back to unit length, so it needs no projection.
+
+## Aerodynamics on another core
+
+What a step holds of the wing's aerodynamics, the circulation above all, is solved at the start of that step. Where one flight is to use two cores, `aero_solve` of a model moves that solve to a thread of the model's own:
+
+| `aero_solve` | a step goes by the solve from | solved |
+|---|---|---|
+| `now`, the default | the state it starts at | at its start |
+| `lagged` | the state and the numbers that the step before it started with | at its start, on the stepping thread |
+| `threaded` | the same | on the model's thread, while the step before is flown |
+
+```python
+model = Model(system, vortex, aero_solve="threaded")  # or model.aero_solve = "threaded"
+```
+
+```julia
+model = Model(system; vortex, aero_solve=:threaded)  # or model.aero_solve = :threaded
+```
+
+In C it is `symawe_set_aero_solve`. The lag is what changes the flight, the thread only when it is computed: `lagged` and `threaded` give the same states to the last bit, so a flight on two cores can be repeated on one. One option holds both because a thread without the lag would have the step wait for it.
+
+- A step that has none before it goes by a solve at its own state, on the thread that steps, and the step after it goes by that solve as well: the first step after `start` (so also after `reposition`, whose state a flight is started at), after `refresh` and after a change of `aero_solve`.
+- A number changed in place between two steps, or parameters given to a step, act on that step at once and on the solve that the step after it goes by: every solve is used exactly one step after the state and the numbers it started from.
+- An error of a solve is thrown, as it is, by the step that would have gone by it; the step after that begins anew.
+- The thread is created by the first step that needs it and joined when the model is freed or `aero_solve` changes; a copy has its own and goes on as the model it was copied from would, also when it is copied while a solve runs. The solve reads a snapshot of the state and the numbers and works in memory of its own; the step reads only what a finished solve found.
+- Reading what the model works out, evaluating and linearizing solve where they are, as before.
+
+A worker of the caller does the same where the library is to start no thread: `snapshot_aero` takes the state the flight is at and the model's own numbers, `solve_aero` solves there and may run on another thread while the model steps, and `use_aero` hands its result to the next step.
 
 ## Structure file
 
@@ -262,9 +292,27 @@ The third document of `read_system` holds what belongs to a run instead of the s
 
 Where a wing lags, a state starts in the steady flow of the system's own wind. For another wind or motion, evaluate `steady_lag` there and put it in `x.wake_lag`.
 
-## Rest and runs
+## Balance and runs
 
-`find_trim` balances everything. `find_equilibrium` holds the kite's pose about the point it flies about and settles its shape under the loads of that shape, which leaves the `moment` that holding takes; the wind must load the kite, since a slack one has no shape to settle to.
+`find_equilibrium` finds a quasi-steady state by Newton's method on the derivatives of the whole model, the response of the wing's circulation included, damped where a step would not lower what is out of balance:
+
+- **At rest**, by default. The kite's pose, its elevation, azimuth and heading, is held about the point it flies about, and its shape settles under the loads of that shape. The result gives the `moment` that holding takes.
+- **Flying**, with `flying`. The kite, its bridle and its tether turn about the base as one piece, with the centripetal load of that on every part. The velocity is found with the shape: the one at which the kite would not speed up along the sphere, on a great circle or in a turn at `turn_rate` about the tether. What holds the pose is then a moment about the tether alone, the `steering_moment`. The search starts from the velocity in the state given, such as `reposition` with `update_vel` gives it, and needs one that flies nose first.
+- **In balance by itself**, without `hold_pose`: a line that hangs, or a kite that has turned to where nothing needs to hold it.
+
+The tethers keep their lengths, so a winch that is free to reel is refused where a pose is held. Damping against the ground is off during the search, and a wing that lags is in its steady flow.
+
+A state found is one to fly on from: `start` with `warm` keeps the circulation it was found with, and `steer` at every step applies the `steering_moment` that holds the heading, as loads shared over the kite by inertia.
+
+```python
+x = model.reposition(model.state(), dict(elevation=33, azimuth=0, heading=90, azimuth_vel=-5), update_vel=True)
+x, found = model.find_equilibrium(x, p, flying=True)
+model.start(x, warm=True)
+for _ in range(100):
+    x = model.step(model.steer(x, p, found.steering_moment), 0.01)
+```
+
+A pose need not have a state that keeps the kite loaded: beyond some elevation a kite at rest overflies its lift and collapses, and the search ends without having `converged`. Near stall one shape in one wind can have several circulations. Each solve of the search follows on from the last; with `branch`, every one starts from the circulation of the wing as given, at 5 degrees angle of attack for `attached` and 20 for `stalled`, so that the state found depends less on where the search began, though it may not settle where the solution jumps between two.
 
 `simulate` puts every winch under the torque that holds it plus the one given, for the `sim_time` of `run` where none is. `check_run` refuses numbers that are not finite and masses, inertias, lengths and radii that are not positive, all in one message, and returns what is only suspicious: a negative extra mass or damping, a very small inertia, a drag-carrying line of an odd diameter, no stiffness.
 

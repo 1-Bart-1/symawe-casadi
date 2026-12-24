@@ -36,7 +36,8 @@ add_library(symawe_core STATIC ${CMAKE_CURRENT_BINARY_DIR}/definitions.cpp
   cpp/sha256.cpp cpp/system.cpp cpp/transforms.cpp cpp/tube_laws.cpp cpp/wiring.cpp
   cpp/write_structure.cpp)
 target_include_directories(symawe_core PUBLIC cpp)
-target_link_libraries(symawe_core PUBLIC vsm_core PRIVATE ryml::ryml)
+find_package(Threads REQUIRED) # a model may solve its aerodynamics on a thread of its own
+target_link_libraries(symawe_core PUBLIC vsm_core Threads::Threads PRIVATE ryml::ryml)
 add_compiled_kernels(symawe_core kernels/lines.cpp kernels/wing.cpp kernels/bodies.cpp)
 
 add_library(symawe_casadi SHARED cpp/interface.cpp)

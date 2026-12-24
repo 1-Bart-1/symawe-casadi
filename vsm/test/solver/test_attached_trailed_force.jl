@@ -1,5 +1,5 @@
 using VortexStepMethod
-using VortexStepMethod: attached_trailed_loads, solver_kwargs
+using VortexStepMethod: attached_trailed_loads, calc_forces!, solver_kwargs
 using DifferentiationInterface
 using LinearAlgebra
 using Test
@@ -85,6 +85,7 @@ end
         @test sol.m_body_3D ≈ moment_off .+ attached.moment
         @test sol.F_attached_trailed_distribution == attached.section_force
         @test sum(attached.section_force; dims=2) ≈ sum(attached.force; dims=2)
+        @test (@allocated calc_forces!(solver_on, body_aero)) == 0
     end
 
     @testset "ForwardDiff matches FiniteDiff with the force on" begin

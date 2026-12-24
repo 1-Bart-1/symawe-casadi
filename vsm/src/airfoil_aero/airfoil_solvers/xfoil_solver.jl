@@ -1,10 +1,10 @@
 """
     XFoilSolver
 
-XFoil backend, which needs `using Xfoil`. Loads the deformed coordinates (optionally
-repaneling them) and reads the pressure distribution from `Xfoil.cpdump`. Defaults match
-NeuralFoil's training runs (`ncrit=9`, `max_iter=100`, incompressible) so the two backends
-are comparable.
+XFoil backend, for which the package Xfoil has to be in the environment. Loads the deformed
+coordinates (optionally repaneling them) and reads the pressure distribution from
+`Xfoil.cpdump`. Defaults match NeuralFoil's training runs (`ncrit=9`, `max_iter=100`,
+incompressible) so the two backends are comparable.
 
 # Fields
 - `npan`: XFoil panel count when repaneling (default 160, XFoil's `PANE` default).
@@ -40,15 +40,20 @@ coordinates) at the same panel nodes. Non-converged angles yield empty node arra
 `NaN` confidence.
 """
 function analyze_sweep(solver::XFoilSolver, def::DeformedSection, alpha_range, Re)
-    isempty(methods(xfoil_sweep)) && throw(ArgumentError(
-        "XFoilSolver needs the package Xfoil: run `using Xfoil` first"))
-    return xfoil_sweep(solver, def, alpha_range, Re)
+    if isempty(methods(xfoil_sweep))
+        xfoil = Base.identify_package("Xfoil")
+        isnothing(xfoil) && throw(ArgumentError(
+            "XFoilSolver needs the package Xfoil: run `import Pkg; Pkg.add(\"Xfoil\")`. " *
+            "It brings the XFoil library, which is under the GNU General Public License."))
+        Base.require(xfoil)
+    end
+    return invokelatest(xfoil_sweep, solver, def, alpha_range, Re)
 end
 
 """
     xfoil_sweep(solver::XFoilSolver, def, alpha_range, Re) -> Vector{SectionSolution}
 
-[`analyze_sweep`](@ref) by XFoil; the extension that `using Xfoil` loads provides it.
+[`analyze_sweep`](@ref) by XFoil; the extension that loading Xfoil brings provides it.
 """
 function xfoil_sweep end
 

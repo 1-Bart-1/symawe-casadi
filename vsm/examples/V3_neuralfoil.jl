@@ -4,7 +4,6 @@ if Base.active_project() != joinpath(@__DIR__, "Project.toml")
 end
 using GLMakie
 using MakieControlPlots
-using Xfoil
 using VortexStepMethod
 using VortexStepMethod.ObjAdapter
 using VortexStepMethod.AirfoilAero: ShrinkWrap, NeuralFoilSolver, XFoilSolver

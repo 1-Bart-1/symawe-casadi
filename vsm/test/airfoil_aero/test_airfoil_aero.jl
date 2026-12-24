@@ -1,4 +1,6 @@
 using Test
+using ForwardDiff
+using LinearAlgebra
 using Logging
 using VortexStepMethod.AirfoilAero
 import VortexStepMethod
@@ -511,4 +513,34 @@ end
     edge_y = [0.0044110473582233455, 0.003308285518667509, 0.0022055236791116727,
               0.0011027618395558364, 0.0]
     @test isnothing(crossing_panels([edge_x; 0.001], [edge_y; -0.002]))
+end
+
+@testset "the airfoil helpers give first and second derivatives" begin
+    x_contour, y_contour = kulfan_to_coordinates(
+        KulfanParameters(fill(0.15, 8), fill(-0.05, 8), 0.0, 0.0))
+    basis = KulfanBasis()
+    function turned(x)
+        x_turned, y_turned = x[1] .* x_contour, x[1] .* y_contour
+        turn_trailing_edge!(x[2] / 10, x_turned, y_turned, -0.01x[1], 0.05x[1], 0.7x[1];
+            thickness_frac=1.0)
+        return [x_turned; y_turned]
+    end
+    helpers = (
+        ("flat_plate_cf", x -> [VortexStepMethod.AirfoilAero.flat_plate_cf(x[1], 1e6x[2])], [0.3, 1.0]),
+        ("get_lower_upper",
+            x -> collect(get_lower_upper(x_contour, y_contour .* x[1], x[2])), [1.0, 0.7]),
+        ("turn_trailing_edge!", turned, [1.0, 1.0]),
+        ("contour_shape_matrix", x -> vec(contour_shape_matrix(x, 8)), [0.2, 0.5]),
+        ("chord_line", x -> collect(chord_line(basis, basis.x .* x[1])), [1.0]),
+        ("control_point_deflection",
+            x -> control_point_deflection(basis, [0.2, 0.7], x), [0.01, 0.02]),
+    )
+    central(f, x; step=1e-5) = reduce(hcat, [(f(x .+ step .* (eachindex(x) .== i)) .-
+        f(x .- step .* (eachindex(x) .== i))) ./ 2step for i in eachindex(x)])
+    @testset "$name" for (name, helper, x) in helpers
+        jacobian(y) = vec(ForwardDiff.jacobian(helper, y))
+        @test norm(jacobian(x)) > 1e-4
+        @test jacobian(x) ≈ vec(central(helper, x)) rtol = 1e-7
+        @test ForwardDiff.jacobian(jacobian, x) ≈ central(jacobian, x) rtol = 1e-7 atol = 1e-9
+    end
 end

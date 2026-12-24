@@ -118,6 +118,34 @@ end
         @test vectors == expected && length(crowd) == 4
     end
 
+    @testset "the aerodynamics are solved a step early, on another core" begin
+        model = Model(v3_system(); vortex=VortexSettings(relaxation=0.01, rtol=1e-6))
+        x, dt = logged_state(model, flight, 251), 0.05
+        function flown(when::Symbol)
+            late = copy(model)
+            late.aero_solve = when
+            return fly!(start!(late, x), 8, dt)
+        end
+        lagged = flown(:lagged)
+        @test flown(:threaded) == lagged
+        @test flown(:now) != lagged
+        @test flown(:now)[:, 1] == lagged[:, 1]
+        @test Model(v3_system(); aero_solve=:threaded).aero_solve === :threaded
+        @test_throws ArgumentError model.aero_solve = :later
+
+        own = start!(copy(model), x)
+        solved = solve_aero!(snapshot_aero!(own))
+        states = map(1:8) do k
+            use_aero!(own, solved)
+            k == 1 && return step!(own, dt)
+            worker = Threads.@spawn solve_aero!($(snapshot_aero!(own)))
+            state = step!(own, dt)
+            solved = fetch(worker)
+            return state
+        end
+        @test reduce(hcat, states) == lagged
+    end
+
     @testset "the solvers of SciML fly the V3 as the library does" begin
         settings = VortexSettings(relaxation=0.01, rtol=1e-10, max_iterations=20000)
         model = Model(v3_system(); vortex=settings)
@@ -194,7 +222,7 @@ end
         end
     end
 
-    @testset "a trimmed state is at rest" begin
+    @testset "a state in balance is at rest" begin
         settings = document("v3_settings.yml")
         hanging_text = """
             metadata:
@@ -215,7 +243,9 @@ end
               data: [[line, [top, end], 1.0, 0.004, line]]
             """
         model = Model(System(hanging_text, settings))
-        x = find_trim(model, state(model), parameters(model))
+        x, balance = find_equilibrium(model, state(model), parameters(model);
+                                      hold_pose=false, rtol=1e-9)
+        @test Bool(balance.converged)
         @test maximum(abs, rate(model, x, parameters(model))) < 1e-6
         out = evaluate(model, x, parameters(model), "tension")
         @test only(out["tension"]) > 5 * 9.8

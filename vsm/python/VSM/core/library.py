@@ -21,6 +21,13 @@ class LibraryError(ValueError):
     """What the library reports of a call that failed."""
 
 
+class Directions(ctypes.Structure):
+    _fields_ = [("first", c_int), ("second", c_int)]
+
+
+NO_DIRECTIONS = Directions()
+
+
 class Panels(ctypes.Structure):
     """The arrays that describe a row of panels, as attributes."""
 
@@ -44,14 +51,14 @@ class Panels(ctypes.Structure):
 
 class Polar(ctypes.Structure):
     _fields_ = [("n", c_int), ("has_derivatives", c_int), ("alpha", c_void_p), ("cl", c_void_p),
-                ("cd", c_void_p), ("cm", c_void_p)]
+                ("cd", c_void_p), ("cm", c_void_p), ("stall_angle", c_double)]
 
 
 class Settings(ctypes.Structure):
     _fields_ = [("loop", c_int), ("max_iterations", c_int), ("tolerance", c_double),
                 ("smallest_circulation", c_double), ("unrelaxed", c_int),
                 ("relaxation", c_double), ("damped", c_int), ("patience", c_int),
-                ("improvement", c_double), ("viscosity", c_double), ("anderson_depth", c_int),
+                ("improvement", c_double), ("anderson_depth", c_int),
                 ("anderson_mixing", c_double), ("pseudo_time_step", c_double)]
 
     def __init__(self, **given):
@@ -70,7 +77,7 @@ class Report(ctypes.Structure):
 
 class WingFlow(ctypes.Structure):
     _fields_ = [(name, c_void_p) for name in
-                ("induction", "inflow", "x", "z", "chord", "width", "polars")]
+                ("induction", "inflow", "x", "z", "chord", "width", "polars", "viscosity")]
 
 
 class SectionLoads(ctypes.Structure):
@@ -139,30 +146,30 @@ def twist(le, te, angle):
     """The trailing edge `te` turned about the span through `le` by `angle` [rad], nose up."""
     le, te = vectors(le), vectors(te)
     out = np.zeros_like(te)
-    call("vsm_twist", len(le), 0, le, te, numbers(angle), out)
+    call("vsm_twist", len(le), NO_DIRECTIONS, le, te, numbers(angle), out)
     return out
 
 
 def make_panels(le, te, aero_centre=0.25, control_point=0.75):
     le, te = vectors(le), vectors(te)
     panels = Panels(len(le) - 1)
-    call("vsm_make_panels", panels.n, 0, le, te, float(aero_centre), float(control_point),
-         byref(panels))
+    call("vsm_make_panels", panels.n, NO_DIRECTIONS, le, te, float(aero_centre),
+         float(control_point), byref(panels))
     return panels
 
 
 def turn_legs(panels, te, aero_centre=0.25, control_point=0.75, direction=None):
     """Let the wake leave where legs square to the bound vortex, or along `direction`, end."""
     direction = None if direction is None else numbers(direction)
-    call("vsm_turn_legs", panels.n, vectors(te), float(aero_centre), float(control_point),
-         direction, byref(panels))
+    call("vsm_turn_legs", panels.n, NO_DIRECTIONS, vectors(te), float(aero_centre),
+         float(control_point), direction, byref(panels))
 
 
 def filament_velocity(filament, point, start, end, shape):
     """Velocity at `point` of a vortex of unit circulation."""
     velocity = np.zeros((1, 3))
-    call("vsm_filament_velocity", filament, 1, 0, vectors(point), vectors(start), vectors(end),
-         numbers(shape), velocity)
+    call("vsm_filament_velocity", filament, 1, NO_DIRECTIONS, vectors(point), vectors(start),
+         vectors(end), numbers(shape), velocity)
     return velocity[0]
 
 
@@ -170,15 +177,15 @@ def induction(rings, points, panels, inflow, core_fraction):
     """Velocity per unit circulation, (axes, points, panels)."""
     points = vectors(points)
     out = np.zeros((3, len(points), panels.n))
-    call("vsm_induction", rings, len(points), panels.n, 0, points, byref(panels), vectors(inflow),
-         float(core_fraction), out)
+    call("vsm_induction", rings, len(points), panels.n, NO_DIRECTIONS, points, byref(panels),
+         vectors(inflow), numbers(core_fraction), out)
     return out
 
 
 def curved_bound_induction(panels, inflow, aero_centre, core_fraction):
     out = np.zeros((3, panels.n, panels.n))
-    call("vsm_curved_bound_induction", panels.n, 0, byref(panels), vectors(inflow),
-         float(aero_centre), float(core_fraction), out)
+    call("vsm_curved_bound_induction", panels.n, NO_DIRECTIONS, byref(panels),
+         vectors(inflow), float(aero_centre), numbers(core_fraction), out)
     return out
 
 
@@ -194,35 +201,37 @@ class Polars:
     def coefficients(self, alpha):
         alpha = numbers(alpha)
         found = np.zeros((3, len(alpha)))
-        call("vsm_coefficients", len(alpha), 0, self.array, alpha, *found)
+        call("vsm_coefficients", len(alpha), NO_DIRECTIONS, self.array, alpha, *found)
         return found
 
 
 class Flow:
-    """A wing in its inflow, as the circulation is solved in it."""
+    """A wing in its inflow, as the circulation is solved in it, smoothed along the span by the
+    artificial `viscosity` where stalled."""
 
-    def __init__(self, polars, inflow, x, z, chord, width, induction=None):
+    def __init__(self, polars, inflow, x, z, chord, width, induction=None, viscosity=0.0):
         n = len(polars.columns)
-        self.polars = polars
+        self.polars, self.viscosity = polars, numbers(viscosity)
         self.kept = [np.zeros((3, n, n)) if induction is None else np.ascontiguousarray(induction),
-                     vectors(inflow), vectors(x), vectors(z), numbers(chord), numbers(width)]
-        self.wing = WingFlow(*(array.ctypes.data for array in self.kept),
-                             ctypes.addressof(polars.array))
+                     vectors(inflow), vectors(x), vectors(z), numbers(chord), numbers(width),
+                     self.viscosity]
+        *arrays, factor = (array.ctypes.data for array in self.kept)
+        self.wing = WingFlow(*arrays, ctypes.addressof(polars.array), factor)
         self.n = n
 
     def solve(self, settings, circulation):
         """The circulation from `circulation` on, its angles [rad] and speeds, and a report."""
         found, alpha, speed = np.array(circulation, float).ravel(), *np.zeros((2, self.n))
         report = Report()
-        call("vsm_solve_circulation", self.n, 0, byref(self.wing), byref(settings), found, alpha,
-             speed, byref(report))
+        call("vsm_solve_circulation", self.n, NO_DIRECTIONS, byref(self.wing), byref(settings),
+             found, alpha, speed, byref(report))
         return found, alpha, speed, report
 
-    def target(self, alpha, speed, viscosity=0.0):
-        """The circulation that the lift asks for, smoothed where stalled by `viscosity`."""
+    def target(self, alpha, speed):
+        """The circulation that the lift asks for, smoothed where stalled."""
         out = np.zeros(self.n)
-        call("vsm_target_circulation", self.n, byref(self.wing), float(viscosity), numbers(alpha),
-             numbers(speed), out)
+        call("vsm_target_circulation", self.n, byref(self.wing), numbers(alpha), numbers(speed),
+             out)
         return out
 
     def relaxation_limit(self, at_aero_centre):
@@ -235,7 +244,8 @@ def section_flow(velocity, x, z):
     """Angle of attack [rad] and speed across the span of each row of `velocity`."""
     velocity = vectors(velocity)
     alpha, speed = np.zeros((2, len(velocity)))
-    call("vsm_section_flow", len(velocity), 0, velocity, vectors(x), vectors(z), alpha, speed)
+    call("vsm_section_flow", len(velocity), NO_DIRECTIONS, velocity, vectors(x), vectors(z),
+         alpha, speed)
     return alpha, speed
 
 
@@ -246,36 +256,36 @@ def section_loads(panels, polars, alpha, speed, direction, rho, viscosity, veloc
     found = {name: np.zeros((n, 3) if name in ("force", "moment") else n)
              for name, _ in SectionLoads._fields_}
     out = SectionLoads(*(array.ctypes.data for array in found.values()))
-    call("vsm_make_section_loads", n, 0, byref(panels), polars.array, numbers(alpha),
+    call("vsm_make_section_loads", n, NO_DIRECTIONS, byref(panels), polars.array, numbers(alpha),
          numbers(speed), numbers(direction), None if velocity is None else vectors(velocity),
-         None if pitch_rate is None else numbers(pitch_rate), float(rho), float(viscosity),
-         byref(out))
+         None if pitch_rate is None else numbers(pitch_rate), numbers(rho),
+         numbers(viscosity), byref(out))
     return found
 
 
 def legs(panels, along):
     leg, point = np.zeros((2, panels.n + 1, 3))
-    call("vsm_legs", panels.n, 0, byref(panels), float(along), leg, point)
+    call("vsm_legs", panels.n, NO_DIRECTIONS, byref(panels), float(along), leg, point)
     return leg, point
 
 
 def leg_forces(leg, inflow, induced, circulation, rho):
     force = np.zeros_like(leg)
-    call("vsm_leg_forces", len(leg) - 1, 0, leg, vectors(inflow), vectors(induced),
-         numbers(circulation), float(rho), force)
+    call("vsm_leg_forces", len(leg) - 1, NO_DIRECTIONS, leg, vectors(inflow), vectors(induced),
+         numbers(circulation), numbers(rho), force)
     return force
 
 
 def trefftz_drag(panels, inflow, circulation, rho):
-    drag = c_double()
-    call("vsm_trefftz_drag", panels.n, byref(panels), numbers(inflow), numbers(circulation),
-         float(rho), byref(drag))
-    return drag.value
+    drag = np.zeros(1)
+    call("vsm_trefftz_drag", panels.n, NO_DIRECTIONS, byref(panels), numbers(inflow),
+         numbers(circulation), numbers(rho), drag)
+    return float(drag[0])
 
 
 def cable_drag(end_1, end_2, diameter, inflow, cd, cf, rho):
     end_1 = vectors(end_1)
     force = np.zeros_like(end_1)
-    call("vsm_cable_drag", len(end_1), end_1, vectors(end_2), numbers(diameter), vectors(inflow),
-         float(cd), float(cf), float(rho), force)
+    call("vsm_cable_drag", len(end_1), NO_DIRECTIONS, end_1, vectors(end_2), numbers(diameter),
+         vectors(inflow), float(cd), float(cf), numbers(rho), force)
     return force

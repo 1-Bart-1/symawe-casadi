@@ -7,6 +7,7 @@
 #pragma once
 
 #include <Eigen/Core>
+#include <cmath>
 #include <vector>
 
 #include "polars.hpp"
@@ -26,6 +27,7 @@ struct WingInFlow {
     const double *far_x, *far_z;   ///< of the inflow
     const double *chord, *width;   ///< in whole lanes, as the inflow
     std::vector<Polar> polars;
+    double viscosity = 0; ///< factor of the artificial viscosity past stall
 };
 
 /// The flow and circulation of the panels, in whole lanes.
@@ -48,7 +50,7 @@ CirculationReport solve(const WingInFlow &wing, const CirculationSettings &setti
 /// second difference along the span with the circulation falling to zero at the tips.
 class Smoothing {
 public:
-    Smoothing(const WingInFlow &wing, double factor);
+    explicit Smoothing(const WingInFlow &wing);
     /// The weights at the angles `alpha`; false where no panel is past stall.
     bool weigh(const double *alpha);
     /// Smooth `target` in place with the weights last found.
@@ -57,12 +59,18 @@ public:
     double difference(const double *values, int i) const;
     /// Its factors at the panels `i` - 1, `i` and `i` + 1.
     static void stencil(int n, int i, double factors[3]);
+    /// The derivatives of the weights to the angles `alpha`.
+    std::vector<double> weight_slopes(const double *alpha) const;
 
-    const double factor, area;
-    std::vector<double> weight, by_alpha; ///< and its derivative
+    static constexpr double REACH = 0.5 * M_PI / 180; ///< [rad] the lift's slope is taken over
+    std::vector<double> weight;
 
 private:
+    /// What the kernel of the weight reads for the block of panels from `first` on.
+    void gather(const double *alpha, int first, double *inputs) const;
+
     const WingInFlow &wing;
+    double area;
     std::vector<double> stall, negative_stall; ///< angles where the lift first falls [rad]
 };
 

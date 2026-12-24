@@ -97,9 +97,8 @@ void billow(const Edge &le, const Edge &te, int left, double billowing, int firs
 
 using namespace vsm;
 
-int vsm_refine(int n_given, const double *le_data, const double *te_data, int n_panels,
-               int spacing, double billowing, double *le_out, double *te_out, int *left,
-               double *weight) {
+int vsm_refine(int n_given, const double *le_data, const double *te_data, int n_panels, int spacing,
+               double billowing, double *le_out, double *te_out, int *left, double *weight) {
     return guarded([&] {
         if (n_given < 2 || n_panels < 1)
             throw std::invalid_argument("a wing needs two sections and a panel");
@@ -162,16 +161,16 @@ int vsm_follow_sections(int n_given, const double *le_data, const double *te_dat
     });
 }
 
-int vsm_twist(int n, int n_directions, const double *le, const double *te, const double *angle,
-              double *te_out) {
+int vsm_twist(int n, vsm_directions directions, const double *le, const double *te,
+              const double *angle, double *te_out) {
     return guarded([&] {
         if (n < 2) throw std::invalid_argument("the span needs two sections");
         Indices before = range(n, -1), after = range(n, 1);
         before.front() = 0, after.back() = n - 1;
         std::vector<double> is_first(n, 0.0), is_last(n, 0.0);
         is_first.front() = is_last.back() = 1;
-        auto out = slabs(3, n, n_directions);
-        add_kernel(kernel_twisted_edge, n, n_directions,
+        auto out = slabs(3, n, directions);
+        add_kernel({kernel_twisted_edge, kernel_twisted_edge_tangent}, n, directions,
                    {{"le", {le, 3, n, {}}}, {"te", {te, 3, n, {}}}, {"before", {le, 3, n, before}},
                     {"after", {le, 3, n, after}}, {"angle", {angle, 1, n, {}}}},
                    {{"is_first", is_first}, {"is_last", is_last}}, {{"te", {out.data(), 3, n, {}}}});

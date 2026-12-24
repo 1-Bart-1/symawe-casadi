@@ -82,17 +82,54 @@ relative_error(jac, reference) = maximum(abs.(jac .- reference)) / maximum(abs, 
         @test derivative ≈ difference rtol = 1e-5
     end
 
-    @testset "a derivative the library does not give is refused, not dropped" begin
-        one = ForwardDiff.Dual{:probe}(1.0, 1.0)
-        shadow() = VortexStepMethod.make_dual_shadow(
-            Solver(wing.n_panels, wing.n_unrefined_sections;
-                is_with_artificial_viscosity=true), body_aero, typeof(one))
-        for (field, value) in ((:artificial_viscosity_factor, 0.035),
-                (:core_radius_fraction, 0.05))
-            body_dual, solver_dual = shadow()
-            setproperty!(solver_dual, field, value * one)
-            @test_throws ArgumentError solve!(solver_dual, body_dual)
+    stalling = Wing(n_panels, spanwise_distribution=LINEAR)
+    alphas = deg2rad.(-20.0:2:30)
+    lift = [abs(alpha) < 0.25 ? 6alpha : sign(alpha) * (1.8 - 1.2abs(alpha)) for alpha in alphas]
+    for y in (5.0, 0.0, -5.0)
+        leading_edge = [0.3abs(y), y, -0.02y^2]
+        add_section!(stalling, leading_edge, leading_edge .+ [1.5 - 0.1abs(y), 0.0, 0.02abs(y)],
+            POLAR_VECTORS, (alphas, lift, 0.01 .+ 0.1 .* alphas .^ 2, -0.05 .+ 0.02 .* alphas))
+    end
+    refine!(stalling)
+
+    """The z force of the stalled wing with the solver's `field` at `value`, or in `va`."""
+    function stalled_lift(field, value; va=[10.0, 0.0, 5.5])
+        body = BodyAerodynamics([stalling])
+        solver = Solver(stalling.n_panels, stalling.n_unrefined_sections; rtol=1e-12,
+            max_iterations=40_000, use_gamma_prev=false, is_with_artificial_viscosity=true,
+            correct_aoa=true, is_with_attached_trailed_force=true)
+        number = promote_type(typeof(value), eltype(va))
+        if number != Float64
+            body, solver = VortexStepMethod.make_dual_shadow(solver, body, number)
         end
+        set_va!(body, va)
+        setproperty!(solver, field, value)
+        return solve!(solver, body; throw_on_fail=true).force[3]
+    end
+    central(f, x, step) = (f(x + step) - f(x - step)) / 2step
+
+    @testset "first and second derivatives by $field match central differences" for
+            (field, value) in ((:core_radius_fraction, 0.05),
+                (:artificial_viscosity_factor, 0.035), (:density, 1.225))
+        slope(x) = ForwardDiff.derivative(y -> stalled_lift(field, y), x)
+        step = 1e-4 * value
+        @test abs(slope(value)) * value > 1e-3
+        @test slope(value) ≈ central(x -> stalled_lift(field, x), value, step) rtol = 1e-6
+        curvature = ForwardDiff.derivative(slope, value)
+        field == :density || @test abs(curvature) * value^2 > 1e-3
+        @test curvature ≈ central(slope, value, step) rtol = 1e-5 atol = 1e-8
+    end
+
+    @testset "second derivatives by the inflow match central differences" begin
+        va = [10.0, 0.5, 5.5]
+        slope(x) = ForwardDiff.gradient(y -> stalled_lift(:density, 1.225; va=y), x)
+        hessian = ForwardDiff.hessian(y -> stalled_lift(:density, 1.225; va=y), va)
+        step = 1e-4
+        differences = reduce(hcat,
+            [central(x -> slope(va .+ x .* (1:3 .== i)), 0.0, step) for i in 1:3])
+        @test minimum(abs, hessian) > 1e-3
+        @test hessian ≈ hessian'
+        @test hessian ≈ differences rtol = 1e-6
     end
 
     @testset "AutoForwardDiff matches AutoFiniteDiff (LOOP, POLAR_MATRICES)" begin

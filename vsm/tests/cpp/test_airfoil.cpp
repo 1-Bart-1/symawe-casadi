@@ -218,8 +218,8 @@ void test_contours(const Arrays &julia) {
     check(panels[0] == 0 && panels[1] == 2, "the panels that cross are named");
     check_refused(vsm_crossing_panels(4, bow.x(), bow.y(), nullptr), "no array",
                   "an answer without a place");
-    double lower, upper;
-    check_refused(vsm_surface_heights(2, bow.x(), bow.y(), 0.5, &lower, &upper), "1 surfaces",
+    double lower, upper, middle = 0.5;
+    check_refused(vsm_surface_heights(2, {}, bow.x(), bow.y(), &middle, &lower, &upper), "1 surfaces",
                   "a hinge on an open contour");
 }
 
@@ -234,7 +234,7 @@ void test_deflections(const Arrays &julia) {
                                moved.data()));
     check_close(moved, airfoil, 1e-12, "an airfoil whose chord line moves");
     double offset, slope;
-    succeed(vsm_chord_line(60, x.data(), line.data(), &offset, &slope, residual.data()));
+    succeed(vsm_chord_line(60, {}, x.data(), line.data(), &offset, &slope, residual.data()));
     check(std::abs(offset - 0.02) < 1e-15 && std::abs(slope - 0.05) < 1e-15,
           "the chord line of a straight deflection is itself");
     check(residual.cwiseAbs().maxCoeff() < 1e-15, "a straight deflection has no residual");
@@ -242,7 +242,7 @@ void test_deflections(const Arrays &julia) {
     // without a ridge the basis returns the weights a deflection was made from
     VectorXd change = VectorXd::LinSpaced(8, 0.01, -0.02);
     MatrixXd shape(60, 8);
-    succeed(vsm_shape_matrix(60, x.data(), 8, shape.data()));
+    succeed(vsm_shape_matrix(60, {}, x.data(), 8, shape.data()));
     VectorXd upper = shape * change, lower = VectorXd::Zero(60);
     succeed(vsm_deform_airfoil(60, 8, 0, airfoil.data(), upper.data(), lower.data(),
                                moved.data()));
@@ -252,10 +252,10 @@ void test_deflections(const Arrays &julia) {
 
     double fractions[] = {0.6, 0.2, 1.0}, deflections[] = {3, 1, 7}, at[] = {0.1, 0.4, 0.7, 1.2};
     Eigen::Vector4d resampled;
-    succeed(vsm_resample_deflection(3, fractions, deflections, 4, at, resampled.data()));
+    succeed(vsm_resample_deflection(3, {}, fractions, deflections, 4, at, resampled.data()));
     check_close(resampled, Eigen::Vector4d(1, 2, 4, 7), 1e-14, "resampled deflections");
     fractions[2] = 0.2;
-    check_refused(vsm_resample_deflection(3, fractions, deflections, 4, at, resampled.data()),
+    check_refused(vsm_resample_deflection(3, {}, fractions, deflections, 4, at, resampled.data()),
                   "two deflections", "a chord fraction given twice");
 }
 
@@ -284,7 +284,7 @@ void test_live_polars(const vsm_neuralfoil *network, const Arrays &julia) {
     succeed(vsm_live_pressure(live, start, x.data(), y.data(), alpha, &flow(0, 1), cp.data()));
     check_close(cp, expected.leftCols(2), 2e-4, "live pressure");
     for (int panel = 0; panel < 2; panel++)
-        succeed(vsm_flat_plate_friction(n, x.data(), flow(panel, 1), &cf(0, panel)));
+        succeed(vsm_flat_plate_friction(n, {}, x.data(), &flow(panel, 1), &cf(0, panel)));
     check_close(cf, expected.middleCols(2, 2), 1e-15, "live friction");
     succeed(vsm_live_shape_offset(live, start, x.data(), offset.data()));
     check_close(offset, expected.rightCols(2), 1e-12, "live contour offset");
@@ -348,13 +348,13 @@ void test_polynomials(const Arrays &python) {
     succeed(vsm_breukels_polynomial(0.11, 0.08, coefficients.data()));
     MatrixXd cl(n, 2), cd(n, 2), cm(n, 2);
     double stall = std::numbers::pi / 9, step = 1e-7;
-    succeed(vsm_stalling_polynomial(n, 1, 4, coefficients.data(), stall, angles.data(), cl.data(),
+    succeed(vsm_stalling_polynomial(n, {1, 0}, 4, coefficients.data(), stall, angles.data(), cl.data(),
                                     cd.data(), cm.data()));
     found << cl.col(0), cd.col(0), cm.col(0);
     check_close(found, expected.rightCols(3), 1e-14, "Breukels' regression and its stall");
 
     VectorXd nudged = angles.col(0).array() + 2 * step;
-    succeed(vsm_stalling_polynomial(n, 0, 4, coefficients.data(), stall, nudged.data(),
+    succeed(vsm_stalling_polynomial(n, {}, 4, coefficients.data(), stall, nudged.data(),
                                     &ahead(0, 0), &ahead(0, 1), &ahead(0, 2)));
     MatrixXd slopes = (ahead - found) / step, directions(n, 3);
     directions << cl.col(1), cd.col(1), cm.col(1);
@@ -363,10 +363,111 @@ void test_polynomials(const Arrays &python) {
     check_close(directions, slopes, 1e-4, "the directions of Breukels' regression");
 
     double thin[] = {0, 2 * std::numbers::pi, 0, 0, 0, 0}, alpha = 1, lift, drag, moment;
-    succeed(vsm_stalling_polynomial(1, 0, 2, thin, std::numeric_limits<double>::infinity(),
+    succeed(vsm_stalling_polynomial(1, {}, 2, thin, std::numeric_limits<double>::infinity(),
                                     &alpha, &lift, &drag, &moment));
     check(lift == 2 * std::numbers::pi && drag == 0 && moment == 0,
           "thin airfoil theory knows no stall");
+}
+
+/// The first and second derivatives of `evaluate`, which takes and fills in arrays in slabs of
+/// the directions it is given, against differences.
+template <typename Evaluate>
+void check_directions(const std::string &name, const VectorXd &given, Evaluate &&evaluate) {
+    std::srand(3);
+    VectorXd one = VectorXd::Random(given.size()), other = VectorXd::Random(given.size()),
+             both = VectorXd::Random(given.size());
+    const double step = 1e-6;
+    auto joined = [](const VectorXd &values, const VectorXd &more) {
+        return (VectorXd(values.size() + more.size()) << values, more).finished();
+    };
+    auto check_last = [&](vsm_directions with, const VectorXd &at, vsm_directions without,
+                          const VectorXd &by, const std::string &what) {
+        VectorXd found = evaluate(with, joined(at, by));
+        VectorXd difference = (evaluate(without, at + step * by)
+                               - evaluate(without, at - step * by)) / (2 * step);
+        double scale = 1 + difference.cwiseAbs().maxCoeff();
+        check_close(found.tail(difference.size()) / scale, difference / scale, 1e-7,
+                    what + " of " + name);
+    };
+    check_last({1, 0}, given, {}, one, "the derivatives");
+    check_last({1, 1}, joined(given, one), {1, 0}, joined(other, both), "the second derivatives");
+}
+
+void test_directions() {
+    // numbers that lie one after the other in each slab, taken apart into the arrays of a call
+    auto part = [](const VectorXd &slabs, int n_slabs, int first, int size) -> VectorXd {
+        int n = slabs.size() / n_slabs;
+        VectorXd taken(size * n_slabs);
+        for (int slab = 0; slab < n_slabs; slab++)
+            taken.segment(slab * size, size) = slabs.segment(slab * n + first, size);
+        return taken;
+    };
+    auto count = [](vsm_directions directions) {
+        return (1 + directions.first) * (1 + directions.second);
+    };
+    auto join = [](std::initializer_list<VectorXd> parts) {
+        std::vector<double> numbers;
+        for (const VectorXd &each : parts) numbers.insert(numbers.end(), each.begin(), each.end());
+        return VectorXd(Eigen::Map<VectorXd>(numbers.data(), numbers.size()));
+    };
+    VectorXd fractions{{0.05, 0.3, 0.62, 0.97}}, heights{{0.01, 0.04, -0.03, 0.02}};
+    check_directions("a shape matrix", fractions, [&](auto directions, const VectorXd &at) {
+        VectorXd matrix(4 * 8 * count(directions));
+        succeed(vsm_shape_matrix(4, directions, at.data(), 8, matrix.data()));
+        return matrix;
+    });
+    check_directions("a chord line", heights, [&](auto directions, const VectorXd &at) {
+        int n = count(directions);
+        VectorXd offset(n), slope(n), residual(4 * n);
+        succeed(vsm_chord_line(4, directions, fractions.data(), at.data(), offset.data(),
+                               slope.data(), residual.data()));
+        VectorXd all(6 * n);
+        for (int slab = 0; slab < n; slab++)
+            all.segment(6 * slab, 6) << offset(slab), slope(slab), residual.segment(4 * slab, 4);
+        return all;
+    });
+    check_directions("a resampled deflection", join({fractions, heights}),
+                     [&](auto directions, const VectorXd &at) {
+        int n = count(directions);
+        VectorXd stations{{0.01, 0.2, 0.5, 0.7, 1}}, found(5 * n);
+        succeed(vsm_resample_deflection(4, directions, part(at, n, 0, 4).data(),
+                                        part(at, n, 4, 4).data(), 5, stations.data(),
+                                        found.data()));
+        return found;
+    });
+    for (double reynolds : {5e4, 3e6})
+        check_directions("a flat plate's friction", join({fractions, VectorXd{{1.0}}}),
+                         [&](auto directions, const VectorXd &at) {
+            int n = count(directions);
+            VectorXd found(4 * n);
+            succeed(vsm_flat_plate_friction(4, directions, part(at, n, 0, 4).data(),
+                                            (reynolds * part(at, n, 4, 1)).eval().data(),
+                                            found.data()));
+            return found;
+        });
+    VectorXd x{{1, 0.6, 0.2, 0, 0.3, 0.7, 1}}, y{{0, 0.05, 0.06, 0, -0.04, -0.02, 0}};
+    check_directions("the surfaces of a contour", join({x, y, VectorXd{{0.55}}}),
+                     [&](auto directions, const VectorXd &at) {
+        int n = count(directions);
+        VectorXd lower(n), upper(n), all(2 * n);
+        succeed(vsm_surface_heights(7, directions, part(at, n, 0, 7).data(),
+                                    part(at, n, 7, 7).data(), part(at, n, 14, 1).data(),
+                                    lower.data(), upper.data()));
+        for (int slab = 0; slab < n; slab++) all.segment(2 * slab, 2) << lower(slab), upper(slab);
+        return all;
+    });
+    check_directions("a turned trailing edge", join({x, y, VectorXd{{0.2, 0.55, 0.01}}}),
+                     [&](auto directions, const VectorXd &at) {
+        int n = count(directions);
+        VectorXd turned_x = part(at, n, 0, 7), turned_y = part(at, n, 7, 7), all(14 * n);
+        succeed(vsm_turn_trailing_edge(7, directions, turned_x.data(), turned_y.data(),
+                                       part(at, n, 14, 1).data(), part(at, n, 15, 1).data(),
+                                       part(at, n, 16, 1).data()));
+        for (int slab = 0; slab < n; slab++)
+            all.segment(14 * slab, 14) << turned_x.segment(7 * slab, 7),
+                turned_y.segment(7 * slab, 7);
+        return all;
+    });
 }
 
 } // namespace

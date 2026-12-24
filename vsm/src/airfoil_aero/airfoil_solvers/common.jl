@@ -120,8 +120,8 @@ function analyze_sweep(solver::AbstractAirfoilSolver, def::DeformedSection, alph
 end
 
 """
-    flat_plate_cf(xc, Re) -> Float64
-    flat_plate_cf(xc::Vector, Re) -> Vector{Float64}
+    flat_plate_cf(xc, Re) -> Real
+    flat_plate_cf(xc::Vector, Re) -> Vector
 
 Approximate local skin-friction coefficient at chord fraction `xc` (0..1) for
 Reynolds number `Re` (`Re_x = Re·xc`), taking the larger of the two standard
@@ -131,8 +131,8 @@ e.g. White, *Viscous Fluid Flow*; Schlichting & Gersten, *Boundary-Layer Theory*
 A stand-in per-node `cf` for backends that do not expose one (NeuralFoil); XFoil
 returns the exact distribution via `bldump`.
 """
-flat_plate_cf(xc::Vector, Re) = flat_plate_cf!(similar(xc, Float64), xc, Re)
-flat_plate_cf(xc::Real, Re) = only(flat_plate_cf([Float64(xc)], Re))
+flat_plate_cf(xc::Vector, Re) = flat_plate_cf!(similar(xc, number_type(xc, Re)), xc, Re)
+flat_plate_cf(xc::Real, Re) = only(flat_plate_cf([xc], Re))
 
 """
     flat_plate_cf!(cf, xc, Re) -> cf
@@ -140,9 +140,11 @@ flat_plate_cf(xc::Real, Re) = only(flat_plate_cf([Float64(xc)], Re))
 [`flat_plate_cf`](@ref) written into `cf`.
 """
 function flat_plate_cf!(cf, xc, Re)
-    written = dense(cf)
+    T = number_type(xc, Re)
+    written, reynolds = dense(T, cf), zeros(MMatrix{1, slab_count(T)})
+    store!(reynolds, 1, max(Re, floatmin()))
     checked_input(@ccall library.vsm_flat_plate_friction(same_length(cf, xc)::Cint,
-        dense(xc)::Ptr{Cdouble}, max(Re, floatmin())::Cdouble,
+        directions_of(T)::Directions, dense(T, xc)::Ptr{Cdouble}, reynolds::Ptr{Cdouble},
         written::Ptr{Cdouble})::Cint)
-    return write_back!(cf, written)
+    return write_back!(T, cf, written)
 end

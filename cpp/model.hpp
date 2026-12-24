@@ -1,4 +1,4 @@
-/// A kite system assembled into one model: evaluated, flown, linearized and trimmed.
+/// A kite system assembled into one model: evaluated, flown and linearized.
 #pragma once
 
 #include <memory>
@@ -46,6 +46,10 @@ struct Unshared : std::shared_ptr<Value> {
     Unshared &operator=(Unshared &&) = default;
     using std::shared_ptr<Value>::operator=;
 };
+
+/// Which of a wing's circulations a solve ends in where it has several in one flow: it starts from
+/// that of the wing as given in a uniform wind at a normal angle of attack, or at one past stall.
+enum class Branch { ATTACHED, STALLED };
 
 /// The model of a system. Copies share what does not change, so that each thread can cheaply
 /// have its own.
@@ -101,14 +105,6 @@ public:
     Linearization linearize(const VectorXd &x, const VectorXd &p,
                             const std::vector<std::string> &fields = {});
 
-    /// The state at rest near `x_guess` where every free point, pulley rope and body is in
-    /// equilibrium, to within an acceleration of `tolerance` [m/s^2].
-    ///
-    /// The unknowns are the free points' positions, the pulleys' splits and the bodies'
-    /// poses; the tethers keep the lengths of `x_guess`. Throws where Newton's method does
-    /// not converge.
-    VectorXd find_trim(const VectorXd &x_guess, const VectorXd &p, double tolerance);
-
     /// The state `x` with what `transforms` turn turned to their elevation, azimuth and heading,
     /// each about its base where it stands. Its velocities turn along or, with `update_vel`, are
     /// those of the transforms' rates. Refuses to turn a fixed point.
@@ -116,11 +112,19 @@ public:
                         bool update_vel);
     const KiteSystem &system() const { return plan->system; }
 
+    /// Solve the wing's circulation in every state that is evaluated from that of the `branch`,
+    /// scaled to its wind, or without one from the last.
+    void solve_from(std::optional<Branch> branch);
+    /// Go on solving it from the last.
+    void solve_from_last() { branch_circulation.resize(0); }
+
     /// How the model is flown, as the system's settings have it until it is changed.
     RunSettings run_settings;
-    /// Begin a flight at the state `x`, with the tolerances of `run_settings` or others.
+    /// Begin a flight at the state `x`, with the tolerances of `run_settings` or others. A `warm`
+    /// one takes the wing's circulation from where the model was last evaluated, others solve it
+    /// from none.
     void start(const VectorXd &x) { start(x, {run_settings.abs_tol, run_settings.rel_tol}); }
-    void start(const VectorXd &x, Tolerances tolerances);
+    void start(const VectorXd &x, Tolerances tolerances, bool warm = false);
     /// Fly on for `duration` [s] with the parameters `p` held, by default the model's own, and
     /// return the state.
     const VectorXd &step(const VectorXd &p, double duration);
@@ -188,19 +192,19 @@ private:
         Initial initial;
         std::vector<char> has_effect; ///< of the numbers of the network
         int profile_law;              ///< its place among them
-        Indices free_points, moving_bodies;
+        Indices free_points;
         Derivatives derivatives;
     };
 
-    /// What a solve of what a step holds starts from: a state, the parameters and constants, and
-    /// the circulation before.
+    /// What a solve of what a step holds starts from: a state, the parameters and constants, the
+    /// circulation before and that of a branch, if any.
     struct Snapshot {
-        VectorXd state, numbers, circulation;
+        VectorXd state, numbers, circulation, branch;
     };
     class Solver;
 
     Snapshot snapshot();
-    void solve_from(const Snapshot &from, double *solved);
+    void solve_at(const Snapshot &from, double *solved);
     void take(const double *solved);
     void take_lagged();
     Solver &own_solver(bool threaded);
@@ -211,7 +215,9 @@ private:
     void set(const VectorXd &x, const double *p);
     const VectorXd &step_with(const double *p, double duration);
     void run(const Indices &stages, const double *x);
+    WingFlow wing_flow();
     void solve_circulation();
+    void solve(const WingFlow &flow);
     void solve_live(const WingFlow &flow);
     void hold(const double *x);
     MatrixXd coefficient_slopes();
@@ -234,6 +240,7 @@ private:
     Indices solved_places; ///< of the numbers that a solve of what a step holds finds
     std::array<std::optional<JacobianPattern>, 2> patterns; ///< of the rate held and solved
     Numbers read_at; ///< the model's own numbers where all its fields were last found with them
+    VectorXd branch_circulation; ///< [m] per wind speed that solves start from, if any
 };
 
 } // namespace symawe
