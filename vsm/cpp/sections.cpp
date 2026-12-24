@@ -89,7 +89,8 @@ void billow(const Edge &le, const Edge &te, int left, double billowing, int firs
     std::vector<Vector3d> found;
     for (int section = first; section <= last; section++)
         found.push_back(turned(section, amplitude));
-    for (int section = first; section <= last; section++) te_out.col(section) = found[section - first];
+    for (int section = first; section <= last; section++)
+        te_out.col(section) = found[section - first];
 }
 
 } // namespace
@@ -173,7 +174,8 @@ int vsm_twist(int n, vsm_directions directions, const double *le, const double *
         add_kernel({kernel_twisted_edge, kernel_twisted_edge_tangent}, n, directions,
                    {{"le", {le, 3, n, {}}}, {"te", {te, 3, n, {}}}, {"before", {le, 3, n, before}},
                     {"after", {le, 3, n, after}}, {"angle", {angle, 1, n, {}}}},
-                   {{"is_first", is_first}, {"is_last", is_last}}, {{"te", {out.data(), 3, n, {}}}});
+                   {{"is_first", is_first}, {"is_last", is_last}},
+                   {{"te", {out.data(), 3, n, {}}}});
         std::ranges::copy(out, te_out);
     });
 }

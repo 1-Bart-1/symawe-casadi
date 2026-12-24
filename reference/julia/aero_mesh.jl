@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MPL-2.0
-# The aerodynamic mesh of a wing of SymbolicAWEModels.jl, as this library's conditions hold it.
+# The aerodynamic mesh of a wing of SymbolicAWEModels.jl, as the conditions here hold it.
 
 using SymbolicAWEModels, VortexStepMethod
 

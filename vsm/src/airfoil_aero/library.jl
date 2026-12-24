@@ -82,8 +82,8 @@ dense(array) = collect(Float64, array)
 """
     dense(T, array)
 
-The numbers of `array` as the library takes them with the directions of `T`, in the memory of
-`array` where that is possible.
+The numbers of `array` as the library takes them with the directions of `T`, in the memory
+of `array` where that is possible.
 """
 dense(::Type{Float64}, array) = dense(array)
 dense(::Type{T}, array) where {T} = pack(T, array)
@@ -94,8 +94,8 @@ number_type(numbers...) = promote_type(Float64, map(eltype, numbers)...)
 """
     write_back!(T, array, written)
 
-Copy the numbers of type `T` that the library wrote to `written`, the [`dense`](@ref) form of
-`array`, to `array`.
+Copy the numbers of type `T` that the library wrote to `written`, the [`dense`](@ref) form
+of `array`, to `array`.
 """
 function write_back!(::Type{T}, array, written) where {T}
     array === written && return array

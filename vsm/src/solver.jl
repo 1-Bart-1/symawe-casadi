@@ -1035,8 +1035,8 @@ default) the derivatives are those of the converged solution. `backend=nothing` 
 `AutoFiniteDiff` from the `fd_absstep`/`fd_relstep` steps, which no other backend reads;
 finite differences are as good as the solver's tolerance, which `NONLIN` tightens for them.
 
-Returns `(jac, results, converged)` where `results` is `(F, M, moment_unrefined_dist...)` —
-or the corresponding coefficients when `aero_coeffs=true` — and `converged` is `false` (with
+Returns `(jac, results, converged)` where `results` is `(F, M, moment_unrefined_dist...)`,
+or the corresponding coefficients when `aero_coeffs=true`, and `converged` is `false` (with
 a warning) if any internal solve missed the solver's tolerances.
 """
 function linearize(solver::Solver{<:Any, U}, body_aero::BodyAerodynamics, y::Vector{T};
