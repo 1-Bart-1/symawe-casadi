@@ -79,8 +79,31 @@ dense(array::StridedVector{Float64}) =
     stride(array, 1) == 1 ? array : collect(array)
 dense(array) = collect(Float64, array)
 
-"Copy what the library wrote to `written`, the [`dense`](@ref) form of `array`, to `array`."
-write_back!(array, written) = array === written ? array : copyto!(array, written)
+"""
+    dense(T, array)
+
+The numbers of `array` as the library takes them with the directions of `T`, in the memory of
+`array` where that is possible.
+"""
+dense(::Type{Float64}, array) = dense(array)
+dense(::Type{T}, array) where {T} = pack(T, array)
+
+"The type of number that holds the derivatives of all the `numbers`, arrays or not."
+number_type(numbers...) = promote_type(Float64, map(eltype, numbers)...)
+
+"""
+    write_back!(T, array, written)
+
+Copy the numbers of type `T` that the library wrote to `written`, the [`dense`](@ref) form of
+`array`, to `array`.
+"""
+function write_back!(::Type{T}, array, written) where {T}
+    array === written && return array
+    for (place, i) in zip(eachindex(array), axes(written, 1))
+        array[place] = packed_number(T, written, i)
+    end
+    return array
+end
 
 """
     write_airfoil!(numbers, column, params::KulfanParameters)

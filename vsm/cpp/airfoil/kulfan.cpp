@@ -101,20 +101,8 @@ Contour normalized(const Contour &contour, Chord chord, ChordFrame *frame) {
 
 MatrixXd shape_matrix(const VectorXd &x, int n_weights) {
     MatrixXd shape(x.size(), n_weights);
-    for (int node = 0; node < x.size(); node++) {
-        double fraction = std::clamp(x(node), 0.0, 1.0);
-        double inside = std::clamp(fraction, EPSILON, 1 - EPSILON);
-        double power = std::sqrt(inside) * (1 - inside);
-        for (int i = 0; i < n_weights; i++) {
-            shape(node, i) = power;
-            power *= fraction * (n_weights - 1 - i) / (i + 1);
-        }
-        power = 1;
-        for (int i = n_weights - 1; i >= 0; i--) {
-            shape(node, i) *= power;
-            power *= 1 - fraction;
-        }
-    }
+    for (int node = 0; node < x.size(); node++)
+        std::ranges::copy(shape_row(x(node), n_weights), shape.row(node).begin());
     return shape;
 }
 
@@ -158,22 +146,6 @@ Contour contour_of(const KulfanParameters &parameters, int n_points) {
     return contour;
 }
 
-ChordLine chord_line(const VectorXd &x, const VectorXd &deflection) {
-    if (x.size() != deflection.size() || x.size() < 1)
-        throw std::invalid_argument("a deflection of " + std::to_string(deflection.size()) +
-                                    " values at " + std::to_string(x.size()) + " stations");
-    int last = x.size() - 1;
-    double span = x(last) - x(0);
-    if (std::abs(span) < EPSILON) return {deflection(0), 0};
-    double slope = (deflection(last) - deflection(0)) / span;
-    return {deflection(0) - slope * x(0), slope};
-}
-
-VectorXd chord_residual(const VectorXd &x, const VectorXd &deflection) {
-    ChordLine line = chord_line(x, deflection);
-    return deflection.array() - (line.offset + line.slope * x.array());
-}
-
 KulfanBasis::KulfanBasis(int n_stations, int n_weights, double ridge)
     : x(checked_stations(n_stations, n_weights, ridge)),
       projection(ridge_projection(x, n_weights, ridge)) {}
@@ -186,37 +158,17 @@ KulfanParameters KulfanBasis::deform(const KulfanParameters &base, const VectorX
                                     std::to_string(base.upper_weights.size()) +
                                     " weights on a basis of " +
                                     std::to_string(projection.rows()));
-    return {base.upper_weights + projection * chord_residual(x, upper),
-            base.lower_weights + projection * chord_residual(x, lower),
+    auto weights_of = [&](const VectorXd &deflection) -> VectorXd {
+        if (deflection.size() != x.size())
+            throw std::invalid_argument("a deflection of " + std::to_string(deflection.size()) +
+                                        " values at " + std::to_string(x.size()) + " stations");
+        ChordLine<double> line(x, deflection);
+        return projection * x.binaryExpr(deflection, [&](double station, double height) {
+            return line.residual(station, height);
+        });
+    };
+    return {base.upper_weights + weights_of(upper), base.lower_weights + weights_of(lower),
             base.leading_edge_weight, base.te_thickness};
-}
-
-VectorXd resampled_deflection(const VectorXd &fractions, const VectorXd &deflections,
-                              const VectorXd &x) {
-    if (fractions.size() != deflections.size())
-        throw std::invalid_argument(std::to_string(fractions.size()) + " chord fractions for " +
-                                    std::to_string(deflections.size()) + " deflections");
-    if (fractions.size() == 0) return VectorXd::Zero(x.size());
-    std::vector<int> order(fractions.size());
-    std::iota(order.begin(), order.end(), 0);
-    std::ranges::sort(order, {}, [&](int point) { return fractions(point); });
-    for (std::size_t i = 1; i < order.size(); i++)
-        if (fractions(order[i]) == fractions(order[i - 1]))
-            throw std::invalid_argument("two deflections at the chord fraction " +
-                                        std::to_string(fractions(order[i])));
-    VectorXd resampled(x.size());
-    for (int station = 0; station < x.size(); station++) {
-        auto next = std::ranges::lower_bound(order, x(station), {},
-                                             [&](int point) { return fractions(point); });
-        if (next == order.begin() || next == order.end()) {
-            resampled(station) = deflections(next == order.end() ? order.back() : *next);
-            continue;
-        }
-        int before = next[-1], after = *next;
-        double share = (x(station) - fractions(before)) / (fractions(after) - fractions(before));
-        resampled(station) = (1 - share) * deflections(before) + share * deflections(after);
-    }
-    return resampled;
 }
 
 } // namespace vsm

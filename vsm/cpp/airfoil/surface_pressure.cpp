@@ -135,13 +135,4 @@ VectorXd contour_pressure(const Contour &contour, const VectorXd &stations, cons
     return arc.unaryExpr([&](double at) { return 1 - std::pow(velocity(at), 2); });
 }
 
-VectorXd flat_plate_friction(const VectorXd &x, double reynolds) {
-    if (!(reynolds > 0))
-        throw std::invalid_argument("a Reynolds number of " + std::to_string(reynolds));
-    return x.unaryExpr([&](double fraction) {
-        double local = std::max(reynolds * std::clamp(fraction, 1e-3, 1.0), 1.0);
-        return std::max(0.664 / std::sqrt(local), 0.027 / std::pow(local, 1.0 / 7));
-    });
-}
-
 } // namespace vsm

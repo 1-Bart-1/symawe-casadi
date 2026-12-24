@@ -26,12 +26,43 @@ Contour shrink_wrap(const Contour &cloud, const ShrinkWrap &method = {});
 /// The first two panels of a contour, closed by a last panel where it is open, that cross.
 std::optional<std::pair<int, int>> crossing_panels(const Contour &contour);
 
-/// Heights of the lower and the upper surface at the chord station `x`.
-std::pair<double, double> surface_heights(const Contour &contour, double x);
+/// Heights of the lower and the upper surface of the contour (`x`, `y`) at a chord station.
+template <typename Numbers, typename Number>
+std::pair<Number, Number> surface_heights(const Numbers &x, const Numbers &y,
+                                          const Number &station) {
+    Number lower = constant(INFINITY, station), upper = constant(-INFINITY, station);
+    double at = value_of(station);
+    int n_crossings = 0;
+    for (int i = 0; i + 1 < int(x.size()); i++) {
+        auto [least, most] = std::minmax({value_of(x[i]), value_of(x[i + 1])});
+        if (at < least || at >= most) continue;
+        Number share = (station - x[i]) / (x[i + 1] - x[i]);
+        Number height = y[i] + share * (y[i + 1] - y[i]);
+        if (value_of(height) < value_of(lower)) lower = height;
+        if (value_of(height) > value_of(upper)) upper = height;
+        n_crossings++;
+    }
+    if (n_crossings < 2)
+        throw std::invalid_argument("a contour with " + std::to_string(n_crossings) +
+                                    " surfaces at x = " + std::to_string(at) +
+                                    ", where a closed one has two");
+    return {lower, upper};
+}
 
-/// `contour` with every node behind `hinge_x` turned about (`hinge_x`, `hinge_y`) by `angle`
-/// [rad], down where it is positive.
-Contour turn_trailing_edge(Contour contour, double angle, double hinge_x, double hinge_y);
+/// Turn every node of the contour (`x`, `y`) behind `hinge_x` about (`hinge_x`, `hinge_y`) by
+/// `angle` [rad], down where it is positive.
+template <typename Numbers, typename Number>
+void turn_trailing_edge(Numbers &x, Numbers &y, const Number &angle, const Number &hinge_x,
+                        const Number &hinge_y) {
+    using std::cos, std::sin;
+    Number cosine = cos(angle), sine = sin(angle);
+    for (int i = 0; i < int(x.size()); i++) {
+        Number along = x[i] - hinge_x, up = y[i] - hinge_y;
+        if (value_of(along) <= 0) continue;
+        x[i] = hinge_x + along * cosine + up * sine;
+        y[i] = hinge_y - along * sine + up * cosine;
+    }
+}
 
 /// Where and how a trailing edge is deflected.
 struct Deflection {

@@ -558,33 +558,68 @@ end
 # ---- polars for the library ----
 
 """
-    polar_arrays(panel::Panel) -> PolarArrays
+    polar_arrays!(polar::PolarArrays, panel::Panel) -> polar
 
-The coefficients of `panel` over the angle of attack at its `delta`, as
+Write into `polar` the coefficients of `panel` over the angle of attack at its `delta`, as
 [`calculate_cl`](@ref) and its companions evaluate them, for the library.
 """
-function polar_arrays(panel::Panel{T}) where {T}
-    panel.aero_model == INVISCID &&
-        return PolarArrays(Float64[], [0.0, 2π], [0.0, 0.0], [0.0, 0.0])
-    panel.aero_model == POLY && return poly_arrays(panel)
+function polar_arrays!(polar::PolarArrays, panel::Panel)
+    if panel.aero_model == INVISCID
+        resize_polar!(polar, 0, 2)
+        polar.cl .= (0.0, 2π)
+        polar.cd .= 0.0
+        polar.cm .= 0.0
+        return polar
+    elseif panel.aero_model == POLY
+        return polynomial_arrays!(polar, panel)
+    end
     (; cl_interp, cd_interp, cm_interp) = panel
     isnothing(cl_interp) && throw(ArgumentError(
         "the polars of a panel are not initialized for $(panel.aero_model)."))
-    if panel.aero_model == POLAR_VECTORS
-        alphas = knot_values(only(cl_interp.itp.knots))
-        cl, cd, cm = cl_interp.itp.coefs, cd_interp.itp.coefs, cm_interp.itp.coefs
-    else
-        alphas = knot_values(first(cl_interp.itp.knots))
-        cl, cd, cm = (pack(T.(interp.(alphas, panel.delta)))
-            for interp in (cl_interp, cd_interp, cm_interp))
+    alphas = knot_values(first(cl_interp.itp.knots))
+    # a table says nothing beyond its angles unless it is held at its ends
+    is_open = cl_interp isa Interpolations.FilledExtrapolation && panel.alpha_window == 0
+    before, n = is_open ? 1 : 0, length(alphas)
+    n_slabs = panel.aero_model == POLAR_MATRICES ? slab_count(typeof(panel.delta)) : 1
+    resize_polar!(polar, n + 2before, n + 2before, n_slabs)
+    if is_open
+        polar.alpha[1], polar.alpha[end] = prevfloat(alphas[1]), nextfloat(alphas[end])
+        for values in (polar.cl, polar.cd, polar.cm)
+            fill!(values, NaN)
+        end
     end
-    is_undefined_beyond = cl_interp isa Interpolations.FilledExtrapolation &&
-        panel.alpha_window == 0
-    is_undefined_beyond || return PolarArrays(alphas, cl, cd, cm)
-    with_ends(values) =
-        [fill(NaN, 1, size(values, 2)); values; fill(NaN, 1, size(values, 2))]
-    return PolarArrays([prevfloat(alphas[1]); alphas; nextfloat(alphas[end])],
-        with_ends(cl), with_ends(cd), with_ends(cm))
+    copyto!(polar.alpha, before + 1, alphas, 1, n)
+    copy_table!(polar.cl, cl_interp, panel.delta, before)
+    copy_table!(polar.cd, cd_interp, panel.delta, before)
+    copy_table!(polar.cm, cm_interp, panel.delta, before)
+    return polar
+end
+
+"""
+    copy_table!(values, interp, delta, before)
+
+Write what `interp` holds at its angles of attack, at the deflection `delta` where it has
+any, into the rows of the packed `values` after the first `before`.
+"""
+function copy_table!(values, interp::Interpolations.AbstractExtrapolation{<:Any, 1}, delta,
+        before)
+    copyto!(values, before + 1, interp.itp.coefs, 1, length(interp.itp.coefs))
+    return nothing
+end
+function copy_table!(values, interp::Interpolations.AbstractExtrapolation{<:Any, 2}, delta,
+        before)
+    table, deltas = interp.itp.coefs, interp.itp.knots[2]
+    column = clamp(searchsortedfirst(deltas, delta) - 1, 1, length(deltas) - 1)
+    share = (delta - deltas[column]) / (deltas[column + 1] - deltas[column])
+    if interp isa Interpolations.FilledExtrapolation &&
+            !(first(deltas) <= delta <= last(deltas))
+        share *= NaN
+    end
+    for i in axes(table, 1)
+        store!(values, before + i,
+            table[i, column] + share * (table[i, column + 1] - table[i, column]))
+    end
+    return nothing
 end
 
 "The angles of a polar's knots as a plain vector."
@@ -595,24 +630,19 @@ knot_values(knots::Vector{Float64}) = knots
 const POLY_STALL_ANGLE = π / 9
 
 """
-    poly_arrays(panel::Panel) -> PolarArrays
+    polynomial_arrays!(polar::PolarArrays, panel::Panel) -> polar
 
-A `POLY` panel's coefficients tabulated: every 0.1° up to stall, every 0.25° from there
-to 45° and every 1° past that.
+A `POLY` panel's coefficients per power of an angle in radians.
 """
-function poly_arrays(panel::Panel)
-    attached = POLY_STALL_ANGLE .* range(-1, 1, 401)
-    stalled =
-        [nextfloat(POLY_STALL_ANGLE); deg2rad.(20.25:0.25:45); range(deg2rad(46), π, 135)]
-    alphas = [-reverse(stalled); attached; stalled]
-    coefficients = (panel.cl_coeffs, panel.cd_coeffs, panel.cm_coeffs)
-    per_radian = zeros(maximum(length, coefficients), 3)
-    for (column, per_degree) in enumerate(coefficients), i in eachindex(per_degree)
-        per_radian[i, column] = per_degree[i] * rad2deg(1)^(i - 1)
+function polynomial_arrays!(polar::PolarArrays, panel::Panel)
+    (; cl_coeffs, cd_coeffs, cm_coeffs) = panel
+    n = max(length(cl_coeffs), length(cd_coeffs), length(cm_coeffs))
+    resize_polar!(polar, 0, n; stall_angle=POLY_STALL_ANGLE)
+    for (values, per_degree) in
+            ((polar.cl, cl_coeffs), (polar.cd, cd_coeffs), (polar.cm, cm_coeffs))
+        for i in 1:n
+            values[i] = i > length(per_degree) ? 0.0 : per_degree[i] * rad2deg(1)^(i - 1)
+        end
     end
-    cl, cd, cm = (similar(alphas) for _ in 1:3)
-    checked(@ccall library.vsm_stalling_polynomial(length(alphas)::Cint, 0::Cint,
-        size(per_radian, 1)::Cint, per_radian::Ptr{Cdouble}, POLY_STALL_ANGLE::Cdouble,
-        alphas::Ptr{Cdouble}, cl::Ptr{Cdouble}, cd::Ptr{Cdouble}, cm::Ptr{Cdouble})::Cint)
-    return PolarArrays(alphas, cl, cd, cm)
+    return polar
 end

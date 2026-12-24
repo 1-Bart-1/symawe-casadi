@@ -164,7 +164,7 @@ end
 The points `edge` (`:LE_point` or `:TE_point`) of `sections`, see [`pack`](@ref).
 """
 pack_points(sections::AbstractVector{Section{T}}, edge) where {T} =
-    pack(T, 3length(sections),
+    pack!(empty_pack(T, 3length(sections)),
         (getfield(section, edge)[axis] for section in sections for axis in 1:3))
 
 """

@@ -23,12 +23,15 @@ function turn_trailing_edge!(angle, x, y, lower_turn, upper_turn, crease_frac;
     cleans_crease = thickness_frac === nothing
     thickness = cleans_crease ? (angle > 0) : thickness_frac
     x_before, y_before = cleans_crease ? (copy(x), copy(y)) : (x, y)
-    turned_x, turned_y = dense(x), dense(y)
+    hinge_y = lower_turn + thickness * turn_distance
+    T = number_type(x, y, angle, crease_frac, hinge_y)
+    turned_x, turned_y = dense(T, x), dense(T, y)
     checked_input(@ccall library.vsm_turn_trailing_edge(same_length(x, y)::Cint,
-        turned_x::Ptr{Cdouble}, turned_y::Ptr{Cdouble}, angle::Cdouble,
-        crease_frac::Cdouble, (lower_turn + thickness * turn_distance)::Cdouble)::Cint)
-    write_back!(x, turned_x)
-    write_back!(y, turned_y)
+        directions_of(T)::Directions, turned_x::Ptr{Cdouble}, turned_y::Ptr{Cdouble},
+        pack(T, angle)::Ptr{Cdouble}, pack(T, crease_frac)::Ptr{Cdouble},
+        pack(T, hinge_y)::Ptr{Cdouble})::Cint)
+    write_back!(T, x, turned_x)
+    write_back!(T, y, turned_y)
     cleans_crease || return nothing
 
     flap_sign = angle > 0 ? 1 : -1
@@ -64,9 +67,10 @@ segments between consecutive points, not including the one from the last point b
 to the first. Throws an `ArgumentError` when the contour crosses it fewer than twice.
 """
 function get_lower_upper(x, y, crease_frac)
-    lower, upper = Ref(0.0), Ref(0.0)
+    T = number_type(x, y, crease_frac)
+    lower, upper = empty_pack(T, 1), empty_pack(T, 1)
     checked_input(@ccall library.vsm_surface_heights(same_length(x, y)::Cint,
-        Vector{Float64}(x)::Ptr{Cdouble}, Vector{Float64}(y)::Ptr{Cdouble},
-        crease_frac::Cdouble, lower::Ptr{Cdouble}, upper::Ptr{Cdouble})::Cint)
-    return lower[], upper[]
+        directions_of(T)::Directions, dense(T, x)::Ptr{Cdouble}, dense(T, y)::Ptr{Cdouble},
+        pack(T, crease_frac)::Ptr{Cdouble}, lower::Ptr{Cdouble}, upper::Ptr{Cdouble})::Cint)
+    return packed_number(T, lower, 1), packed_number(T, upper, 1)
 end

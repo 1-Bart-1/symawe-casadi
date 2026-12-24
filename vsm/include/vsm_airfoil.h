@@ -8,18 +8,16 @@
  * weight of the leading edge and the thickness of the trailing edge. NeuralFoil takes 8 weights
  * per surface, so VSM_AIRFOIL_SIZE numbers.
  *
+ * Every array of doubles, counts and `coefficients` apart, that a function with an argument
+ * `directions` takes or fills in holds derivatives behind the values, see `vsm_directions`; the
+ * stations `x` of deflections do not.
+ *
  * Functions return 0, or -1 with the reason in `vsm_last_error`. A handle of a network may be
  * used by several threads at once, one of live polars by one at a time. */
 #ifndef VSM_AIRFOIL_H
 #define VSM_AIRFOIL_H
 
-#ifndef VSM_API
-#if defined(_WIN32)
-#define VSM_API __declspec(dllexport)
-#else
-#define VSM_API __attribute__((visibility("default")))
-#endif
-#endif
+#include "vortex_step_method.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -40,8 +38,8 @@ enum vsm_chord {
 /* Move, turn and scale a contour to a `chord` from (0, 0) to (1, 0). `frame`
  * (4) receives the x and y of the leading edge, the chord and the angle of the chord line [rad]
  * it had, or is NULL. */
-VSM_API int vsm_normalize_contour(int n, const double *x, const double *y, int chord,
-                                  double *x_out, double *y_out, double *frame);
+VSM_API int vsm_normalize_contour(int n, const double *x, const double *y, int chord, double *x_out,
+                                  double *y_out, double *frame);
 
 /* How a cloud of points is wrapped by a rolling ball; lengths are over its chord. */
 struct vsm_shrink_wrap_settings {
@@ -61,13 +59,15 @@ VSM_API int vsm_shrink_wrap(int n, const double *x, const double *y,
 /* The first two `panels` (2) of a contour that cross, both -1 where none do. */
 VSM_API int vsm_crossing_panels(int n, const double *x, const double *y, int *panels);
 
-/* Heights of a contour's surfaces at the chord station `station`. */
-VSM_API int vsm_surface_heights(int n, const double *x, const double *y, double station,
-                                double *lower, double *upper);
+/* Heights (1) of a contour's surfaces at the chord station `station` (1). */
+VSM_API int vsm_surface_heights(int n, vsm_directions directions, const double *x, const double *y,
+                                const double *station, double *lower, double *upper);
 
-/* Turn, in place, every node behind the hinge about it by `angle`, down where positive. */
-VSM_API int vsm_turn_trailing_edge(int n, double *x, double *y, double angle, double hinge_x,
-                                   double hinge_y);
+/* Turn, in place, every node behind the hinge (1, 1) about it by `angle` (1), down where
+ * positive. */
+VSM_API int vsm_turn_trailing_edge(int n, vsm_directions directions, double *x, double *y,
+                                   const double *angle, const double *hinge_x,
+                                   const double *hinge_y);
 
 /* Where a trailing edge is deflected. */
 struct vsm_deflection_settings {
@@ -90,8 +90,8 @@ VSM_API int vsm_deform_section(int n, const double *x, const double *y, double d
 /* The airfoil closest to a contour in least squares, once its `chord` is normalised.
  * `n_dropped`, or NULL, receives how many directions of the fit the contour's stations left
  * open. */
-VSM_API int vsm_fit_airfoil(int n, const double *x, const double *y, int n_weights,
-                            int chord, double *airfoil, int *n_dropped);
+VSM_API int vsm_fit_airfoil(int n, const double *x, const double *y, int n_weights, int chord,
+                            double *airfoil, int *n_dropped);
 
 /* The contour of an airfoil, `2 n_points - 1` nodes at cosine-spaced stations. */
 VSM_API int vsm_airfoil_contour(int n_weights, const double *airfoil, int n_points, double *x,
@@ -99,7 +99,8 @@ VSM_API int vsm_airfoil_contour(int n_weights, const double *airfoil, int n_poin
 
 /* The matrix (n, n_weights) from a change of a surface's weights to its change in height at the
  * chord fractions `x`. */
-VSM_API int vsm_shape_matrix(int n, const double *x, int n_weights, double *matrix);
+VSM_API int vsm_shape_matrix(int n, vsm_directions directions, const double *x, int n_weights,
+                             double *matrix);
 
 /* The cosine-spaced chord fractions `x` (n_stations) deflections are given at, and the matrix
  * (n_weights, n_stations) from a deflection to weights, regularised by `ridge` over the square of
@@ -109,19 +110,20 @@ VSM_API int vsm_deflection_basis(int n_stations, int n_weights, double ridge, do
 
 /* Move the surfaces of an airfoil by the deflections `upper` and `lower` (n_stations) on that
  * basis, less the straight line through their ends. */
-VSM_API int vsm_deform_airfoil(int n_stations, int n_weights, double ridge,
-                               const double *airfoil, const double *upper, const double *lower,
-                               double *airfoil_out);
+VSM_API int vsm_deform_airfoil(int n_stations, int n_weights, double ridge, const double *airfoil,
+                               const double *upper, const double *lower, double *airfoil_out);
 
 /* The straight line through the ends of a deflection at the chord fractions `x`, and the
  * `residual` (n) without it, or NULL. */
-VSM_API int vsm_chord_line(int n, const double *x, const double *deflection, double *offset,
-                           double *slope, double *residual);
+VSM_API int vsm_chord_line(int n, vsm_directions directions, const double *x,
+                           const double *deflection, double *offset, double *slope,
+                           double *residual);
 
 /* Interpolate `n` deflections at the chord `fractions`, in any order, to the chord fractions `x`
  * (n_stations), level beyond the outermost. */
-VSM_API int vsm_resample_deflection(int n, const double *fractions, const double *deflections,
-                                    int n_stations, const double *x, double *resampled);
+VSM_API int vsm_resample_deflection(int n, vsm_directions directions, const double *fractions,
+                                    const double *deflections, int n_stations, const double *x,
+                                    double *resampled);
 
 /* ---- NeuralFoil ---- */
 
@@ -167,8 +169,10 @@ VSM_API int vsm_contour_pressure(int n, const double *x, const double *y, int n_
                                  const double *stations, const double *edge_velocity_upper,
                                  const double *edge_velocity_lower, double *cp);
 
-/* Skin friction coefficient of a flat plate at `n` chord fractions. */
-VSM_API int vsm_flat_plate_friction(int n, const double *x, double reynolds, double *cf);
+/* Skin friction coefficient of a flat plate at `n` chord fractions, the Reynolds number (1) that
+ * of the chord. */
+VSM_API int vsm_flat_plate_friction(int n, vsm_directions directions, const double *x,
+                                    const double *reynolds, double *cf);
 
 /* ---- Tables over angle of attack and trailing edge deflection ---- */
 
@@ -195,8 +199,7 @@ VSM_API int vsm_sweep_section(const vsm_neuralfoil *network, int n, const double
 
 /* Replace what is not a number in each of `n_tables` tables (n_tables, n_alpha, n_delta) by the
  * mean of its nearest neighbours in the same table. `n_filled` may be NULL. */
-VSM_API int vsm_fill_nans(int n_tables, int n_alpha, int n_delta, double *values,
-                          int *n_filled);
+VSM_API int vsm_fill_nans(int n_tables, int n_alpha, int n_delta, double *values, int *n_filled);
 
 typedef struct vsm_section_aero vsm_section_aero;
 
@@ -211,8 +214,8 @@ VSM_API void vsm_free_section_aero(vsm_section_aero *aero);
 
 /* The contour with the pressure and friction coefficients at its nodes at `alpha` and `delta`,
  * linear between the nodes of the grid and beyond it. */
-VSM_API int vsm_section_surface(const vsm_section_aero *aero, double alpha, double delta,
-                                double *x, double *y, double *cp, double *cf);
+VSM_API int vsm_section_surface(const vsm_section_aero *aero, double alpha, double delta, double *x,
+                                double *y, double *cp, double *cf);
 
 /* ---- Live polars ---- */
 
@@ -240,8 +243,7 @@ VSM_API int vsm_sample_live_polars(vsm_live_polars *live, const double *alpha_re
 
 /* The largest distance of `alpha` (n_panels) from the angles last sampled about, over the reach
  * of the samples: beyond 1 a panel flies outside its polar. */
-VSM_API int vsm_live_polar_drift(const vsm_live_polars *live, const double *alpha,
-                                 double *drift);
+VSM_API int vsm_live_polar_drift(const vsm_live_polars *live, const double *alpha, double *drift);
 
 /* Pressure coefficients of the deformed airfoils at `alpha` (n_panels) at the nodes of their
  * contours, which follow each other: those of panel k are `start`[k] to `start`[k + 1] - 1. */
@@ -249,8 +251,8 @@ VSM_API int vsm_live_pressure(const vsm_live_polars *live, const int *start, con
                               const double *y, const double *alpha, const double *reynolds,
                               double *cp);
 /* How far the deformation moves the contours up at the chord fractions `x`, laid out alike. */
-VSM_API int vsm_live_shape_offset(const vsm_live_polars *live, const int *start,
-                                  const double *x, double *offset);
+VSM_API int vsm_live_shape_offset(const vsm_live_polars *live, const int *start, const double *x,
+                                  double *offset);
 
 /* ---- Polynomial polars ---- */
 
@@ -261,9 +263,8 @@ VSM_API int vsm_breukels_polynomial(double t, double kappa, double *coefficients
 
 /* Evaluate polynomials (n_powers, 3) at `n` angles of attack up to `stall_angle` either side, and
  * beyond it cl as 2 cos(alpha) sin(alpha)^2 and cd as 2 sin(alpha)^3. Thin airfoil theory is the
- * coefficients 0 and 2 pi for cl with an infinite stall angle. `alpha`, `cl`, `cd` and `cm`
- * hold the values and then, one after the other, their derivatives in `n_directions`. */
-VSM_API int vsm_stalling_polynomial(int n, int n_directions, int n_powers,
+ * coefficients 0 and 2 pi for cl with an infinite stall angle. */
+VSM_API int vsm_stalling_polynomial(int n, vsm_directions directions, int n_powers,
                                     const double *coefficients, double stall_angle,
                                     const double *alpha, double *cl, double *cd, double *cm);
 
