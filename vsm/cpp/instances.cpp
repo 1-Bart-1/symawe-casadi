@@ -15,6 +15,20 @@ struct Slot {
     int first, size;
 };
 
+/// How the columns of a block of lanes follow each other: all the same, each the next, or neither.
+enum class Run { SAME, NEXT, ANY };
+
+/// The run of the columns an array has for the instances of the whole block from `first`.
+Run run_from(std::span<const int> columns, int first) {
+    if (columns.empty()) return Run::NEXT;
+    bool same = true, next = true;
+    for (int lane = 1; lane < LANES; lane++) {
+        int step = columns[first + lane] - columns[first];
+        same &= step == 0, next &= step == lane;
+    }
+    return same ? Run::SAME : next ? Run::NEXT : Run::ANY;
+}
+
 int numbers_of(const kernel_quantity *quantities, int n_quantities) {
     int numbers = 0;
     for (int k = 0; k < n_quantities; k++) numbers += quantities[k].size;
@@ -66,23 +80,42 @@ void add_instances(const compiled_kernel &kernel, const compiled_kernel *far, in
     Numbers in(size_t(n_in) * LANES), constant(fixed.size() * LANES);
     Numbers out(size_t(n_out + 1) * LANES), change(in.size()), response(out.size());
     Numbers jacobian(size_t(kernel.n_nonzeros) * LANES);
+    auto run_of = [&](const auto &array, int first) {
+        return first + LANES > n ? Run::ANY : run_from(array.columns, first);
+    };
     auto gather = [&](Numbers &to, int first, int slab) {
-        for (const Slot<Given> &slot : reads)
-            for (int lane = 0; lane < LANES; lane++) {
-                const double *from = numbers_at(*slot.array, std::min(first + lane, n - 1), slab);
-                for (int number = 0; number < slot.size; number++)
-                    to[size_t(slot.first + number) * LANES + lane] = from[number];
-            }
+        for (const Slot<Given> &slot : reads) {
+            Run run = run_of(*slot.array, first);
+            const double *from = numbers_at(*slot.array, std::min(first, n - 1), slab);
+            double *lanes = &to[size_t(slot.first) * LANES];
+            for (int number = 0; number < slot.size; number++, lanes += LANES)
+                if (run == Run::SAME)
+                    std::fill_n(lanes, LANES, from[number]);
+                else if (run == Run::NEXT)
+                    for (int lane = 0; lane < LANES; lane++)
+                        lanes[lane] = from[lane * slot.array->size + number];
+                else
+                    for (int lane = 0; lane < LANES; lane++)
+                        lanes[lane] = numbers_at(*slot.array, std::min(first + lane, n - 1),
+                                                 slab)[number];
+        }
     };
     auto scatter = [&](const Numbers &from, int first, int slab) {
-        for (const Slot<Added> &slot : writes)
-            for (int lane = 0; lane < std::min(LANES, n - first); lane++) {
-                const Added &array = *slot.array;
-                double *to = numbers_at(array, first + lane, slab);
-                double weight = array.weights[array.weights.size() > 1 ? first + lane : 0];
-                for (int number = 0; number < slot.size; number++)
-                    to[number] += weight * from[size_t(slot.first + number) * LANES + lane];
-            }
+        for (const Slot<Added> &slot : writes) {
+            const Added &array = *slot.array;
+            bool is_plain = run_of(array, first) == Run::NEXT && array.weights.size() == 1;
+            double *next = numbers_at(array, first, slab), weight = array.weights[0];
+            const double *lanes = &from[size_t(slot.first) * LANES];
+            for (int number = 0; number < slot.size; number++, lanes += LANES)
+                if (is_plain)
+                    for (int lane = 0; lane < LANES; lane++)
+                        next[lane * array.size + number] += weight * lanes[lane];
+                else
+                    for (int lane = 0; lane < std::min(LANES, n - first); lane++)
+                        numbers_at(array, first + lane, slab)[number] +=
+                            array.weights[array.weights.size() > 1 ? first + lane : 0]
+                            * lanes[lane];
+        }
     };
     for (int first = 0; first < n; first += LANES) {
         gather(in, first, 0);
