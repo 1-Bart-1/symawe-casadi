@@ -33,7 +33,7 @@
 - A wing without a `dynamics_type` is a rigid body, as in SymbolicAWEModels.jl. Without an `aero_mode` it flies `continuous`, the better model, and not `direct` or `linearized` as there.
 - `scripts/profile_v3.py`, `reference/julia/profile_v3.jl`, `scripts/plot_profile.py`: where the CPU time of a V3 step goes on each side.
 
-- `vsm/`: the Vortex-Step-Method as a package of its own, one compiled solver with directional derivatives behind the Python package `VSM` and the Julia package `VortexStepMethod`. They take the place of awegroup's Vortex-Step-Method 2.3.0 and of VortexStepMethod.jl 6.3.1 under the same names, calls and defaults; `vsm/README.md` lists the numbers that change.
+- `vsm/`: the Vortex-Step-Method as a package of its own, one compiled solver with directional derivatives behind the Python package `VSM` and the Julia package `VortexStepMethod`. They take the place of awegroup's Vortex-Step-Method 2.3.0 and of VortexStepMethod.jl 6.3.1 under the same names, calls and defaults; `vsm/README.md` lists the numbers that change. The solver gives first and second derivatives of every result in directions the caller chooses, which is how the Julia package answers `ForwardDiff`; a repeated `solve!` allocates nothing.
 - In that library: NeuralFoil, class-shape fits, shrink-wrapped contours and section pressures, which need none of the Python packages they came from.
 - Workflows that test the C++, Python and Julia sides and check the licence of every file.
 - Releases with one compiled library per processor family, the same bytes from the same sources (`bin/build_libraries`), inside the Python wheels and downloaded by the Julia packages through `Artifacts.toml` (`bin/update_artifacts`), so that installing a release compiles nothing.

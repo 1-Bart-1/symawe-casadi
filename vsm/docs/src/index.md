@@ -56,6 +56,8 @@ A wing can also be read from a YAML file, or made from a CAD mesh ([From CAD mes
 
 [`linearize`](@ref) gives the Jacobian of forces and moments with respect to twist, trailing-edge deflection, apparent wind and turn rate; [`stability_derivatives`](@ref) and [`trim_angle`](@ref) build on it. They are those of the converged solution, for every `solver_type`.
 
+`ForwardDiff` differentiates a solve, also twice, with respect to the geometry, the apparent wind, the polars, the air and the settings `core_radius_fraction` and `artificial_viscosity_factor`. The library computes these derivatives with the solution, so a Jacobian costs one solve with as many directions as it has columns.
+
 ## Licence and citation
 
 LGPL-3.0-only. The package contains work of its predecessor and the networks of [NeuralFoil](https://github.com/peterdsharpe/NeuralFoil), both under the MIT licence; their notices are in `LICENSE-MIT` and `data/neuralfoil/LICENSE`. In research, please cite [Cayon, Gaunaa and Schmehl (2023)](https://doi.org/10.3390/en16073061).

@@ -45,7 +45,7 @@ flowchart LR
     solver --> c["C: include/"]
 ```
 
-`include/vortex_step_method.h` and `include/vsm_airfoil.h` describe the C functions. They keep no state between calls, and those of the solver return directional derivatives with their results. The two packages hold what a compiled library is no help with: reading files, sections and wings as objects, tables and plots.
+`include/vortex_step_method.h` and `include/vsm_airfoil.h` describe the C functions. They keep no state between calls, and those of the solver return derivatives with their results, in the directions the caller gives, and second derivatives where a second set of directions is given. The two packages hold what a compiled library is no help with: reading files, sections and wings as objects, tables and plots.
 
 ## What differs
 
