@@ -109,8 +109,7 @@ def test_stiffness_is_set_line_by_line():
     model.row(p, "p.unit_stiffness", "1")[:] *= 2
     stretch = model.evaluate(model.find_trim(model.state(), p), p, "tension", "pos")
     lengths = -np.diff(stretch["pos"][:, 2])
-    # tension = EA (length - 1) / length, so 1 - 1 / length is the strain over EA
-    strains = 1 - 1 / lengths
+    strains = lengths - 1
     assert strains[0] / strains[1] == pytest.approx(2 * stretch["tension"][0, 0]
                                                     / stretch["tension"][1, 0])
 
