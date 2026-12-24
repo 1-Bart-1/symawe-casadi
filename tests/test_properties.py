@@ -229,8 +229,11 @@ def with_another(model, kind, index, name):
 def on_tube(system, tube_frac, tube_offset):
     """Where a point rides the tube of a system whose bodies are not turned."""
     tube = system.tubes[0]
-    ends = [system.bodies[k].pos + anchor for k, anchor in enumerate((tube.anchor_a, tube.anchor_b))]
-    length = tube.rest_length if np.isfinite(tube.rest_length) else np.linalg.norm(ends[1] - ends[0])
+    ends = [system.bodies[k].pos + anchor
+            for k, anchor in enumerate((tube.anchor_a, tube.anchor_b))]
+    length = tube.rest_length
+    if not np.isfinite(length):
+        length = np.linalg.norm(ends[1] - ends[0])
     return ends[0] + tube_offset + [tube_frac * length, 0, 0]
 
 

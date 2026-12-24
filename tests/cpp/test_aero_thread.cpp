@@ -1,6 +1,6 @@
-// The handover between a model's stepping and its solving thread, for ThreadSanitizer: a V3
-// flight with the solve on the thread against the same on one thread, a model copied and one
-// freed while their solves run, and a worker of the caller.
+/// The handover between a model's stepping and its solving thread, for ThreadSanitizer: a V3
+/// flight with the solve on the thread against the same on one thread, a model copied and one
+/// freed while their solves run, and a worker of the caller.
 #include <fstream>
 #include <iostream>
 #include <sstream>

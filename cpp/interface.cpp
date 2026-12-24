@@ -154,7 +154,9 @@ symawe_system *symawe_read_system(const char *structure, const char *settings,
 void symawe_free_system(symawe_system *system) { delete system; }
 
 char *symawe_write_system(const symawe_system *system, const char *name) {
-    return guarded([&] { return strdup(write_system(document_of(*system), name).c_str()); }, nullptr);
+    return guarded([&] {
+        return strdup(write_system(document_of(*system), name).c_str());
+    }, nullptr);
 }
 
 void symawe_free_text(char *text) { free(text); }
@@ -361,7 +363,8 @@ int symawe_find_equilibrium(symawe_model *model, const double *x_guess, const do
                                   .max_iterations = settings->max_iterations};
         if (settings->hold_pose) given.base = base_of(of.system(), settings->base_point);
         if (settings->branch) given.branch = branch_named(settings->branch);
-        Equilibrium state = find_equilibrium(of, state_of(of, x_guess), parameters_of(of, p), given);
+        Equilibrium state =
+            find_equilibrium(of, state_of(of, x_guess), parameters_of(of, p), given);
         store(state.x, x);
         *found = {.converged = state.converged,
                   .iterations = state.iterations,

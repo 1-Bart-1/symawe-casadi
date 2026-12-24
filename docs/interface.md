@@ -154,7 +154,7 @@ model = Model(system; vortex, aero_solve=:threaded)  # or model.aero_solve = :th
 
 In C it is `symawe_set_aero_solve`. The lag is what changes the flight, the thread only when it is computed: `lagged` and `threaded` give the same states to the last bit, so a flight on two cores can be repeated on one. One option holds both because a thread without the lag would have the step wait for it.
 
-- A step that has none before it goes by a solve at its own state, on the thread that steps, and the step after it goes by that solve as well: the first step after `start` (so also after `reposition`, whose state a flight is started at), after `refresh` and after a change of `aero_solve`.
+- A step that has none before it goes by a solve at its own state, which it waits for, and the step after it goes by that solve as well: the first step after `start` (so also after `reposition`, whose state a flight is started at), after `refresh` and after a change of `aero_solve`.
 - A number changed in place between two steps, or parameters given to a step, act on that step at once and on the solve that the step after it goes by: every solve is used exactly one step after the state and the numbers it started from.
 - An error of a solve is thrown, as it is, by the step that would have gone by it; the step after that begins anew.
 - The thread is created by the first step that needs it and joined when the model is freed or `aero_solve` changes; a copy has its own and goes on as the model it was copied from would, also when it is copied while a solve runs. The solve reads a snapshot of the state and the numbers and works in memory of its own; the step reads only what a finished solve found.
