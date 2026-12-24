@@ -3,9 +3,11 @@ JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
 KiteGeometry = "941ca69c-4b42-4a27-9601-abc4d37bf99e"
 KiteUtils = "90980105-b163-44e5-ba9f-8b1c83bb0533"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
+OrderedCollections = "bac558e1-5e72-5ebc-8fee-abe8a469f55d"
 SymbolicAWEModels = "9c9a347c-5289-41db-a9b9-25ccc76c3360"
 V3Kite = "4caac9c8-c726-438f-ab10-3553e918eab1"
 VortexStepMethod = "ed3cd733-9f0f-46a9-93e0-89b8d4998dd9"
+YAML = "ddb6d928-2868-570f-bddf-ab3f9cf99eb6"
 
 [sources]
 SymbolicAWEModels = {url = "https://github.com/OpenSourceAWE/SymbolicAWEModels.jl", rev = "deaa40586715f1014e96024ed78b7ed208c570f4"}

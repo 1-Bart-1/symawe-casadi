@@ -27,8 +27,7 @@ struct Parameters<Environment> {
     static constexpr const char *PREFIX = "";
     static inline const std::vector<Held<Environment>> LIST = {
         {"wind_ground", &Environment::wind_ground},
-        {"g", &Environment::g},
-        {"cd_tether", &Environment::cd_tether}};
+        {"g", &Environment::g}};
 };
 
 template <>
@@ -53,6 +52,7 @@ struct Parameters<Segment> {
         {"rest_length", &Segment::rest_length},
         {"diameter", &Segment::diameter},
         {"density", &Segment::density},
+        {"cd_tether", &Segment::cd_tether},
         {"unit_stiffness", &Segment::unit_stiffness},
         {"unit_damping", &Segment::unit_damping},
         {"compression_frac", &Segment::compression_frac},
