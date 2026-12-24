@@ -46,8 +46,9 @@ def test_v3_kite_lays_its_sections_and_solves_its_circulation_as_symbolicawemode
     for step, entry in entries(v3).items():
         if "rates" not in entry:
             continue
-        found = model.evaluate(recorded_state(model, v3, entry), recorded_parameters(model, v3, step),
-                               "p.induced_vel", "p.chord_weight", "p.le_offset", "p.te_offset")
+        found = model.evaluate(recorded_state(model, v3, entry),
+                               recorded_parameters(model, v3, step), "p.induced_vel",
+                               "p.chord_weight", "p.le_offset", "p.te_offset")
         logged = np.array(entry["induced_vel"])
         assert np.abs(found["p.induced_vel"] - logged).max() < 1e-9 * np.abs(logged).max()
         assert np.abs(found["p.chord_weight"][:, 0] - entry["chord_weight"]).max() < 1e-12
@@ -65,14 +66,13 @@ def test_v3_kite_on_its_own_circulation_differs_by_the_sections_its_forces_act_o
     are and puts the forces on those of the kite as built, up to 8 cm from them. Measured: the
     wing's force differs by 0.9 % and its moment by that force on 5.5 cm; over the ramp the
     flight by 0.042 m and 12.4 N."""
-    model = recorded_model(v3)
+    model, loads = recorded_model(v3), ("aero_force_b", "aero_moment_b")
     for step, entry in entries(v3).items():
         if "rates" not in entry:
             continue
         found = model.evaluate(recorded_state(model, v3, entry),
-                               recorded_parameters(model, v3, step), "aero_force_b", "aero_moment_b")
-        force, moment = (np.ravel(entry["outputs"][name])
-                         for name in ("aero_force_b", "aero_moment_b"))
+                               recorded_parameters(model, v3, step), *loads)
+        force, moment = (np.ravel(entry["outputs"][name]) for name in loads)
         pull = np.linalg.norm(force)
         assert np.linalg.norm(found["aero_force_b"].ravel() - force) < 0.012 * pull
         assert np.linalg.norm(found["aero_moment_b"].ravel() - moment) < 0.07 * pull
@@ -91,8 +91,9 @@ def test_a_linearization_follows_the_sections_as_they_are_laid(v3):
     loads = ("aero_force_b", "aero_moment_b")
 
     def change(model):
-        ends = [np.concatenate([load.ravel() for load in model.evaluate(x + step, p, *loads).values()])
-                for step in (1e-5 * moving, -1e-5 * moving)]
+        ends = [np.concatenate([load.ravel() for load in found.values()])
+                for found in (model.evaluate(x + step, p, *loads)
+                              for step in (1e-5 * moving, -1e-5 * moving))]
         return (ends[0] - ends[1]) / 2e-5
 
     by_state, by_parameters = model.linearize(x, p, *loads)
