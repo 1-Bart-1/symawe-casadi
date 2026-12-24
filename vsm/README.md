@@ -70,3 +70,7 @@ Gone: `assemble_curved_bound_correction_AIC` and `thin_airfoil_strips` of `VSM.c
 cmake -S vsm -B build/vsm -G Ninja -DVSM_TESTS=ON && cmake --build build/vsm && ctest --test-dir build/vsm
 VORTEX_STEP_METHOD_LIBRARY=$PWD/build/vsm/libvortex_step_method.so PYTHONPATH=vsm/python pytest -c vsm/pyproject.toml vsm/tests -n auto
 ```
+
+## Licence
+
+LGPL-3.0-only (`LICENSE`). It contains work of its two predecessors and the networks of [NeuralFoil](https://github.com/peterdsharpe/NeuralFoil), both under the MIT licence: their notices are in `LICENSE-MIT` and `data/neuralfoil/LICENSE`.

@@ -1,5 +1,5 @@
 [build-system]
-requires = ["scikit-build-core>=0.10"]
+requires = ["scikit-build-core>=0.11"]
 build-backend = "scikit_build_core.build"
 
 [project]
@@ -7,7 +7,8 @@ name = "VSM"
 description = "The Vortex-Step-Method: fast aerodynamics of wings and kites from the polars of their sections"
 readme = "README.md"
 requires-python = ">=3.10"
-license = { file = "LICENSE" }
+license = "LGPL-3.0-only AND MIT"
+license-files = ["LICENSE", "LICENSE-MIT", "data/neuralfoil/LICENSE"]
 dynamic = ["version"]
 dependencies = ["numpy", "scipy", "PyYAML", "pandas", "matplotlib>=3.7.1", "plotly"]
 

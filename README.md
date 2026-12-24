@@ -106,3 +106,7 @@ The Julia flight, structure documents and kernel-backend tables come from the sc
 - `reference/python/vsm_reference.py`: the Python VSM's answer on the V3 wing, held by `tests/test_wing.py`.
 - `scripts/count_lines.py`: lines of code here and in SymbolicAWEModels.jl for the same features.
 - `docs/awetrim_shared_core.md`: what a core shared with AWETrim would look like.
+
+## Licence
+
+LGPL-3.0-only (`LICENSE`), as SymbolicAWEModels.jl. `REUSE.toml` names the files under another licence.

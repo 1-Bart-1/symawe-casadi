@@ -1,0 +1,27 @@
+version = 1
+
+[[annotations]]
+path = "**"
+SPDX-FileCopyrightText = "2026 Bart van de Lint"
+SPDX-License-Identifier = "LGPL-3.0-only"
+
+[[annotations]]
+path = "tests/data/v3/**"
+SPDX-FileCopyrightText = "2026 Bart van de Lint"
+SPDX-License-Identifier = "MPL-2.0"
+
+# carried over or ported from the Vortex-Step-Method and VortexStepMethod.jl
+[[annotations]]
+path = "vsm/**"
+SPDX-FileCopyrightText = [
+    "2022 Oriol Cayon, TU Delft",
+    "2024 Oriol Cayon, Jelle Poland, TU Delft",
+    "2025 Oriol Cayon, Jelle Poland, Bart van de Lint, Uwe Fechner",
+    "2026 Bart van de Lint",
+]
+SPDX-License-Identifier = "LGPL-3.0-only AND MIT"
+
+[[annotations]]
+path = "vsm/data/neuralfoil/*.npz"
+SPDX-FileCopyrightText = "Peter Sharpe"
+SPDX-License-Identifier = "MIT"
