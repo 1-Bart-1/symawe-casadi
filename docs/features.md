@@ -111,12 +111,18 @@ What the packages here offer beside those they replace: SymbolicAWEModels.jl (SA
 | Go on with a flight from a file | from a `SysState` of the log | `Model.save_flight`, `Model.load_flight`: the flight goes on to the last bit as it would have, the circulation and a lagged solve included, and so does a simulation with `simulate(go_on=True)`, its filtered holding torque in the file | `tests/test_run.py::test_a_flight_resumed_from_a_file_equals_the_uninterrupted_one_to_the_last_bit`, `::test_a_simulation_gone_on_with_from_a_file_equals_the_uninterrupted_one_to_the_last_bit` |
 | The flight until a step fails | `sim!` warns and returns the log so far | `fly` and `simulate` raise `FlightFailed`, which holds the states flown until then; the log keeps them | `tests/test_run.py::test_the_steps_flown_before_one_fails_are_kept_and_the_failure_raised` |
 | Copies of a model in threads | one model per thread | `copy` | `tests/test_model.py::test_copies_of_a_model_fly_apart_in_threads` |
-| Draw a kite in three dimensions | `plot` | `plot_geometry` of a model at a state or of a system, in Julia with MakieControlPlots loaded | `test/plots.jl::"the geometry is drawn where the model has its parts"`, `::"a system is drawn as it is given, its tubes between their bodies"` |
+| Draw a kite in three dimensions | `plot` | `plot_geometry` of a model at a state or of a system, in Julia with MakieControlPlots loaded; `MakieControlPlots.plot(model)` is the same, and with a flight `plot_flight` | `test/plots.jl::"the geometry is drawn where the model has its parts"`, `::"a system is drawn as it is given, its tubes between their bodies"`, `::"plot draws a model, or its flight with others to compare"` |
+| The name of what the mouse is over, and a click that zooms on it | hover labels and a click on a segment or body | the same: a segment with the points at its ends, or a body; a click beside them shows the whole again | `test/plots.jl::"what the mouse is over is named, and a click keeps it in view"` |
+| A view that goes with the kite | the camera in the body's frame | `follow`: all is drawn in the frame of a wing | `test/plots.jl::"a kite that is followed is drawn as its wing sees it"` |
+| A figure that is drawn again as the model flies | `plot!(sam)` | `plot!(model)` | `test/plots.jl::"a figure is drawn again as its model flies"` |
+| Several models in one figure | the others as ghosts | `plot_geometry(models, states, ps)`, the others pale | `test/plots.jl::"several models are drawn together, the others pale"` |
+| Tubes drawn as curved beams | `beam_centerline` | `tube_lines`, the places of a point riding the tube, which `plot_geometry` draws | `test/runtests.jl::"a tube's centre line is the one SymbolicAWEModels.jl draws"`, `test/plots.jl::"a tube is drawn along its centre line as its bodies turn"`, `tests/test_system.py::test_a_bent_tubes_line_leaves_each_body_along_its_axis` |
 | Plot a flight: path and outputs over time, two flights compared | plots of a log over time | `plot_flight`, `plot_flight!` | `test/plots.jl::"a flight is drawn as its path and its outputs over time"` |
 | Angle of attack and loads along the span | `plot_aoa` | `plot_wing`: angle of attack, lift coefficient, circulation and force of every panel | `test/plots.jl::"the wing's solution is drawn along its span"` |
 | Path of the wing on the sphere | `plot_sphere_trajectory` | `plot_sphere_trajectory` | `test/plots.jl::"the wing's way over the sphere is where it is seen from its base"` |
 | The wing in its own frame | `plot_body_frame` | `plot_body_frame`, from the front, the side or the top | `test/plots.jl::"the wing is drawn in its own frame from three sides"` |
 | Replay a flight, and record it as a film | `replay`, `record` | `replay` with a slider, `record_flight` to an `.mp4` or a `.gif` | `test/plots.jl::"a flight is replayed by a slider and written as a film"` |
+| Play, pause and speed of a replay, of several models at once | buttons, `replay_speed`, `autoplay`, `loop` | buttons to step, play and pause, `speed`, `autoplay`, `loop`; `replay(models, flights, ps)` | `test/plots.jl::"a replay is stepped, played at a speed and paused by its buttons"`, `::"several models are drawn together, the others pale"` |
 | Plots of several wings | yes | every wing is drawn; `plot_wing` and `plot_body_frame` take the `wing` | `test/plots.jl::"every wing of two kites is drawn, each where and as it flies"` |
 | No plotting library unless plots are asked for | an extension | an extension: without MakieControlPlots the plot functions have no methods | `test/runtests.jl::"the package loads without a plotting library"` |
 | Languages | Julia | C, Python, Julia on one compiled library | `test/runtests.jl::"SymAWECasADi"`, `tests/test_versions.py::test_wrappers_of_a_package_declare_one_version` |
@@ -206,8 +212,9 @@ Agreement not shown:
 
 Plots:
 
-- Plots are in the Julia package only, as functions of their own: `MakieControlPlots.plot(model)` is not extended.
-- Of SAM's plots these have no counterpart: hover labels, a click that zooms on a segment or body, the camera that follows the body, the live redraw during a flight, play, pause and speed of a replay, a replay of several models at once, the lofted skin of the airfoils, and tubes drawn as curved beams; tubes are drawn straight between their anchors.
+- Plots are in the Julia package only.
+- The lofted skin of the airfoils is not drawn: the wings are drawn as their panels. No call gives the contour of every section at a state; `symawe_live_contour` gives that of one panel of a wing whose polars are live, after a solve.
+- Of SAM's plots these are less: the speed of a replay is set when it is made and not changed in the figure, a model's `plot!` draws one figure, the last made of it, and a click does not colour what it picked.
 
 Solver package:
 

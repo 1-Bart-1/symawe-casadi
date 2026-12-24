@@ -151,7 +151,7 @@ On the V3 kite over 2 s of the logged flight, the circulation refreshed every 0.
 
 ## Plots
 
-The Julia package draws a kite, its flights and its wing's solution once MakieControlPlots is loaded, with a backend of Makie: GLMakie for a window, CairoMakie for files. Without it the package loads no plotting library, and the functions have no methods. Each returns a figure of Makie, which `save("kite.png", figure)` writes. With several wings every wing is drawn.
+The Julia package draws a kite, its flights and its wing's solution once MakieControlPlots is loaded, with a backend of Makie: GLMakie for a window, CairoMakie for files. Without it the package loads no plotting library, and the functions have no methods. Each returns a figure of Makie, which `CairoMakie.save("kite.png", figure)` writes. With several wings every wing is drawn. MakieControlPlots and the backends both export `plot` and `save`, so these two are written with their module.
 
 ```julia
 using CairoMakie, MakieControlPlots, SymAWECasADi
@@ -160,17 +160,32 @@ states = simulate!(model, nothing, nothing)
 plot_geometry(model, states[:, end]; radius=12, tension=true)
 plot_flight(model, states; outputs=["elevation", "tension" => ["kcu"], "winch_force"])
 plot_wing(model, states[:, end])
+replay(model, states; speed=2, follow=1)
 ```
 
 | function | draws |
 |---|---|
-| `plot_geometry(model, x, p)`, `plot_geometry(system)` | the system in three dimensions: points, segments, tubes between their bodies' anchors, the wings' panels and the force of the air on each. `tension` colours the segments by their tension, `frames` adds the axes of every wing and body, `radius` [m] keeps only what is that near the wings' panels in view |
+| `plot_geometry(model, x, p)`, `plot_geometry(system)` | the system in three dimensions: points, segments, bodies, tubes along their centre lines as their bodies turn them, the wings' panels and the force of the air on each. `tension` colours the segments by their tension, `frames` adds the axes of every wing and body, `radius` [m] keeps only what is that near the wings' panels in view, and `follow`, a wing's number or name, draws all in that wing's frame, so that the view goes with it |
+| `plot_geometry(models, states, ps)` | the first of several models so, and of the others, pale, the points, segments and tubes, each at its own state |
+| `MakieControlPlots.plot(model)`, `MakieControlPlots.plot(models)` | `plot_geometry` of a model, or of several, in their own states |
+| `plot!(model, x, p)`, `plot!(models, states, ps)` | the figure that `plot_geometry` made of the model, or of the first of the models, again at another state |
 | `plot_flight(model, states, p)` | the path of every wing, or of a `point`, and each of the `outputs` over time on an axis of its own: any field by name, or `field => names` for some of its components; a vector gives a line for each of x, y and z, and angles are in degrees. `plot_flight!(figure, ...)` adds a second flight to compare, each under its `label` |
+| `MakieControlPlots.plot(model, states, p)`, `MakieControlPlots.plot(models, flights; labels)` | `plot_flight` of a flight, or of the first model's with those of the others added |
 | `plot_wing(model, x, p; wing)` | of the `wing` of a number or name, else of every wing under its name, along the span, for every panel: angle of attack, the lift coefficient of its polar there, the circulation that gives this lift on its chord in its flow, and the force of the air |
 | `plot_sphere_trajectory(model, states, p)` | where each wing is seen from the point it flies about, on the unit sphere; a list of flights is drawn together |
 | `plot_body_frame(model, x, p; wing, dir)` | the leading and trailing edge of the `wing`, the first by default, and its struts' ends in its own frame, from the `:front`, the `:side` or the `:top`, with `extra_points` such as measured ones over them |
-| `replay(model, states, p)` | the figure of `plot_geometry` with a slider through the flight |
-| `record_flight(path, model, states, p)` | the same as a film, an `.mp4` or a `.gif` |
+| `replay(model, states, p)`, `replay(models, flights, ps)` | the figure of `plot_geometry` with a slider through the flight, or through those of several models together, and buttons that step it and play or pause it: `speed` times as fast as flown, at once with `autoplay`, again from its end with `loop` |
+| `record_flight(path, model, states, p)`, `record_flight(path, models, flights, ps)` | the same as a film, an `.mp4` or a `.gif` |
+
+In a window the segment or body under the mouse is named, a segment with the points at its ends; a click keeps it in view, and a click beside all of them the whole again. A flight is seen as it goes by `plot!(model)` after each of its steps:
+
+```julia
+figure = plot_geometry(start!(model); follow=1)
+for step in 1:1000
+    step!(model)
+    plot!(model)
+end
+```
 
 A state `x` and parameters `p` left out are the model's own, and `p` may be a matrix with a column for every state of a flight. `ends(system, "segments")` gives the two points that each segment joins and `ends(system, "tubes")` the two bodies of each tube, by index, which is what the drawing of a system goes by.
 
