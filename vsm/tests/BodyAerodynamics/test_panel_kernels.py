@@ -57,14 +57,16 @@ def test_solve_outputs_match_reference_commit(reference, case, is_aoa_corrected)
     """Every numeric output equals VSM 1201f6f to round-off, but for `projections` and the panels' centres of
     pressure, which it took about the origin instead of the reference point. Entries that
     vanish by symmetry (side force of a symmetric wing, ...) are compared
-    against the case's force or moment scale instead of their own."""
+    against what cancels in them, the panels' forces or moments summed by size, instead of
+    their own: the roll moment of the straight wing is -2.0e-13 Nm in the reference, the sum of
+    panel moments of 1490 Nm, one unit of round-off in which is 3.3e-13 Nm."""
     outputs = run_case(case, is_aoa_corrected)
     prefix = f"{case}|{is_aoa_corrected}|"
     expected_keys = {k[len(prefix):] for k in reference.files if k.startswith(prefix)}
     assert set(outputs) == expected_keys
     family_scale = {
-        "force": max(abs(float(reference[prefix + k])) for k in _FORCE_KEYS),
-        "moment": max(abs(float(reference[prefix + k])) for k in _MOMENT_KEYS),
+        "force": np.abs(reference[prefix + "F_distribution"]).sum(axis=0).max(),
+        "moment": np.abs(reference[prefix + "M_distribution"]).sum(axis=0).max(),
         "other": max(abs(float(reference[prefix + k])) for k in ("cl", "cd")),
     }
     projected = projections(reference, prefix) if case == "v3_yaw_rate" else {}
