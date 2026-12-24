@@ -2,11 +2,9 @@ using JSON, MakieControlPlots, SymAWECasADi, Test
 using MakieControlPlots: CairoMakie
 using MakieControlPlots.Makie
 
-CairoMakie.activate!()
+include("../systems.jl")
 
-const V3 = joinpath(@__DIR__, "..", "..", "tests", "data", "v3")
-unzipped(name) = read(`gzip -dc $(joinpath(V3, name))`, String)
-document(name) = read(joinpath(V3, name), String)
+CairoMakie.activate!()
 
 in_axes(figure) = filter(block -> block isa Union{Axis, Axis3}, figure.content)
 
@@ -21,9 +19,7 @@ renders(figure) = length(unique(Makie.colorbuffer(figure; backend=CairoMakie))) 
 
 @testset "plots" begin
     @testset "a flight of the V3 kite" begin
-        system = System(document("v3_structure.yml"), document("v3_settings.yml");
-                        conditions=unzipped("v3_conditions.json.gz"))
-        model = Model(system)
+        model = Model(v3_system())
         flight = JSON.parse(unzipped("v3_flight.json.gz"))[1]
         x = state(model)
         p = parameters(model;
@@ -42,9 +38,10 @@ renders(figure) = length(unique(Makie.colorbuffer(figure; backend=CairoMakie))) 
         @test length(lines_of(whole)) == 2 * n_segments
         ground = minimum(end_point -> end_point[3], lines_of(whole))
         @test ground < minimum(end_point -> end_point[3], lines_of(kite)) - 50
-        canopy = only(drawn(kite, Makie.Mesh))
-        wing = Point3f(vec(evaluate(model, x, p, "wing_pos")["wing_pos"]))
-        @test all(vertex -> sum(abs2, vertex - wing) < 20^2, Makie.coordinates(canopy))
+        canopy = Makie.coordinates(only(drawn(kite, Makie.Mesh)))
+        strut_ends = eachcol(evaluate(model, x, p, "pos")["pos"][:, 2:21])
+        to_canopy(strut_end) = minimum(vertex -> maximum(abs, vertex - strut_end), canopy)
+        @test all(<(1e-3), to_canopy.(strut_ends))
         @test renders(kite) && renders(whole)
 
         figure = plot_flight(model, parameters_flown, states, duration)
@@ -64,8 +61,7 @@ renders(figure) = length(unique(Makie.colorbuffer(figure; backend=CairoMakie))) 
     end
 
     @testset "a beam kite with its tubes" begin
-        model = Model(read_system(joinpath(V3, "v3_beam_structure.yml"),
-                                  joinpath(V3, "v3_settings.yml")))
+        model = Model(v3_beam_system())
         x = state(model)
         figure = plot_kite(model, x, parameters(model))
         tubes = first(drawn(figure, LineSegments))
@@ -79,16 +75,9 @@ renders(figure) = length(unique(Makie.colorbuffer(figure; backend=CairoMakie))) 
     end
 
     @testset "a system without a wing" begin
-        model = Model(System("""
-            materials: {headers: [name, law, parameters],
-                        data: [[line, linear, {density: 724.0, youngs_modulus: 8.0e+9}]]}
-            points: {headers: [name, fixed, pos_ENU, extra_mass],
-                     data: [[top, true, [0, 0, 10], 0], [end, false, [0, 1, 9], 5]]}
-            segments: {headers: [name, points, rest_length, diameter, material],
-                       data: [[line, [top, end], 1.0, 0.004, line]]}
-            """, document("v3_settings.yml")))
+        model = Model(hanging_line())
         p = repeat(parameters(model), 1, 3)
-        states = fly!(start!(model, state(model)), p, 0.1)
+        states = fly!(start!(model, state(model; pos=[0; 1; 9;;])), p, 0.1)
         @test_throws "point" plot_flight(model, p, states, 0.1)
         figure = plot_flight(model, p, states, 0.1; point=2)
         @test ordinates(figure) == ["height [m]"]
@@ -97,17 +86,26 @@ renders(figure) = length(unique(Makie.colorbuffer(figure; backend=CairoMakie))) 
         @test renders(figure) && renders(plot_kite(model, states[:, end], p[:, end]))
     end
 
+    @testset "a tether with a winch at each end" begin
+        model = Model(hanging_line("""
+            tethers: {headers: [name, start_point, end_point, segments],
+                      data: [[tether, top, end, [line]]]}
+            winches: {headers: [name, tethers, winch_point],
+                      data: [[ground, [tether], top], [aboard, [tether], end]]}
+            """))
+        x, p = state(model), parameters(model)
+        figure = plot_flight(model, p, x, 0.1; point=2)
+        @test ordinates(figure) == ["height [m]", "tether force [N]"]
+        tension = only(evaluate(model, x, p, "tension")["tension"])
+        @test only(last(drawn(figure, Lines))) ≈ Point2f(0.1, tension)
+    end
+
     @testset "the circulation of a wing" begin
-        alpha = collect(-0.5:0.1:0.5)
-        n = 16
-        polar(line) = repeat(reshape(line, 1, :), n)
-        wing = Wing(alpha, polar(2π .* alpha), polar(fill(0.01, 11)), polar(zeros(11)))
-        le = reduce(hcat, [0.0, y, 0.0] for y in range(5, -5, n + 1))
-        te = le .+ [1.0, 0, 0]
-        solve!(wing, le, te, repeat([10.0, 0, 1.0], 1, n))
+        wing, le, te, inflow = flat_wing()
+        solve!(wing, le, te, inflow)
         figure = plot_circulation(wing, le, te)
         circulation, components... = drawn(figure, ScatterLines)
-        middles = range(-5 + 5 / n, 5 - 5 / n, n)
+        middles = range(-4.6875, 4.6875, 16)
         @test circulation ≈ Point2f.(middles, wing.circulation)
         @test last.(reduce(hcat, components)) ≈ wing.induced_vel'
         @test renders(figure)

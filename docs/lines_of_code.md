@@ -15,7 +15,7 @@
 | Vortex-Step-Method | 684 | 2,469 | VortexStepMethod.jl's `filament.jl`, `wake.jl`, `panel.jl`, `panel_aerodynamics.jl`, `body_aerodynamics.jl`, `solver.jl` |
 | **total** | **4,659** | **10,656** | |
 
-On top of these come the C interface with 341 lines, the Python package with 276, the Julia package with 299 and its plots with 136.
+On top of these come the C interface with 341 lines, the Python package with 276, the Julia package with 302 and its plots with 136.
 
 Each Julia file is counted against the feature it serves; where one file serves several, only the lines of the feature are counted.
 

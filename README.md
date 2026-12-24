@@ -57,9 +57,8 @@ With MakieControlPlots.jl, which needs Julia 1.12, loaded beside the package, th
 ```julia
 using MakieControlPlots                                 # brings in the plots
 
-p = parameters(model); inputs = repeat(p, 1, 20)
 plot_kite(model, x, p)                                  # lines by tension, tubes, wing panels
-plot_flight(model, inputs, fly!(model, inputs, 0.05), 0.05)     # path, height, tether force, angle of attack
+plot_flight(model, repeat(p, 1, 20), states, 0.05)      # path, height, tether force, angle of attack
 plot_circulation(wing, le, te)                          # of a `Wing` solved between these edges
 
 MakieControlPlots.Makie.save("kite.png", plot_kite(model, x, p; whole=true))    # the tether included

@@ -491,6 +491,12 @@ mutable struct Wing <: Handle
     end
 end
 
+"""The section edges `le` and `te` as the library takes them, checked to fit the `wing`."""
+function section_edges(wing, le, te)
+    dims = (3, length(wing.circulation) + 1)
+    return doubles(le, dims, "edge coordinates"), doubles(te, dims, "edge coordinates")
+end
+
 """
     solve!(wing, le, te, inflow)
 
@@ -498,10 +504,8 @@ Solve the circulation in the flow of the section edges `le` and `te` [m], a colu
 section, and the `inflow` [m/s], a column per panel.
 """
 function solve!(wing::Wing, le, te, inflow)
-    n_panels = length(wing.circulation)
-    le = doubles(le, (3, n_panels + 1), "edge coordinates")
-    te = doubles(te, (3, n_panels + 1), "edge coordinates")
-    inflow = doubles(inflow, (3, n_panels), "velocity components")
+    le, te = section_edges(wing, le, te)
+    inflow = doubles(inflow, (3, length(wing.circulation)), "velocity components")
     checked(@ccall library.symawe_solve_wing(
         wing::Ptr{Cvoid}, le::Ptr{Cdouble}, te::Ptr{Cdouble}, inflow::Ptr{Cdouble},
         wing.circulation::Ptr{Cdouble}, wing.induced_vel::Ptr{Cdouble},
@@ -556,8 +560,8 @@ function plot_kite end
 
 A figure of the flight whose `states` [`fly!`](@ref) gave for these `parameters` and steps
 of `duration` [s]: the path of the wing, or of the point of index `point`, its height, the
-largest tension in each winch's tether and the wing's angles of attack. A system without a
-wing needs the `point`. Needs `using MakieControlPlots`.
+largest tension in each tether on a winch and the wing's angles of attack. A system without
+a wing needs the `point`. Needs `using MakieControlPlots`.
 """
 function plot_flight end
 

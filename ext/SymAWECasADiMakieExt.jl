@@ -3,7 +3,7 @@ module SymAWECasADiMakieExt
 
 using MakieControlPlots.Makie
 using SymAWECasADi
-using SymAWECasADi: doubles
+using SymAWECasADi: section_edges
 
 const SERIES = Makie.to_color.(["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac",
                                 "#008a17", "#6a4ce2", "#ec4647"])
@@ -20,8 +20,8 @@ as_points(vectors) = Point3f.(eachcol(vectors))
 """The points that `pairs`, (2, lines), join, as `linesegments` takes them."""
 line_ends(positions, pairs) = as_points(positions[:, vec(pairs)])
 
-"""The indices of the points but for those that only reeled lines hold; of all where that
-leaves none."""
+"""The indices of the points without those joined to reeled segments only, or of all points
+where none would be left."""
 function kite_points(n_points, ends, reeled)
     held_by(segments) = Set(vec(ends[:, segments]))
     kite = setdiff(1:n_points, setdiff(held_by(reeled), held_by(.!reeled)))
@@ -77,11 +77,12 @@ function flown(model, parameters, states, point)
              for (x, p) in zip(eachcol(states), eachcol(parameters))]
     path = reduce(hcat, isnothing(point) ? step["wing_pos"] : step["pos"][:, point]
                   for step in steps)
-    winches = segment_winches(model)
-    force = [maximum(step["tension"][winches .== winch])
-             for step in steps, winch in 1:maximum(winches; init=0)]
+    of_segments = segment_winches(model)
+    winches = sort(unique(filter(>(0), of_segments)))
+    force = [maximum(step["tension"][of_segments .== winch])
+             for step in steps, winch in winches]
     alpha = "alpha" in names ? [rad2deg.(vec(step["alpha"])) for step in steps] : nothing
-    return (; path, force, alpha)
+    return (; path, winches, force, alpha)
 end
 
 function SymAWECasADi.plot_flight(model::Model, parameters, states, duration;
@@ -90,14 +91,15 @@ function SymAWECasADi.plot_flight(model::Model, parameters, states, duration;
     size(parameters, 2) == n_steps ||
         throw(DimensionMismatch("$n_steps states, but parameters for " *
                                 "$(size(parameters, 2)) steps"))
-    path, force, alpha = flown(model, parameters, states, point)
+    path, winches, force, alpha = flown(model, parameters, states, point)
     time = duration .* (1:n_steps)
 
     figure = Figure(size=(1200, 700))
     axis = Axis3(figure[1, 1]; WORLD...)
     lines!(axis, as_points(path); color=SERIES[1], linewidth=2)
     scatter!(axis, as_points(path[:, [1, end]]); color=SERIES[1], markersize=10)
-    text!(axis, as_points(path[:, [1, end]]); text=["start", "end"], offset=(8, 6))
+    text!(axis, as_points(path[:, [1, end]]); text=["first step", "last step"],
+          offset=(8, 6))
 
     series = GridLayout(figure[1, 2])
     height = Axis(series[1, 1]; ylabel="height [m]", TIME_AXIS...)
@@ -106,8 +108,8 @@ function SymAWECasADi.plot_flight(model::Model, parameters, states, duration;
     if !isempty(force)
         axis = Axis(series[length(panels)+1, 1]; ylabel="tether force [N]", TIME_AXIS...)
         push!(panels, axis)
-        for (winch, of_winch) in enumerate(eachcol(force))
-            lines!(axis, time, of_winch; color=SERIES[mod1(winch, 8)], linewidth=2,
+        for (winch, tension) in zip(winches, eachcol(force))
+            lines!(axis, time, tension; color=SERIES[mod1(winch, 8)], linewidth=2,
                    label="winch $winch")
         end
         size(force, 2) > 1 && Legend(series[length(panels), 2], axis; framevisible=false)
@@ -128,9 +130,7 @@ function SymAWECasADi.plot_flight(model::Model, parameters, states, duration;
 end
 
 function SymAWECasADi.plot_circulation(wing::Wing, le, te)
-    n_panels = length(wing.circulation)
-    le = doubles(le, (3, n_panels + 1), "edge coordinates")
-    te = doubles(te, (3, n_panels + 1), "edge coordinates")
+    le, te = section_edges(wing, le, te)
     widths = sqrt.(vec(sum(abs2, diff(0.75 .* le .+ 0.25 .* te; dims=2); dims=1)))
     span = cumsum(widths) .- widths ./ 2 .- sum(widths) / 2
 
