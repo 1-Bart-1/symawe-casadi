@@ -135,7 +135,8 @@ class Solver(SymbolicSections):
         polars = library.Polars([panel.panel_polar_data for panel in self.panels])
         self._flow = library.Flow(polars, self.va_array, self.y_airf_array, self.x_airf_array,
                                   self.chord_array, self.width_array,
-                                  np.array([self.AIC_x, self.AIC_y, self.AIC_z]))
+                                  np.array([self.AIC_x, self.AIC_y, self.AIC_z]),
+                                  self.viscosity())
         self.relaxation_factor_used = (
             0.8 * self.compute_relaxation_factor_limit() if self.relaxation_factor is None
             else float(self.relaxation_factor))
@@ -207,8 +208,8 @@ class Solver(SymbolicSections):
 
     def iterate(self, gamma_initial, **settings):
         settings = library.Settings(
-            tolerance=self.allowed_error, viscosity=self.viscosity(),
-            patience=self.stagnation_patience, improvement=self.stagnation_rtol, **settings)
+            tolerance=self.allowed_error, patience=self.stagnation_patience,
+            improvement=self.stagnation_rtol, **settings)
         gamma, alpha, speed, report = self._flow.solve(settings, gamma_initial)
         self._report = report
         self.last_iterations, self.last_stagnated = report.iterations, bool(report.stagnated)

@@ -3,17 +3,28 @@ uuid = "8825b5f1-1523-4a40-a010-134de28e6172"
 version = "0.1.0"
 
 [deps]
+CommonSolve = "38540f10-b2f7-11e9-35d8-d573e4eb0ff2"
 SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
 
+[weakdeps]
+SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
+
+[extensions]
+SymAWECasADiSciMLBaseExt = "SciMLBase"
+
 [compat]
+CommonSolve = "0.2"
 JSON = "0.21, 1"
+OrdinaryDiffEqRosenbrock = "1, 2"
+SciMLBase = "2, 3"
 SparseArrays = "1"
 Test = "1"
 julia = "1.10"
 
 [extras]
 JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
+OrdinaryDiffEqRosenbrock = "43230ef6-c299-4910-a778-202eb28ce4ce"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [targets]
-test = ["JSON", "Test"]
+test = ["JSON", "OrdinaryDiffEqRosenbrock", "Test"]

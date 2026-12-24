@@ -79,7 +79,12 @@ void run(const Network &net, const Apply &stage, Dual &fields) {
             append(in, fields.value[from].col(source.columns[i]));
             append(direction, fields.tangent[from].col(source.columns[i]));
         }
-        for (const MatrixXd &constant : stage.constants) append(constants, constant.col(i));
+        for (const Constant &constant : stage.constants)
+            append(constants, constant.source
+                                  ? fields.value[net.index_of(constant.source->field)]
+                                        .col(constant.source->columns[i])
+                                        .eval()
+                                  : constant.columns.col(i).eval());
         casadi::DM still = casadi::DM::zeros(constants.size(), 1);
         std::vector<casadi::DM> given{in, constants};
         casadi::DM out = function(given)[0];
@@ -185,7 +190,7 @@ void check_network(const std::string &name, const Network &net, const VectorXd &
     all.insert(all.end(), parameters.begin(), parameters.end());
 
     Integrator flight(std::make_shared<SteppingPlan>(net));
-    flight.set_parameters(p.data());
+    flight.use(p.data());
     VectorXd found = Eigen::Map<const VectorXd>(flight.rate(x.data()), x.size());
     Dual expected = run(net, given, direction);
     check(gap(found, stacked(net, rate, expected.value)) < 1e-8, name + ": rate");

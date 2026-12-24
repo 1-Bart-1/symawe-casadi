@@ -16,8 +16,15 @@ VectorXd contour_arc(const Contour &contour);
 VectorXd contour_pressure(const Contour &contour, const VectorXd &stations, const VectorXd &upper,
                           const VectorXd &lower);
 
-/// Skin friction coefficient of a flat plate at the chord fractions `x`, clamped to the chord:
-/// the larger of Blasius' laminar and Prandtl's turbulent one.
-VectorXd flat_plate_friction(const VectorXd &x, double reynolds);
+/// Skin friction coefficient of a flat plate at the chord `fraction`, kept on the chord: the
+/// larger of Blasius' laminar and Prandtl's turbulent one.
+template <typename Number>
+Number flat_plate_friction(const Number &fraction, const Number &reynolds) {
+    using std::pow, std::sqrt;
+    if (!(value_of(reynolds) > 0))
+        throw std::invalid_argument("a Reynolds number of " + std::to_string(value_of(reynolds)));
+    Number local = clamped(reynolds * clamped(fraction, 1e-3, 1), 1, INFINITY);
+    return larger<Number>(0.664 / sqrt(local), 0.027 / pow(local, 1.0 / 7));
+}
 
 } // namespace vsm

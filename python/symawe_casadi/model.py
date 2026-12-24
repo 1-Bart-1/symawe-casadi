@@ -9,7 +9,7 @@ import numpy as np
 import scipy.sparse as sp
 
 from .library import Equilibrium, EquilibriumSettings, SparseMatrix, library, taken
-from .system import transform_text
+from .system import System, transform_text
 
 
 class Model:
@@ -20,12 +20,26 @@ class Model:
     give its effect.
 
     The model's quantities are fields by name, listed in `fields`: `x.*` make up the state, `p.*`
-    the parameters and `d.*` the state's rate. A model is used by one thread at a time; give
-    each its own `copy`.
+    the parameters, `c.*` further constants and `d.*` the state's rate. A model is used by one
+    thread at a time; give each its own `copy`.
+
+    A model has numbers of its own: the state its flight is at, its parameters and constants. They
+    are read and changed where they are through its `system`, as in
+    `model.system.segments[0].unit_stiffness = 5e4`, which the next step goes by. Wherever a state
+    `x` or parameters `p` are taken, None stands for the model's own; others that are given
+    leave the model's own alone.
+
+    `aero_solve` says when a step solves what it holds of the wing's aerodynamics, the circulation
+    above all: "now", at its start; "lagged", at the start of the step before it; or "threaded",
+    the same on another core while that step is flown, with the same flight to the last bit. It
+    is an attribute that can be set between steps.
     """
 
-    def __init__(self, system, vortex=None):
+    AERO_SOLVES = ("now", "lagged", "threaded")
+
+    def __init__(self, system, vortex=None, aero_solve="now"):
         self.adopt(library.symawe_build_model(system.handle, vortex and byref(vortex)))
+        self.aero_solve = aero_solve
 
     def adopt(self, handle):
         """Take over the library's model `handle`."""
@@ -45,6 +59,11 @@ class Model:
         model = Model.__new__(Model)
         model.adopt(library.symawe_copy_model(self.handle))
         return model
+
+    @property
+    def system(self):
+        """The `System` whose numbers are the model's own."""
+        return System.of_model(self)
 
     @property
     def run(self):
@@ -83,17 +102,23 @@ class Model:
         return self.part(vector, field)[..., self.names(field).index(name), :]
 
     def state(self, **parts):
-        """The state of the system as given, at rest, but for the `parts` given by name, such
-        as `vel`; one number fills its part."""
+        """The state of the system as given but for the `parts` given by name, such as `vel`; one
+        number fills its part."""
         x = np.zeros(self.n_states)
         library.symawe_initial_state(self.handle, x)
         return self.with_parts(x, "x.", parts)
 
+    def present_state(self):
+        """The state that the model's flight is at."""
+        x = np.zeros(self.n_states)
+        library.symawe_present_state(self.handle, x)
+        return x
+
     def parameters(self, **parts):
-        """The parameters of the system as given but for the `parts` given by name, such as
+        """The parameters that the model now has but for the `parts` given by name, such as
         `torque`; one number fills its part."""
         p = np.zeros(self.n_parameters)
-        library.symawe_initial_parameters(self.handle, p)
+        library.symawe_parameters(self.handle, p)
         return self.with_parts(p, "p.", parts)
 
     def with_parts(self, vector, prefix, parts):
@@ -110,7 +135,7 @@ class Model:
             library.symawe_read_field(self.handle, field.encode(), value)
         return values
 
-    def rate(self, x, p):
+    def rate(self, x=None, p=None):
         """The rate x' of the state."""
         rates = self.evaluate(x, p, *(f for f in self.fields if f.startswith("d.")))
         return np.concatenate([rate.ravel() for rate in rates.values()])
@@ -123,6 +148,11 @@ class Model:
         library.symawe_linearize(self.handle, self.checked_state(x), self.checked_parameters(p),
                                  names, len(fields), *map(byref, matrices))
         return tuple(map(copied, matrices))
+
+    def right_hand_side(self, solved=False):
+        """The `RightHandSide` x' = f(x) with the model's own parameters, for a solver of others,
+        what a step holds `solved` at every call or held until it is refreshed."""
+        return RightHandSide(self, solved)
 
     def find_equilibrium(self, x_guess, p, base_point=None, hold_pose=True, flying=False,
                          turn_rate=0.0, branch=None, rtol=1e-4, max_iterations=200):
@@ -175,7 +205,7 @@ class Model:
         base where it stands. The velocities turn along or, with `update_vel`, are those of
         turning at the rates `elevation_vel`, `azimuth_vel` and `turn_rate` [deg/s] of the
         transforms."""
-        turned = np.array(self.checked_state(x))
+        turned = self.present_state() if x is None else np.array(self.checked_state(x))
         library.symawe_reposition(self.handle, transform_text(transforms), update_vel, turned)
         return turned
 
@@ -220,30 +250,67 @@ class Model:
         library.symawe_read_state(self.handle, Path(path).read_bytes(), x, p)
         return x, p
 
-    def start(self, x, abstol=None, reltol=None, warm=False):
-        """Begin a flight at the state `x`; the tolerances bound the local error of every
-        state and are by default those of `run`. A `warm` one takes the wing's circulation
-        from where the model was last evaluated, as at the state that `find_equilibrium` found;
-        others solve it from none."""
+    def start(self, x=None, abstol=None, reltol=None, warm=False):
+        """Begin a flight at the state `x`, by default the one the model is at; the tolerances
+        bound the local error of every state and are by default those of `run`. A `warm` one
+        takes the wing's circulation from where the model was last evaluated, as at the state
+        that `find_equilibrium` found; others solve it from none."""
         library.symawe_start(self.handle, self.checked_state(x),
                              self.run.abs_tol if abstol is None else abstol,
                              self.run.rel_tol if reltol is None else reltol, warm)
 
-    def step(self, p, duration=None):
-        """The state after `duration` [s] more, by default a step of the `sample_freq` of `run`,
-        the parameters `p` held."""
-        return self.fly([p], duration)[0]
+    def step(self, *p_and_duration):
+        """`step()`, `step(duration)`, `step(p)` or `step(p, duration)`: the state after
+        `duration` [s] more, by default a step of the `sample_freq` of `run`, the parameters `p`
+        held, by default the model's own."""
+        own = not p_and_duration or np.ndim(p_and_duration[0]) == 0
+        return self.fly(*((1,) if own else ([p_and_duration[0]],)), *p_and_duration[not own:])[0]
 
     def fly(self, parameters, duration=None):
         """The state after each further step of `duration` [s], a row each, step k with
-        `parameters[k]` held; by default a step of the `sample_freq` of `run`."""
+        `parameters[k]` held; or of that many steps with the model's own, where `parameters` is
+        their number. By default a step is one of the `sample_freq` of `run`."""
         duration = 1 / self.run.sample_freq if duration is None else duration
-        parameters = np.ascontiguousarray(parameters, float)
-        if parameters.ndim != 2 or parameters.shape[1] != self.n_parameters:
-            raise ValueError(f"each step takes {self.n_parameters} parameters")
-        states = np.zeros((len(parameters), self.n_states))
-        library.symawe_fly(self.handle, len(parameters), duration, parameters, states)
+        if np.ndim(parameters) == 0:
+            n_steps, parameters = parameters, None
+        else:
+            parameters = np.ascontiguousarray(parameters, float)
+            n_steps = len(parameters)
+            if parameters.ndim != 2 or parameters.shape[1] != self.n_parameters:
+                raise ValueError(f"each step takes {self.n_parameters} parameters")
+        states = np.zeros((n_steps, self.n_states))
+        library.symawe_fly(self.handle, n_steps, duration, parameters, states)
         return states
+
+    @property
+    def aero_solve(self):
+        """When a step solves what it holds of the aerodynamics: "now", "lagged" or "threaded"."""
+        return self.AERO_SOLVES[library.symawe_aero_solve_of(self.handle)]
+
+    @aero_solve.setter
+    def aero_solve(self, when):
+        if when not in self.AERO_SOLVES:
+            raise ValueError(f"aero_solve is one of {self.AERO_SOLVES}")
+        library.symawe_set_aero_solve(self.handle, self.AERO_SOLVES.index(when))
+
+    def snapshot_aero(self):
+        """Take the state the flight is at and the model's own numbers as what `solve_aero`
+        starts from."""
+        library.symawe_snapshot_aero(self.handle)
+
+    def solve_aero(self):
+        """What a step holds of the wing's aerodynamics, solved at the snapshot. It works in
+        memory of its own, so another thread may call it while the model flies on."""
+        solved = np.zeros(library.symawe_n_solved(self.handle))
+        library.symawe_solve_aero(self.handle, solved)
+        return solved
+
+    def use_aero(self, solved):
+        """Let the next step go by what `solve_aero` gave in place of a solve of its own."""
+        solved = np.ascontiguousarray(solved, float)
+        if solved.shape != (library.symawe_n_solved(self.handle),):
+            raise ValueError("these are not the numbers of a solve of this model")
+        library.symawe_use_aero(self.handle, solved)
 
     def time(self, timed=True):
         """Count the CPU seconds of the flight's parts from here on, or no longer."""
@@ -262,8 +329,43 @@ class Model:
         return checked_vector(p, self.n_parameters, "parameters")
 
 
+class RightHandSide:
+    """The rate x' = f(x) of a `model` with its own parameters, and its Jacobian, as the solvers
+    of scipy take them: `solve_ivp(side.rate, span, x, method="BDF", jac=side.jacobian)`.
+
+    What the model holds over a step, the wing's circulation above all, is `solved` at every
+    call, or stays as `refresh` last found it. The state of the model itself stays as it is.
+    """
+
+    def __init__(self, model, solved=False):
+        self.model, self.solved = model, solved
+        pattern = SparseMatrix()
+        library.symawe_jacobian_pattern(model.handle, solved, byref(pattern))
+        starts = np.ctypeslib.as_array(pattern.column_start, (model.n_states + 1,)).copy()
+        self.pattern = (np.ctypeslib.as_array(pattern.row, (starts[-1],)).copy(), starts)
+
+    def refresh(self, x):
+        """Find what the model holds anew, at the state `x`."""
+        library.symawe_refresh(self.model.handle, self.model.checked_state(x))
+
+    def rate(self, t, x):
+        """The rate of the state at `x`; it does not depend on the time `t`."""
+        rate = np.empty(self.model.n_states)
+        library.symawe_rate(self.model.handle, self.model.checked_state(x), self.solved, rate)
+        return rate
+
+    def jacobian(self, t, x):
+        """The Jacobian of the rate at `x`, a scipy sparse matrix always of one pattern."""
+        values = np.empty(len(self.pattern[0]))
+        library.symawe_jacobian(self.model.handle, self.model.checked_state(x), self.solved,
+                                values)
+        return sp.csc_matrix((values, *self.pattern), (self.model.n_states,) * 2)
+
+
 def checked_vector(values, count, what):
-    """`values` as a contiguous vector of `count` doubles."""
+    """`values` as a contiguous vector of `count` doubles, or None."""
+    if values is None:
+        return None
     vector = np.ascontiguousarray(values, float)
     if vector.shape != (count,):
         raise ValueError(f"the model has {count} {what}, not {vector.shape}")

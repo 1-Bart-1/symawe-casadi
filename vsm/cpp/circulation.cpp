@@ -12,11 +12,9 @@
 namespace vsm {
 namespace {
 
-constexpr double SLOPE_REACH = 0.5 * M_PI / 180; ///< [rad] the lift's slope is taken over
-
 double lift_slope(const Polar &polar, double alpha) {
-    return (polar.value(LIFT, alpha + SLOPE_REACH) - polar.value(LIFT, alpha - SLOPE_REACH))
-           / (2 * SLOPE_REACH);
+    constexpr double REACH = Smoothing::REACH;
+    return (polar.value(LIFT, alpha + REACH) - polar.value(LIFT, alpha - REACH)) / (2 * REACH);
 }
 
 /// `sum` += the `per_ring` numbers of a block of panels, [ring][lane], times each ring's
@@ -70,8 +68,7 @@ MatrixXd smoother(int n, const Smoothing *smoothing) {
 class Solver {
 public:
     Solver(const WingInFlow &wing, const CirculationSettings &settings, PanelFlow &flow)
-        : wing(wing), settings(settings), flow(flow), n(wing.n),
-          smoothing(wing, settings.viscosity) {}
+        : wing(wing), settings(settings), flow(flow), n(wing.n), smoothing(wing) {}
 
     CirculationReport relaxed(double *circulation);
     CirculationReport anderson(double *circulation);
@@ -84,7 +81,7 @@ private:
     void evaluate_target(const double *circulation) {
         evaluate(wing, circulation, flow);
         report.evaluations++;
-        smoothed = settings.viscosity > 0 && smoothing.weigh(flow.alpha.data());
+        smoothed = wing.viscosity > 0 && smoothing.weigh(flow.alpha.data());
         if (smoothed) smoothing.apply(flow.target.data());
     }
     double relative(double change, double largest) const {
@@ -150,7 +147,7 @@ CirculationReport Solver::relaxed(double *circulation) {
         std::swap_ranges(next.begin(), next.begin() + n, circulation);
         if (settled(relative(settings.unrelaxed ? change / w : change, extent.largest))) break;
         size_t k = changes.size();
-        if (settings.damped && settings.viscosity <= 0 && iteration >= 5
+        if (settings.damped && wing.viscosity <= 0 && iteration >= 5
             && changes[k - 1] > changes[k - 2] && changes[k - 2] < changes[k - 3])
             for (int i = 0; i < n; i++) circulation[i] = 0.75 * circulation[i] + 0.25 * next[i];
     }
@@ -206,7 +203,7 @@ Solver::Point Solver::point_at(const Vector &circulation) {
     std::copy_n(circulation.data(), n, wide.data());
     evaluate(wing, wide.data(), flow);
     report.evaluations++;
-    bool stalled = settings.viscosity > 0 && smoothing.weigh(flow.alpha.data());
+    bool stalled = wing.viscosity > 0 && smoothing.weigh(flow.alpha.data());
     const Smoothing *smooth = stalled ? &smoothing : nullptr;
     Point point{circulation, Vector(n), {}, smoother(n, smooth), flow, stalled};
     point.jacobian = balance_jacobian(wing, circulation.data(), flow, smooth, true);
@@ -302,12 +299,14 @@ MatrixXd balance_jacobian(const WingInFlow &wing, const double *circulation,
                           const PanelFlow &flow, const Smoothing *smoothing, bool rounded) {
     int n = wing.n;
     MatrixXd jacobian = smoother(n, smoothing);
+    std::vector<double> weight_slopes;
+    if (smoothing) weight_slopes = smoothing->weight_slopes(flow.alpha.data());
     for (int i = 0; i < n; i++) {
         double alpha = flow.alpha[i], speed = flow.speed[i];
         double slope = rounded ? lift_slope(wing.polars[i], alpha)
                                : wing.polars[i].line(LIFT, alpha).slope;
         double by_alpha = 0.5 * speed * wing.chord[i] * slope;
-        if (smoothing) by_alpha += smoothing->by_alpha[i] * smoothing->difference(circulation, i);
+        if (smoothing) by_alpha += weight_slopes[i] * smoothing->difference(circulation, i);
         double by_speed = flow.target[i] / speed;
         double sine = flow.normal[i] / speed, cosine = flow.chordwise[i] / speed;
         double by_x = by_speed * cosine - by_alpha * sine / speed;
@@ -333,47 +332,67 @@ CirculationReport solve(const WingInFlow &wing, const CirculationSettings &setti
     throw std::invalid_argument("there is no such loop");
 }
 
-Smoothing::Smoothing(const WingInFlow &wing, double factor)
-    : factor(factor), area([&] {
-          double sum = 0;
-          for (int i = 0; i < wing.n; i++) sum += wing.width[i] * wing.chord[i];
-          return sum;
-      }()),
-      weight(wing.n, 0.0), by_alpha(wing.n, 0.0), wing(wing), stall(wing.n, INFINITY),
+Smoothing::Smoothing(const WingInFlow &wing)
+    : weight(wing.n, 0.0), wing(wing), area(0), stall(wing.n, INFINITY),
       negative_stall(wing.n, -INFINITY) {
-    if (factor <= 0) return;
+    if (wing.viscosity <= 0) return;
     for (int i = 0; i < wing.n; i++) {
-        const Polar &polar = wing.polars[i];
-        if (!polar.alpha) continue;
-        auto lift = [&](int k) { return polar.values[LIFT][long(k) * polar.stride]; };
+        area += wing.width[i] * wing.chord[i];
+        auto samples = wing.polars[i].lift_samples();
+        auto lift = [&](int k) { return samples[k].second; };
         auto turns = [&](int k, int sign) {
             return sign * lift(k) > 0 && sign * lift(k) > sign * lift(k - 1)
                    && sign * lift(k) > sign * lift(k + 1);
         };
-        for (int k = 1; k < polar.n - 1 && std::isinf(stall[i]); k++)
-            if (turns(k, 1)) stall[i] = polar.alpha[k];
-        for (int k = polar.n - 2; k > 0 && std::isinf(negative_stall[i]); k--)
-            if (turns(k, -1)) negative_stall[i] = polar.alpha[k];
+        int n_samples = samples.size();
+        for (int k = 1; k < n_samples - 1 && std::isinf(stall[i]); k++)
+            if (turns(k, 1)) stall[i] = samples[k].first;
+        for (int k = n_samples - 2; k > 0 && std::isinf(negative_stall[i]); k--)
+            if (turns(k, -1)) negative_stall[i] = samples[k].first;
+    }
+}
+
+void Smoothing::gather(const double *alpha, int first, double *inputs) const {
+    for (int lane = 0; lane < LANES; lane++) {
+        int panel = std::min(first + lane, wing.n - 1);
+        const Polar &polar = wing.polars[panel];
+        const double given[] = {wing.viscosity, area, wing.width[panel],
+                                polar.value(LIFT, alpha[panel] + REACH),
+                                polar.value(LIFT, alpha[panel] - REACH)};
+        for (int k = 0; k < 5; k++) inputs[k * LANES + lane] = given[k];
     }
 }
 
 bool Smoothing::weigh(const double *alpha) {
-    bool stalled = false, any = false;
-    for (int i = 0; i < wing.n; i++)
-        stalled |= alpha[i] > stall[i] || alpha[i] < negative_stall[i];
-    if (!stalled || wing.n < 3) return false;
-    for (int i = 0; i < wing.n; i++) {
-        const Polar &polar = wing.polars[i];
-        double scale = -factor * area / (wing.width[i] * wing.width[i]);
-        weight[i] = std::max(0.0, scale * lift_slope(polar, alpha[i]));
-        by_alpha[i] = weight[i] > 0 ? scale
-                                          * (polar.line(LIFT, alpha[i] + SLOPE_REACH).slope
-                                             - polar.line(LIFT, alpha[i] - SLOPE_REACH).slope)
-                                          / (2 * SLOPE_REACH)
-                                    : 0;
-        any |= weight[i] > 0;
+    int n = wing.n;
+    bool stalled = false;
+    for (int i = 0; i < n; i++) stalled |= alpha[i] > stall[i] || alpha[i] < negative_stall[i];
+    if (!stalled || n < 3) return false;
+    double inputs[5 * LANES], reach[LANES], found[LANES];
+    std::fill_n(reach, LANES, REACH);
+    for (int first = 0; first < n; first += LANES) {
+        gather(alpha, first, inputs);
+        kernel_smoothing_weight.values(inputs, reach, found);
+        std::copy_n(found, std::min(LANES, n - first), &weight[first]);
     }
-    return any;
+    return std::ranges::any_of(weight, [](double each) { return each > 0; });
+}
+
+std::vector<double> Smoothing::weight_slopes(const double *alpha) const {
+    int n = wing.n;
+    std::vector<double> slopes(n);
+    double inputs[5 * LANES], reach[LANES], jacobian[5 * LANES];
+    std::fill_n(reach, LANES, REACH);
+    for (int first = 0; first < n; first += LANES) {
+        gather(alpha, first, inputs);
+        kernel_smoothing_weight.jacobian(inputs, reach, jacobian);
+        for (int i = first; i < std::min(first + LANES, n); i++) {
+            const double *by_lift = jacobian + 3 * LANES + i - first; // above, then below
+            slopes[i] = by_lift[0] * wing.polars[i].line(LIFT, alpha[i] + REACH).slope
+                        + by_lift[LANES] * wing.polars[i].line(LIFT, alpha[i] - REACH).slope;
+        }
+    }
+    return slopes;
 }
 
 void Smoothing::stencil(int n, int i, double factors[3]) {
@@ -408,10 +427,9 @@ double relaxation_limit(const WingInFlow &wing, bool at_aero_centre) {
     double steepest = 0;
     for (int i = 0; i < wing.n; i++) {
         const Polar &polar = wing.polars[i];
-        double slope = polar.alpha ? 0 : lift_slope(polar, 0);
-        if (polar.alpha)
-            for (int k = 0; k < polar.n; k++)
-                slope = std::max(slope, lift_slope(polar, polar.alpha[k]));
+        auto samples = polar.lift_samples();
+        double slope = samples.empty() ? lift_slope(polar, 0) : 0;
+        for (auto [alpha, lift] : samples) slope = std::max(slope, lift_slope(polar, alpha));
         if (wing.width[i] > 0)
             steepest = std::max(steepest, wing.chord[i] / wing.width[i] * slope);
     }

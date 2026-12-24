@@ -1,5 +1,6 @@
 /// The C interface: handles around the library's objects, exceptions turned into messages.
 #include <cstring>
+#include <span>
 #include <stdexcept>
 #include <type_traits>
 
@@ -7,19 +8,36 @@
 #include "run.hpp"
 #include "mesh.hpp"
 #include "model.hpp"
+#include "properties.hpp"
 #include "structure.hpp"
 #include "symawe_casadi.h"
 
 using namespace symawe;
 using Eigen::Map;
 
+/// A system, or that of a `model`, whose numbers are then the model's.
 struct symawe_system {
-    KiteSystem system;
+    KiteSystem own;
+    Model *model = nullptr;
+    std::optional<KiteNetwork> network; ///< of the system, once it was asked for a property
+    Property property;                  ///< asked for last
+
+    const KiteSystem &system() const { return model ? model->system() : own; }
+    /// The system to change as a whole, refused where it is a model's.
+    KiteSystem &whole() {
+        if (model)
+            throw std::invalid_argument("the system of a model changes only by its numbers");
+        network.reset();
+        return own;
+    }
 };
 
 struct symawe_model {
+    explicit symawe_model(Model built) : model(std::move(built)) { system.model = &model; }
+
     Model model;
     Linearization linearization;
+    symawe_system system;
 };
 
 namespace {
@@ -45,6 +63,14 @@ int succeeds(Call call) {
 
 VectorXd vector(const double *from, int n) { return Map<const VectorXd>(from, n); }
 
+/// The state `x`, or the one the model is in where that is null, and likewise its parameters.
+VectorXd state_of(const Model &model, const double *x) {
+    return x ? vector(x, model.n_states()) : model.present_state();
+}
+VectorXd parameters_of(const Model &model, const double *p) {
+    return p ? vector(p, model.n_parameters()) : model.parameters();
+}
+
 template <typename Matrix>
 void store(const Matrix &matrix, double *to) {
     MatrixXd columns = matrix;
@@ -66,7 +92,28 @@ auto with_list(const KiteSystem &system, const std::string &kind, With with) {
     if (kind == "bodies") return with(system.bodies);
     if (kind == "tubes") return with(system.tubes);
     if (kind == "stations") return with(system.stations);
+    if (kind == "flaps") return with(system.flaps);
+    if (kind == "wing") return with(std::span(system.wing ? &*system.wing : nullptr,
+                                              system.wing ? 1 : 0));
     throw std::invalid_argument("there is no kind of component named " + kind);
+}
+
+int count_of(const KiteSystem &system, const std::string &kind) {
+    return with_list(system, kind, [](const auto &list) { return int(list.size()); });
+}
+
+void require_component(const KiteSystem &system, const std::string &kind, int index) {
+    int count = count_of(system, kind);
+    if (index < 0 || index >= count)
+        throw std::out_of_range("there is no " + kind + " number " + std::to_string(index)
+                                + " of " + std::to_string(count));
+}
+
+/// The system that a document can be written of.
+const KiteSystem &document_of(const symawe_system &system) {
+    if (system.model)
+        throw std::invalid_argument("a document is written of a system, not of a model's");
+    return system.own;
 }
 
 /// The point named `base_point`, else the one the wing flies about.
@@ -100,14 +147,16 @@ symawe_system *symawe_read_system(const char *structure, const char *settings,
                                   const char *conditions, int strict) {
     return guarded([&] {
         return new symawe_system{
-            read_system(structure, settings, conditions ? conditions : "", strict)};
+            .own = read_system(structure, settings, conditions ? conditions : "", strict)};
     }, nullptr);
 }
 
 void symawe_free_system(symawe_system *system) { delete system; }
 
 char *symawe_write_system(const symawe_system *system, const char *name) {
-    return guarded([&] { return strdup(write_system(system->system, name).c_str()); }, nullptr);
+    return guarded([&] {
+        return strdup(write_system(document_of(*system), name).c_str());
+    }, nullptr);
 }
 
 void symawe_free_text(char *text) { free(text); }
@@ -115,47 +164,74 @@ void symawe_free_text(char *text) { free(text); }
 int symawe_add_mesh(symawe_system *system, const char *aero_geometry, const char *vsm_settings,
                     const char *directory) {
     return succeeds([&] {
-        add_mesh(system->system, aero_geometry ? aero_geometry : "",
+        add_mesh(system->whole(), aero_geometry ? aero_geometry : "",
                  vsm_settings ? vsm_settings : "", directory);
     });
 }
 
 int symawe_add_project_mesh(symawe_system *system, const char *project, const char *directory) {
-    return succeeds([&] { add_project_mesh(system->system, project, directory); });
+    return succeeds([&] { add_project_mesh(system->whole(), project, directory); });
 }
 
 int symawe_split_lines(symawe_system *system, int n_parts) {
-    return succeeds([&] { split_lines(system->system, n_parts); });
+    return succeeds([&] { split_lines(system->whole(), n_parts); });
 }
 
 int symawe_split_tubes(symawe_system *system, int n_parts) {
-    return succeeds([&] { split_tubes(system->system, n_parts); });
+    return succeeds([&] { split_tubes(system->whole(), n_parts); });
 }
 
 int symawe_remove_wing(symawe_system *system) {
-    return succeeds([&] { remove_wing(system->system); });
+    return succeeds([&] { remove_wing(system->whole()); });
 }
 
 int symawe_use_live_polars(symawe_system *system, const char *directory,
                            const char *model_size) {
-    return succeeds([&] { use_live_polars(system->system, directory, model_size); });
+    return succeeds([&] { use_live_polars(system->whole(), directory, model_size); });
 }
 
 int symawe_place(symawe_system *system, const char *transforms) {
-    return succeeds([&] { place(system->system, read_transforms(transforms, system->system)); });
+    return succeeds([&] { place(system->whole(), read_transforms(transforms, system->system())); });
 }
 
 int symawe_count(const symawe_system *system, const char *kind) {
     return guarded([&] {
-        return with_list(system->system, kind, [](const auto &list) { return int(list.size()); });
+        return count_of(system->system(), kind);
     }, -1);
 }
 
 const char *symawe_name(const symawe_system *system, const char *kind, int index) {
     return guarded([&] {
-        return with_list(system->system, kind,
-                         [&](const auto &list) { return list.at(index).name.c_str(); });
+        require_component(system->system(), kind, index);
+        return with_list(system->system(), kind,
+                         [&](const auto &list) { return list[index].name.c_str(); });
     }, nullptr);
+}
+
+int symawe_n_properties(const char *kind) {
+    return guarded([&] { return int(property_names(kind).size()); }, -1);
+}
+
+char *symawe_property_name(const char *kind, int index) {
+    return guarded([&] { return strdup(property_names(kind).at(index).c_str()); }, nullptr);
+}
+
+int symawe_find_property(symawe_system *system, const char *kind, int index, const char *name,
+                         symawe_property *property) {
+    return succeeds([&] {
+        if (kind != std::string("environment"))
+            require_component(system->system(), kind, index);
+        Property &found = system->property;
+        if (system->model) {
+            found = model_property(*system->model, kind, index, name);
+        } else {
+            if (!system->network) system->network = wire(system->own);
+            found = system_property(system->own, *system->network, kind, index, name);
+        }
+        *property = {found.numbers ? found.numbers : found.worked_out.data(), found.size,
+                     found.count, symawe_property_kind(found.kind),
+                     found.refusal.empty() ? nullptr : found.refusal.c_str()};
+    });
 }
 
 symawe_vortex_settings symawe_default_vortex_settings(void) {
@@ -168,15 +244,17 @@ symawe_model *symawe_build_model(const symawe_system *system,
     return guarded([&] {
         std::optional<VortexSettings> settings;
         if (vortex) settings = settings_of(*vortex);
-        return new symawe_model{Model(system->system, settings), {}};
+        return new symawe_model(Model(document_of(*system), settings));
     }, nullptr);
 }
 
 symawe_model *symawe_copy_model(const symawe_model *model) {
-    return guarded([&] { return new symawe_model{model->model, {}}; }, nullptr);
+    return guarded([&] { return new symawe_model(model->model); }, nullptr);
 }
 
 void symawe_free_model(symawe_model *model) { delete model; }
+
+symawe_system *symawe_model_system(symawe_model *model) { return &model->system; }
 
 int symawe_n_states(const symawe_model *model) { return model->model.n_states(); }
 
@@ -187,8 +265,13 @@ int symawe_initial_state(const symawe_model *model, double *x) {
     return 0;
 }
 
-int symawe_initial_parameters(const symawe_model *model, double *p) {
-    std::ranges::copy(model->model.initial_parameters(), p);
+int symawe_present_state(const symawe_model *model, double *x) {
+    std::ranges::copy(model->model.present_state(), x);
+    return 0;
+}
+
+int symawe_parameters(const symawe_model *model, double *p) {
+    std::ranges::copy(model->model.parameters(), p);
     return 0;
 }
 
@@ -221,7 +304,7 @@ int symawe_free_points(const symawe_model *model, int *points) {
 int symawe_evaluate(symawe_model *model, const double *x, const double *p) {
     return succeeds([&] {
         Model &of = model->model;
-        of.evaluate(vector(x, of.n_states()), vector(p, of.n_parameters()));
+        of.evaluate(state_of(of, x), parameters_of(of, p));
     });
 }
 
@@ -235,11 +318,33 @@ int symawe_linearize(symawe_model *model, const double *x, const double *p,
     return succeeds([&] {
         Model &of = model->model;
         model->linearization =
-            of.linearize(vector(x, of.n_states()), vector(p, of.n_parameters()),
+            of.linearize(state_of(of, x), parameters_of(of, p),
                          {fields, fields + n_fields});
         *by_state = view(model->linearization.by_state);
         *by_parameters = view(model->linearization.by_parameters);
     });
+}
+
+int symawe_rate(symawe_model *model, const double *x, int solved, double *rate) {
+    return succeeds([&] { model->model.rate(x, solved, rate); });
+}
+
+int symawe_refresh(symawe_model *model, const double *x) {
+    return succeeds([&] { model->model.refresh(x); });
+}
+
+int symawe_holds_anything(const symawe_model *model) { return model->model.holds_anything(); }
+
+int symawe_jacobian_pattern(symawe_model *model, int solved, symawe_sparse_matrix *pattern) {
+    return succeeds([&] {
+        const JacobianPattern &found = model->model.jacobian_pattern(solved);
+        int n = model->model.n_states();
+        *pattern = {n, n, found.column_start.data(), found.row.data(), nullptr};
+    });
+}
+
+int symawe_jacobian(symawe_model *model, const double *x, int solved, double *values) {
+    return succeeds([&] { model->model.jacobian(x, solved, values); });
 }
 
 symawe_equilibrium_settings symawe_default_equilibrium_settings(void) {
@@ -258,8 +363,8 @@ int symawe_find_equilibrium(symawe_model *model, const double *x_guess, const do
                                   .max_iterations = settings->max_iterations};
         if (settings->hold_pose) given.base = base_of(of.system(), settings->base_point);
         if (settings->branch) given.branch = branch_named(settings->branch);
-        Equilibrium state = find_equilibrium(of, vector(x_guess, of.n_states()),
-                                             vector(p, of.n_parameters()), given);
+        Equilibrium state =
+            find_equilibrium(of, state_of(of, x_guess), parameters_of(of, p), given);
         store(state.x, x);
         *found = {.converged = state.converged,
                   .iterations = state.iterations,
@@ -275,7 +380,7 @@ int symawe_steer(symawe_model *model, const double *x, const char *base_point, d
                  double *p) {
     return succeeds([&] {
         Model &of = model->model;
-        store(steer(of, vector(x, of.n_states()), vector(p, of.n_parameters()),
+        store(steer(of, state_of(of, x), vector(p, of.n_parameters()),
                     base_of(of.system(), base_point), moment), p);
     });
 }
@@ -284,15 +389,15 @@ int symawe_find_steady_state(symawe_model *model, const double *x_start, const d
                              double duration, double dt, double *x) {
     return succeeds([&] {
         Model &of = model->model;
-        store(find_steady_state(of, vector(x_start, of.n_states()),
-                                vector(p, of.n_parameters()), duration, dt), x);
+        store(find_steady_state(of, state_of(of, x_start),
+                                parameters_of(of, p), duration, dt), x);
     });
 }
 
 int symawe_reposition(symawe_model *model, const char *transforms, int update_vel, double *x) {
     return succeeds([&] {
         Model &of = model->model;
-        store(of.reposition(vector(x, of.n_states()), read_transforms(transforms, of.system()),
+        store(of.reposition(state_of(of, x), read_transforms(transforms, of.system()),
                             update_vel), x);
     });
 }
@@ -309,7 +414,7 @@ int symawe_simulate(symawe_model *model, const double *x, const double *p, int n
                               .reposition_every = reposition_every,
                               .transforms = {}};
         if (reposition_every) simulation.transforms = read_transforms(transforms, of.system());
-        store(simulate(of, vector(x, of.n_states()), vector(p, of.n_parameters()), simulation),
+        store(simulate(of, state_of(of, x), parameters_of(of, p), simulation),
               states);
     });
 }
@@ -318,7 +423,7 @@ char *symawe_check_run(symawe_model *model, const double *x, const double *p) {
     return guarded(
         [&] {
             Model &of = model->model;
-            return strdup(check_run(of, vector(x, of.n_states()), vector(p, of.n_parameters()))
+            return strdup(check_run(of, state_of(of, x), parameters_of(of, p))
                               .c_str());
         },
         nullptr);
@@ -328,7 +433,7 @@ char *symawe_write_state(const symawe_model *model, const double *x, const doubl
     return guarded(
         [&] {
             const Model &of = model->model;
-            return strdup(write_state(of, vector(x, of.n_states()), vector(p, of.n_parameters()))
+            return strdup(write_state(of, state_of(of, x), parameters_of(of, p))
                               .c_str());
         },
         nullptr);
@@ -354,7 +459,7 @@ symawe_run_settings *symawe_run(symawe_model *model) {
 int symawe_start(symawe_model *model, const double *x, double abstol, double reltol,
                  int warm) {
     return succeeds([&] {
-        model->model.start(vector(x, model->model.n_states()), {abstol, reltol}, warm);
+        model->model.start(state_of(model->model, x), {abstol, reltol}, warm);
     });
 }
 
@@ -362,11 +467,37 @@ int symawe_fly(symawe_model *model, int n_steps, double duration, const double *
                double *states) {
     return succeeds([&] {
         Model &of = model->model;
-        for (int k = 0; k < n_steps; k++)
-            store(of.step(vector(parameters + long(k) * of.n_parameters(), of.n_parameters()),
-                          duration),
+        for (int k = 0; k < n_steps; k++) {
+            const double *p = parameters + long(k) * of.n_parameters();
+            store(parameters ? of.step(vector(p, of.n_parameters()), duration)
+                             : of.step(duration),
                   states + long(k) * of.n_states());
+        }
     });
+}
+
+int symawe_set_aero_solve(symawe_model *model, int when) {
+    return succeeds([&] {
+        if (when < SYMAWE_AERO_NOW || when > SYMAWE_AERO_THREADED)
+            throw std::invalid_argument("there is no such time of the aerodynamic solve");
+        model->model.set_aero_solve(AeroSolve(when));
+    });
+}
+
+int symawe_aero_solve_of(const symawe_model *model) { return int(model->model.aero_solve()); }
+
+int symawe_n_solved(const symawe_model *model) { return model->model.n_solved(); }
+
+int symawe_snapshot_aero(symawe_model *model) {
+    return succeeds([&] { model->model.snapshot_aero(); });
+}
+
+int symawe_solve_aero(symawe_model *model, double *solved) {
+    return succeeds([&] { model->model.solve_aero(solved); });
+}
+
+int symawe_use_aero(symawe_model *model, const double *solved) {
+    return succeeds([&] { model->model.use_aero(solved); });
 }
 
 void symawe_set_timed(symawe_model *model, int timed) { model->model.set_timed(timed); }

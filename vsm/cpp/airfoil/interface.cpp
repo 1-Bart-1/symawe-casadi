@@ -4,12 +4,13 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
-#include <unsupported/Eigen/AutoDiff>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
 #include "errors.hpp"
 #include "live_polars.hpp"
+#include "polars.hpp"
 #include "polynomial_polar.hpp"
 #include "section_aero.hpp"
 #include "surface_pressure.hpp"
@@ -52,6 +53,39 @@ MatrixXd read(const double *values, int rows, int columns) {
 Contour read_contour(int n, const double *x, const double *y) {
     check_counts({n});
     return {read(x, n), read(y, n)};
+}
+
+/// Run `action` for the kind of number that has `directions`, plain ones where there are none.
+template <typename Action>
+void with_numbers(Directions directions, Action &&action) {
+    if (directions.first < 0 || directions.second < 0)
+        throw std::invalid_argument("fewer than no directions");
+    if (slab_count(directions) == 1) action.template operator()<double>();
+    else action.template operator()<Jet<>>();
+}
+/// `n` numbers with their derivatives from an array in slabs.
+template <typename Number>
+std::vector<Number> read_slabs(const double *values, int n, Directions directions) {
+    checked(values, "array");
+    std::vector<Number> numbers;
+    for (int i = 0; i < n; i++)
+        if constexpr (std::is_same_v<Number, double>)
+            numbers.push_back(values[i]);
+        else
+            numbers.push_back({directions,
+                               Eigen::Map<const Eigen::ArrayXd, 0, Eigen::InnerStride<>>(
+                                   values + i, slab_count(directions), Eigen::InnerStride<>(n))});
+    return numbers;
+}
+/// Write number `i` of `n` into an array in slabs.
+void write_slabs(double number, int, int i, double *out) { out[i] = number; }
+void write_slabs(const Jet<> &number, int n, int i, double *out) {
+    for (int slab = 0; slab < number.size(); slab++) out[size_t(slab) * n + i] = number[slab];
+}
+template <typename Number>
+void write_slabs(const std::vector<Number> &numbers, double *out) {
+    int n = numbers.size();
+    for (int i = 0; i < n; i++) write_slabs(numbers[i], n, i, out);
 }
 
 /// Write `values` column by column where `out` is given.
@@ -143,19 +177,33 @@ int vsm_crossing_panels(int n, const double *x, const double *y, int *panels) {
     });
 }
 
-int vsm_surface_heights(int n, const double *x, const double *y, double station, double *lower,
-                        double *upper) {
+int vsm_surface_heights(int n, vsm_directions directions, const double *x, const double *y,
+                        const double *station, double *lower, double *upper) {
     return guarded([&] {
-        std::pair heights = surface_heights(read_contour(n, x, y), station);
-        checked(lower, "lower height") = heights.first;
-        checked(upper, "upper height") = heights.second;
+        check_counts({n});
+        with_numbers(directions, [&]<typename Number>() {
+            auto heights = surface_heights(read_slabs<Number>(x, n, directions),
+                                           read_slabs<Number>(y, n, directions),
+                                           read_slabs<Number>(station, 1, directions)[0]);
+            write_slabs(heights.first, 1, 0, &checked(lower, "lower height"));
+            write_slabs(heights.second, 1, 0, &checked(upper, "upper height"));
+        });
     });
 }
 
-int vsm_turn_trailing_edge(int n, double *x, double *y, double angle, double hinge_x,
-                           double hinge_y) {
+int vsm_turn_trailing_edge(int n, vsm_directions directions, double *x, double *y,
+                           const double *angle, const double *hinge_x, const double *hinge_y) {
     return guarded([&] {
-        write(turn_trailing_edge(read_contour(n, x, y), angle, hinge_x, hinge_y), x, y);
+        check_counts({n});
+        with_numbers(directions, [&]<typename Number>() {
+            auto turned_x = read_slabs<Number>(x, n, directions),
+                 turned_y = read_slabs<Number>(y, n, directions);
+            turn_trailing_edge(turned_x, turned_y, read_slabs<Number>(angle, 1, directions)[0],
+                               read_slabs<Number>(hinge_x, 1, directions)[0],
+                               read_slabs<Number>(hinge_y, 1, directions)[0]);
+            write_slabs(turned_x, x);
+            write_slabs(turned_y, y);
+        });
     });
 }
 
@@ -195,10 +243,19 @@ int vsm_airfoil_contour(int n_weights, const double *airfoil, int n_points, doub
     return guarded([&] { write(contour_of(read_airfoil(airfoil, n_weights), n_points), x, y); });
 }
 
-int vsm_shape_matrix(int n, const double *x, int n_weights, double *matrix) {
+int vsm_shape_matrix(int n, vsm_directions directions, const double *x, int n_weights,
+                     double *matrix) {
     return guarded([&] {
         check_counts({n, n_weights});
-        write(shape_matrix(read(x, n), n_weights), matrix);
+        checked(matrix, "matrix");
+        with_numbers(directions, [&]<typename Number>() {
+            auto fractions = read_slabs<Number>(x, n, directions);
+            for (int node = 0; node < n; node++) {
+                auto row = shape_row(fractions[node], n_weights);
+                for (int i = 0; i < n_weights; i++)
+                    write_slabs(row[i], n * n_weights, i * n + node, matrix);
+            }
+        });
     });
 }
 
@@ -221,24 +278,34 @@ int vsm_deform_airfoil(int n_stations, int n_weights, double ridge, const double
     });
 }
 
-int vsm_chord_line(int n, const double *x, const double *deflection, double *offset,
-                   double *slope, double *residual) {
+int vsm_chord_line(int n, vsm_directions directions, const double *x, const double *deflection,
+                   double *offset, double *slope, double *residual) {
     return guarded([&] {
         check_counts({n});
-        VectorXd stations = read(x, n), deflected = read(deflection, n);
-        ChordLine line = chord_line(stations, deflected);
-        checked(offset, "offset") = line.offset;
-        checked(slope, "slope") = line.slope;
-        write(chord_residual(stations, deflected), residual);
+        VectorXd stations = read(x, n);
+        with_numbers(directions, [&]<typename Number>() {
+            auto deflections = read_slabs<Number>(deflection, n, directions);
+            ChordLine<Number> line(stations, deflections);
+            write_slabs(line.offset, 1, 0, &checked(offset, "offset"));
+            write_slabs(line.slope, 1, 0, &checked(slope, "slope"));
+            for (int i = 0; residual && i < n; i++)
+                write_slabs(line.residual(stations[i], deflections[i]), n, i, residual);
+        });
     });
 }
 
-int vsm_resample_deflection(int n, const double *fractions, const double *deflections,
-                            int n_stations, const double *x, double *resampled) {
+int vsm_resample_deflection(int n, vsm_directions directions, const double *fractions,
+                            const double *deflections, int n_stations, const double *x,
+                            double *resampled) {
     return guarded([&] {
         check_counts({n, n_stations});
-        write(resampled_deflection(read(fractions, n), read(deflections, n), read(x, n_stations)),
-              resampled);
+        checked(resampled, "array");
+        with_numbers(directions, [&]<typename Number>() {
+            write_slabs(resampled_deflection(read_slabs<Number>(fractions, n, directions),
+                                             read_slabs<Number>(deflections, n, directions),
+                                             read(x, n_stations)),
+                        resampled);
+        });
     });
 }
 
@@ -319,10 +386,17 @@ int vsm_contour_pressure(int n, const double *x, const double *y, int n_stations
     });
 }
 
-int vsm_flat_plate_friction(int n, const double *x, double reynolds, double *cf) {
+int vsm_flat_plate_friction(int n, vsm_directions directions, const double *x,
+                            const double *reynolds, double *cf) {
     return guarded([&] {
         check_counts({n});
-        write(flat_plate_friction(read(x, n), reynolds), cf);
+        checked(cf, "array");
+        with_numbers(directions, [&]<typename Number>() {
+            auto fractions = read_slabs<Number>(x, n, directions);
+            Number speed = read_slabs<Number>(reynolds, 1, directions)[0];
+            for (int i = 0; i < n; i++)
+                write_slabs(flat_plate_friction(fractions[i], speed), n, i, cf);
+        });
     });
 }
 
@@ -501,29 +575,23 @@ int vsm_live_shape_offset(const vsm_live_polars *handle, const int *start, const
 /* ---- Polynomial polars ---- */
 
 int vsm_breukels_polynomial(double t, double kappa, double *coefficients) {
-    return guarded([&] { write(breukels_polar(t, kappa).coefficients, coefficients); });
+    return guarded([&] { write(breukels_polar(t, kappa), coefficients); });
 }
 
-int vsm_stalling_polynomial(int n, int n_directions, int n_powers, const double *coefficients,
-                            double stall_angle, const double *alpha, double *cl, double *cd,
-                            double *cm) {
+int vsm_stalling_polynomial(int n, vsm_directions directions, int n_powers,
+                            const double *coefficients, double stall_angle, const double *alpha,
+                            double *cl, double *cd, double *cm) {
     return guarded([&] {
         check_counts({n, n_powers});
-        if (n_directions < 0) throw std::invalid_argument("fewer than no directions");
-        PolynomialPolar polar{read(coefficients, n_powers, 3), stall_angle};
-        MatrixXd angles = read(alpha, n, 1 + n_directions);
-        for (int i = 0; i < n; i++) {
-            using Dual = Eigen::AutoDiffScalar<Eigen::Vector<double, 1>>;
-            SectionCoefficients<Dual> at = polar.at(Dual(angles(i, 0), 1, 0));
-            auto write_row = [&](const Dual &coefficient, double *out) {
-                if (!out) return;
-                Eigen::Map<MatrixXd> rows(out, n, 1 + n_directions);
-                rows.row(i) = coefficient.derivatives()(0) * angles.row(i);
-                rows(i, 0) = coefficient.value();
-            };
-            write_row(at.cl, cl);
-            write_row(at.cd, cd);
-            write_row(at.cm, cm);
-        }
+        checked(coefficients, "array");
+        Polar polar{n_powers, 1, nullptr,
+                    {coefficients, coefficients + n_powers, coefficients + 2 * n_powers},
+                    stall_angle};
+        with_numbers(directions, [&]<typename Number>() {
+            auto angles = read_slabs<Number>(alpha, n, directions);
+            for (auto [which, out] : {std::pair(LIFT, cl), {DRAG, cd}, {MOMENT, cm}})
+                for (int i = 0; out && i < n; i++)
+                    write_slabs(polar.at(which, angles[i]), n, i, out);
+        });
     });
 }
