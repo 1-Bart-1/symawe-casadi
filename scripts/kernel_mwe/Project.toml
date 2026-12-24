@@ -1,2 +1,9 @@
 [deps]
 ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
+KLU = "ef3ab10e-7fda-4108-b977-705223b18434"
+StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
+
+[compat]
+ForwardDiff = "1"
+KLU = "0.6"
+StaticArrays = "1"

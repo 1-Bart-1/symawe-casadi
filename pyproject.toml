@@ -7,7 +7,7 @@ name = "symawe-casadi"
 version = "0.1.0"
 description = "Kite system models on CasADi: one set of equations, integrated in time or solved for trim"
 requires-python = ">=3.11"
-dependencies = ["casadi>=3.7", "numpy", "scipy", "pyyaml", "scikit-sundae>=1.2"]
+dependencies = ["casadi>=3.7", "numpy", "scipy", "pyyaml"]
 
 [project.optional-dependencies]
 test = ["pytest"]
@@ -15,6 +15,9 @@ figures = ["matplotlib"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+symawe_casadi = ["driver.c"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

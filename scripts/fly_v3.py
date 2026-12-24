@@ -40,23 +40,23 @@ def timed_flight(system, run, julia):
     step, timing each part."""
     start = clocks()
     model = Model(system)
-    simulator = Simulator(model, run["dt"], run["tolerance"], run["tolerance"])
+    simulator = Simulator(model.network, run["dt"], run["tolerance"], run["tolerance"])
     refresh = vsm.Refresh(model, V3_VSM)
     build = elapsed(start)
     simulator.start(state_of(model, *(julia[key][0] for key in STATE)))
     states, steps = [simulator.x], []
     for rest_length in julia["rest_length"][1:]:
         start = clocks()
-        p = refresh(states[-1], parameters_of(model, rest_length))
-        states.append(simulator.step(p))
+        states.append(simulator.step(parameters_of(model, rest_length), refresh))
         steps.append(elapsed(start))
     other = {key: sum(step[key] for step in steps[1:]) for key in ("cpu", "wall")}
+    other["count"] = len(steps) - 1
     timing = {"build": build, "first_step": steps[0], "other_steps": other,
-              "states": int(model.x.numel()),
-              "solver": {"method": "CVODE BDF, SuperLU_MT", **simulator.evaluations,
+              "states": model.n_states,
+              "solver": {"method": "Rodas5P, sparse block LU", **simulator.evaluations,
                          "abstol": run["tolerance"],
                          "reltol": run["tolerance"]},
-              "vsm": {"panels": refresh.wing.n, "relaxation": V3_VSM.relaxation,
+              "vsm": {"panels": refresh.compiled.n_panels, "relaxation": V3_VSM.relaxation,
                       "rtol": V3_VSM.rtol}}
     outputs = [model.outputs(x=state, p=parameters_of(model, rest_length))
                for state, rest_length in zip(states, julia["rest_length"])]

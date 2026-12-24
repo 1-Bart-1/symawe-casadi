@@ -15,8 +15,7 @@ def reference():
 @pytest.fixture(scope="module")
 def wing(reference):
     polar = reference["polar"]
-    matched = vsm.Settings(relaxation=0.03, rtol=1e-12 / 0.03, max_iterations=400000,
-                           block=50)
+    matched = vsm.Settings(relaxation=0.03, rtol=1e-12 / 0.03, max_iterations=400000)
     return vsm.Wing(polar.shape[0], polar[0, :, 0], *(polar[:, :, k] for k in (1, 2, 3)),
                     matched)
 

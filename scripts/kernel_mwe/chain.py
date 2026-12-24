@@ -1,79 +1,64 @@
 """Kernel-backend MWE: a chain of point masses hanging from an anchor, released level.
 
-One kernel (a segment) is written once; CasADi gives its Jacobian and maps it over every
-segment. The wiring is two index arrays. Linearly implicit Euler with a sparse solve.
-Same system and method as chain.jl:
+One kernel (a link) is written once; the package compiles it with its Jacobian to C. The wiring
+is two index arrays. The package's driver flies it for 5 s with Rodas5P on the Jacobian it
+assembles and the block LU it plans. Same system and solver as chain.jl:
 
-    python scripts/kernel_mwe/chain.py
+    python scripts/kernel_mwe/chain.py [masses]
 """
 
-import time
+import sys
+import timeit
 
 import casadi as ca
 import numpy as np
 import scipy.sparse as sp
-import scipy.sparse.linalg as spla
 
-N, REST, STIFFNESS, DAMPING, MASS = 20, 1.0, 1e4, 50.0, 0.1
+from symawe_casadi.kernels import kernel
+from symawe_casadi.network import Network
+from symawe_casadi.simulate import Simulator
+
+N = int(sys.argv[1]) if len(sys.argv) > 1 else 20
+REST, STIFFNESS, DAMPING, MASS = 1.0, 1e4, 50.0, 0.1
 GRAVITY = np.array([0.0, 0.0, -9.81])
-DT, STEPS = 0.01, 500
-
-# ---- the kernel: one segment --------------------------------------------------------------
-pos_a, pos_b, vel_a, vel_b = (ca.SX.sym(name, 3) for name in ("pos_a", "pos_b", "vel_a", "vel_b"))
-delta = pos_b - pos_a
-length = ca.norm_2(delta)
-unit = delta / length
-tension = STIFFNESS * (length - REST) + DAMPING * ca.dot(vel_b - vel_a, unit)
-inputs = ca.vertcat(pos_a, pos_b, vel_a, vel_b)
-pull = tension * unit  # on point a; point b gets minus it
-segment = ca.Function("segment", [inputs], [pull, ca.jacobian(pull, inputs)]).map(N)
-
-# ---- the wiring: segment k joins point k to point k + 1; point 0 is anchored ---------------
-src, dst = np.arange(N), np.arange(1, N + 1)
+DURATION, TOLERANCE, REPEATS = 5.0, 1e-6, 20
 
 
-def state_index(points, offset):
-    """State indices of the points' three components, -1 for the anchor."""
-    index = offset + 3 * (points[:, None] - 1) + np.arange(3)
-    return np.where(points[:, None] > 0, index, -1)
+@kernel(dict(pos_a=3, pos_b=3, vel_a=3, vel_b=3))
+def link(pos_a, pos_b, vel_a, vel_b):
+    delta = pos_b - pos_a
+    length = ca.norm_2(delta)
+    unit = delta / length
+    tension = STIFFNESS * (length - REST) + DAMPING * ca.dot(vel_b - vel_a, unit)
+    return dict(pull=tension * unit)  # on point a; point b gets minus it
 
 
-columns = np.hstack([state_index(src, 0), state_index(dst, 0),
-                     state_index(src, 3 * N), state_index(dst, 3 * N)])  # (N, 12)
-rows = np.stack([state_index(src, 3 * N), state_index(dst, 3 * N)])     # (2, N, 3)
-
-
-def rate_and_jacobian(x):
-    pos, vel = np.zeros((N + 1, 3)), np.zeros((N + 1, 3))
-    pos[1:], vel[1:] = x[:3 * N].reshape(N, 3), x[3 * N:].reshape(N, 3)
-    pulls, jacobians = segment(np.hstack([pos[src], pos[dst], vel[src], vel[dst]]).T)
-    pulls = np.array(pulls).T                                          # (N, 3)
-    jacobians = np.array(jacobians).reshape(3, N, 12).transpose(1, 0, 2) / MASS
-
-    force = np.zeros((N + 1, 3))
-    np.add.at(force, src, pulls)
-    np.add.at(force, dst, -pulls)
-    rate = np.concatenate([x[3 * N:], (force[1:] / MASS + GRAVITY).ravel()])
-
-    row = np.broadcast_to(rows[..., None], (2, N, 3, 12))
-    col = np.broadcast_to(columns[None, :, None, :], (2, N, 3, 12))
-    value = np.stack([jacobians, -jacobians])
-    used = (row >= 0) & (col >= 0)
-    kinematic = np.arange(3 * N)
-    jacobian = sp.coo_matrix(
-        (np.concatenate([value[used], np.ones(3 * N)]),
-         (np.concatenate([row[used], kinematic]), np.concatenate([col[used], kinematic + 3 * N]))),
-        shape=(6 * N, 6 * N)).tocsc()
-    return rate, jacobian
+def chain(n):
+    """`n` links, link k joining point k to point k + 1, with point 0 the anchor."""
+    src, dst, free = np.arange(n), np.arange(1, n + 1), np.arange(1, n + 1)
+    net = Network()
+    for name in ("x.pos", "x.vel", "d.pos", "d.vel"):
+        net.add_field(name, 3, n, rows=False)
+    net.add_field("pos", 3, n + 1)
+    net.add_field("vel", 3, n + 1)
+    net.add_field("force", 3, n + 1, MASS * GRAVITY[:, None])
+    net.copy("pos", free, "x.pos")
+    net.copy("vel", free, "x.vel")
+    net.copy("d.pos", np.arange(n), "x.vel")
+    net.apply(link, n, dict(pos_a=("pos", src), pos_b=("pos", dst), vel_a=("vel", src),
+                            vel_b=("vel", dst)),
+              outputs=dict(pull=[("force", src, 1.0), ("force", dst, -1.0)]))
+    net.combine("d.vel", "force", sp.eye(n + 1, n, -1) / MASS)
+    return net
 
 
 x = np.zeros(6 * N)
 x[:3 * N:3] = REST * np.arange(1, N + 1)
-identity = sp.identity(6 * N, format="csc")
-start = time.perf_counter()
-for _ in range(STEPS):
-    rate, jacobian = rate_and_jacobian(x)
-    x += spla.spsolve(identity - DT * jacobian, DT * rate)
-seconds = time.perf_counter() - start
-print("tip at t = 5 s:", np.round(x[3 * N - 3:3 * N], 9))
-print(f"{1e6 * seconds / STEPS:.0f} us per step")
+simulator = Simulator(chain(N), DURATION, TOLERANCE, TOLERANCE)
+fly = lambda: simulator.fly(x, np.zeros((1, 0)))[-1]
+tip = fly()[3 * N - 3:3 * N]
+seconds = min(timeit.repeat(fly, number=1, repeat=REPEATS))
+steps, rejected = (simulator.evaluations[name] for name in ("steps", "rejected"))
+print(f"{N} masses: {steps} steps, {rejected} rejected")
+print("tip at t = 5 s:", np.round(tip, 9))
+print(f"{1e6 * seconds / steps:.1f} us per step")
