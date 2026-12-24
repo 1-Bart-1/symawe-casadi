@@ -4,6 +4,7 @@ Test suite to verify that all example scripts run without errors.
 This test module runs all Python example files in the examples/ directory.
 """
 
+import importlib.util
 import os
 import subprocess
 import sys
@@ -16,6 +17,32 @@ import pytest
 # Get the project root directory (parent of tests/)
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 EXAMPLES_DIR = PROJECT_ROOT / "examples" / "python"
+
+
+# Examples that need the regression models of `masure_regression` airfoils, which are downloaded
+# into data/ml_models and read with scikit-learn, and those that need SurfplanAdapter.
+NEED_REGRESSION_MODELS = {
+    "machine_learning_for_lei_airfoils/tutorial.py",
+    "machine_learning_for_lei_airfoils/tutorial_no_dependency_on_src_code.py",
+    "TUDELFT_V3_KITE/benchmark_runtime.py",
+    "TUDELFT_V3_KITE/compare_against_literature.py",
+    "TUDELFT_V3_KITE/effect_of_varying_airfoil_shape.py",
+    "TUDELFT_V3_KITE/plotting_the_geometry.py",
+}
+NEED_SURFPLAN_ADAPTER = {"TUDELFT_V3_KITE/fancy_interactive_plot.py"}
+
+
+def missing_requirement(relative_path):
+    """What the example at `relative_path` needs and this environment lacks, or None."""
+    name = relative_path.as_posix()
+    if name in NEED_REGRESSION_MODELS:
+        if not (PROJECT_ROOT / "data" / "ml_models" / "ET_re1e6.pkl").exists():
+            return "the regression models are not in data/ml_models"
+        if importlib.util.find_spec("sklearn") is None:
+            return "scikit-learn is not installed"
+    if name in NEED_SURFPLAN_ADAPTER and importlib.util.find_spec("SurfplanAdapter") is None:
+        return "SurfplanAdapter is not installed"
+    return None
 
 
 def find_example_files():
@@ -104,6 +131,10 @@ def test_example_runs_without_error(example_file, relative_path):
         example_file: Path object pointing to the example file
         relative_path: Relative path from examples/ directory (used for test ID)
     """
+    reason = missing_requirement(relative_path)
+    if reason:
+        pytest.skip(reason)
+
     # Run the example file as a subprocess
     env = os.environ.copy()
     env.setdefault("MPLBACKEND", "Agg")
