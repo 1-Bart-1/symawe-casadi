@@ -6,6 +6,7 @@
 #include <cmath>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <random>
 #include <sstream>
 
@@ -401,6 +402,41 @@ void check_work_grows_linearly() {
     check(many_products < 1.05 * few_products, "its products grow with the number of links");
 }
 
+/// Sums of columns, in each arrangement that the engine takes in runs and in none, against the
+/// sums themselves.
+void check_sums() {
+    int n = 21;
+    std::mt19937 random(1);
+    std::uniform_real_distribution<double> weight(-1, 1);
+    std::map<std::string, Combination> arrangements;
+    for (int k = 0; k < n; k++) {
+        arrangements["one column to every column"].push_back({3, k, weight(random)});
+        arrangements["every column to its own"].push_back({k, k, weight(random)});
+        arrangements["every column to one"].push_back({k, 5, weight(random)});
+        arrangements["every other column"].push_back({(2 * k) % n, k, weight(random)});
+        arrangements["columns in no order"].push_back({(7 * k + 2) % n, (5 * k) % n, 1});
+        arrangements["columns of several"].push_back({k, k / 4, weight(random)});
+        arrangements["columns of several"].push_back({(k + 1) % n, k / 4, weight(random)});
+    }
+    MatrixXd from = MatrixXd::Random(3, n);
+    Network net;
+    net.add_field("from", 3, n, from);
+    for (const auto &[name, entries] : arrangements) {
+        net.add_field(name, 3, n);
+        net.combine(name, "from", entries);
+    }
+    CompiledNetwork compiled(net, net.field("from").extent());
+    Numbers values = compiled.values();
+    compiled.run(range(net.stages.size()), values.data());
+    for (const auto &[name, entries] : arrangements) {
+        MatrixXd sums = MatrixXd::Zero(3, n);
+        for (const Entry &entry : entries)
+            sums.col(entry.target) += entry.weight * from.col(entry.source);
+        double gap = (net.field(name).read(values.data()) - sums).cwiseAbs().maxCoeff();
+        check(gap < 1e-14, "sums of " + name + ", off by " + std::to_string(gap));
+    }
+}
+
 void check_refusals() {
     const Kernel again = registry().front();
     check_refused([&] { Define{again}; }, again.name, "a second kernel of one name");
@@ -436,6 +472,7 @@ int main(int, char **arguments) {
     check_chain(5);
     check_all_kernels_met();
     check_work_grows_linearly();
+    check_sums();
     check_refusals();
     return n_failed != 0;
 }

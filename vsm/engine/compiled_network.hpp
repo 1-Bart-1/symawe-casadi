@@ -68,9 +68,18 @@ private:
         std::vector<int> targets;
         Numbers weights; ///< [block][target][lane], as `targets`
     };
+    /// values[targets[i]] += weights[i] values[sources[i]] for every i.
     struct CombineStage {
+        /// Sums `first` and the `count` - 1 after it, whose sources lie `step` apart: into
+        /// targets in a row or, `into_one`, into one.
+        struct Run {
+            int first, count, step;
+            bool into_one;
+        };
         std::vector<int> sources, targets;
         std::vector<double> weights;
+        std::vector<Run> runs; ///< in order; the sums between them are taken one by one
+        int n_in_runs = 0;
     };
     struct LookupStage {
         int n_variables;
@@ -80,6 +89,8 @@ private:
 
     KernelStage lay_out(const Network &network, const Apply &stage) const;
     static CombineStage lay_out(const Network &network, const Combine &stage);
+    static CombineStage lay_out(const Network &network, const Combine &stage,
+                                const Combination &entries);
     static LookupStage lay_out(const Network &network, const Lookup &stage);
     static void run(const KernelStage &stage, double *values);
     static void run(const CombineStage &stage, double *values);

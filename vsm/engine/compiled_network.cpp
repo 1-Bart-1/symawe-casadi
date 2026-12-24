@@ -8,6 +8,7 @@ namespace vsm {
 namespace {
 
 constexpr int MAX_SLOTS = 512; ///< numbers one kernel may read, or return
+constexpr int MIN_RUN = 4;     ///< sums in a row that are taken together
 
 /// `columns` laid out as [block][number][lane], the last column repeated to fill.
 Numbers in_lanes(const MatrixXd &columns) {
@@ -190,15 +191,41 @@ CompiledNetwork::KernelStage CompiledNetwork::lay_out(const Network &network,
 
 CompiledNetwork::CombineStage CompiledNetwork::lay_out(const Network &network,
                                                        const Combine &stage) {
+    // a target's sums stay in the order of their sources either way
+    Combination by_target = stage.entries;
+    std::ranges::stable_sort(by_target, {}, &Entry::target);
+    CombineStage by_sources = lay_out(network, stage, stage.entries);
+    CombineStage by_targets = lay_out(network, stage, by_target);
+    return by_targets.n_in_runs > by_sources.n_in_runs ? by_targets : by_sources;
+}
+
+CompiledNetwork::CombineStage CompiledNetwork::lay_out(const Network &network,
+                                                       const Combine &stage,
+                                                       const Combination &entries) {
     CombineStage laid_out;
     const Field &from = network.fields[stage.source], &to = network.fields[stage.target];
-    // number by number within an entry: a sum then need not wait for the one before it
-    for (const Entry &entry : stage.entries)
-        for (int i = 0; i < to.size; i++) {
+    // entry by entry within a number: the columns of a field in lanes then lie in a row
+    for (int i = 0; i < to.size; i++)
+        for (const Entry &entry : entries) {
             laid_out.sources.push_back(from.at(i, entry.source));
             laid_out.targets.push_back(to.at(i, entry.target));
             laid_out.weights.push_back(entry.weight);
         }
+    if (stage.source == stage.target) return laid_out;
+    const std::vector<int> &sources = laid_out.sources, &targets = laid_out.targets;
+    int n = targets.size();
+    for (int first = 0, end; first < n; first = end) {
+        end = first + 1;
+        if (end == n) break;
+        int step = sources[end] - sources[first], stride = targets[end] - targets[first];
+        while (end < n && sources[end] - sources[end - 1] == step
+               && targets[end] - targets[end - 1] == stride)
+            end++;
+        bool into_one = stride == 0 && step == 1;
+        if ((!into_one && (stride != 1 || step < 0)) || end - first < MIN_RUN) continue;
+        laid_out.runs.push_back({first, end - first, step, into_one});
+        laid_out.n_in_runs += end - first;
+    }
     return laid_out;
 }
 
@@ -269,8 +296,34 @@ void CompiledNetwork::run(const KernelStage &stage, double *values) {
 }
 
 void CompiledNetwork::run(const CombineStage &stage, double *values) {
-    for (size_t i = 0; i < stage.targets.size(); i++)
-        values[stage.targets[i]] += stage.weights[i] * values[stage.sources[i]];
+    const int *sources = stage.sources.data(), *targets = stage.targets.data();
+    const double *weights = stage.weights.data();
+    auto one_by_one = [&](int first, int end) {
+        for (int i = first; i < end; i++) values[targets[i]] += weights[i] * values[sources[i]];
+    };
+    int done = 0;
+    for (const CombineStage::Run &run : stage.runs) {
+        one_by_one(done, run.first);
+        double *to = values + targets[run.first];
+        const double *from = values + sources[run.first], *weight = weights + run.first;
+        double one = from[0], sum = 0;
+        if (run.into_one) {
+            #pragma omp simd reduction(+ : sum)
+            for (int k = 0; k < run.count; k++) sum += weight[k] * from[k];
+            to[0] += sum;
+        } else if (run.step == 0) {
+            #pragma omp simd
+            for (int k = 0; k < run.count; k++) to[k] += weight[k] * one;
+        } else if (run.step == 1) {
+            #pragma omp simd
+            for (int k = 0; k < run.count; k++) to[k] += weight[k] * from[k];
+        } else {
+            #pragma omp simd
+            for (int k = 0; k < run.count; k++) to[k] += weight[k] * from[long(k) * run.step];
+        }
+        done = run.first + run.count;
+    }
+    one_by_one(done, stage.targets.size());
 }
 
 void CompiledNetwork::run(const LookupStage &stage, double *values) {

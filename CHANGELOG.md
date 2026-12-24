@@ -63,6 +63,7 @@
 
 ### Changed
 
+- A step in a wind that is the ground's at every height, `profile_law: 0`, leaves the wind's profile and its derivatives out, also where `c.profile_law` is set to it in flight; the sums that carry numbers between the components run in lanes.
 - Both packages are under LGPL-3.0-only; the solver package keeps the MIT notices of the packages it carries over.
 - `parameters` returns the parameters as the model now has them; `symawe_parameters` takes the place of `symawe_initial_parameters`.
 - The settings hold the simulation and its start only. Mass, line drag, winch data and plate polars stand in the structure document, and `p.cd_tether` has a column per segment.
