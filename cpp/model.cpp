@@ -1,7 +1,6 @@
 #include "model.hpp"
 
 #include <Eigen/Geometry>
-#include <Eigen/SparseLU>
 #include <stdexcept>
 
 namespace symawe {
@@ -21,8 +20,6 @@ Model::Plan::Plan(const KiteSystem &system, std::optional<VortexSettings> settin
     : system(system), network(wire(system)), stepping(std::make_shared<SteppingPlan>(network)),
       initial(initial_values(system, network)),
       free_points(symawe::free_points(system)) {
-    for (size_t k = 0; k < system.bodies.size(); k++)
-        if (!system.bodies[k].fixed) moving_bodies.push_back(k);
     const AeroMesh *mesh = system.wing ? system.wing->panels() : nullptr;
     for (const auto &[field, parameter] : symawe::held_fields(system)) {
         held_fields.push_back(field);
@@ -90,6 +87,35 @@ void Model::run(const Indices &stages, const double *x) {
     plan->stepping->network.run(stages, values);
 }
 
+/// The flow of the wing where its sections were last found.
+WingFlow Model::wing_flow() {
+    WingFlow flow{read("le_b"), read("te_b"), read("inflow_b")};
+    if (!plan->vortex->lift.deflections.empty())
+        flow.deflection = read("panel_deflection").transpose();
+    return flow;
+}
+
+void Model::solve(const WingFlow &flow) {
+    if (live) solve_live(flow);
+    else vortex_wing->solve(flow);
+}
+
+void Model::solve_from(std::optional<Branch> branch) {
+    solve_from_last();
+    if (branch && !vortex_wing)
+        throw std::invalid_argument("a wing whose circulation is given has no branches of it");
+    if (!branch) return;
+    vortex_wing->circulation.setZero();
+    constexpr double NORMAL = 5 * M_PI / 180, PAST_STALL = 20 * M_PI / 180;
+    double alpha = *branch == Branch::ATTACHED ? NORMAL : PAST_STALL;
+    flight.set_parameters(initial_parameters().data());
+    run(plan->section_stages, initial_state().data());
+    WingFlow flow = wing_flow();
+    flow.inflow.colwise() = Vector3d(std::cos(alpha), 0, std::sin(alpha));
+    solve(flow);
+    branch_circulation = vortex_wing->circulation;
+}
+
 /// Put the induced velocity, none in a calm, and chord weights of the wing's flow in the
 /// parameters.
 void Model::solve_circulation() {
@@ -98,19 +124,18 @@ void Model::solve_circulation() {
         induced.write(MatrixXd::Zero(induced.size, induced.count), flight.values());
         return;
     }
-    WingFlow flow{read("le_b"), read("te_b"), read("inflow_b")};
-    if (!plan->vortex->lift.deflections.empty())
-        flow.deflection = read("panel_deflection").transpose();
-    if (live) solve_live(flow);
-    else vortex_wing->solve(flow);
+    WingFlow flow = wing_flow();
+    if (branch_circulation.size())
+        vortex_wing->circulation = flow.inflow.rowwise().mean().norm() * branch_circulation;
+    solve(flow);
     double *values = flight.values();
     network().field("p.induced_vel").write(vortex_wing->induced_velocity(), values);
     network().field("p.chord_weight").write(vortex_wing->chord_weights(), values);
 }
 
 /// Solve the circulation with the polars of the sections as they are bent, sampled about its
-/// angles of attack: those at the circulation as it was, or where there was none, once more about
-/// those found.
+/// angles of attack: those at the circulation as it was, or where that was not solved in a like
+/// state, once more about those found.
 void Model::solve_live(const WingFlow &flow) {
     Eigen::Matrix3d axes = read("axes").reshaped(3, 3);
     Vector3d origin = read("wing_pos");
@@ -118,7 +143,7 @@ void Model::solve_live(const WingFlow &flow) {
                axes.transpose() * (read("pos").colwise() - origin), flow.inflow,
                read("panel_rho"));
     auto sample = [&](const VectorXd &alpha) { return live->lift_about(alpha); };
-    bool from_rest = vortex_wing->circulation.isZero(0);
+    bool from_rest = vortex_wing->circulation.isZero(0) || branch_circulation.size();
     vortex_wing->solve(flow, sample);
     if (from_rest) vortex_wing->solve(flow, sample);
     for (const auto &[parameter, columns] : live->parameters(vortex_wing->angle_of_attack()))
@@ -266,94 +291,6 @@ Linearization Model::linearize(const VectorXd &x, const VectorXd &p,
     return linear;
 }
 
-VectorXd Model::find_trim(const VectorXd &x_guess, const VectorXd &p, double tolerance) {
-    constexpr int MAX_ITERATIONS = 200;
-    check(x_guess, p);
-    auto places = [&](const char *name, const Indices &columns) {
-        const Field &field = network().field(name);
-        Indices found;
-        for (int column : columns)
-            for (int number = 0; number < field.size; number++)
-                found.push_back(field.at(number, column));
-        return found;
-    };
-    auto all = [&](const char *name) { return places(name, range(network().field(name).count)); };
-    auto join = [](std::initializer_list<Indices> parts) {
-        Indices joined;
-        for (const Indices &part : parts) joined.insert(joined.end(), part.begin(), part.end());
-        return joined;
-    };
-    const Indices &bodies = plan->moving_bodies;
-    Indices lag;
-    if (system().wing && system().wing->panels() && system().wing->wagner) lag = all("x.wake_lag");
-    Indices unknown = join({all("x.pos"), all("x.pulley_len"), lag, all("x.station_twist"),
-                            places("x.body_pos", bodies)});
-    Indices balance = join({all("x.vel"), all("x.pulley_vel"), lag,
-                            all("x.station_twist_vel"), places("x.body_vel", bodies),
-                            places("x.body_omega", bodies)});
-    Indices attitude = places("x.body_quat", bodies);
-    auto quat_of = [&](const VectorXd &x, int k) {
-        return Eigen::Quaterniond(x[attitude[4 * k]], x[attitude[4 * k + 1]],
-                                  x[attitude[4 * k + 2]], x[attitude[4 * k + 3]]);
-    };
-    auto set_quat = [&](VectorXd &x, int k, const Eigen::Quaterniond &quat) {
-        x[attitude[4 * k]] = quat.w();
-        for (int axis = 0; axis < 3; axis++) x[attitude[4 * k + 1 + axis]] = quat.vec()[axis];
-    };
-
-    VectorXd x = x_guess;
-    for (int place : join({all("x.vel"), all("x.pulley_vel"), all("x.winch_vel"),
-                           all("x.station_twist_vel"), all("x.body_vel"), all("x.body_omega")}))
-        x[place] = 0;
-    int n_turned = bodies.size();
-    for (int k = 0; k < n_turned; k++) set_quat(x, k, quat_of(x, k).normalized());
-    int n = balance.size();
-    Indices row_of(n_states(), -1);
-    for (int k = 0; k < n; k++) row_of[balance[k]] = k;
-    double left = INFINITY; ///< the largest acceleration
-    for (int iteration = 0; iteration <= MAX_ITERATIONS; iteration++) {
-        // each column of `motion` is what one unknown does to the state
-        std::vector<Eigen::Triplet<double>> motion, kept;
-        for (size_t k = 0; k < unknown.size(); k++) motion.emplace_back(unknown[k], k, 1.0);
-        for (int k = 0; k < n_turned; k++)
-            for (int axis = 0; axis < 3; axis++) {
-                Eigen::Quaterniond half(0, 0, 0, 0);
-                half.vec()[axis] = 0.5;
-                Eigen::Quaterniond turn = quat_of(x, k) * half;
-                int column = unknown.size() + 3 * k + axis;
-                motion.emplace_back(attitude[4 * k], column, turn.w());
-                for (int i = 0; i < 3; i++)
-                    motion.emplace_back(attitude[4 * k + 1 + i], column, turn.vec()[i]);
-            }
-        for (int place = 0; place < n_states(); place++)
-            if (row_of[place] >= 0) kept.emplace_back(row_of[place], place, 1.0);
-        SparseMatrix unknowns_to_state(n_states(), n), balance_rows(n, n_states());
-        unknowns_to_state.setFromTriplets(motion.begin(), motion.end());
-        balance_rows.setFromTriplets(kept.begin(), kept.end());
-
-        SparseMatrix by_state = linearize(x, p).by_state;
-        VectorXd rate = Eigen::Map<const VectorXd>(
-            flight.values() + plan->stepping->rate_offset, n_states());
-        VectorXd residual = balance_rows * rate;
-        if (!residual.allFinite()) break;
-        left = residual.size() ? residual.cwiseAbs().maxCoeff() : 0;
-        if (left < tolerance) return x;
-        SparseMatrix system = balance_rows * by_state * unknowns_to_state;
-        system.makeCompressed();
-        Eigen::SparseLU<SparseMatrix> lu(system);
-        if (lu.info() != Eigen::Success) break;
-        VectorXd move = -lu.solve(residual);
-        for (size_t k = 0; k < unknown.size(); k++) x[unknown[k]] += move[k];
-        for (int k = 0; k < n_turned; k++) {
-            Vector3d turn = 0.5 * move.segment<3>(unknown.size() + 3 * k);
-            Eigen::Quaterniond further(1, turn.x(), turn.y(), turn.z());
-            set_quat(x, k, (quat_of(x, k) * further).normalized());
-        }
-    }
-    throw std::runtime_error("no equilibrium found: an acceleration of " + std::to_string(left)
-                             + " m/s^2 is left");
-}
-
 Pose Model::pose_at(const VectorXd &x) {
     check_state(x);
     run(stages_leading_to(network(), {"pos", "vel"}), x.data());
@@ -406,10 +343,11 @@ VectorXd Model::reposition(const VectorXd &x, const std::vector<Transform> &tran
     return turned;
 }
 
-void Model::start(const VectorXd &x, Tolerances tolerances) {
+void Model::start(const VectorXd &x, Tolerances tolerances, bool warm) {
     check_state(x);
     state = x;
     flown_circulation.setZero();
+    if (warm && vortex_wing) flown_circulation = vortex_wing->circulation;
     flight.start(tolerances);
 }
 

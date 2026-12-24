@@ -30,13 +30,24 @@ class VortexSettings(ctypes.Structure):
             raise TypeError(f"VortexSettings has no {', '.join(given)}")
 
 
+class EquilibriumSettings(ctypes.Structure):
+    _fields_ = [("hold_pose", c_int), ("base_point", c_char_p), ("flying", c_int),
+                ("turn_rate", c_double), ("branch", c_char_p), ("rtol", c_double),
+                ("max_iterations", c_int)]
+
+
 class Equilibrium(ctypes.Structure):
-    """How `Model.find_equilibrium` went: whether it `converged`, its Newton `iterations`, the
-    largest load left unbalanced, `residual` [N], [N m], and the `moment` [N m] about the base
-    point that the pose is held against."""
+    """How `Model.find_equilibrium` went: whether it `converged`, its Newton `iterations` and the
+    largest load left unbalanced, `residual` [N], [N m].
+
+    The pose is held against the `moment` [N m] about the base point, of which steering has to
+    supply the `steering_moment` about the tether. The kite's centre of mass has the `velocity`
+    [m/s], and the `sideslip` [rad] is from where a flying wing's nose points to its course, else
+    not a number."""
 
     _fields_ = [("converged", c_int), ("iterations", c_int), ("residual", c_double),
-                ("moment", c_double * 3)]
+                ("moment", c_double * 3), ("velocity", c_double * 3),
+                ("steering_moment", c_double), ("sideslip", c_double)]
 
 
 class RunSettings(ctypes.Structure):
@@ -128,9 +139,9 @@ def load():
         "read_field": (c_int, handle, c_char_p, doubles),
         "linearize": (c_int, handle, doubles, doubles, POINTER(c_char_p), c_int,
                       *[POINTER(SparseMatrix)] * 2),
-        "find_trim": (c_int, handle, doubles, doubles, c_double, doubles),
-        "find_equilibrium": (c_int, handle, doubles, doubles, c_char_p, c_double, c_int, doubles,
-                             POINTER(Equilibrium)),
+        "find_equilibrium": (c_int, handle, doubles, doubles, POINTER(EquilibriumSettings),
+                             doubles, POINTER(Equilibrium)),
+        "steer": (c_int, handle, doubles, c_char_p, c_double, doubles),
         "find_steady_state": (c_int, handle, doubles, doubles, c_double, c_double, doubles),
         "reposition": (c_int, handle, c_char_p, c_int, doubles),
         "simulate": (c_int, handle, doubles, doubles, c_int, c_double, doubles, c_double, c_int,
@@ -140,7 +151,7 @@ def load():
         "read_state": (c_int, handle, c_char_p, doubles, doubles),
         "project_file": (c_void_p, c_char_p, c_char_p),
         "run": (POINTER(RunSettings), handle),
-        "start": (c_int, handle, doubles, c_double, c_double),
+        "start": (c_int, handle, doubles, c_double, c_double, c_int),
         "fly": (c_int, handle, c_int, c_double, doubles, doubles),
         "set_timed": (None, handle, c_int),
         "flight_statistics": (Statistics, handle),

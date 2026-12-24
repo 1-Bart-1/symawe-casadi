@@ -1,4 +1,5 @@
-"""The model of a kite system, x' = f(x, p): evaluated, flown, linearized and trimmed."""
+"""The model of a kite system, x' = f(x, p): evaluated, flown, linearized and put in
+balance."""
 
 import weakref
 from ctypes import byref, c_char_p, c_int
@@ -7,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import scipy.sparse as sp
 
-from .library import Equilibrium, SparseMatrix, library, taken
+from .library import Equilibrium, EquilibriumSettings, SparseMatrix, library, taken
 from .system import transform_text
 
 
@@ -123,27 +124,41 @@ class Model:
                                  names, len(fields), *map(byref, matrices))
         return tuple(map(copied, matrices))
 
-    def find_trim(self, x_guess, p, tolerance=1e-6):
-        """The state at rest near `x_guess` where every free point, pulley rope and body is in
-        equilibrium to within an acceleration of `tolerance` [m/s^2]; the tethers keep their
-        lengths."""
-        x = np.zeros(self.n_states)
-        library.symawe_find_trim(self.handle, self.checked_state(x_guess),
-                                 self.checked_parameters(p), tolerance, x)
-        return x
+    def find_equilibrium(self, x_guess, p, base_point=None, hold_pose=True, flying=False,
+                         turn_rate=0.0, branch=None, rtol=1e-4, max_iterations=200):
+        """The quasi-steady state near `x_guess` and an `Equilibrium` that says how it went.
 
-    def find_equilibrium(self, x_guess, p, base_point=None, rtol=1e-4, max_iterations=200):
-        """The state at rest near `x_guess` where the kite is out of balance by nothing but a turn
-        as one piece about the `base_point`, by default the one the wing flies about, and an
-        `Equilibrium` that says how well.
+        The kite's pose, its elevation, azimuth and heading, is held about the `base_point`, by
+        default the one the wing flies about; without `hold_pose` everything is in balance. The
+        kite is at rest or, `flying`, moves as one piece at the velocity that keeps it from
+        speeding up, starting from that in `x_guess`, while it turns about its tether at
+        `turn_rate` [rad/s], 0 on a great circle. The tethers keep their lengths, so a held pose
+        needs the winches' brakes on; damping against the ground and the wing's lag take no part.
 
-        It is converged where no load is left of more than `rtol` times the kite's weight and
-        the air's load on it."""
+        Where the wing's circulation has several solutions, `branch` `attached` or `stalled`
+        solves every state from that of the wing as given at 5 or 20 degrees angle of attack;
+        without one each is solved from the last. It is converged where no load is left of more
+        than `rtol` times the kite's weight, the air's load and the external loads."""
+        settings = EquilibriumSettings(hold_pose, base_point and base_point.encode(), flying,
+                                       turn_rate, branch and branch.encode(), rtol,
+                                       max_iterations)
         x, found = np.zeros(self.n_states), Equilibrium()
-        library.symawe_find_equilibrium(
-            self.handle, self.checked_state(x_guess), self.checked_parameters(p),
-            base_point and base_point.encode(), rtol, max_iterations, x, byref(found))
+        library.symawe_find_equilibrium(self.handle, self.checked_state(x_guess),
+                                        self.checked_parameters(p), byref(settings), x,
+                                        byref(found))
         return x, found
+
+    def steer(self, x, p, moment, base_point=None):
+        """The parameters `p` with external loads added that turn the kite with the `moment`
+        [N m] about the line from the `base_point`, by default the one the wing flies about, to
+        its centre of mass in the state `x`, shared by inertia.
+
+        The `steering_moment` of an `Equilibrium`, applied anew at every step, flies the kite
+        along its path."""
+        steered = np.array(self.checked_parameters(p))
+        library.symawe_steer(self.handle, self.checked_state(x),
+                             base_point and base_point.encode(), moment, steered)
+        return steered
 
     def find_steady_state(self, x, p, duration=2.0, dt=None):
         """The state after flying for `duration` [s] in steps of `dt`, by default a tenth of it,
@@ -204,12 +219,14 @@ class Model:
         library.symawe_read_state(self.handle, Path(path).read_bytes(), x, p)
         return x, p
 
-    def start(self, x, abstol=None, reltol=None):
+    def start(self, x, abstol=None, reltol=None, warm=False):
         """Begin a flight at the state `x`; the tolerances bound the local error of every
-        state and are by default those of `run`."""
+        state and are by default those of `run`. A `warm` one takes the wing's circulation
+        from where the model was last evaluated, as at the state that `find_equilibrium` found;
+        others solve it from none."""
         library.symawe_start(self.handle, self.checked_state(x),
                              self.run.abs_tol if abstol is None else abstol,
-                             self.run.rel_tol if reltol is None else reltol)
+                             self.run.rel_tol if reltol is None else reltol, warm)
 
     def step(self, p, duration=None):
         """The state after `duration` [s] more, by default a step of the `sample_freq` of `run`,

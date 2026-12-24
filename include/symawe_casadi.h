@@ -1,4 +1,4 @@
-/* Kite systems from awesIO structure documents, flown, linearized and trimmed.
+/* Kite systems from awesIO structure documents, flown, linearized and put in balance.
  *
  * The handles are opaque; every other quantity is an int, a double or text. Arrays hold
  * vectors one after the other, matrices column by column. Indices count from 0.
@@ -143,26 +143,53 @@ SYMAWE_API int symawe_linearize(symawe_model *model, const double *x, const doub
                                 symawe_sparse_matrix *by_state,
                                 symawe_sparse_matrix *by_parameters);
 
-/* The state `x` at rest near `x_guess` where every free point, pulley rope and body is in
- * equilibrium to within an acceleration of `tolerance` [m/s^2], the tethers' lengths kept. */
-SYMAWE_API int symawe_find_trim(symawe_model *model, const double *x_guess, const double *p,
-                                double tolerance, double *x);
+/* What state `symawe_find_equilibrium` finds and how. */
+typedef struct {
+    /* Hold the kite's pose, its elevation, azimuth and heading, about the point named `base_point`,
+     * or the one the wing flies about where that is NULL. Without, everything is in balance. */
+    int hold_pose;
+    const char *base_point;
+    /* Fly at the velocity that keeps the kite from speeding up, instead of resting, while it turns
+     * about its tether at `turn_rate` [rad/s], 0 on a great circle. */
+    int flying;
+    double turn_rate;
+    /* Where the wing's circulation has several solutions: "attached" or "stalled" to solve every
+     * state from that of the wing as given at 5 or 20 degrees angle of attack, NULL to solve each
+     * from the last. */
+    const char *branch;
+    double rtol;        /* load to be left over the kite's weight, the air's and external loads */
+    int max_iterations; /* Newton steps */
+} symawe_equilibrium_settings;
+
+/* Those of a kite at rest, its pose held. */
+SYMAWE_API symawe_equilibrium_settings symawe_default_equilibrium_settings(void);
 
 /* How `symawe_find_equilibrium` went. */
 typedef struct {
     int converged, iterations;
-    double residual;  /* the largest load left unbalanced [N], [N m] */
-    double moment[3]; /* about the base point [N m], world frame, that the pose is held against */
+    double residual;        /* the largest load left unbalanced [N], [N m] */
+    double moment[3];       /* about the base [N m], world frame, that the pose is held against */
+    double velocity[3];     /* of the kite's centre of mass [m/s] */
+    double steering_moment; /* about the tether [N m] that steering has to supply */
+    double sideslip;        /* from where a flying wing's nose points to its course [rad], or NaN */
 } symawe_equilibrium;
 
-/* The state `x` at rest near `x_guess` where the kite is out of balance by nothing but a turn as
- * one piece about the point named `base_point`, or the one the wing flies about where that is
- * NULL: to within `rtol` times its weight and the air's load on it, in `max_iterations` Newton
- * steps at most. Where these do not suffice `x` is the last of them. */
+/* The quasi-steady state `x` near `x_guess`: at rest, or moving as one piece about the base with the
+ * centripetal load of that on every part. The tethers keep their lengths, so winches need their
+ * brakes on for a pose to be held; damping against the ground and the wing's lag take no part. A
+ * flying kite starts from its velocity in `x_guess`. Where the steps do not suffice `x` is the
+ * last of them. */
 SYMAWE_API int symawe_find_equilibrium(symawe_model *model, const double *x_guess,
-                                       const double *p, const char *base_point, double rtol,
-                                       int max_iterations, double *x,
+                                       const double *p,
+                                       const symawe_equilibrium_settings *settings, double *x,
                                        symawe_equilibrium *found);
+
+/* Add external loads to the parameters `p` that turn the kite about the line from `base_point`, or
+ * from the point the wing flies about where that is NULL, to its centre of mass in the state `x`
+ * with the `moment` [N m], shared by inertia. The `steering_moment` of an equilibrium, applied
+ * anew at every step, flies the kite along its path. */
+SYMAWE_API int symawe_steer(symawe_model *model, const double *x, const char *base_point,
+                            double moment, double *p);
 
 /* The state `x` after flying `duration` [s] in steps of `dt` from `x_start`, every winch braked
  * and a rigid wing held on its sphere about the world's origin. */
@@ -185,8 +212,11 @@ typedef struct {
 /* The model's own, which last as long as it. */
 SYMAWE_API symawe_run_settings *symawe_run(symawe_model *model);
 
-/* Begin a flight at the state `x`; the tolerances bound the local error of every state. */
-SYMAWE_API int symawe_start(symawe_model *model, const double *x, double abstol, double reltol);
+/* Begin a flight at the state `x`; the tolerances bound the local error of every state. A `warm`
+ * one takes the wing's circulation from where the model was last evaluated, as at the state that
+ * `symawe_find_equilibrium` found; others solve it from none. */
+SYMAWE_API int symawe_start(symawe_model *model, const double *x, double abstol, double reltol,
+                            int warm);
 /* Fly on for `n_steps` steps of `duration` [s], step k with column k of `parameters` held over
  * it, and store the state after each in the columns of `states`. */
 SYMAWE_API int symawe_fly(symawe_model *model, int n_steps, double duration,
