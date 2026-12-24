@@ -7,6 +7,7 @@
 #pragma once
 
 #include <Eigen/Core>
+#include <array>
 #include <cmath>
 #include <vector>
 
@@ -64,6 +65,8 @@ public:
     /// The derivatives of the weights at the angles `alpha` to the panel's width and to the
     /// wing's area, one after the other.
     std::vector<double> weight_slopes_to_size(const double *alpha) const;
+    /// Those to the lift `REACH` above the angles and to that below them, one after the other.
+    std::vector<double> weight_slopes_to_lift(const double *alpha) const;
 
     static constexpr double REACH = 0.5 * M_PI / 180; ///< [rad] the lift's slope is taken over
     std::vector<double> weight;
@@ -71,6 +74,9 @@ public:
 private:
     /// What the kernel of the weight reads for the block of panels from `first` on.
     void gather(const double *alpha, int first, double *inputs) const;
+    /// The derivatives of the weights at the angles `alpha` to two `inputs` of the kernel, one
+    /// after the other.
+    std::vector<double> weight_slopes_to(const double *alpha, std::array<int, 2> inputs) const;
 
     const WingInFlow &wing;
     double area;

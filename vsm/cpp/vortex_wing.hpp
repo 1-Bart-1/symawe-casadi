@@ -7,19 +7,34 @@
 #pragma once
 
 #include <functional>
+#include <map>
 #include <memory>
+#include <stdexcept>
 
 #include "compiled_network.hpp"
+#include "vortex_step_method.h"
 
 namespace vsm {
 
 using Eigen::Matrix3Xd;
 
+/// What the loops of the circulation go by where nothing else is said.
+inline vsm_circulation_settings default_loop() {
+    vsm_circulation_settings loop;
+    vsm_default_circulation_settings(&loop);
+    return loop;
+}
+
 /// How the circulation is solved, by default by relaxed fixed-point iteration.
+///
+/// A relaxed loop that does not converge runs once more from where it began, with half the
+/// relaxation or, where that is less, 0.8 of the largest that is stable in attached flow.
 struct VortexSettings {
-    double relaxation = 0.03; ///< fixed under-relaxation factor of the circulation update [-]
-    double rtol = 1e-5; ///< unrelaxed change over max(max |circulation|, 1e-3) to stop at [-]
-    int max_iterations = 5000;
+    /// Under-relaxation factor of the circulation update [-], or 0 for 0.8 of the largest that
+    /// is stable in attached flow.
+    double relaxation = 0.03;
+    double rtol = 1e-5; ///< unrelaxed change over the largest circulation to stop at [-]
+    int max_iterations = 5000; ///< of the relaxed and the accelerated loop
     double core_fraction = 0.05; ///< bound filament core radius over its length [-]
     int loop = 0; ///< VSM_RELAXED, VSM_ANDERSON, the same accelerated, or VSM_NEWTON
     /// Factor of the artificial viscosity along the span where a panel is past stall, 0 for
@@ -33,7 +48,31 @@ struct VortexSettings {
     /// bound vortex being curved, swept or cut by oblique ribs induces there, for forces that
     /// turn by the angle of attack there; not on a lifting line, which is solved there.
     bool correct_aoa = false;
+    double smallest_circulation = 1e-3; ///< [m^2/s] the least the change is compared with
+    int patience = default_loop().patience; ///< iterations without improvement to stop at, or 0
+    double improvement = default_loop().improvement; ///< share the change must fall by in them
+    int anderson_depth = default_loop().anderson_depth; ///< updates the accelerated loop mixes
+    double anderson_mixing = default_loop().anderson_mixing; ///< share of the mixed update taken
+    bool anderson_falls_back = false; ///< whether the relaxed loop follows where it fails
+    int newton_iterations = 200;
+    double pseudo_time_step = default_loop().pseudo_time_step; ///< of Newton's where it stalls
+    bool newton_falls_back = true; ///< whether the relaxed loop follows where it fails
+    /// Whether a solve starts from the circulation of the last one, where it is handed none.
+    bool from_last = true;
 };
+
+/// An entry of a `solver_settings` block that a wing flown by a model does not take.
+struct RefusedSetting : std::invalid_argument {
+    RefusedSetting(const std::string &key, const std::string &problem)
+        : std::invalid_argument(key + " " + problem), key(key), problem(problem) {}
+    std::string key, problem;
+};
+
+/// What the block `solver_settings` of the package's settings files says of a wing's solve: its
+/// entries by key, each value as it is written and `null` for none. Every key of the package's
+/// solver settings acts or is refused; `density`, `mu` and `n_panels`, which say nothing of a
+/// solve, are numbers left to the caller.
+VortexSettings solver_settings(const std::map<std::string, std::string> &block);
 
 /// Lift coefficient of every panel, (panels, angles), on angles of attack [rad]; level beyond
 /// them. With `deflections` [rad] of the trailing edge the table holds all angles for each of
@@ -86,7 +125,8 @@ class VortexWing {
 public:
     explicit VortexWing(std::shared_ptr<const VortexPlan> plan);
 
-    /// Find the circulation in `flow`; throws where the iterations run out. Where the plan has no
+    /// Find the circulation in `flow` from the `circulation` as it is; throws where the
+    /// iterations run out. Where the plan has no
     /// table, `sample` gives the lift about the angles of attack at the circulation as it was.
     void solve(const WingFlow &flow, const LiftSampler &sample = {});
     /// The derivative of the `induced_velocity`, below it the `chord_weights` and below them the
@@ -109,14 +149,15 @@ public:
 
 private:
     MatrixXd read(const std::string &field) const;
-    /// The lift of every panel at its deflection, (panels, angles).
-    MatrixXd lift_at(const VectorXd &deflection) const;
+    /// The lift of every panel at its deflection, (panels, angles), or its `rate` over the
+    /// deflection there [1/rad].
+    MatrixXd lift_at(const VectorXd &deflection, bool rate = false) const;
 
     Numbers values, pool;
     /// The artificial viscosity where the circulation was last solved, empty where it is past
-    /// no stall: its weight per panel and the derivatives of that to the panel's angle of attack
-    /// and width and to the wing's area.
-    VectorXd weight, weight_by_alpha, weight_by_width, weight_by_area;
+    /// no stall: its weight per panel and the derivatives of that to the panel's angle of attack,
+    /// width and deflection and to the wing's area.
+    VectorXd weight, weight_by_alpha, weight_by_width, weight_by_deflection, weight_by_area;
 };
 
 } // namespace vsm

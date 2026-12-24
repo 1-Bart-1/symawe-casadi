@@ -23,22 +23,33 @@ class FlightFailed(LibraryError):
 class VortexSettings(ctypes.Structure):
     """How a wing's circulation is solved.
 
-    `relaxation` is the factor of each update, `rtol` the unrelaxed change to stop at over the
-    largest circulation, and `core_fraction` the core radius of a bound vortex over its length.
-    `loop` is 0 for relaxed fixed-point iteration, 1 for the same accelerated (Anderson) and 2
-    for Newton's method. `viscosity` is the factor of the artificial viscosity along the span
-    where a panel is past stall, 0 for none. With `elliptic_start` a solve from no circulation
-    starts from an elliptic one, and with `lifting_line` the panels see the flow at their
-    aerodynamic centres, of the trailed vortices alone. With `correct_aoa` the forces turn by
-    the angle of attack at the aerodynamic centres, in the flow of the curved bound vortex as
-    well. What is not given takes the library's
-    default, or with `of` a system what the `solver_settings` of its wing's VortexStepMethod
-    settings say.
+    `relaxation` is the factor of each update, 0 for 0.8 of the largest that is stable in
+    attached flow, `rtol` the unrelaxed change to stop at over the largest circulation or
+    `smallest_circulation` [m^2/s], and `core_fraction` the core radius of a bound vortex over
+    its length. `loop` is 0 for relaxed fixed-point iteration, 1 for the same accelerated
+    (Anderson, mixing `anderson_depth` updates and taking the share `anderson_mixing` of that)
+    and 2 for Newton's method (of `newton_iterations` and a `pseudo_time_step` where it
+    stalls); with `anderson_falls_back` or `newton_falls_back` the relaxed loop follows where
+    they fail, and a relaxed loop that fails runs once more with half the relaxation or the
+    stable one. A loop stops where the change has not fallen by the share `improvement` in
+    `patience` iterations, 0 for never. `viscosity` is the factor of the artificial viscosity
+    along the span where a panel is past stall, 0 for none. A solve starts from the circulation
+    of the last one unless `from_last` is 0, and with `elliptic_start` one from no circulation
+    starts from an elliptic one. With `lifting_line` the panels see the flow at their
+    aerodynamic centres, of the trailed vortices alone, and with `correct_aoa` the forces turn
+    by the angle of attack at the aerodynamic centres, in the flow of the curved bound vortex as
+    well. What is not given takes the library's default, or with `of` a system what the
+    `solver_settings` of its wing's VortexStepMethod settings say.
     """
 
     _fields_ = [("relaxation", c_double), ("rtol", c_double), ("max_iterations", c_int),
                 ("core_fraction", c_double), ("loop", c_int), ("viscosity", c_double),
-                ("elliptic_start", c_int), ("lifting_line", c_int), ("correct_aoa", c_int)]
+                ("elliptic_start", c_int), ("lifting_line", c_int), ("correct_aoa", c_int),
+                ("smallest_circulation", c_double), ("patience", c_int),
+                ("improvement", c_double), ("anderson_depth", c_int),
+                ("anderson_mixing", c_double), ("anderson_falls_back", c_int),
+                ("newton_iterations", c_int), ("pseudo_time_step", c_double),
+                ("newton_falls_back", c_int), ("from_last", c_int)]
 
     def __init__(self, of=None, **given):
         defaults = (library.symawe_vortex_settings_of(of.handle) if of

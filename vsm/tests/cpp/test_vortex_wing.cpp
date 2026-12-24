@@ -18,6 +18,15 @@ MatrixXd in_every_panel(const std::vector<double> &coefficients) {
         .replicate(N, 1);
 }
 
+/// The lift `table` of every panel at each of the `deflections` [rad] in turn.
+MatrixXd over_deflections(const MatrixXd &table, const std::vector<double> &deflections) {
+    MatrixXd all(N, deflections.size() * table.cols());
+    for (size_t k = 0; k < deflections.size(); k++)
+        all.middleCols(k * table.cols(), table.cols()) =
+            table.array() * (1 + 0.2 * deflections[k]) + 2.5 * deflections[k];
+    return all;
+}
+
 struct Tabulated {
     std::vector<double> alpha, cl, cd, cm;
 
@@ -107,6 +116,106 @@ void expect_below(const std::string &what, double found, double limit) {
     failures++;
 }
 
+void expect(const std::string &what, bool holds) {
+    if (holds) return;
+    std::cerr << what << " does not hold\n";
+    failures++;
+}
+
+/// The circulation of a wing with the `lift` in the `flow`, solved as the `settings` say.
+VectorXd circulation_by(const VortexSettings &settings, const LiftTable &lift,
+                        const WingFlow &flow) {
+    VortexWing wing(std::make_shared<const VortexPlan>(lift, settings));
+    wing.solve(flow);
+    return wing.circulation;
+}
+
+/// Why a solve as the `settings` say fails, or nothing where it does not.
+std::string failure_of(const VortexSettings &settings, const LiftTable &lift,
+                       const WingFlow &flow) {
+    try {
+        circulation_by(settings, lift, flow);
+    } catch (const std::runtime_error &failure) {
+        return failure.what();
+    }
+    return "";
+}
+
+/// The key of the entry that the reader of the solver's settings refuses in a `block`.
+std::string refused_in(const std::map<std::string, std::string> &block) {
+    try {
+        solver_settings(block);
+    } catch (const RefusedSetting &refused) {
+        return refused.key;
+    }
+    return "";
+}
+
+void check_the_loops(const VortexSettings &settings, const LiftTable &lift, const WingFlow &flow,
+                     const VectorXd &expected) {
+    auto gap_with = [&](const VortexSettings &changed) {
+        return (circulation_by(changed, lift, flow) - expected).cwiseAbs().maxCoeff();
+    };
+    VortexSettings stable = settings, hasty = settings, stuck = settings, impatient = settings;
+    stable.relaxation = 0;
+    expect_below("circulation at the stable relaxation", gap_with(stable), 1e-10);
+    hasty.relaxation = 1.9;
+    hasty.max_iterations = 20000;
+    expect_below("circulation of a loop run again with less relaxation", gap_with(hasty), 1e-10);
+    stuck.loop = VSM_NEWTON;
+    stuck.newton_iterations = 1;
+    expect_below("circulation of the relaxed loop after Newton's method", gap_with(stuck), 1e-10);
+    stuck.newton_falls_back = false;
+    expect("Newton's method fails alone", !failure_of(stuck, lift, flow).empty());
+    impatient.relaxation = 1e-7;
+    impatient.max_iterations = 1000;
+    expect("a slow loop runs out of iterations",
+           failure_of(impatient, lift, flow).ends_with(" in 1000 iterations"));
+    impatient.patience = 4;
+    impatient.improvement = 0.5;
+    std::string stagnated = failure_of(impatient, lift, flow);
+    expect("a loop that no longer improves stops early",
+           stagnated.starts_with("the circulation did not converge")
+               && !stagnated.ends_with(" in 1000 iterations"));
+}
+
+void check_the_reader() {
+    VortexSettings read = solver_settings(
+        {{"aerodynamic_model_type", "LLT"}, {"solver_type", "NONLIN"}, {"max_iterations", "77"},
+         {"rtol", "1e-7"}, {"tol_reference_error", "0.002"}, {"relaxation_factor", "null"},
+         {"stagnation_patience", "9"}, {"stagnation_rtol", "0.1"}, {"anderson_depth", "3"},
+         {"anderson_beta", "0.5"}, {"anderson_fallback_to_base", "true"},
+         {"newton_max_iterations", "40"}, {"newton_pseudo_time_step", "0.2"},
+         {"newton_fallback_to_base", "false"}, {"is_with_artificial_viscosity", "true"},
+         {"artificial_viscosity_factor", "0.05"}, {"type_initial_gamma_distribution", "ELLIPTIC"},
+         {"use_gamme_prev", "false"}, {"core_radius_fraction", "0.1"}, {"correct_aoa", "true"},
+         {"density", "1.2"}, {"mu", "1.8e-5"}, {"n_panels", "12"},
+         {"calc_only_f_and_gamma", "false"}, {"flow_curvature", "false"},
+         {"is_with_viscous_drag_correction", "false"},
+         {"is_with_attached_trailed_force", "false"}});
+    expect("the reader takes every key of a solve",
+           read.lifting_line && read.loop == VSM_NEWTON && read.max_iterations == 77
+               && read.rtol == 1e-7 && read.smallest_circulation == 0.002 && read.relaxation == 0
+               && read.patience == 9 && read.improvement == 0.1 && read.anderson_depth == 3
+               && read.anderson_mixing == 0.5 && read.anderson_falls_back
+               && read.newton_iterations == 40 && read.pseudo_time_step == 0.2
+               && !read.newton_falls_back && read.viscosity == 0.05 && read.elliptic_start
+               && !read.from_last && read.core_fraction == 0.1 && read.correct_aoa);
+    VortexSettings plain = solver_settings(
+        {{"artificial_viscosity_factor", "0.05"}, {"use_gamma_prev", "true"},
+         {"use_gamme_prev", "false"}, {"relaxation_factor", "0.2"}});
+    expect("a viscosity that is not switched on is none, and the alias of a key gives way",
+           plain.viscosity == 0 && plain.from_last && plain.relaxation == 0.2);
+    for (const char *key : {"calc_only_f_and_gamma", "flow_curvature",
+                            "is_with_viscous_drag_correction", "is_with_attached_trailed_force"})
+        expect(std::string(key) + " is refused when true", refused_in({{key, "true"}}) == key);
+    for (auto [key, text] : {std::pair("k2", "0.1"), std::pair("artificial_damping", "false"),
+                             std::pair("solver_type", "FAST"), std::pair("rtol", "small"),
+                             std::pair("max_iterations", "1.5"), std::pair("gain", "1"),
+                             std::pair("correct_aoa", "1")})
+        expect(std::string(key) + ": " + text + " is refused", refused_in({{key, text}}) == key);
+}
+
 void check_derivatives(const std::string &name, VortexWing &wing, WingFlow flow,
                        const LiftSampler &sample = {}) {
     solved(wing, flow, sample);
@@ -146,13 +255,10 @@ int main() {
 
     check_derivatives("a table", wing, flow);
 
-    MatrixXd table = in_every_panel(polar.cl), over_deflections(N, 3 * table.cols());
+    MatrixXd table = in_every_panel(polar.cl);
     std::vector<double> deflections = {-0.2, 0.1, 0.4};
-    for (int k = 0; k < 3; k++)
-        over_deflections.middleCols(k * table.cols(), table.cols()) =
-            table.array() * (1 + 0.2 * deflections[k]) + 2.5 * deflections[k];
     VortexWing flapped(std::make_shared<const VortexPlan>(
-        LiftTable{polar.alpha, over_deflections, deflections}, settings));
+        LiftTable{polar.alpha, over_deflections(table, deflections), deflections}, settings));
     WingFlow deflected = flow;
     deflected.deflection = VectorXd::Zero(N);
     solved(flapped, deflected);
@@ -212,6 +318,22 @@ int main() {
     expect_below("circulation before stall with artificial viscosity",
                  (attached.circulation - by_the_c_functions(flow, stalling)).cwiseAbs().maxCoeff(),
                  1e-10);
+
+    std::vector<double> small = {-0.1, 0.0, 0.1};
+    VortexWing flapped_past_stall(std::make_shared<const VortexPlan>(
+        LiftTable{stalling.alpha, over_deflections(in_every_panel(stalling.cl), small), small},
+        viscous));
+    WingFlow steep_and_deflected = steep;
+    steep_and_deflected.deflection = VectorXd::Zero(N);
+    solved(flapped_past_stall, steep_and_deflected);
+    expect_below("circulation past stall with artificial viscosity at no deflection",
+                 (flapped_past_stall.circulation - smooth).cwiseAbs().maxCoeff(), 1e-9);
+    steep_and_deflected.deflection = VectorXd::LinSpaced(N, -0.03, 0.04);
+    check_derivatives("artificial viscosity past stall over the deflection", flapped_past_stall,
+                      steep_and_deflected);
+
+    check_the_loops(settings, plan->lift, flow, expected);
+    check_the_reader();
 
     VortexSettings at_the_centres = settings;
     at_the_centres.correct_aoa = true;

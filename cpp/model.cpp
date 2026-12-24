@@ -272,6 +272,8 @@ void Model::solve_circulation() {
         if (branch_circulation.size())
             vortex_wings[k].circulation =
                 flow.inflow.rowwise().mean().norm() * branch_circulation(panels);
+        else if (!vortex_wings[k].plan->settings.from_last)
+            vortex_wings[k].circulation.setZero();
         solve(vortex_wings[k], flow);
         induced(Eigen::all, panels) = vortex_wings[k].induced_velocity();
         weights(Eigen::all, panels) = vortex_wings[k].chord_weights();

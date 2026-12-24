@@ -206,6 +206,9 @@ const HANGING_LINE = """
         @test from_file == VortexSettings().options
         @test (from_file.loop, from_file.viscosity, from_file.lifting_line) == (0, 0, 0)
         @test VortexSettings(v3_system(); viscosity=0.035).options.viscosity == 0.035
+        @test (from_file.from_last, from_file.newton_iterations, from_file.patience) ==
+              (1, 200, 0)
+        @test VortexSettings(; from_last=0, relaxation=0).options.from_last == 0
         @test Model(v3_system(); aero_solve=:threaded).aero_solve === :threaded
         @test_throws ArgumentError model.aero_solve = :later
 

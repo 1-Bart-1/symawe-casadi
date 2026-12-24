@@ -378,36 +378,36 @@ bool Smoothing::weigh(const double *alpha) {
     return std::ranges::any_of(weight, [](double each) { return each > 0; });
 }
 
-std::vector<double> Smoothing::weight_slopes(const double *alpha) const {
+std::vector<double> Smoothing::weight_slopes_to(const double *alpha,
+                                                std::array<int, 2> inputs) const {
     int n = wing.n;
-    std::vector<double> slopes(n);
-    double inputs[5 * LANES], reach[LANES], jacobian[5 * LANES];
+    std::vector<double> slopes(2 * n);
+    double given[5 * LANES], reach[LANES], jacobian[5 * LANES];
     std::fill_n(reach, LANES, REACH);
     for (int first = 0; first < n; first += LANES) {
-        gather(alpha, first, inputs);
-        kernel_smoothing_weight.jacobian(inputs, reach, jacobian);
-        for (int i = first; i < std::min(first + LANES, n); i++) {
-            const double *by_lift = jacobian + 3 * LANES + i - first; // above, then below
-            slopes[i] = by_lift[0] * wing.polars[i].line(LIFT, alpha[i] + REACH).slope
-                        + by_lift[LANES] * wing.polars[i].line(LIFT, alpha[i] - REACH).slope;
-        }
+        gather(alpha, first, given);
+        kernel_smoothing_weight.jacobian(given, reach, jacobian);
+        for (int i = first; i < std::min(first + LANES, n); i++)
+            for (int k = 0; k < 2; k++)
+                slopes[k * n + i] = jacobian[inputs[k] * LANES + i - first];
     }
     return slopes;
 }
 
 std::vector<double> Smoothing::weight_slopes_to_size(const double *alpha) const {
+    return weight_slopes_to(alpha, {2, 1});
+}
+
+std::vector<double> Smoothing::weight_slopes_to_lift(const double *alpha) const {
+    return weight_slopes_to(alpha, {3, 4});
+}
+
+std::vector<double> Smoothing::weight_slopes(const double *alpha) const {
     int n = wing.n;
-    std::vector<double> slopes(2 * n);
-    double inputs[5 * LANES], reach[LANES], jacobian[5 * LANES];
-    std::fill_n(reach, LANES, REACH);
-    for (int first = 0; first < n; first += LANES) {
-        gather(alpha, first, inputs);
-        kernel_smoothing_weight.jacobian(inputs, reach, jacobian);
-        for (int i = first; i < std::min(first + LANES, n); i++) {
-            slopes[i] = jacobian[2 * LANES + i - first];
-            slopes[n + i] = jacobian[LANES + i - first];
-        }
-    }
+    std::vector<double> by_lift = weight_slopes_to_lift(alpha), slopes(n);
+    for (int i = 0; i < n; i++)
+        slopes[i] = by_lift[i] * wing.polars[i].line(LIFT, alpha[i] + REACH).slope
+                    + by_lift[n + i] * wing.polars[i].line(LIFT, alpha[i] - REACH).slope;
     return slopes;
 }
 

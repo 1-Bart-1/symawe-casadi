@@ -173,24 +173,61 @@ def test_a_kite_solves_its_circulation_as_its_vsm_settings_say(tmp_path):
     for name in ("system.yaml", "v3_settings.yml", "v3_structure.yml", "cfd_aero_geometry.yaml"):
         (tmp_path / name).write_bytes((RUN / name).read_bytes())
     (tmp_path / "2D_polars_drag_adjusted").symlink_to(RUN / "2D_polars_drag_adjusted")
+    settings = (RUN / "vsm_settings.yaml").read_text()
+
+    def given_by(solver):
+        (tmp_path / "vsm_settings.yaml").write_text(
+            settings + "solver_settings: " + json.dumps(solver) + "\n")
+        return VortexSettings(of=read_project(tmp_path / "system.yaml"))
+
     solver = dict(aerodynamic_model_type="LLT", solver_type="ANDERSON", max_iterations=77,
                   rtol=1e-7, relaxation_factor=0.2, core_radius_fraction=0.1,
                   is_with_artificial_viscosity=True, artificial_viscosity_factor=0.05,
-                  type_initial_gamma_distribution="ELLIPTIC", correct_aoa=True)
-    settings = (RUN / "vsm_settings.yaml").read_text()
-    (tmp_path / "vsm_settings.yaml").write_text(
-        settings + "solver_settings: " + json.dumps(solver) + "\n")
-    given = VortexSettings(of=read_project(tmp_path / "system.yaml"))
-    assert (given.lifting_line, given.loop, given.max_iterations, given.rtol, given.relaxation,
-            given.core_fraction, given.viscosity, given.elliptic_start, given.correct_aoa) == (
-                1, 1, 77, 1e-7, 0.2, 0.1, 0.05, 1, 1)
+                  type_initial_gamma_distribution="ELLIPTIC", correct_aoa=True,
+                  tol_reference_error=0.002, stagnation_patience=9, stagnation_rtol=0.1,
+                  anderson_depth=3, anderson_beta=0.5, anderson_fallback_to_base=True,
+                  newton_max_iterations=40, newton_pseudo_time_step=0.2,
+                  newton_fallback_to_base=False, use_gamma_prev=False, density=1.2, mu=1.8e-5,
+                  calc_only_f_and_gamma=False, flow_curvature=False,
+                  is_with_viscous_drag_correction=False, is_with_attached_trailed_force=False)
+    read = dict(lifting_line=1, loop=1, max_iterations=77, rtol=1e-7, relaxation=0.2,
+                core_fraction=0.1, viscosity=0.05, elliptic_start=1, correct_aoa=1,
+                smallest_circulation=0.002, patience=9, improvement=0.1, anderson_depth=3,
+                anderson_mixing=0.5, anderson_falls_back=1, newton_iterations=40,
+                pseudo_time_step=0.2, newton_falls_back=0, from_last=0)
+    given = given_by(solver)
+    assert {name: getattr(given, name) for name, _ in given._fields_} == read
+    assert given_by(dict(relaxation_factor=None)).relaxation == 0
     plain = VortexSettings(of=read_project(RUN / "system.yaml"))
     default = VortexSettings()
     assert all(getattr(plain, name) == getattr(default, name) for name, _ in default._fields_)
     assert VortexSettings(of=read_project(tmp_path / "system.yaml"), viscosity=0).viscosity == 0
-    (tmp_path / "vsm_settings.yaml").write_text(settings + "solver_settings: {solver_type: FAST}")
-    with pytest.raises(LibraryError, match="is FAST, none of LOOP, ANDERSON, NONLIN"):
-        read_project(tmp_path / "system.yaml")
+    for block, refusal in (
+            (dict(solver_type="FAST"), "solver_type is FAST, none of LOOP, ANDERSON, NONLIN"),
+            (dict(gain=2), "solver_settings gain is no setting of the solver"),
+            (dict(k2=0.1), "k2 is of the artificial damping"),
+            (dict(calc_only_f_and_gamma=True), "calc_only_f_and_gamma is true, but a model"),
+            (dict(is_with_attached_trailed_force=True), "is true, but a model's wing has no"),
+            (dict(n_panels=7), "n_panels is not the 72 panels of the wings"),
+            (dict(rtol=[1e-5]), "rtol must be a single value")):
+        with pytest.raises(LibraryError, match=refusal):
+            given_by(block)
+
+
+def test_a_wing_that_does_not_start_from_its_last_solve_has_no_memory_of_it():
+    loose = dict(rtol=1e-3, relaxation=0.1)
+
+    def wake_after_a_gust(**settings):
+        model = wing(VortexSettings(**loose, **settings))
+        x, calm = model.state(), model.parameters()
+        gust = calm.copy()
+        model.part(gust, "p.wind_ground")[:] *= 1.5
+        return [model.evaluate(x, p, "p.induced_vel")["p.induced_vel"] for p in (gust, calm)][1]
+
+    fresh = wing(VortexSettings(**loose))
+    alone = fresh.evaluate(fresh.state(), fresh.parameters(), "p.induced_vel")["p.induced_vel"]
+    assert np.array_equal(wake_after_a_gust(from_last=0), alone)
+    assert not np.array_equal(wake_after_a_gust(), alone)
 
 
 def unit(vectors):

@@ -108,32 +108,24 @@ void read_network(const Value &airfoil, const Value &solver, Settings &settings)
         }
 }
 
-/// One of the `choices` that a value names, the first where it is not given.
-int choice_of(const Value &name, std::initializer_list<const char *> choices) {
-    if (!name.given()) return 0;
-    auto found = std::ranges::find(choices, name.text());
-    if (found != choices.end()) return found - choices.begin();
-    std::string all;
-    for (const char *choice : choices) all += (all.empty() ? "" : ", ") + std::string(choice);
-    name.refuse("is " + name.text() + ", none of " + all);
-}
-
-/// What the block `solver_settings` says of how the wing's circulation is solved in a kite.
+/// What the block `solver_settings` says of how the wing's circulation is solved, as the solver
+/// package reads it.
 VortexSettings read_solver(const Value &solver) {
-    VortexSettings settings;
-    settings.relaxation = solver["relaxation_factor"].number(settings.relaxation);
-    settings.rtol = solver["rtol"].number(settings.rtol);
-    if (solver["max_iterations"].given())
-        settings.max_iterations = solver["max_iterations"].integer();
-    settings.core_fraction = solver["core_radius_fraction"].number(settings.core_fraction);
-    settings.loop = choice_of(solver["solver_type"], {"LOOP", "ANDERSON", "NONLIN"});
-    if (solver["is_with_artificial_viscosity"].truth(false))
-        settings.viscosity = solver["artificial_viscosity_factor"].number(0.035);
-    settings.elliptic_start =
-        choice_of(solver["type_initial_gamma_distribution"], {"ZEROS", "ELLIPTIC"});
-    settings.lifting_line = choice_of(solver["aerodynamic_model_type"], {"VSM", "LLT"});
-    settings.correct_aoa = solver["correct_aoa"].truth(false);
-    return settings;
+    if (!solver.is_map()) solver.refuse("must be a map");
+    std::map<std::string, std::string> block;
+    for (Node entry : solver.raw().children()) {
+        std::string key = key_of(entry);
+        Kind kind = kind_of(entry);
+        if (kind == Kind::LIST || kind == Kind::MAP) solver[key].refuse("must be a single value");
+        block[key] = kind == Kind::NONE      ? "null"
+                     : kind == Kind::BOOLEAN ? (solver[key].truth() ? "true" : "false")
+                                             : solver[key].text();
+    }
+    try {
+        return vsm::solver_settings(block);
+    } catch (const vsm::RefusedSetting &refused) {
+        solver[refused.key].refuse(refused.problem);
+    }
 }
 
 /// What the block `mesh` of the settings says of slicing an .obj file.
@@ -162,6 +154,13 @@ Settings read_settings(const std::string &path, size_t index) {
                                                          : std::vector<Value>();
     if (document["solver_settings"].given())
         settings.solver = read_solver(document["solver_settings"]);
+    if (Value count = document["solver_settings"]["n_panels"]; count.given()) {
+        int of_wings = 0;
+        for (const Value &wing : wings)
+            of_wings += wing["n_panels"].given() ? wing["n_panels"].integer() : settings.n_panels;
+        if (count.integer() != of_wings)
+            count.refuse("is not the " + std::to_string(of_wings) + " panels of the wings");
+    }
     if (wings.empty()) return settings;
     const Value &wing = wings[index < wings.size() ? index : 0];
     auto text = [&](const char *key) { return wing[key].given() ? wing[key].text() : ""; };

@@ -3,6 +3,7 @@
 #include <Eigen/LU>
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <stdexcept>
 
 #include "circulation.hpp"
@@ -284,9 +285,6 @@ VortexPlan::VortexPlan(LiftTable table, VortexSettings settings)
         for (const std::string &field : WEIGHED)
             of_weights.push_back(
                 std::make_unique<const Derivative>(network, given(lift), std::vector{field}));
-    if (settings.viscosity > 0 && !lift.deflections.empty())
-        throw std::invalid_argument(
-            "the artificial viscosity is not for a wing whose lift is over deflections");
     if (settings.loop < VSM_RELAXED || settings.loop > VSM_NEWTON)
         throw std::invalid_argument("there is no such loop of the circulation");
 }
@@ -299,7 +297,7 @@ MatrixXd VortexWing::read(const std::string &field) const {
     return plan->network.field(field).read(values.data());
 }
 
-MatrixXd VortexWing::lift_at(const VectorXd &deflection) const {
+MatrixXd VortexWing::lift_at(const VectorXd &deflection, bool rate) const {
     const LiftTable &lift = plan->lift;
     int n = lift.alpha_grid.size();
     MatrixXd at(lift.cl.rows(), n);
@@ -307,9 +305,11 @@ MatrixXd VortexWing::lift_at(const VectorXd &deflection) const {
     for (int i = 0; i < at.rows(); i++) {
         int above = std::ranges::upper_bound(grid, deflection[i]) - grid.begin();
         int cell = std::clamp(above - 1, 0, int(grid.size()) - 2);
-        double share = (deflection[i] - grid[cell]) / (grid[cell + 1] - grid[cell]);
-        at.row(i) = (1 - share) * lift.cl.row(i).segment(cell * n, n)
-                    + share * lift.cl.row(i).segment((cell + 1) * n, n);
+        double step = grid[cell + 1] - grid[cell], share = (deflection[i] - grid[cell]) / step;
+        auto first = lift.cl.row(i).segment(cell * n, n);
+        auto second = lift.cl.row(i).segment((cell + 1) * n, n);
+        if (rate) at.row(i) = (second - first) / step;
+        else at.row(i) = (1 - share) * first + share * second;
     }
     return at;
 }
@@ -355,18 +355,36 @@ void VortexWing::solve(const WingFlow &flow, const LiftSampler &sample) {
         for (int i = 0; i < n; i++)
             wing.polars.push_back({int(grid.size()), n, grid.data(), {&lift(i, 0)}});
     }
-    CirculationSettings loop;
-    vsm_default_circulation_settings(&loop);
-    loop.loop = settings.loop;
-    loop.max_iterations = settings.max_iterations;
+    CirculationSettings loop = default_loop();
     loop.tolerance = settings.rtol;
-    loop.smallest_circulation = 1e-3;
+    loop.smallest_circulation = settings.smallest_circulation;
     loop.unrelaxed = 1;
-    loop.relaxation = settings.relaxation;
     loop.damped = 0;
-    CirculationReport report = vsm::solve(wing, loop, gamma.data(), panels);
+    loop.patience = settings.patience;
+    loop.improvement = settings.improvement;
+    loop.anderson_depth = settings.anderson_depth;
+    loop.anderson_mixing = settings.anderson_mixing;
+    loop.pseudo_time_step = settings.pseudo_time_step;
+    const Numbers start = gamma;
+    auto stable = [&] { return 0.8 * relaxation_limit(wing, settings.lifting_line); };
+    auto run = [&](int which, double relaxation) {
+        loop.loop = which;
+        loop.max_iterations =
+            which == VSM_NEWTON ? settings.newton_iterations : settings.max_iterations;
+        loop.relaxation = relaxation;
+        gamma = start;
+        return vsm::solve(wing, loop, gamma.data(), panels);
+    };
+    double relaxation = settings.relaxation > 0 ? settings.relaxation : stable();
+    CirculationReport report = run(settings.loop, relaxation);
+    bool falls_back = settings.loop == VSM_NEWTON ? settings.newton_falls_back
+                                                  : settings.anderson_falls_back;
+    if (!report.converged && settings.loop != VSM_RELAXED && falls_back)
+        report = run(VSM_RELAXED, relaxation);
+    if (!report.converged && loop.loop == VSM_RELAXED && relaxation > 1e-3)
+        report = run(VSM_RELAXED, std::min(relaxation / 2, stable()));
     if (!report.converged)
-        throw std::runtime_error(report.iterations == settings.max_iterations
+        throw std::runtime_error(report.iterations == loop.max_iterations || report.stagnated
                                      ? "the circulation did not converge in "
                                            + std::to_string(report.iterations) + " iterations"
                                      : "the circulation is not finite in this flow");
@@ -395,6 +413,18 @@ void VortexWing::solve(const WingFlow &flow, const LiftSampler &sample) {
     weight_by_alpha = as_vector(smoothing.weight_slopes(alpha.data()));
     weight_by_width = as_vector(by_size);
     weight_by_area = as_vector(by_size, n);
+    weight_by_deflection.resize(0);
+    if (!deflects) return;
+    std::vector<double> by_lift = smoothing.weight_slopes_to_lift(alpha.data());
+    MatrixXd rate = lift_at(flow.deflection, true);
+    const std::vector<double> &grid = plan->lift.alpha_grid;
+    weight_by_deflection.resize(n);
+    for (int i = 0; i < n; i++) {
+        Polar by_deflection{int(grid.size()), n, grid.data(), {&rate(i, 0)}};
+        weight_by_deflection[i] =
+            by_lift[i] * by_deflection.value(LIFT, alpha[i] + Smoothing::REACH)
+            + by_lift[n + i] * by_deflection.value(LIFT, alpha[i] - Smoothing::REACH);
+    }
 }
 
 MatrixXd VortexWing::sensitivity() {
@@ -419,6 +449,8 @@ MatrixXd VortexWing::sensitivity() {
         MatrixXd weight_change = weight_by_alpha.asDiagonal() * by_alpha
                                  + weight_by_width.asDiagonal() * by_width
                                  + weight_by_area * area;
+        if (weight_by_deflection.size())
+            weight_change.middleCols(n_given - n, n) += weight_by_deflection.asDiagonal();
         balance += (difference * circulation).asDiagonal() * weight_change;
         balance.rightCols(n) += weight.asDiagonal() * difference;
     }
@@ -427,6 +459,131 @@ MatrixXd VortexWing::sensitivity() {
         -balance.rightCols(n).partialPivLu().solve(balance.leftCols(n_given));
     return all.topLeftCorner(n_solved, n_given)
            + all.block(0, n_given, n_solved, n) * circulation_response;
+}
+
+namespace {
+
+/// An entry of a `solver_settings` block, its value as it is written.
+struct Setting {
+    const std::string &key, &text;
+
+    [[noreturn]] void refuse(const std::string &problem) const {
+        throw RefusedSetting(key, problem);
+    }
+    double number() const {
+        char *end = nullptr;
+        double value = std::strtod(text.c_str(), &end);
+        if (text.empty() || *end) refuse("is " + text + ", not a number");
+        return value;
+    }
+    double positive() const {
+        double value = number();
+        if (!(value > 0)) refuse("must be positive");
+        return value;
+    }
+    int count() const {
+        double value = number();
+        if (value < 0 || value != std::floor(value)) refuse("is " + text + ", not a count");
+        return int(value);
+    }
+    bool truth() const {
+        if (text != "true" && text != "false") refuse("is " + text + ", not true or false");
+        return text == "true";
+    }
+    /// Which of the `names` it is.
+    int choice(std::initializer_list<const char *> names) const {
+        auto found = std::ranges::find(names, text);
+        if (found != names.end()) return found - names.begin();
+        std::string all;
+        for (const char *name : names) all += (all.empty() ? "" : ", ") + std::string(name);
+        refuse("is " + text + ", none of " + all);
+    }
+    /// Refuse a switch that is on, for `lacking` what it asks for.
+    void must_be_off(const std::string &lacking) const {
+        if (truth()) refuse("is true, but " + lacking);
+    }
+};
+
+} // namespace
+
+VortexSettings solver_settings(const std::map<std::string, std::string> &block) {
+    VortexSettings settings;
+    bool is_viscous = false;
+    double viscosity = 0.035;
+    auto damping = [](const Setting &entry) {
+        entry.refuse("is of the artificial damping, which the artificial viscosity replaced");
+    };
+    using Reader = std::function<void(const Setting &)>;
+    const std::map<std::string, Reader> readers = {
+        {"n_panels", [](const Setting &entry) { entry.count(); }},
+        {"density", [](const Setting &entry) { entry.positive(); }},
+        {"mu", [](const Setting &entry) { entry.positive(); }},
+        {"aerodynamic_model_type",
+         [&](const Setting &entry) { settings.lifting_line = entry.choice({"VSM", "LLT"}); }},
+        {"solver_type",
+         [&](const Setting &entry) { settings.loop = entry.choice({"LOOP", "ANDERSON", "NONLIN"}); }},
+        {"max_iterations", [&](const Setting &entry) { settings.max_iterations = entry.count(); }},
+        {"rtol", [&](const Setting &entry) { settings.rtol = entry.positive(); }},
+        {"tol_reference_error",
+         [&](const Setting &entry) { settings.smallest_circulation = entry.number(); }},
+        {"relaxation_factor",
+         [&](const Setting &entry) {
+             settings.relaxation = entry.text == "null" ? 0 : entry.positive();
+         }},
+        {"stagnation_patience", [&](const Setting &entry) { settings.patience = entry.count(); }},
+        {"stagnation_rtol", [&](const Setting &entry) { settings.improvement = entry.number(); }},
+        {"anderson_depth", [&](const Setting &entry) { settings.anderson_depth = entry.count(); }},
+        {"anderson_beta",
+         [&](const Setting &entry) { settings.anderson_mixing = entry.positive(); }},
+        {"anderson_fallback_to_base",
+         [&](const Setting &entry) { settings.anderson_falls_back = entry.truth(); }},
+        {"newton_max_iterations",
+         [&](const Setting &entry) { settings.newton_iterations = entry.count(); }},
+        {"newton_pseudo_time_step",
+         [&](const Setting &entry) { settings.pseudo_time_step = entry.positive(); }},
+        {"newton_fallback_to_base",
+         [&](const Setting &entry) { settings.newton_falls_back = entry.truth(); }},
+        {"is_with_artificial_viscosity", [&](const Setting &entry) { is_viscous = entry.truth(); }},
+        {"artificial_viscosity_factor", [&](const Setting &entry) { viscosity = entry.number(); }},
+        {"type_initial_gamma_distribution",
+         [&](const Setting &entry) { settings.elliptic_start = entry.choice({"ZEROS", "ELLIPTIC"}); }},
+        {"use_gamma_prev", [&](const Setting &entry) { settings.from_last = entry.truth(); }},
+        {"use_gamme_prev",
+         [&](const Setting &entry) {
+             bool from_last = entry.truth();
+             if (!block.contains("use_gamma_prev")) settings.from_last = from_last;
+         }},
+        {"core_radius_fraction",
+         [&](const Setting &entry) { settings.core_fraction = entry.number(); }},
+        {"correct_aoa", [&](const Setting &entry) { settings.correct_aoa = entry.truth(); }},
+        {"calc_only_f_and_gamma",
+         [](const Setting &entry) {
+             entry.must_be_off("a model works out every field it is asked for");
+         }},
+        {"flow_curvature",
+         [](const Setting &entry) {
+             entry.must_be_off("a model's wing has the moment of a curved flow as its own "
+                               "settings say");
+         }},
+        {"is_with_viscous_drag_correction",
+         [](const Setting &entry) {
+             entry.must_be_off("a model's wing has no drag of the flow along its span");
+         }},
+        {"is_with_attached_trailed_force",
+         [](const Setting &entry) {
+             entry.must_be_off("a model's wing has no force on its chordwise vortices");
+         }},
+        {"artificial_damping", damping},
+        {"k2", damping},
+        {"k4", damping}};
+    for (const auto &[key, text] : block) {
+        Setting entry{key, text};
+        auto reader = readers.find(key);
+        if (reader == readers.end()) entry.refuse("is no setting of the solver");
+        reader->second(entry);
+    }
+    if (is_viscous) settings.viscosity = viscosity;
+    return settings;
 }
 
 } // namespace vsm

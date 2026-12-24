@@ -314,23 +314,38 @@ struct VortexOptions
     elliptic_start::Cint
     lifting_line::Cint
     correct_aoa::Cint
+    smallest_circulation::Cdouble
+    patience::Cint
+    improvement::Cdouble
+    anderson_depth::Cint
+    anderson_mixing::Cdouble
+    anderson_falls_back::Cint
+    newton_iterations::Cint
+    pseudo_time_step::Cdouble
+    newton_falls_back::Cint
+    from_last::Cint
 end
 
 """
-    VortexSettings(system=nothing; relaxation, rtol, max_iterations, core_fraction, loop,
-                   viscosity, elliptic_start, lifting_line, correct_aoa)
+    VortexSettings(system=nothing; settings...)
 
-How a wing's circulation is solved: the factor of each update, the unrelaxed change to stop
-at over the largest circulation, the iterations allowed and the core radius of a bound
-vortex over its length; the `loop`, 0 for relaxed fixed-point iteration, 1 for the same
-accelerated (Anderson) and 2 for Newton's method; the factor `viscosity` of the artificial
-viscosity along the span where a panel is past stall, 0 for none; whether a solve from no
-circulation starts from an elliptic one; and whether the panels see the flow at their
-aerodynamic centres, of the trailed vortices alone (`lifting_line`); and whether the forces
-turn by the angle of attack at the aerodynamic centres, in the flow of the curved bound
-vortex as well (`correct_aoa`). What is not given takes
-the library's default, or with a `system` what the `solver_settings` of its wing's
-VortexStepMethod settings say.
+How a wing's circulation is solved. `relaxation` is the factor of each update, 0 for 0.8 of
+the largest that is stable in attached flow, `rtol` the unrelaxed change to stop at over the
+largest circulation or `smallest_circulation` [m^2/s], `max_iterations` those allowed and
+`core_fraction` the core radius of a bound vortex over its length. `loop` is 0 for relaxed
+fixed-point iteration, 1 for the same accelerated (Anderson, mixing `anderson_depth` updates
+and taking the share `anderson_mixing` of that) and 2 for Newton's method (of
+`newton_iterations` and a `pseudo_time_step` where it stalls); with `anderson_falls_back` or
+`newton_falls_back` the relaxed loop follows where they fail, and a relaxed loop that fails
+runs once more with half the relaxation or the stable one. A loop stops where the change has
+not fallen by the share `improvement` in `patience` iterations, 0 for never. `viscosity` is
+the factor of the artificial viscosity along the span where a panel is past stall, 0 for
+none. A solve starts from the circulation of the last one unless `from_last` is 0, and with
+`elliptic_start` one from no circulation starts from an elliptic one. With `lifting_line`
+the panels see the flow at their aerodynamic centres, of the trailed vortices alone, and
+with `correct_aoa` the forces turn by the angle of attack at the aerodynamic centres, in the
+flow of the curved bound vortex as well. What is not given takes the library's default, or
+with a `system` what the `solver_settings` of its wing's VortexStepMethod settings say.
 """
 struct VortexSettings
     options::VortexOptions

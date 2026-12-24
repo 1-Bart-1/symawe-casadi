@@ -132,29 +132,39 @@ typedef struct symawe_model symawe_model;
  * method. */
 typedef enum { SYMAWE_LOOP_RELAXED, SYMAWE_LOOP_ANDERSON, SYMAWE_LOOP_NEWTON } symawe_loop;
 
-/* How the wing's circulation is solved. */
+/* How the wing's circulation is solved. A relaxed loop that does not converge runs once more
+ * from where it began, with half the relaxation or, where that is less, 0.8 of the largest that
+ * is stable in attached flow. */
 typedef struct {
-    double relaxation;    /* factor of each update */
+    double relaxation;    /* factor of each update, or 0 for 0.8 of the largest that is stable in
+                             attached flow */
     double rtol;          /* unrelaxed change to stop at, over the largest circulation */
-    int max_iterations;
+    int max_iterations;   /* of the relaxed and the accelerated loop */
     double core_fraction; /* core radius of a bound vortex over its length */
     int loop;             /* a `symawe_loop` */
     double viscosity;     /* factor of the artificial viscosity along the span where a panel is
-                             past stall, 0 for none; not for polars over a deflection */
+                             past stall, 0 for none */
     int elliptic_start;   /* whether a solve from no circulation starts from an elliptic one */
     int lifting_line;     /* whether the panels see the flow at their aerodynamic centres, of the
                              trailed vortices alone (LLT), in place of at their control points */
     int correct_aoa;      /* whether the forces turn by the angle of attack at the aerodynamic
                              centres, in the flow of the curved bound vortex as well */
+    double smallest_circulation; /* [m^2/s] the least that the change is compared with */
+    int patience;         /* iterations without improvement to stop at, 0 for never */
+    double improvement;   /* the share by which the change must fall in them */
+    int anderson_depth;   /* updates that the accelerated loop mixes */
+    double anderson_mixing; /* share of the mixed update that is taken */
+    int anderson_falls_back; /* whether the relaxed loop follows where the accelerated fails */
+    int newton_iterations;
+    double pseudo_time_step; /* of Newton's method where it stalls */
+    int newton_falls_back; /* whether the relaxed loop follows where Newton's method fails */
+    int from_last;        /* whether a solve starts from the circulation of the last one */
 } symawe_vortex_settings;
 
 SYMAWE_API symawe_vortex_settings symawe_default_vortex_settings(void);
-/* Those of the `solver_settings` of the VortexStepMethod settings that the system's wings got their
- * meshes with: `relaxation_factor`, `rtol`, `max_iterations`, `core_radius_fraction`, `solver_type`
- * LOOP, ANDERSON or NONLIN, `is_with_artificial_viscosity` and `artificial_viscosity_factor`,
- * `type_initial_gamma_distribution` ZEROS or ELLIPTIC, `aerodynamic_model_type` VSM or LLT and
- * `correct_aoa`.
- * The defaults where it got none. */
+/* Those that the `solver_settings` of the VortexStepMethod settings say, with which the system's
+ * wings got their meshes, as the solver package reads that block: every key of it acts or is
+ * refused where the settings are read. The defaults where it got none. */
 SYMAWE_API symawe_vortex_settings symawe_vortex_settings_of(const symawe_system *system);
 
 /* The model of a system, which it does not refer to afterwards. With `vortex`, the wing's
