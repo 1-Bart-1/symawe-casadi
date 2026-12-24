@@ -721,6 +721,20 @@ def test_trefftz_plane_drag_matches_on_blade_induced_drag_straight_wing():
     assert abs(res_34["drag"] - trefftz) / trefftz > 0.1
 
 
+def test_trefftz_plane_drag_of_two_wings_matches_their_on_blade_induced_drag():
+    """A wing in the downwash of another: the wakes of both carry the drag of both."""
+    def plate(x, z):
+        return _inviscid_wing(40, [([x, y, z], [x + 1.0, y, z]) for y in (4.0, -4.0)]).wings[0]
+
+    body = BodyAerodynamics([plate(0.0, 0.0), plate(6.0, 1.0)])
+    body.va_initialize(10.0, 5.0, 0.0)
+    res = Solver(is_aoa_corrected=True, allowed_error=1e-8).solve(body)
+    np.testing.assert_allclose(res["drag_induced_trefftz"], res["drag"], rtol=1e-3)
+    alone = BodyAerodynamics([plate(0.0, 0.0)])
+    alone.va_initialize(10.0, 5.0, 0.0)
+    assert res["drag_induced_trefftz"] > 2.2 * Solver().solve(alone)["drag_induced_trefftz"]
+
+
 def test_trefftz_plane_drag_is_none_without_uniform_inflow():
     body = _inviscid_wing(8, [([0, y, 0], [1, y, 0]) for y in np.linspace(-2, 2, 9)])
     body.va_initialize(20.0, 5.0, 0.0, body_rates=np.array([0.0, 0.0, 0.1]))

@@ -349,10 +349,8 @@ class BodyAerodynamics:
         return np.concatenate(forces), np.concatenate(points)
 
     def compute_trefftz_plane_induced_drag(self, gamma, rho):
-        """Induced drag [N] from the wake far behind; None unless one wing is in one uniform
-        inflow."""
-        if self._va.shape != (3,) or np.any(self._body_rates) or not np.any(self._va) \
-                or len(self.wings) > 1:
+        """Induced drag [N] from the wakes far behind; None unless the inflow is uniform."""
+        if self._va.shape != (3,) or np.any(self._body_rates) or not np.any(self._va):
             return None
         return library.trefftz_drag(row_of(self.panels), self._va, gamma, rho)
 
