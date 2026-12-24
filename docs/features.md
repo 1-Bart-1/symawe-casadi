@@ -207,7 +207,7 @@ Models:
 
 Agreement not shown:
 
-- A wing of plates agrees with SAM to 1e-5 in its force and 5e-4 in its moment and accelerations, not to rounding; what is left is not traced. The polar is read here off a table of every quarter degree, where SAM evaluates its spline.
+- A wing of plates agrees with SAM to 1e-5 in its force and 5e-4 in its moment and accelerations, not to rounding: the polar is read here off a table of every quarter degree, where SAM evaluates its spline. At the plates' angles the table is 1e-7 to 9e-6 of the lift and 4e-6 to 2.6e-5 of the drag coefficient off the spline, which is the size of the difference.
 - Rigid wings are compared with nothing damped against the wing's frame, no damping in the lines that end on the wing and no line drag. SAM gives a point of a rigid wing no velocity, so it damps and drags those lines as if their end on the wing stood still, and it slows the points damped against the wing's frame otherwise than the frame's equation gives, which the library follows: with 10 1/s on the two steering points, their accelerations differ by 2.5 m/s². The cause in SAM is not found.
 - A rigid wing in motion turns 1.2e-4 otherwise than in SAM and at rest the same to 1e-10; the cause is not found.
 - A station of a rigid wing has its span along the line through its points unless `y_airf` gives it, and its chord likewise; SAM takes both from the nearest section of its refined aerodynamic mesh. The recordings name them.
