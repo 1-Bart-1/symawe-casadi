@@ -26,6 +26,7 @@ function two_plate_kite(aero; rigid=false, billowing=true, curvature=false)
     write_pressure_fixture(data)
     set_data_path(data)
     set = Settings("system.yaml")
+    set.use_wind_vec = true
     set.wind_vec = WIND
     vsm_set = VortexStepMethod.VSMSettings(joinpath(data, "vsm_settings.yaml"); data_prefix=false)
     vsm_set.solver_settings.rtol = VSM_TOLERANCE
@@ -53,6 +54,7 @@ end
 function small_settings(wind=zeros(3))
     set_data_path(joinpath(pkgdir(SymbolicAWEModels), "data", "2plate_kite"))
     set = Settings("system.yaml")
+    set.use_wind_vec = true
     set.wind_vec = wind
     return set
 end
@@ -113,7 +115,7 @@ const SPRINGS = (; stiffness_axial=1e4, stiffness_shear=3e3, stiffness_torsion=5
                  stiffness_bending=80.0, damping=0.05, anchor_a=[0.5, 0.0, 0.0],
                  anchor_b=[-0.5, 0.0, 0.0])
 
-tube_radius_and_pressure() = (0.075, 3e4)
+tube_radius_and_pressure() = (0.075, 0.3)   # [m], [bar]
 
 "Rigidities of a tube that softens as Breukels' curves do, its bending by the law of `bending`."
 function softening(bending)

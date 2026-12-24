@@ -59,9 +59,10 @@ end
 
 observed_lag(sam) = getu(sam.prob.sys, collect(sam.prob.sys.aero_1.wagner_state))(sam.integrator)
 
-"What `sam` makes of its state now: the rates of it, and forces."
+"""What `sam` makes of its state now, on the wake it flies its next step on: the rates of it,
+and forces."""
 function response(sam)
-    sys = sam.prob.sys
+    SAM.update_run_state!(sam.prob, sam.integrator, sam)
     rows(matrix) = collect.(eachcol(matrix))
     found = Dict{String, Any}("rates" => Dict{String, Any}(), "outputs" => Dict{String, Any}())
     rates, outputs = found["rates"], found["outputs"]
@@ -73,7 +74,7 @@ function response(sam)
         rates["body_vel"] = rows(observed(sam, :body_acc_w))
         rates["body_omega"] = rows(observed(sam, :body_α_b))
     end
-    isempty(sam.definition.pulleys) || (rates["pulley_vel"] = observed(sam, :pulley_acc))
+    isempty(sam.definition.pulleys) || (rates["pulley_vel"] = rates_of(sam, "pulley_vel"))
     isempty(sam.definition.winches) || (rates["winch_vel"] = observed(sam, :winch_acc))
     isempty(sam.definition.segments) ||
         (outputs["tension"] = values_of(sam, :segments, :force))

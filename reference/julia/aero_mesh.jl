@@ -18,23 +18,29 @@ angles of attack `alpha` [rad], or at the knots of its own table."""
 function aero_mesh(sam, alpha=nothing)
     mode = sam.aero[1]
     panels = mode.vsm_aero.panels
-    left, weight, le_offset, te_offset = SymbolicAWEModels.build_section_interp(mode.vsm_wing)
+    maps = hasproperty(mode, :section_left_strut) ?
+        (mode.section_left_strut, mode.section_left_weight, mode.section_le_offset,
+         mode.section_te_offset) : SymbolicAWEModels.build_section_interp(mode.vsm_wing)
     alpha = something(alpha, VortexStepMethod.polar_arrays(panels[1]).alpha)
     polar(coefficient) = [[coefficient(panel, a) for a in alpha] for panel in panels]
     strut_le, strut_te = strut_points(sam, mode)
-    return Dict{String, Any}(
+    return merge(section_maps(maps...), Dict{String, Any}(
         "strut_le" => strut_le, "strut_te" => strut_te,
-        "strut_left" => left .- 1, "strut_weight" => weight,
-        "le_offset_b" => collect(eachcol(le_offset)),
-        "te_offset_b" => collect(eachcol(te_offset)),
         "inflow_le_frac" => 1 - SymbolicAWEModels.COLLOCATION_CHORD_FRAC,
         "chord_weight" => SymbolicAWEModels.corner_chord_weights(mode),
         "spanwise_b" => collect(mode.vsm_wing.spanwise_direction),
         "force_scale" => 1 + mode.aero_scale_chord, "alpha" => alpha,
         "cl" => polar(VortexStepMethod.calculate_cl),
         "cd" => polar(VortexStepMethod.calculate_cd),
-        "cm" => polar(VortexStepMethod.calculate_cm))
+        "cm" => polar(VortexStepMethod.calculate_cm)))
 end
+
+"""Where the refined sections of a wing are between its struts, as the mesh holds it: the strut
+to the `left` of each, the `weight` of that strut, and the offsets of its edges from the line
+between the struts."""
+section_maps(left, weight, le_offset, te_offset) = Dict{String, Any}(
+    "strut_left" => left .- 1, "strut_weight" => weight,
+    "le_offset_b" => collect(eachcol(le_offset)), "te_offset_b" => collect(eachcol(te_offset)))
 
 "The pressure and friction on the surface of every strut's section, at no deflection."
 function strut_surfaces(sam)

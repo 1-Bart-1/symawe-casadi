@@ -249,7 +249,8 @@ struct PanelEdges {
     SX le_1, te_1, le_2, te_2, chord_weight;
 };
 
-/// Chordwise, spanwise and normal unit vectors, width [m] and chord [m] of a panel.
+/// Chordwise, spanwise and normal unit vectors, width [m] and chord [m] of a panel: the mean
+/// length of its sections' chords across its span, as the vortex step method has it.
 struct PanelAxes {
     SX x, y, z, width, chord;
 
@@ -261,7 +262,8 @@ struct PanelAxes {
         x = unit(chord_vec);
         y = span_vec / width;
         z = unit(cross(x, span_vec));
-        chord = 0.5 * (smooth_norm(p.te_1 - p.le_1) + smooth_norm(p.te_2 - p.le_2));
+        auto across = [&](const SX &chord_of) { return chord_of - dot(chord_of, y) * y; };
+        chord = 0.5 * (smooth_norm(across(p.te_1 - p.le_1)) + smooth_norm(across(p.te_2 - p.le_2)));
     }
 };
 
@@ -272,16 +274,15 @@ inline SX panel_angle_of_attack(const PanelAxes &panel, const SX &inflow) {
 
 /// Aerodynamic forces [N] on the leading and trailing edge of a wing panel, body frame.
 ///
-/// The lift and drag act on the quarter chord, and the pitching moment `cm` is a couple
-/// between the two edges. `spanwise` is the wing's span direction, `force_scale` scales all
-/// forces.
+/// The drag is along the flow across the span and the lift square to it, both on the quarter
+/// chord, and the pitching moment `cm` is a couple between the two edges. `force_scale` scales
+/// all forces.
 inline std::array<SX, 2> panel_forces(const PanelAxes &panel, const SX &inflow, const SX &rho,
                                       const SX &alpha, const SX &cl, const SX &cd, const SX &cm,
-                                      const SX &spanwise, const SX &force_scale) {
+                                      const SX &force_scale) {
     SX dynamic_pressure = 0.5 * rho * sumsqr(cross(inflow, panel.y));
-    SX inflow_dir = cos(alpha) * cross(panel.y, panel.z) + sin(alpha) * panel.z;
-    SX lift_dir = unit(cross(inflow_dir, panel.y));
-    SX drag_dir = unit(cross(spanwise, lift_dir));
+    SX drag_dir = cos(alpha) * cross(panel.y, panel.z) + sin(alpha) * panel.z;
+    SX lift_dir = unit(cross(drag_dir, panel.y));
     SX load = force_scale * panel.width * dynamic_pressure * panel.chord;
     SX force = load * (cl * lift_dir + cd * drag_dir), couple = load * cm * panel.z;
     return {0.75 * force + couple, 0.25 * force - couple};

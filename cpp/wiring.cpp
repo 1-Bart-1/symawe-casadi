@@ -907,7 +907,7 @@ private:
             panel.insert({"inflow_gap", "inflow_gap"});
         }
         net.apply(unsteady ? kernel_unsteady_panel_load : kernel_panel_load, n_panels, panel,
-                  {{"spanwise", mesh.spanwise_b}, {"force_scale", mesh.force_scale}},
+                  {{"force_scale", mesh.force_scale}},
                   {{"force_le", {"panel_force_le"}}, {"force_te", {"panel_force_te"}}});
         net.eliminate_first = {"panel_rho", "inflow_b", "le_b", "te_b", "panel_force_le",
                                "panel_force_te"};

@@ -55,9 +55,11 @@ def recorded_state(model, recording, entry):
 
 
 def recorded_rates(model, recording, entry):
-    """The rates that SymbolicAWEModels.jl gave at an `entry`, as the fields `d.*` of `model`."""
-    return {f"d.{key}": rows_of(model, recording, f"x.{key}", rate)
-            for key, rate in entry["rates"].items() if len(rate)}
+    """The rates that SymbolicAWEModels.jl gave at an `entry`, as the fields `d.*` of `model`
+    that have rows."""
+    rates = {f"d.{key}": rows_of(model, recording, f"x.{key}", rate)
+             for key, rate in entry["rates"].items()}
+    return {field: rate for field, rate in rates.items() if rate.size}
 
 
 def gap(model, x, p, expected):
@@ -66,3 +68,49 @@ def gap(model, x, p, expected):
     found = model.evaluate(x, p, *expected)
     return {field: np.abs(found[field].reshape(np.shape(value)) - value).max()
             / max(np.abs(value).max(), 1e-300) for field, value in expected.items()}
+
+
+def entries(recording):
+    """The entries of a recording's log by the step they were taken after."""
+    return {entry["step"]: entry for entry in recording["log"]}
+
+
+def recorded_parameters(model, recording, step, wake=None):
+    """The parameters of `model` on the tape lengths after a `step` of a recorded flight and,
+    with `wake`, on the induced velocity and chord weights logged after that step."""
+    log, tapes = entries(recording), recording["tapes"]
+    p = model.parameters(rest_length=log[0]["rest_length"])
+    model.part(p, "p.rest_length")[tapes["segments"], 0] = tapes["rest_length"][step]
+    if wake is not None:
+        model.part(p, "p.induced_vel")[:] = log[wake]["induced_vel"]
+        model.part(p, "p.chord_weight")[:, 0] = log[wake]["chord_weight"]
+    return p
+
+
+def flown(model, recording, first, last, wake=False):
+    """Positions [m] of all points and tensions [N] of all segments of `model` after each step
+    of the recorded flight from `first` to `last`, flown from the state recorded at `first`.
+
+    Each step flies on the tape lengths at its end and, with `wake`, on the wake logged at its
+    start."""
+    x = recorded_state(model, recording, entries(recording)[first])
+    parameters = [recorded_parameters(model, recording, step + 1, step if wake else None)
+                  for step in range(first, last)]
+    model.start(x, recording["tolerance"], recording["tolerance"])
+    states = np.vstack([x, model.fly(parameters, recording["dt"])])
+    found = [model.evaluate(x, recorded_parameters(model, recording, step), "pos", "tension")
+             for step, x in enumerate(states, first)]
+    return {"pos": np.array([out["pos"] for out in found]),
+            "tension": np.array([out["tension"][:, 0] for out in found])}
+
+
+def flight_gap(recording, flight, first):
+    """The steps from `first` on that a recording kept, and at each the largest distance [m] of
+    a point and the largest difference [N] of a tension between a `flight` and the recording."""
+    log = entries(recording)
+    steps = [step for step in range(first, first + len(flight["pos"])) if step in log]
+    place = [np.linalg.norm(flight["pos"][step - first] - log[step]["pos"], axis=1).max()
+             for step in steps]
+    tension = [np.abs(flight["tension"][step - first] - log[step]["tension"]).max()
+               for step in steps]
+    return np.array(steps), np.array(place), np.array(tension)
