@@ -12,6 +12,7 @@ The C header `include/symawe_casadi.h` is the reference; the Python and Julia pa
 | turn it to an elevation, azimuth and heading | `symawe_place` | `System.place` | `place!` |
 | write it, with its wing or without | `symawe_write_system`, `symawe_remove_wing` | `System.document`, `write`, `remove_wing` | `write_system`, `remove_wing!` |
 | names of its components | `symawe_count`, `symawe_name` | `System.names` | `component_names` |
+| what its segments and tubes join | `symawe_ends` | `System.ends` | `ends` |
 | numbers of a system or of a model, read and changed where they are | `symawe_find_property`, `symawe_property_name`, `symawe_model_system` | `System.segments[...]`, `Model.system` | `system.segments[...]`, `model.system`, `property_names` |
 | assemble a model, copy it | `symawe_build_model`, `symawe_copy_model` | `Model`, `Model.copy` | `Model`, `copy` |
 | how a model is flown | `symawe_run` | `Model.run` | `model.run` |
@@ -35,6 +36,7 @@ The C header `include/symawe_casadi.h` is the reference; the Python and Julia pa
 | its rate and sparse Jacobian for a solver of others | `symawe_rate`, `symawe_refresh`, `symawe_jacobian_pattern`, `symawe_jacobian` | `Model.right_hand_side` | `ODEProblem`, `rate!`, `refresh!`, `jacobian_prototype`, `jacobian!` |
 | what a flight took | `symawe_flight_statistics`, `symawe_set_timed` | `Model.statistics`, `time` | `statistics`, `set_timed!` |
 | what went wrong | `symawe_last_error` | raises `LibraryError` | throws |
+| plots of a kite, a flight and a wing's solution | | | `plot_geometry`, `plot_flight`, `plot_flight!`, `plot_wing`, `plot_sphere_trajectory`, `plot_body_frame`, `replay`, `record_flight` |
 
 ## State and parameters
 
@@ -133,6 +135,31 @@ The model is the problem's `p`, so that a callback changes its numbers in place:
 The rate of a quaternion draws it back to unit length, so it needs no projection.
 
 On the V3 kite over 2 s of the logged flight, the circulation refreshed every 0.05 s, `Rodas5P` of OrdinaryDiffEq and the library's own stepper end 7e-6 m apart at tolerances of 1e-4 and 1.5e-7 m apart at 1e-6. On a loaded machine the solver of OrdinaryDiffEq took 0.57 s and 0.50 s per simulated second at those tolerances, the smallest of three runs each, and the library's own 0.09 s and 0.38 s.
+
+## Plots
+
+The Julia package draws a kite, its flights and its wing's solution once MakieControlPlots is loaded, with a backend of Makie: GLMakie for a window, CairoMakie for files. Without it the package loads no plotting library, and the functions have no methods. Each returns a figure of Makie, which `save("kite.png", figure)` writes.
+
+```julia
+using CairoMakie, MakieControlPlots, SymAWECasADi
+model = Model(read_project("system.yaml"); vortex=VortexSettings())
+states = simulate!(model, nothing, nothing)
+plot_geometry(model, states[:, end]; radius=12, tension=true)
+plot_flight(model, states; outputs=["elevation", "tension" => ["kcu"], "winch_force"])
+plot_wing(model, states[:, end])
+```
+
+| function | draws |
+|---|---|
+| `plot_geometry(model, x, p)`, `plot_geometry(system)` | the kite in three dimensions: points, segments, tubes between their bodies' anchors, the wing's panels and the force of the air on each. `tension` colours the segments by their tension, `frames` adds the axes of the wing and of every body, `radius` [m] keeps only what is that near the wing in view |
+| `plot_flight(model, states, p)` | the path of the wing, or of a `point`, and each of the `outputs` over time on an axis of its own: any field by name, or `field => names` for some of its components; a vector gives a line for each of x, y and z, and angles are in degrees. `plot_flight!(figure, ...)` adds a second flight to compare, each under its `label` |
+| `plot_wing(model, x, p)` | along the span, for every panel: angle of attack, the lift coefficient of its polar there, the circulation that gives this lift on its chord in its flow, and the force of the air |
+| `plot_sphere_trajectory(model, states, p)` | where the wing is seen from the point it flies about, on the unit sphere; a list of flights is drawn together |
+| `plot_body_frame(model, x, p; dir)` | the wing's leading and trailing edge and its struts' ends in its own frame, from the `:front`, the `:side` or the `:top`, with `extra_points` such as measured ones over them |
+| `replay(model, states, p)` | the figure of `plot_geometry` with a slider through the flight |
+| `record_flight(path, model, states, p)` | the same as a film, an `.mp4` or a `.gif` |
+
+A state `x` and parameters `p` left out are the model's own, and `p` may be a matrix with a column for every state of a flight. `ends(system, "segments")` gives the two points that each segment joins and `ends(system, "tubes")` the two bodies of each tube, by index, which is what the drawing of a system goes by.
 
 ## Aerodynamics on another core
 

@@ -42,6 +42,8 @@
 - Workflows that test the C++, Python and Julia sides and check the licence of every file.
 - Releases with one compiled library per platform, built with BinaryBuilder.jl (`bin/build_libraries`, recipes `deps/build_tarballs.jl` and `vsm/deps/build_tarballs.jl`), the same bytes from the same sources, inside the Python wheels and loaded by the Julia packages through `symawe_casadi_jll` and `vortex_step_method_jll`, so that installing a release compiles nothing.
 - `uv.lock` and `Manifest-v<version>.toml.default` pin every dependency; `bin/install` installs from the latter.
+- Plots in the Julia package, in an extension that loads with MakieControlPlots: `plot_geometry` of a system or a state, `plot_flight` and `plot_flight!` of a flight's path and outputs over time, `plot_wing` of the wing's solution along its span, `plot_sphere_trajectory`, `plot_body_frame`, `replay` and `record_flight`. The package itself loads no plotting library.
+- `ends`, `System.ends` in Python and `symawe_ends` in C: the points that each segment joins and the bodies of each tube.
 
 ### Changed
 
