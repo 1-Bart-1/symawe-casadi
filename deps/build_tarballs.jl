@@ -10,5 +10,5 @@ const RAPIDYAML = ArchiveSource(
 const ROOT = dirname(@__DIR__)
 
 build_library(ARGS, "symawe_casadi", ROOT, [checked_out(ROOT, KITE_SOURCES), RAPIDYAML];
-    component="library", licences="LICENSE NOTICE",
+    component="library", licences="LICENSE NOTICE vsm/LICENSE-MIT",
     options="-DFETCHCONTENT_SOURCE_DIR_RYML=\$WORKSPACE/srcdir/rapidyaml-0.10.0-src")

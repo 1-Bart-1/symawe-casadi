@@ -6,7 +6,7 @@ The Python package takes the place of [awegroup/Vortex-Step-Method](https://gith
 
 ## Install
 
-Installing from source builds the library, which needs a C++20 compiler and takes a few minutes.
+Installing the Python package from source builds the library, which needs a C++20 compiler and takes a few minutes. The Julia package takes the library from its binary package.
 
 ```bash
 pip install "VSM @ git+https://github.com/1-Bart-1/symawe-casadi#subdirectory=vsm"
