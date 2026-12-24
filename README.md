@@ -2,7 +2,7 @@
 
 Kite system models from one compiled library, for C, Python and Julia: read a structure document, fly it in time, linearize it, or solve for its state at rest.
 
-It reads the awesIO structure document KiteGeometry.jl writes and SymbolicAWEModels.jl reads, so both sides fly the identical kite. The wing's aerodynamics come from the Vortex-Step-Method, whose circulation is re-solved as the wing moves.
+It reads the awesIO structure document KiteGeometry.jl writes and SymbolicAWEModels.jl reads, so both sides fly the identical kite. The wing's aerodynamics come from the Vortex-Step-Method, whose circulation is re-solved as the wing moves. That solver is a package of its own in [`vsm/`](vsm/README.md), `VSM` in Python and `VortexStepMethod` in Julia, which needs nothing of the kite library.
 
 ## Install
 
@@ -16,7 +16,9 @@ pip install git+https://github.com/1-Bart-1/symawe-casadi
 using Pkg; Pkg.add(url="https://github.com/1-Bart-1/symawe-casadi")
 ```
 
-The library is built for the processor it is built on. For one that runs elsewhere, set `VSM_ARCH` to what GCC's `-march` should be, such as `x86-64-v3`: `pip install . -C cmake.define.VSM_ARCH=x86-64-v3` for Python, `ENV["VSM_ARCH"] = "x86-64-v3"; Pkg.build("SymAWECasADi")` for Julia.
+The library is built for the processor it is built on. For one that runs elsewhere, set the environment variable `VSM_ARCH` to what GCC's `-march` should be, such as `x86-64-v3`.
+
+For the exact versions this repository is tested with, install from a checkout: `uv sync --locked --all-packages` takes those of `uv.lock`, `./bin/install` (and `vsm/bin/install`) those of `Manifest-v<version>.toml.default`. What the library is built from is pinned by checksum in `cmake/dependencies.cmake` and `vsm/cmake/dependencies.cmake`. For a release, `.github/workflows/binaries.yml` attaches Python wheels for x86-64-v3 and ARMv8 with their checksums.
 
 ## Use
 
@@ -83,7 +85,7 @@ julia --project=scripts/kernel_mwe scripts/kernel_mwe/chain.jl 200
 ## Test
 
 ```bash
-pip install ".[test]" && pytest       # includes the V3 flight held to the Julia run
+pip install ".[test]" && pytest tests     # includes the V3 flight held to the Julia run
 cmake -S . -B build -DSYMAWE_TESTS=ON && cmake --build build && ctest --test-dir build
 julia -e 'using Pkg; Pkg.develop(path="."); Pkg.test("SymAWECasADi")'
 ```
@@ -103,7 +105,7 @@ The Julia flight, structure documents and kernel-backend tables come from the sc
 - `reference/julia/fly_v3.jl` and `scripts/fly_v3.py`: the V3 kite flown on both sides on the same manoeuvre. `reference/julia/beam_structure.jl` writes the placed V3 beam kite.
 - `scripts/profile_v3.py` and `reference/julia/profile_v3.jl`: the CPU time of a V3 step split by what it is spent on, on both sides. `scripts/plot_profile.py` draws them. `scripts/timing_table.py` prints both sides' times as one table.
 - `scripts/trim_v3_wing.py`: the V3 wing trimmed with the VSM inside the Newton solve, against a trim on frozen aerodynamics.
-- `scripts/count_lines.py`: lines of code here and in SymbolicAWEModels.jl for the same features.
+- `scripts/count_lines.py`: lines of code here and in the packages with the same features.
 - `docs/awetrim_shared_core.md`: what a core shared with AWETrim would look like.
 
 ## Licence

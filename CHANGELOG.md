@@ -22,8 +22,14 @@
 - `check_run`, `simulate`, `save_state`, `load_state`, `read_project`, `project_file`.
 - `scripts/profile_v3.py`, `reference/julia/profile_v3.jl`, `scripts/plot_profile.py`: where the CPU time of a V3 step goes on each side.
 
+- `vsm/`: the Vortex-Step-Method as a package of its own, one compiled solver with directional derivatives behind the Python package `VSM` and the Julia package `VortexStepMethod`. They take the place of awegroup's Vortex-Step-Method 2.3.0 and of VortexStepMethod.jl 6.3.1 under the same names, calls and defaults; `vsm/README.md` lists the numbers that change.
+- In that library: NeuralFoil, class-shape fits, shrink-wrapped contours and section pressures, which need none of the Python packages they came from.
+- Workflows that test the C++, Python and Julia sides, check the licence of every file, and build wheels for a fixed processor baseline, with checksums, for a release.
+- `uv.lock` and `Manifest-v<version>.toml.default` pin every dependency; `bin/install` installs from the latter.
+
 ### Changed
 
+- Both packages are under LGPL-3.0-only; the solver package keeps the MIT notices of the packages it carries over.
 - A document that names a body, point, segment or material it does not define is refused, as is an unknown name of a model, law or mode.
 
 ### Fixed
