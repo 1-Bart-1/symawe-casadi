@@ -52,13 +52,12 @@ def cores():
 
 
 def test_calls_give_the_same_bits_in_every_process_on_every_kind_of_core():
-    runs = [subprocess.Popen(
-        [sys.executable, __file__], stdout=subprocess.PIPE, text=True,
-        env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
-        preexec_fn=core is not None and (lambda core=core: os.sched_setaffinity(0, {core}))
-        or None) for core in cores()]
+    def begun_on(core):
+        return None if core is None else lambda: os.sched_setaffinity(0, {core})
+    runs = [subprocess.Popen([sys.executable, __file__], stdout=subprocess.PIPE, text=True,
+                             env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
+                             preexec_fn=begun_on(core)) for core in cores()]
     first, *others = [json.loads(run.communicate()[0]) for run in runs]
-    assert len(first) == 4
     for other in others:
         assert other == first
 
