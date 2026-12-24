@@ -22,6 +22,26 @@ function logged_state(model, flight, step)
                  (key => logged(flight, string(key), step) for key in lines)...)
 end
 
+"""A weight of 5 kg on a line of 1 m below a point that is held."""
+const HANGING_LINE = """
+    metadata:
+      {name: line, description: "", note: "", awesIO_version: 0.1.0,
+       schema: structure_schema.yml, n_points: 2, connectivity_sha:
+       d515a8af37debb0d04e7718442eac3160b21b2aac4546bba68e5aefcab5c68da}
+    materials:
+      headers: [name, law, parameters]
+      units: ["-", "-", "-"]
+      data: [[line, linear, {density: 724.0, youngs_modulus: 8.0e+9}]]
+    points:
+      headers: [name, fixed, body, pos_ENU, extra_mass]
+      units: ["-", "-", "-", m, kg]
+      data: [[top, true, null, [0, 0, 10], 0], [end, false, null, [0, 0, 8.99], 5]]
+    segments:
+      headers: [name, points, rest_length, diameter, material]
+      units: ["-", "-", m, m, "-"]
+      data: [[line, [top, end], 1.0, 0.004, line]]
+    """
+
 @testset "SymAWECasADi" begin
     flight = JSON.parse(unzipped("v3_flight.json.gz"))
 
@@ -224,25 +244,7 @@ end
 
     @testset "a state in balance is at rest" begin
         settings = document("v3_settings.yml")
-        hanging_text = """
-            metadata:
-              {name: line, description: "", note: "", awesIO_version: 0.1.0,
-               schema: structure_schema.yml, n_points: 2, connectivity_sha:
-               d515a8af37debb0d04e7718442eac3160b21b2aac4546bba68e5aefcab5c68da}
-            materials:
-              headers: [name, law, parameters]
-              units: ["-", "-", "-"]
-              data: [[line, linear, {density: 724.0, youngs_modulus: 8.0e+9}]]
-            points:
-              headers: [name, fixed, body, pos_ENU, extra_mass]
-              units: ["-", "-", "-", m, kg]
-              data: [[top, true, null, [0, 0, 10], 0], [end, false, null, [0, 0, 8.99], 5]]
-            segments:
-              headers: [name, points, rest_length, diameter, material]
-              units: ["-", "-", m, m, "-"]
-              data: [[line, [top, end], 1.0, 0.004, line]]
-            """
-        model = Model(System(hanging_text, settings))
+        model = Model(System(HANGING_LINE, settings))
         x, balance = find_equilibrium(model, state(model), parameters(model);
                                       hold_pose=false, rtol=1e-9)
         @test Bool(balance.converged)
@@ -289,7 +291,7 @@ end
         turned = part(model, reposition(model, x, aside), "x.pos")
         length_hung = hypot((part(model, x, "x.pos") - [0, 0, 10])...)
         @test turned ≈ [0, cosd(60) * length_hung, 10 - sind(60) * length_hung] atol = 1e-9
-        colourful = replace(hanging_text, "diameter, material" => "diameter, material, dye",
+        colourful = replace(HANGING_LINE, "diameter, material" => "diameter, material, dye",
                             "m, m, \"-\"" => "m, m, \"-\", \"-\"", "0.004, line" => "0.004, line, red")
         @test_throws "segments has the column dye" System(colourful, settings)
         placed = place!(System(colourful, settings; strict=false), aside)
@@ -298,13 +300,87 @@ end
         mktempdir() do directory
             file = save_state(joinpath(directory, "state.json"), model, x, parameters(model))
             @test load_state(file, model) == (x, parameters(model))
-            write(joinpath(directory, "line.yaml"), hanging_text)
+            write(joinpath(directory, "line.yaml"), HANGING_LINE)
             write(joinpath(directory, "settings.yaml"), settings)
             project = joinpath(directory, "system.yaml")
             write(project, "system: {sim_settings: settings.yaml, " *
                            "structural_geometry: line.yaml}")
             @test state(Model(read_project(project))) == state(model)
             @test_throws "vsm_settings is missing" project_file(project, "vsm_settings")
+        end
+    end
+
+    @testset "a file is refused with what is wrong with it and where that belongs" begin
+        settings = document("v3_settings.yml")
+        refused(message, changes...; settings=settings) =
+            @test_throws message System(replace(HANGING_LINE, changes...), settings)
+        refused("points pos_ENU must be in m, not mm", "\"-\", m, kg" => "\"-\", mm, kg")
+        refused("must be pos_ENU", "body, pos_ENU" => "body, pos_CAD")
+        refused("segments headers lack material", "diameter, material" => "diameter",
+                "m, m, \"-\"" => "m, m", "0.004, line" => "0.004")
+        refused("segments row 1 (line) points names hook, which is not there in points",
+                "[top, end]" => "[top, hook]")
+        refused("(end) extra_mass is -5", "8.99], 5" => "8.99], -5")
+        refused("not the number", "n_points: 2" => "n_points: 3")
+        refused("segments has no units", "units: [\"-\", \"-\", m, m, \"-\"]\n" => "")
+        refused("points area must be in m^2", "extra_mass" => "extra_mass, area",
+                "m, kg" => "m, kg, mm^2", "0, 10], 0]" => "0, 10], 0, 1]",
+                "8.99], 5" => "8.99], 5, 1")
+        for (more, message) in (
+            "kite: {mass: 11.0}" => "kite mass belongs to the structure: the column",
+            "winch: {max_force: 1.0}" => "winch max_force belongs to the winch controller",
+            "viewer: {zoom: 1}" => "viewer is not known",
+            "initial: {rel_tol: 1.0e-3}" => "initial rel_tol belongs to solver",
+            "initial: {steerings: [10.0]}" => "steerings belongs to the controller",
+            "initial: {l_tethers: [1.0]}" => "one number per winch")
+            refused(message; settings="$settings\n$more\n")
+        end
+        refused("abs_tol must be of the type number";
+                settings=replace(settings, "abs_tol: 1.0e-6" => "abs_tol: fine"))
+        refused("has no wind_vec"; settings=replace(settings, r"wind_vec.*\n" => ""))
+    end
+
+    @testset "the settings give the run and the air their numbers" begin
+        settings = replace(document("v3_settings.yml"),
+                           "abs_tol: 1.0e-6" => "abs_tol: 1.0e-4",
+                           "rel_tol: 1.0e-6" => "rel_tol: 1.0e-3",
+                           "sim_time: 20.0" => "sim_time: 0.3",
+                           "sample_freq: 20" => "sample_freq: 50",
+                           "g_earth: 9.81" => "g_earth: 1.62")
+        model, earth = (Model(System(HANGING_LINE, text))
+                        for text in (settings, document("v3_settings.yml")))
+        run = model.run
+        @test (run.abs_tol, run.rel_tol) == (1e-4, 1e-3)
+        @test (run.sample_freq, run.sim_time) == (50, 0.3)
+        x, p = state(model), parameters(model)
+        lighter = rate(model, x, p)[end] - rate(earth, x, parameters(earth))[end]
+        @test lighter ≈ 9.81 - 1.62
+        coarse = simulate!(model, x, p)
+        @test size(coarse, 2) == 15
+        @test coarse == fly!(start!(model, x; abstol=1e-4, reltol=1e-3), 15, 0.02)
+        @test coarse != fly!(start!(earth, x), 15, 0.02)
+    end
+
+    @testset "what others put in a document is written back" begin
+        settings = joinpath(V3, "v3_settings.yml")
+        foreign = replace(HANGING_LINE, "diameter, material" => "diameter, material, dye",
+                          "m, m, \"-\"" => "m, m, \"-\", \"-\"",
+                          "0.004, line" => "0.004, line, red") *
+                  "viewer:\n  camera: [1, 2.5]\n"
+        mktempdir() do directory
+            given = joinpath(directory, "given.yml")
+            write(given, foreign)
+            system = split_lines!(read_system(given, settings; strict=false), 2)
+            path = write_system(joinpath(directory, "line.yml"), system, "line")
+            @test_throws "segments has the column dye" read_system(path, settings)
+            written = read_system(path, settings; strict=false)
+            @test length(component_names(written, "segments")) == 2
+            @test state(Model(written)) ≈ state(Model(system))
+            text = read(path, String)
+            @test count("red", text) == 2
+            @test occursin(r"viewer:\s+camera: \[1, 2.5\]", text)
+            @test read(write_system(joinpath(directory, "again.yml"), written, "line"),
+                       String) == text
         end
     end
 
