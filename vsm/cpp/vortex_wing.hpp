@@ -1,11 +1,9 @@
-/// The Vortex-Step-Method: circulation, induced velocity and forces of a wing.
+/// A wing whose circulation follows its shape, with exact derivatives, for a model to fly.
 ///
 /// The wing is a row of panels between consecutive sections, each section a leading and a
 /// trailing edge point. Every panel carries a horseshoe vortex: a bound filament on the
 /// quarter chord, two legs to the trailing edge and two semi-infinite filaments along the
-/// panel's inflow. The circulation balances `0.5 |v x y| chord cl(alpha)` at the
-/// three-quarter-chord control points, found by relaxed fixed-point iteration as
-/// VortexStepMethod.jl does. All vectors are in one frame, the caller's.
+/// panel's inflow. All vectors are in one frame, the caller's.
 #pragma once
 
 #include <memory>
@@ -41,8 +39,6 @@ public:
     VortexPlan(Polars polars, VortexSettings settings);
 
     int n_panels() const { return polars.cl.rows(); }
-    /// Panels of whole lanes.
-    int n_wide() const { return blocks_of(n_panels()) * LANES; }
 
     const Polars polars;
     const VortexSettings settings;
@@ -50,7 +46,6 @@ public:
     const CompiledNetwork compiled;
     const Indices geometry; ///< the stages the circulation does not enter
     const Indices response; ///< the stages it does
-    const LineTable lift;
     /// of the induced velocity, the chord weights and the circulation's balance to the
     /// section edges, the inflow and the circulation
     const Derivative derivative;
@@ -80,18 +75,5 @@ private:
 
     Numbers values, pool;
 };
-
-/// Coefficients of a whole wing on a reference area and the largest panel chord.
-struct WingCoefficients {
-    double lift, drag, side;
-    Vector3d moment;
-};
-
-/// Coefficients of `wing`, as last solved, in the uniform inflow `flow.inflow` of density
-/// `rho`, on the reference `area` [m^2] and about `reference_point`; lift is square to the
-/// inflow and to `spanwise`.
-WingCoefficients coefficients(const VortexWing &wing, const WingFlow &flow, double rho,
-                              const Vector3d &reference_point, double area,
-                              const Vector3d &spanwise);
 
 } // namespace vsm

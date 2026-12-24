@@ -1,8 +1,9 @@
 /// Writes every kernel linked into this program, with its Jacobian, as C.
 ///
-///     generate <name>
+///     generate <name> <parts>
 ///
-/// writes `<name>.c` and `<name>.h`, the header declaring each as `kernel_<its name>`.
+/// writes `<name>.h`, which declares each as `kernel_<its name>`, and `<name>_0.c`, ... that
+/// share them out, to be compiled side by side.
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -119,23 +120,29 @@ void write_kernel(std::ostream &out, const Kernel &kernel) {
 } // namespace
 
 int main(int n_arguments, char **arguments) {
-    if (n_arguments != 2) {
-        std::cerr << "usage: generate <name>\n";
+    if (n_arguments != 3) {
+        std::cerr << "usage: generate <name> <parts>\n";
         return 2;
     }
     try {
         std::string name = arguments[1];
-        std::ofstream source(name + ".c"), header(name + ".h");
-        source << "#include <math.h>\n\n#include \"compiled_kernel.h\"\n\n";
+        int n_parts = std::stoi(arguments[2]);
+        std::vector<std::ofstream> parts;
+        for (int part = 0; part < n_parts; part++) {
+            parts.emplace_back(name + "_" + std::to_string(part) + ".c");
+            parts.back() << "#include <math.h>\n\n#include \"compiled_kernel.h\"\n\n";
+        }
+        std::ofstream header(name + ".h");
         header << "#pragma once\n#include \"compiled_kernel.h\"\n\n"
                << "#ifdef __cplusplus\nextern \"C\" {\n#endif\n";
-        for (const Kernel &kernel : registry()) {
-            write_kernel(source, kernel);
+        for (int next = 0; const Kernel &kernel : registry()) {
+            write_kernel(parts[next++ % n_parts], kernel);
             header << "extern const struct compiled_kernel kernel_" << kernel.name << ";\n";
         }
         header << "#ifdef __cplusplus\n}\n#endif\n";
-        source.close(), header.close();
-        if (!source || !header) throw std::runtime_error("cannot write " + name);
+        bool written = bool(header.flush());
+        for (std::ofstream &part : parts) written &= bool(part.flush());
+        if (!written) throw std::runtime_error("cannot write " + name);
     } catch (const std::exception &error) {
         std::cerr << error.what() << "\n";
         return 1;

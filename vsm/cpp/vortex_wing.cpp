@@ -1,15 +1,17 @@
 #include "vortex_wing.hpp"
 
-#include <Eigen/Geometry>
 #include <Eigen/LU>
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
+#include "circulation.hpp"
 #include "vortices.h"
 
 namespace vsm {
 namespace {
+
+constexpr double AERO_CENTRE = 0.25, CONTROL_POINT = 0.75; ///< shares of the chord
 
 const std::vector<std::string> GIVEN = {"le", "te", "inflow", "circulation"};
 const std::vector<std::string> SOLVED = {"solved.induced_vel", "solved.chord_weight",
@@ -110,14 +112,16 @@ Network wire(int n, const Tables &lift, const VortexSettings &settings) {
 
     std::map<std::string, Source> edges = {{"le_1", {"le", left}}, {"te_1", {"te", left}},
                                            {"le_2", {"le", right}}, {"te_2", {"te", right}}};
-    net.apply(kernel_panel_width, n, edges, {}, {{"width", {"width"}}});
+    net.apply(kernel_panel_width, n, edges, {{"centre_at", AERO_CENTRE}},
+              {{"width", {"width"}}});
     net.apply(kernel_chord_weight, n,
               {{"width_before", {"width", before}}, {"width", "width"},
                {"width_after", {"width", after}}},
               {{"is_first", is_first}, {"is_last", is_last}},
               {{"chord_weight", {"chord_weight"}}});
     edges.insert({"chord_weight", "chord_weight"});
-    net.apply(kernel_vortex_panel, n, edges, {},
+    net.apply(kernel_vortex_panel, n, edges,
+              {{"centre_at", AERO_CENTRE}, {"control_at", CONTROL_POINT}},
               {{"x", {"x"}}, {"y", {"y"}}, {"z", {"z"}}, {"chord", {"chord"}},
                {"aero_centre", {"aero_centre"}}, {"control_point", {"control_point"}},
                {"bound_1", {"bound_1"}}, {"bound_2", {"bound_2"}}});
@@ -152,10 +156,11 @@ Network wire(int n, const Tables &lift, const VortexSettings &settings) {
     net.apply(kernel_section_flow, n, {{"chordwise", "chordwise"}, {"normal", "normal"}}, {},
               {{"alpha", {"alpha"}}, {"speed", {"speed"}}});
     net.look_up("lift_line", "alpha", lift);
-    net.apply(kernel_circulation_balance, n,
-              {{"circulation", "circulation"}, {"speed", "speed"}, {"chord", "chord"},
-               {"alpha", "alpha"}, {"lift_line", "lift_line"}},
-              {}, {{"balance", {"balance"}}});
+    net.apply(kernel_section_circulation, n,
+              {{"speed", "speed"}, {"chord", "chord"}, {"alpha", "alpha"},
+               {"lift_line", "lift_line"}},
+              {}, {{"circulation", {"balance"}}});
+    net.copy("balance", range(n), "circulation", -1);
     net.copy("solved.induced_vel", range(n), "induced");
     net.copy("solved.chord_weight", range(n), "chord_weight");
     net.eliminate_first = {"induced.per_ring"};
@@ -171,23 +176,6 @@ Indices all_but(const Indices &stages, const Indices &without) {
 const std::vector<std::string> LOOP_READS = {"per_ring.chordwise", "per_ring.normal",
                                              "far.chordwise", "far.normal", "chord"};
 
-/// `sum` += the `per_ring` numbers of a block of panels, [ring][lane], times each ring's
-/// `circulation`.
-void add_rings(int n, const double *__restrict per_ring, const double *__restrict circulation,
-               double *__restrict sum) {
-    constexpr int APART = 8; // summed apart, to keep the processor's multipliers busy
-    for (int lane = 0; lane < LANES; lane += 4, per_ring += 4) {
-        quad sums[APART] = {};
-        int ring = 0;
-        for (; ring + APART <= n; ring += APART)
-            for (int k = 0; k < APART; k++)
-                sums[k] += circulation[ring + k] * load(per_ring + (ring + k) * LANES);
-        for (; ring < n; ring++) sums[0] += circulation[ring] * load(per_ring + ring * LANES);
-        for (int k = 1; k < APART; k++) sums[0] += sums[k];
-        store(sum + lane, load(sum + lane) + sums[0]);
-    }
-}
-
 } // namespace
 
 VortexPlan::VortexPlan(Polars given, VortexSettings settings)
@@ -196,7 +184,7 @@ VortexPlan::VortexPlan(Polars given, VortexSettings settings)
       compiled(network, network.field("circulation").offset + n_panels()),
       geometry(stages_leading_to(network, LOOP_READS)),
       response(all_but(stages_leading_to(network, SOLVED), geometry)),
-      lift(level_beyond(polars.alpha_grid, {&polars.cl})), derivative(network, GIVEN, SOLVED) {}
+      derivative(network, GIVEN, SOLVED) {}
 
 VortexWing::VortexWing(std::shared_ptr<const VortexPlan> plan)
     : plan(std::move(plan)), circulation(VectorXd::Zero(this->plan->n_panels())),
@@ -219,48 +207,29 @@ void VortexWing::solve(const WingFlow &flow) {
     plan->compiled.run(plan->geometry, values.data());
 
     auto at = [&](const char *field) { return values.data() + net.field(field).offset; };
-    const double *ring_x = at("per_ring.chordwise"), *ring_z = at("per_ring.normal");
-    const double *far_x = at("far.chordwise"), *far_z = at("far.normal"), *chord = at("chord");
-    Numbers gamma(circulation.begin(), circulation.end()), balance(plan->n_wide());
-    gamma.resize(plan->n_wide());
-    double worst = INFINITY, largest = 0;
-    for (int iteration = 0; !(worst < settings.rtol * std::max(largest, 1e-3)); iteration++) {
-        if (iteration == settings.max_iterations)
-            throw std::runtime_error("the circulation did not converge in "
-                                     + std::to_string(iteration) + " iterations");
-        for (int first = 0; first < n; first += LANES) {
-            alignas(64) double components[2 * LANES], flowing[2 * LANES], in[6 * LANES];
-            std::copy_n(far_x + first, LANES, components);
-            std::copy_n(far_z + first, LANES, components + LANES);
-            add_rings(n, ring_x + long(first) * n, gamma.data(), components);
-            add_rings(n, ring_z + long(first) * n, gamma.data(), components + LANES);
-            kernel_section_flow.values(components, nullptr, flowing);
-            const double *alpha = flowing, *speed = flowing + LANES;
-            std::copy_n(gamma.data() + first, LANES, in);
-            std::copy_n(speed, LANES, in + LANES);
-            std::copy_n(chord + first, LANES, in + 2 * LANES);
-            std::copy_n(alpha, LANES, in + 3 * LANES);
-            for (int lane = 0; lane < LANES; lane++) {
-                const double *line =
-                    plan->lift.lines_at(std::min(first + lane, n - 1), alpha[lane]);
-                in[4 * LANES + lane] = line[0];
-                in[5 * LANES + lane] = line[1];
-            }
-            kernel_circulation_balance.values(in, nullptr, balance.data() + first);
-        }
-        double total = 0; ///< not finite where any balance is not
-        worst = largest = 0;
-        #pragma omp simd reduction(max : worst, largest) reduction(+ : total)
-        for (int i = 0; i < n; i++) {
-            gamma[i] += settings.relaxation * balance[i];
-            double change = std::fabs(balance[i]), size = std::fabs(gamma[i]);
-            worst = change > worst ? change : worst;
-            largest = size > largest ? size : largest;
-            total += balance[i];
-        }
-        if (!std::isfinite(total))
-            throw std::runtime_error("the circulation is not finite in this flow");
-    }
+    WingInFlow wing{n, at("per_ring.chordwise"), at("per_ring.normal"), at("far.chordwise"),
+                    at("far.normal"), at("chord"), at("width"), {}};
+    const Polars &polars = plan->polars;
+    for (int i = 0; i < n; i++)
+        wing.polars.push_back({int(polars.alpha_grid.size()), n, polars.alpha_grid.data(),
+                               {&polars.cl(i, 0), &polars.cd(i, 0), &polars.cm(i, 0)}});
+    CirculationSettings loop;
+    vsm_default_circulation_settings(&loop);
+    loop.max_iterations = settings.max_iterations;
+    loop.tolerance = settings.rtol;
+    loop.smallest_circulation = 1e-3;
+    loop.unrelaxed = 1;
+    loop.relaxation = settings.relaxation;
+    loop.damped = 0;
+    PanelFlow panels(n);
+    Numbers gamma(circulation.begin(), circulation.end());
+    gamma.resize(panels.target.size());
+    CirculationReport report = vsm::solve(wing, loop, gamma.data(), panels);
+    if (!report.converged)
+        throw std::runtime_error(report.iterations == settings.max_iterations
+                                     ? "the circulation did not converge in "
+                                           + std::to_string(report.iterations) + " iterations"
+                                     : "the circulation is not finite in this flow");
     circulation = Eigen::Map<VectorXd>(gamma.data(), n);
     net.field("circulation").write(circulation.transpose(), values.data());
     plan->compiled.run(plan->response, values.data());
@@ -277,137 +246,6 @@ MatrixXd VortexWing::sensitivity() {
         -all.bottomRightCorner(n, n).partialPivLu().solve(all.bottomLeftCorner(n, n_given));
     return all.topLeftCorner(n_solved, n_given)
            + all.topRightCorner(n_solved, n) * circulation_response;
-}
-
-namespace {
-
-/// Shares of the bound vorticity over the chord of a thin airfoil, and where each lies.
-struct ThinAirfoil {
-    static constexpr int STRIPS = 24;
-    std::vector<double> chordwise, weight;
-
-    ThinAirfoil() {
-        double total = 0;
-        for (int k = 0; k < STRIPS; k++) {
-            double phi = (k + 0.5) * (M_PI / 2) / STRIPS;
-            chordwise.push_back(std::pow(std::sin(phi), 2));
-            weight.push_back(std::pow(std::cos(phi), 2));
-            total += weight.back();
-        }
-        for (double &share : weight) share /= total;
-    }
-};
-
-/// Add to the wing's network the forces on its panels and on the legs between them.
-///
-/// The drag of a panel acts along the flow at its quarter chord, which sees the trailed
-/// system, corrected for what a curved or swept bound vortex adds to it.
-Network wire_loads(const VortexPlan &plan, double rho) {
-    Network net = plan.network;
-    int n = plan.n_panels();
-    const Polars &polars = plan.polars;
-    for (const char *vector : {"quarter_flow", "force", "moment"}) net.add_field(vector, 3, n);
-    for (const char *vector : {"leg", "leg_point", "leg_flow", "leg_force"})
-        net.add_field(vector, 3, n + 1);
-    net.add_field("arc", 1, n + 1);
-    net.add_field("net_circulation", 1, n + 1);
-    net.add_field("polar_lines", 6, n);
-
-    Combination cumulative;
-    for (int i = 0; i < n; i++)
-        for (int section = i + 1; section <= n; section++) cumulative.push_back({i, section, 1});
-    net.combine("arc", "width", cumulative);
-    add_induced(net, "quarter", kernel_trailed_velocity, "aero_centre", n, n, {});
-    ThinAirfoil airfoil;
-    Indices point, ring, pair;
-    std::vector<double> chordwise, weight;
-    for (int i = 0; i < n; i++)
-        for (int j = 0; j < n; j++)
-            for (int strip = 0; strip < ThinAirfoil::STRIPS; strip++) {
-                point.push_back(i), ring.push_back(j), pair.push_back(Pairs::index(i, j, n));
-                chordwise.push_back(airfoil.chordwise[strip]);
-                weight.push_back(airfoil.weight[strip]);
-            }
-    auto next = [](Indices sections) {
-        for (int &section : sections) section++;
-        return sections;
-    };
-    net.apply(kernel_unrolled_difference, point.size(),
-              {{"point", {"aero_centre", point}}, {"x", {"x", point}}, {"y", {"y", point}},
-               {"arc_own_1", {"arc", point}}, {"arc_own_2", {"arc", next(point)}},
-               {"arc_1", {"arc", ring}}, {"arc_2", {"arc", next(ring)}},
-               {"chord", {"chord", ring}}, {"bound_1", {"bound_1", ring}},
-               {"bound_2", {"bound_2", ring}}, {"te_1", {"te", ring}},
-               {"te_2", {"te", next(ring)}}, {"speed", {"wake_speed", point}}},
-              {{"core_fraction", plan.settings.core_fraction}, {"chordwise", chordwise},
-               {"weight", weight}},
-              {{"velocity", {{"quarter.per_ring", pair}}}});
-    sum_rings(net, "quarter", n, n);
-    net.copy("quarter_flow", range(n), "inflow");
-    net.copy("quarter_flow", range(n), "quarter");
-    net.look_up("polar_lines", "alpha",
-                level_beyond(polars.alpha_grid, {&polars.cl, &polars.cd, &polars.cm}));
-    net.apply(kernel_section_forces, n,
-              {{"flow", "quarter_flow"}, {"speed", "speed"}, {"alpha", "alpha"},
-               {"polar_lines", "polar_lines"}, {"chord", "chord"}, {"width", "width"},
-               {"x", "x"}, {"y", "y"}, {"z", "z"}},
-              {{"rho", rho}}, {{"force", {"force"}}, {"moment", {"moment"}}});
-
-    net.apply(kernel_leg_point, n + 1, {{"le", "le"}, {"te", "te"}}, {},
-              {{"leg", {"leg"}}, {"point", {"leg_point"}}});
-    add_induced(net, "at_leg", kernel_ring_velocity, "leg_point", n + 1, n,
-                {{"core_fraction", plan.settings.core_fraction}});
-    sum_rings(net, "at_leg", n + 1, n);
-    net.copy("leg_flow", range(n + 1), "at_leg");
-    Combination neighbours, bound;
-    for (int section = 0; section <= n; section++) {
-        neighbours.push_back({std::max(section - 1, 0), section, 0.5});
-        neighbours.push_back({std::min(section, n - 1), section, 0.5});
-        if (section < n) bound.push_back({section, section, 1});
-        if (section > 0) bound.push_back({section - 1, section, -1});
-    }
-    net.combine("leg_flow", "inflow", neighbours);
-    net.combine("net_circulation", "circulation", bound);
-    net.apply(kernel_leg_force, n + 1,
-              {{"net_circulation", "net_circulation"}, {"velocity", "leg_flow"}, {"leg", "leg"}},
-              {{"rho", rho}}, {{"force", {"leg_force"}}});
-    return net;
-}
-
-} // namespace
-
-WingCoefficients coefficients(const VortexWing &wing, const WingFlow &flow, double rho,
-                              const Vector3d &reference_point, double area,
-                              const Vector3d &spanwise) {
-    Network net = wire_loads(*wing.plan, rho);
-    CompiledNetwork compiled(net, net.field("circulation").offset + wing.plan->n_panels());
-    Numbers values = compiled.values();
-    net.field("le").write(flow.le, values.data());
-    net.field("te").write(flow.te, values.data());
-    net.field("inflow").write(flow.inflow, values.data());
-    net.field("circulation").write(wing.circulation.transpose(), values.data());
-    compiled.run(stages_leading_to(net, {"force", "moment", "leg_force", "leg_point"}),
-                 values.data());
-    auto read = [&](const char *field) { return net.field(field).read(values.data()); };
-    MatrixXd force = read("force"), centre = read("aero_centre");
-    MatrixXd leg_force = read("leg_force"), leg_point = read("leg_point");
-    Vector3d total = force.rowwise().sum() + leg_force.rowwise().sum();
-    Vector3d moment = read("moment").rowwise().sum();
-    auto add_moments = [&](const MatrixXd &points, const MatrixXd &forces) {
-        for (int k = 0; k < points.cols(); k++) {
-            Vector3d arm = points.col(k) - reference_point, acting = forces.col(k);
-            moment += arm.cross(acting);
-        }
-    };
-    add_moments(centre, force);
-    add_moments(leg_point, leg_force);
-    Vector3d inflow = flow.inflow.col(0), drag_dir = inflow.normalized();
-    Vector3d lift_dir = inflow.cross(spanwise).normalized();
-    double load = 0.5 * rho * inflow.squaredNorm() * area;
-    return {.lift = total.dot(lift_dir) / load,
-            .drag = total.dot(drag_dir) / load,
-            .side = total.dot(lift_dir.cross(drag_dir)) / load,
-            .moment = moment / (load * read("chord").maxCoeff())};
 }
 
 } // namespace vsm

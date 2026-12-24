@@ -14,8 +14,6 @@ using casadi::SX;
 
 constexpr double OSEEN = 1.25643;
 constexpr double AIR_VISCOSITY = 1.48e-5; // [m^2/s] kinematic, sets the wake's viscous core
-constexpr double AERO_CENTRE = 0.25;      // chord fraction of the bound vortex
-constexpr double CONTROL_POINT = 0.75;    // chord fraction where the circulation is solved
 constexpr double TINY = 1e-300;           // keeps a division by a zero distance finite
 
 inline SX norm(const SX &v) { return sqrt(sumsqr(v)); }
@@ -105,35 +103,36 @@ inline SX section_self_induction(const SX &point, const SX &bound_1, const SX &b
     return axis_x_r / (2 * casadi::pi * sumsqr(axis_x_r));
 }
 
-/// The point at `fraction` of the chord from the leading to the trailing edge.
-inline SX on_chord(const SX &le, const SX &te, double fraction) {
-    return (1 - fraction) * le + fraction * te;
+/// The point at `fraction` of the way from `start` to `end`.
+inline SX between(const SX &start, const SX &end, const SX &fraction) {
+    return (1 - fraction) * start + fraction * end;
 }
 
-/// Width [m] of the panel between sections 1 and 2, along its bound vortex.
-inline SX panel_width(const SX &le_1, const SX &te_1, const SX &le_2, const SX &te_2) {
-    return norm(on_chord(le_1, te_1, AERO_CENTRE) - on_chord(le_2, te_2, AERO_CENTRE));
+/// Width [m] of the panel between sections 1 and 2, along its bound vortex at the share
+/// `aero_centre` of the chord.
+inline SX panel_width(const SX &le_1, const SX &te_1, const SX &le_2, const SX &te_2,
+                      const SX &aero_centre) {
+    return norm(between(le_1, te_1, aero_centre) - between(le_2, te_2, aero_centre));
 }
 
 /// Axes, chord [m], aerodynamic centre, control point and bound vortex ends of the panel
-/// between sections 1 and 2; `chord_weight` is section 1's share of the panel's chord line.
+/// between sections 1 and 2; `chord_weight` is section 1's share of the panel's chord line and
+/// `centre_at` and `control_at` are the shares of the chord the two points lie at.
 struct PanelGeometry {
     SX x, y, z, chord, aero_centre, control_point, bound_1, bound_2;
 
     PanelGeometry(const SX &le_1, const SX &te_1, const SX &le_2, const SX &te_2,
-                  const SX &chord_weight) {
-        bound_1 = on_chord(le_1, te_1, AERO_CENTRE);
-        bound_2 = on_chord(le_2, te_2, AERO_CENTRE);
-        y = (bound_1 - bound_2) / panel_width(le_1, te_1, le_2, te_2);
-        auto shared = [&](const SX &one, const SX &two) {
-            return chord_weight * one + (1 - chord_weight) * two;
-        };
-        SX le = shared(le_1, le_2), te = shared(te_1, te_2), chord_line = across(te - le, y);
+                  const SX &chord_weight, const SX &centre_at, const SX &control_at) {
+        bound_1 = between(le_1, te_1, centre_at);
+        bound_2 = between(le_2, te_2, centre_at);
+        y = (bound_1 - bound_2) / panel_width(le_1, te_1, le_2, te_2, centre_at);
+        SX le = between(le_2, le_1, chord_weight), te = between(te_2, te_1, chord_weight);
+        SX chord_line = across(te - le, y);
         x = chord_line / norm(chord_line);
         z = cross(x, y);
         chord = 0.5 * (norm(across(te_1 - le_1, y)) + norm(across(te_2 - le_2, y)));
-        aero_centre = on_chord(le, te, AERO_CENTRE);
-        control_point = on_chord(le, te, CONTROL_POINT);
+        aero_centre = between(le, te, centre_at);
+        control_point = between(le, te, control_at);
     }
 };
 
@@ -157,17 +156,33 @@ inline SX section_circulation(const SX &speed, const SX &chord, const SX &cl) {
     return 0.5 * speed * chord * cl;
 }
 
-/// Force [N] and pitching moment [N m] of a panel: magnitudes at the polar's `cl`, `cd`, `cm`
-/// and the section `speed`, drag along the section-plane part of `flow`, lift across it.
-inline std::array<SX, 2> section_forces(const SX &flow, const SX &speed, const SX &cl,
-                                        const SX &cd, const SX &cm, const SX &chord,
-                                        const SX &width, const SX &x, const SX &y, const SX &z,
-                                        const SX &rho) {
-    SX in_plane = dot(flow, x) * x + dot(flow, z) * z, drag = in_plane / norm(in_plane);
-    SX lift = cross(drag, y);
-    lift = lift / norm(lift);
-    SX load = 0.5 * rho * sq(speed) * chord * width;
-    return {load * (cl * lift + cd * drag), load * chord * cm * y};
+/// What a flow along the span adds to a section's friction, as coefficients of drag along the
+/// section's flow and of force along `y` (Gaunaa et al. 2024, doi 10.1088/1742-6596/2767/2/022068):
+/// `speed` is that across the span and `along_span` the velocity along it [m/s], `viscosity`
+/// the dynamic one of air [Pa s].
+inline std::array<SX, 2> spanwise_friction(const SX &speed, const SX &along_span,
+                                           const SX &chord, const SX &rho, const SX &viscosity) {
+    SX plate = 0.062 * pow(rho * speed * chord / viscosity, -1.0 / 7);
+    SX skew = pow(sqrt(sq(speed) + sq(along_span)) / speed, 5.0 / 7);
+    return {plate * (skew - 1), plate * along_span / speed * skew};
+}
+
+/// Change of a thin section's quarter-chord moment coefficient where it pitches nose up at
+/// `pitch_rate` [rad/s] in a flow of `speed` [m/s].
+inline SX pitching_moment(const SX &pitch_rate, const SX &chord, const SX &speed) {
+    return -casadi::pi / 4 * pitch_rate * chord / (2 * speed);
+}
+
+/// Force [N] and pitching moment [N m] of a panel from its coefficients at `speed` [m/s], the
+/// drag at the angle `direction` [rad] to the chord and the lift square to it and the span.
+inline std::array<SX, 2> section_loads(const SX &direction, const SX &speed, const SX &lift,
+                                       const SX &drag, const SX &side, const SX &moment,
+                                       const SX &chord, const SX &width, const SX &x,
+                                       const SX &y, const SX &z, const SX &rho) {
+    SX along = cos(direction) * x + sin(direction) * z;
+    SX across_flow = cross(along, y), load = 0.5 * rho * sq(speed) * chord * width;
+    return {load * (lift * across_flow / norm(across_flow) + drag * along + side * y),
+            load * chord * moment * y};
 }
 
 /// Kutta-Joukowski force [N] on a section's leg from bound vortex to trailing edge.

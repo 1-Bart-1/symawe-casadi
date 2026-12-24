@@ -17,9 +17,10 @@ Corners corners_of(const Symbols &q) {
 const Define panel_width_kernel{{
     "panel_width",
     {{"le_1", 3}, {"te_1", 3}, {"le_2", 3}, {"te_2", 3}},
-    {},
+    {{"centre_at"}},
     [](const Symbols &q) -> std::vector<Output> {
-        return {{"width", panel_width(q["le_1"], q["te_1"], q["le_2"], q["te_2"])}};
+        return {{"width", panel_width(q["le_1"], q["te_1"], q["le_2"], q["te_2"],
+                                      q["centre_at"])}};
     }}};
 
 const Define chord_weight_kernel{{
@@ -34,9 +35,10 @@ const Define chord_weight_kernel{{
 const Define vortex_panel{{
     "vortex_panel",
     {{"le_1", 3}, {"te_1", 3}, {"le_2", 3}, {"te_2", 3}, {"chord_weight"}},
-    {},
+    {{"centre_at"}, {"control_at"}},
     [](const Symbols &q) -> std::vector<Output> {
-        PanelGeometry panel(q["le_1"], q["te_1"], q["le_2"], q["te_2"], q["chord_weight"]);
+        PanelGeometry panel(q["le_1"], q["te_1"], q["le_2"], q["te_2"], q["chord_weight"],
+                            q["centre_at"], q["control_at"]);
         return {{"x", panel.x}, {"y", panel.y}, {"z", panel.z}, {"chord", panel.chord},
                 {"aero_centre", panel.aero_centre}, {"control_point", panel.control_point},
                 {"bound_1", panel.bound_1}, {"bound_2", panel.bound_2}};
@@ -63,8 +65,28 @@ const Define trailed_velocity{{
     [](const Symbols &q) -> std::vector<Output> {
         return {{"velocity",
                  trailed_system(q["point"], corners_of(q), q["wake_dir"], q["speed"])}};
-    },
-    Derivatives::NEVER_TAKEN}};
+    }}};
+
+/// The three vortices a ring is made of, each on its own.
+const std::vector<Quantity> FILAMENT = {{"point", 3}, {"start", 3}, {"end", 3}, {"shape"}};
+
+const Define bound_velocity{{
+    "bound_velocity", FILAMENT, {},
+    [](const Symbols &q) -> std::vector<Output> {
+        return {{"velocity", bound_filament(q["point"], q["start"], q["end"], q["shape"])}};
+    }}};
+
+const Define leg_velocity{{
+    "leg_velocity", FILAMENT, {},
+    [](const Symbols &q) -> std::vector<Output> {
+        return {{"velocity", trailing_filament(q["point"], q["start"], q["end"], q["shape"])}};
+    }}};
+
+const Define wake_velocity{{
+    "wake_velocity", FILAMENT, {},
+    [](const Symbols &q) -> std::vector<Output> {
+        return {{"velocity", wake_filament(q["point"], q["start"], q["end"], q["shape"], 1)}};
+    }}};
 
 const Define self_induction{{
     "self_induction",
@@ -99,74 +121,78 @@ const Define section_flow_kernel{{
         return {{"alpha", alpha}, {"speed", speed}};
     }}};
 
-const Define circulation_balance{{
-    "circulation_balance",
-    {{"circulation"}, {"speed"}, {"chord"}, {"alpha"}, {"lift_line", 2}},
+const Define section_circulation_kernel{{
+    "section_circulation",
+    {{"speed"}, {"chord"}, {"alpha"}, {"lift_line", 2}},
     {},
     [](const Symbols &q) -> std::vector<Output> {
         SX cl = q["lift_line"](0) + q["lift_line"](1) * q["alpha"];
-        return {{"balance",
-                 section_circulation(q["speed"], q["chord"], cl) - q["circulation"]}};
+        return {{"circulation", section_circulation(q["speed"], q["chord"], cl)}};
     }}};
 
-/// What a curved or swept bound vortex adds to the quarter-chord velocity of the trailed
-/// system: at the aerodynamic centre `point` of one panel, the actual horseshoe of another
-/// less the one of the wing unrolled onto the first panel's tangent `y`, with the bound
-/// vorticity at the share `chordwise` of the chord, `weight` of the whole. `arc_*` is the arc
-/// length along the span of the ends of the panel seen from (`own`) and of the ring's.
-const Define unrolled_difference{{
-    "unrolled_difference",
+/// The ring of a panel on the wing unrolled onto the tangent `y` of the panel at `point`.
+/// `arc_*` is the arc length along the span of the ends of that panel (`own`) and the ring's.
+const Define unrolled_ring{{
+    "unrolled_ring",
     {{"point", 3}, {"x", 3}, {"y", 3}, {"arc_own_1"}, {"arc_own_2"}, {"arc_1"}, {"arc_2"},
-     {"chord"}, {"bound_1", 3}, {"bound_2", 3}, {"te_1", 3}, {"te_2", 3}, {"speed"}},
-    {{"core_fraction"}, {"chordwise"}, {"weight"}},
+     {"chord"}},
+    {{"centre_at"}},
     [](const Symbols &q) -> std::vector<Output> {
-        SX point = q["point"], middle = 0.5 * (q["arc_own_1"] + q["arc_own_2"]);
-        SX leg = (1 - AERO_CENTRE) * q["chord"] * q["x"];
-        SX along = (q["chordwise"] - AERO_CENTRE) / (1 - AERO_CENTRE);
-        auto velocity = [&](const Corners &ring) {
-            SX strip_1 = ring.bound_1 + along * (ring.te_1 - ring.bound_1);
-            SX strip_2 = ring.bound_2 + along * (ring.te_2 - ring.bound_2);
-            auto leg_velocity = [&](const SX &start, const SX &end) {
-                return trailing_filament(point, start, end, q["speed"]);
-            };
-            return bound_filament(point, strip_2, strip_1, q["core_fraction"])
-                   + leg_velocity(strip_1, ring.te_1) + leg_velocity(ring.te_2, strip_2)
-                   - leg_velocity(ring.bound_1, ring.te_1)
-                   - leg_velocity(ring.te_2, ring.bound_2);
+        SX middle = 0.5 * (q["arc_own_1"] + q["arc_own_2"]);
+        SX leg = (1 - q["centre_at"]) * q["chord"] * q["x"];
+        SX bound_1 = q["point"] - (q["arc_1"] - middle) * q["y"];
+        SX bound_2 = q["point"] - (q["arc_2"] - middle) * q["y"];
+        return {{"bound_1", bound_1}, {"bound_2", bound_2}, {"te_1", bound_1 + leg},
+                {"te_2", bound_2 + leg}};
+    }}};
+
+/// What a ring induces with its bound vorticity at the share `chordwise` of the chord, less
+/// what its legs do where they are.
+const Define spread_ring{{
+    "spread_ring",
+    {{"point", 3}, {"bound_1", 3}, {"bound_2", 3}, {"te_1", 3}, {"te_2", 3}, {"speed"}},
+    {{"core_fraction"}, {"centre_at"}, {"chordwise"}},
+    [](const Symbols &q) -> std::vector<Output> {
+        SX along = (q["chordwise"] - q["centre_at"]) / (1 - q["centre_at"]);
+        SX strip_1 = between(q["bound_1"], q["te_1"], along);
+        SX strip_2 = between(q["bound_2"], q["te_2"], along);
+        auto leg = [&](const SX &start, const SX &end) {
+            return trailing_filament(q["point"], start, end, q["speed"]);
         };
-        SX flat_1 = point - (q["arc_1"] - middle) * q["y"];
-        SX flat_2 = point - (q["arc_2"] - middle) * q["y"];
-        return {{"velocity", q["weight"] * (velocity(corners_of(q))
-                                            - velocity({flat_1, flat_2, flat_1 + leg,
-                                                        flat_2 + leg}))}};
-    },
-    Derivatives::NEVER_TAKEN}};
+        return {{"velocity", bound_filament(q["point"], strip_2, strip_1, q["core_fraction"])
+                                 + leg(strip_1, q["te_1"]) + leg(q["te_2"], strip_2)
+                                 - leg(q["bound_1"], q["te_1"]) - leg(q["te_2"], q["bound_2"])}};
+    }}};
 
-const Define section_forces_kernel{{
-    "section_forces",
-    {{"flow", 3}, {"speed"}, {"alpha"}, {"polar_lines", 6}, {"chord"}, {"width"}, {"x", 3},
-     {"y", 3}, {"z", 3}},
-    {{"rho"}},
+const Define section_loads_kernel{{
+    "section_loads",
+    {{"direction"}, {"speed"}, {"cl"}, {"cd"}, {"cm"}, {"velocity", 3}, {"pitch_rate"},
+     {"chord"}, {"width"}, {"x", 3}, {"y", 3}, {"z", 3}},
+    {{"rho"}, {"viscosity"}, {"with_friction"}, {"with_pitching"}},
     [](const Symbols &q) -> std::vector<Output> {
-        SX lines = q["polar_lines"];
-        auto coefficient = [&](int k) { return lines(2 * k) + lines(2 * k + 1) * q["alpha"]; };
-        auto [force, moment] = section_forces(q["flow"], q["speed"], coefficient(0),
-                                              coefficient(1), coefficient(2), q["chord"],
-                                              q["width"], q["x"], q["y"], q["z"], q["rho"]);
-        return {{"force", force}, {"moment", moment}};
-    },
-    Derivatives::NEVER_TAKEN}};
+        SX speed = q["speed"], chord = q["chord"];
+        auto [friction_drag, friction_span] = spanwise_friction(
+            speed, dot(q["velocity"], q["y"]), chord, q["rho"], q["viscosity"]);
+        SX drag = if_else(q["with_friction"], friction_drag, 0);
+        SX span = if_else(q["with_friction"], friction_span, 0);
+        SX cm = q["cm"] + if_else(q["with_pitching"],
+                                  pitching_moment(q["pitch_rate"], chord, speed), 0);
+        auto [force, moment] = section_loads(q["direction"], speed, q["cl"], q["cd"] + drag, span,
+                                             cm, chord, q["width"], q["x"], q["y"], q["z"],
+                                             q["rho"]);
+        return {{"cm_flown", cm}, {"friction_drag", drag}, {"friction_span", span},
+                {"force", force}, {"moment", moment}};
+    }}};
 
-/// Where the force on a section's leg from bound vortex to trailing edge acts.
-const Define leg_point{{
-    "leg_point",
-    {{"le", 3}, {"te", 3}},
-    {},
+/// A leg from bound vortex to trailing edge and the point at the share `along` of it.
+const Define leg{{
+    "leg",
+    {{"bound", 3}, {"te", 3}},
+    {{"along"}},
     [](const Symbols &q) -> std::vector<Output> {
-        SX bound = on_chord(q["le"], q["te"], AERO_CENTRE);
-        return {{"leg", q["te"] - bound}, {"point", on_chord(q["le"], q["te"], CONTROL_POINT)}};
-    },
-    Derivatives::NEVER_TAKEN}};
+        return {{"leg", q["te"] - q["bound"]},
+                {"point", between(q["bound"], q["te"], q["along"])}};
+    }}};
 
 const Define leg_force{{
     "leg_force",
@@ -175,6 +201,37 @@ const Define leg_force{{
     [](const Symbols &q) -> std::vector<Output> {
         return {{"force", trailed_force(q["rho"], q["net_circulation"], q["velocity"],
                                         q["leg"])}};
+    }}};
+
+const Define twisted_edge{{
+    "twisted_edge",
+    {{"le", 3}, {"te", 3}, {"before", 3}, {"after", 3}, {"angle"}},
+    {{"is_first"}, {"is_last"}},
+    [](const Symbols &q) -> std::vector<Output> {
+        auto unit = [](const SX &v) { return v / norm(v); };
+        SX from_before = if_else(q["is_first"], SX::zeros(3), unit(q["before"] - q["le"]));
+        SX to_after = if_else(q["is_last"], SX::zeros(3), unit(q["le"] - q["after"]));
+        SX axis = unit(from_before + to_after), chord = q["te"] - q["le"];
+        return {{"te", q["le"] + cos(q["angle"]) * chord - sin(q["angle"]) * cross(chord, axis)
+                           + (1 - cos(q["angle"])) * dot(axis, chord) * axis}};
+    }}};
+
+/// Force on a cable, its drag coefficients those of a cylinder across the flow, `cd`, and
+/// along it, `cf`.
+const Define cable_force{{
+    "cable_force",
+    {{"end_1", 3}, {"end_2", 3}, {"diameter"}, {"inflow", 3}},
+    {{"cd"}, {"cf"}, {"rho"}},
+    [](const Symbols &q) -> std::vector<Output> {
+        SX cable = q["end_2"] - q["end_1"], length = norm(cable), along = cable / length;
+        SX speed = norm(q["inflow"]), drag_dir = q["inflow"] / speed;
+        SX cosine = dot(drag_dir, along), sine = sqrt(fmax(1 - sq(cosine), 0));
+        SX friction = casadi::pi * q["cf"];
+        // coefficients on the cylinder's frontal area, lift away from the upwind end
+        SX drag = q["cd"] * sine * sine * sine + friction * cosine * cosine * cosine;
+        SX lift = q["cd"] * sq(sine) * cosine - friction * sine * sq(cosine);
+        return {{"force", 0.5 * q["rho"] * sq(speed) * length * q["diameter"]
+                              * (drag * drag_dir - lift * across(along, drag_dir))}};
     },
     Derivatives::NEVER_TAKEN}};
 
