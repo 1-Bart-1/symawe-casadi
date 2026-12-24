@@ -20,8 +20,7 @@
 /// density `rho`, the angle of attack `alpha` [rad] and the lines `polar_lines` of the
 /// library's polars there, each coefficient's value at zero and its slope; `deficiency` [rad]
 /// and `inflow_gap` [m/s] where the wing lags or its flow curves; as constant the wing's
-/// `force_scale`. Its own numbers are the wing's, one for all its
-/// panels.
+/// `force_scale`. Its own numbers are the wing's, one for all its panels.
 #include "components.hpp"
 #include "kernel.hpp"
 
