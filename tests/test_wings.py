@@ -263,3 +263,57 @@ def test_a_body_is_damped_against_the_wing_it_names():
                                        rtol=1e-9, atol=1e-9)
             rates[wing, field] = whole.part(rate, field)
     assert np.abs(rates["wing", "x.body_vel"] - rates["wing_b", "x.body_vel"]).max() > 0.1
+
+
+def v3_on(end, elevation=None):
+    """The V3 kite of the logged run on a braked `winch`, or its tether's end `fixed` with no
+    winch in the system, and its conditions; with an `elevation` [deg] it is raised to that."""
+    blocks, _ = v3_kites()
+    conditions = json.loads(read_text(run_file(RUN, "v3_conditions.json")))
+    settings = load(read_text(run_file(RUN, "v3_settings.yml")))
+    if elevation is not None:
+        settings["initial"] = {**settings.get("initial", {}), "elevations": [elevation]}
+    if end == "fixed":
+        assert all(point["fixed"] for point in blocks["points"]
+                   if point["name"] == blocks["winches"][0]["winch_point"])
+        blocks = {**blocks, "winches": []}
+        del conditions["winch_brake"]
+    system = System(json.dumps(structure_of(**blocks)), json.dumps(settings),
+                    json.dumps(conditions))
+    return Model(system, V3_VSM)
+
+
+def test_a_kite_on_a_fixed_tether_end_flies_as_on_a_braked_winch():
+    flight = read_flight(RUN)
+    winched, fixed = v3_on("winch"), v3_on("fixed")
+    assert len(fixed.system.winches) == 0 and fixed.shape("x.winch_vel")[0] == 0
+    start = {key: flight[key][250] for key in ("pos", "vel", "pulley_len", "pulley_vel")}
+    start["pos"], start["vel"] = (start[key][winched.free_points] for key in ("pos", "vel"))
+    fields = ["elevation", "azimuth", "heading", "course", "angle_of_attack", "aero_force_b",
+              "tether_force", "stretched_length"]
+    flown = []
+    start["tether_len"] = flight["tether_len"][250]
+    for model, more in ((winched, {"winch_vel": 0.0}), (fixed, {})):
+        p = model.parameters(rest_length=flight["rest_length"][250])
+        model.start(model.state(**start, **more), 1e-9, 1e-9)
+        for _ in range(10):
+            x = model.step(p, 0.05)
+        flown.append((model.part(x, "x.pos"), model.evaluate(x, p, *fields)))
+    np.testing.assert_allclose(flown[1][0], flown[0][0], rtol=1e-7, atol=1e-7)
+    for field in fields:
+        np.testing.assert_allclose(flown[1][1][field], flown[0][1][field], rtol=1e-6, atol=1e-7,
+                                   err_msg=field)
+    assert 0.3 < flown[1][1]["elevation"].item() < 1.5
+
+
+def test_a_kite_on_a_fixed_tether_end_is_raised_and_held_about_that_end():
+    winched, fixed = v3_on("winch", 60.0), v3_on("fixed", 60.0)
+    np.testing.assert_allclose(fixed.state()[:fixed.shape("x.pos")[0] * 3],
+                               winched.part(winched.state(), "x.pos").ravel(), atol=1e-12)
+    out = fixed.evaluate(fixed.state(), fixed.parameters(), "elevation")
+    assert np.degrees(out["elevation"].item()) == pytest.approx(60.0, abs=1e-6)
+    found = [model.find_equilibrium(model.state(), model.parameters(), rtol=1e-9)
+             for model in (winched, fixed)]
+    assert found[0][1].converged and found[1][1].converged
+    np.testing.assert_allclose(fixed.part(found[1][0], "x.pos"),
+                               winched.part(found[0][0], "x.pos"), atol=1e-6)

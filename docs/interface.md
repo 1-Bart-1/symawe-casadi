@@ -188,7 +188,7 @@ solver:
   rel_tol: 1.0e-6
 initial: # what is left out stays as the structure has it
   l_tethers: [250.0] # length the tethers of each winch are placed at [m]
-  elevations: [70.0] # of the kite, seen from its winch [deg]
+  elevations: [70.0] # of the kite, seen from its winch or its fixed tether end [deg]
   v_reel_outs: [0.0] # of each winch [m/s]
   depowers: [25.0] # [%], for segments with depower_lengths
 environment:

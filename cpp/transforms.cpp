@@ -255,20 +255,22 @@ void place(KiteSystem &system, const std::vector<Transform> &transforms) {
 }
 
 void raise(KiteSystem &system, double elevation) {
-    if (system.winches.empty())
-        throw std::invalid_argument("an initial elevation needs a winch, from where it is seen");
-    const Winch &winch = system.winches[0];
+    int base = system.wings.empty() ? -1 : system.wings[0].base_point;
+    if (base < 0 && !system.winches.empty()) base = system.winches[0].point;
+    if (base < 0)
+        throw std::invalid_argument("an initial elevation needs a winch or a fixed point that "
+                                    "the wing's lines lead to, from where it is seen");
     Transform transform{.name = "elevation",
                         .elevation = elevation,
-                        .base_point = winch.point,
+                        .base_point = base,
                         .heads = false,
                         .bodies = range(system.bodies.size())};
     if (!system.wings.empty()) {
         transform.object = system.wings[0].origin; // none for a rigid wing, its body
         transform.body = system.wings[0].body;
     } else {
-        const Tether &tether = system.tethers[winch.tethers[0]];
-        transform.object = {{tether.start == winch.point ? tether.end : tether.start, 1.0}};
+        const Tether &tether = system.tethers[system.winches[0].tethers[0]];
+        transform.object = {{tether.start == base ? tether.end : tether.start, 1.0}};
     }
     for (size_t k = 0; k < system.points.size(); k++)
         if (!system.points[k].fixed) transform.points.push_back(k);
