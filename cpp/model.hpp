@@ -207,7 +207,7 @@ private:
     void solve_at(const Snapshot &from, double *solved);
     void take(const double *solved);
     void take_lagged();
-    Solver &own_solver(bool threaded);
+    Solver &own_solver();
     /// Where everything is and how it moves in the state `x`.
     Pose pose_at(const VectorXd &x);
     void check_state(const VectorXd &x) const;

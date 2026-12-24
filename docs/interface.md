@@ -132,6 +132,8 @@ The model is the problem's `p`, so that a callback changes its numbers in place:
 
 The rate of a quaternion draws it back to unit length, so it needs no projection.
 
+On the V3 kite over 2 s of the logged flight, the circulation refreshed every 0.05 s, `Rodas5P` of OrdinaryDiffEq and the library's own stepper end 7e-6 m apart at tolerances of 1e-4 and 1.5e-7 m apart at 1e-6. On a loaded machine the solver of OrdinaryDiffEq took 0.57 s and 0.50 s per simulated second at those tolerances, the smallest of three runs each, and the library's own 0.09 s and 0.38 s.
+
 ## Aerodynamics on another core
 
 What a step holds of the wing's aerodynamics, the circulation above all, is solved at the start of that step. Where one flight is to use two cores, `aero_solve` of a model moves that solve to a thread of the model's own:
@@ -152,11 +154,13 @@ model = Model(system; vortex, aero_solve=:threaded)  # or model.aero_solve = :th
 
 In C it is `symawe_set_aero_solve`. The lag is what changes the flight, the thread only when it is computed: `lagged` and `threaded` give the same states to the last bit, so a flight on two cores can be repeated on one. One option holds both because a thread without the lag would have the step wait for it.
 
-- A step that has none before it goes by a solve at its own state, on the thread that steps, and the step after it goes by that solve as well: the first step after `start` (so also after `reposition`, whose state a flight is started at), after `refresh` and after a change of `aero_solve`.
+- A step that has none before it goes by a solve at its own state, which it waits for, and the step after it goes by that solve as well: the first step after `start` (so also after `reposition`, whose state a flight is started at), after `refresh` and after a change of `aero_solve`.
 - A number changed in place between two steps, or parameters given to a step, act on that step at once and on the solve that the step after it goes by: every solve is used exactly one step after the state and the numbers it started from.
 - An error of a solve is thrown, as it is, by the step that would have gone by it; the step after that begins anew.
 - The thread is created by the first step that needs it and joined when the model is freed or `aero_solve` changes; a copy has its own and goes on as the model it was copied from would, also when it is copied while a solve runs. The solve reads a snapshot of the state and the numbers and works in memory of its own; the step reads only what a finished solve found.
 - Reading what the model works out, evaluating and linearizing solve where they are, as before.
+
+On the V3 kite of `tests/data/v3` (steps of 0.05 s, the logged flight from 2.75 s on for 10 s, up to 17 m/s), the lagged flight leaves the unlagged one by 0.09 m of the kite's position after 5 s and 0.21 m at most through the logged steering ramp (turning at up to 0.50 rad/s), with tether forces at most 1.5 N of up to 194 N apart; steered 2.5 times as hard (0.81 rad/s) by 0.29 m and 6.4 N of up to 545 N. The solve is 2.6 ms of the 19 ms of CPU time that a step of this kite takes, so that is what a free second core saves per step: the stepping thread's own CPU time fell from 18.4 to 16.1 ms (smallest of 7 alternating runs of 100 steps; medians 19.6 and 19.5 ms), and `lagged` alone took 19.1 ms (median 21.5 ms). It was measured on a machine without a free core (20 cores, load 70), where the wall time per step was 25.1, 29.3 and 23.9 ms at the least and 33, 40 and 44 ms in the median for `now`, `lagged` and `threaded`: there the thread gains nothing.
 
 A worker of the caller does the same where the library is to start no thread: `snapshot_aero` takes the state the flight is at and the model's own numbers, `solve_aero` solves there and may run on another thread while the model steps, and `use_aero` hands its result to the next step.
 

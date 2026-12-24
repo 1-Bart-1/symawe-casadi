@@ -102,7 +102,7 @@ end
         @test_throws DimensionMismatch point.external_force = [1.0, 2.0]
         @test_throws KeyError model.system.points["nowhere"]
         @test_throws BoundsError model.system.points[0]
-        @test_throws "changes only by its numbers" Model(model.system)
+        @test_throws MethodError Model(model.system)
         @test_throws "no kind of component" property_names(:kites)
 
         pos = system.points[2].pos

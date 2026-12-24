@@ -283,6 +283,7 @@ class Model:
 
     @property
     def aero_solve(self):
+        """When a step solves what it holds of the aerodynamics: "now", "lagged" or "threaded"."""
         return self.AERO_SOLVES[library.symawe_aero_solve_of(self.handle)]
 
     @aero_solve.setter

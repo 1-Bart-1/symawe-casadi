@@ -543,8 +543,8 @@ void Model::take(const double *solved) {
     std::copy_n(solved, flown_circulation.size(), flown_circulation.data());
 }
 
-Model::Solver &Model::own_solver(bool threaded) {
-    if (!solver) solver = std::make_shared<Solver>(*this, threaded);
+Model::Solver &Model::own_solver() {
+    if (!solver) solver = std::make_shared<Solver>(*this, when_solved == AeroSolve::THREADED);
     return *solver;
 }
 
@@ -552,7 +552,7 @@ Model::Solver &Model::own_solver(bool threaded) {
 /// for the next step, which with none is that same one.
 void Model::take_lagged() {
     bool is_new = !solver;
-    Solver &solving = own_solver(when_solved == AeroSolve::THREADED);
+    Solver &solving = own_solver();
     bool begins = !awaited;
     if (begins) awaited = snapshot();
     if (begins || is_new) solving.begin(*awaited, flight.timed);
@@ -570,7 +570,7 @@ void Model::take_lagged() {
 
 void Model::snapshot_aero() {
     use(nullptr);
-    own_solver(false).begin(snapshot(), flight.timed);
+    own_solver().begin(snapshot(), flight.timed);
 }
 
 void Model::solve_aero(double *solved) {
