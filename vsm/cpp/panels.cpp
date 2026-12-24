@@ -301,10 +301,25 @@ int vsm_add_induced(int n_points, int n, vsm_directions directions, const double
     });
 }
 
+int vsm_chord_strips(int n_strips, double *chordwise, double *share) {
+    return guarded([&] {
+        if (n_strips < 1) throw std::invalid_argument("a chord has one strip or more");
+        for (const ChordStrip &strip : chord_strips(n_strips))
+            *chordwise++ = strip.chordwise, *share++ = strip.share;
+    });
+}
+
 int vsm_curved_bound_induction(int n, vsm_directions directions, const vsm_panels *panels,
                                const double *inflow, double aero_centre,
-                               const double *core_fraction, double *induction) {
+                               const double *core_fraction, int n_strips,
+                               const double *chordwise, const double *share,
+                               double *induction) {
     return guarded([&] {
+        std::vector<ChordStrip> strips = chord_strips();
+        if (n_strips) {
+            strips.clear();
+            for (int k = 0; k < n_strips; k++) strips.push_back({chordwise[k], share[k]});
+        }
         Wakes wakes(n, directions, inflow);
         auto arc = arc_of(n, directions, panels->width);
         auto next = [](Indices sections) {
@@ -329,7 +344,7 @@ int vsm_curved_bound_induction(int n, vsm_directions directions, const vsm_panel
                     {"te_2", {corners[3].data(), 3, n * n, {}}}});
 
         auto velocity = slabs(3, n * n, directions);
-        for (const ChordStrip &strip : chord_strips()) {
+        for (const ChordStrip &strip : strips) {
             auto add_spread = [&](const Given &bound_1, const Given &bound_2, const Given &te_1,
                                   const Given &te_2, double sign) {
                 add_kernel({kernel_spread_ring, kernel_spread_ring_tangent}, n * n, directions,
