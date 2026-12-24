@@ -10,8 +10,15 @@
 
 namespace symawe {
 
-/// [m/s] below which a wing has no wake: no induced velocity, and no forces where it holds them
-constexpr double MIN_WIND = 0.5;
+/// [m/s] the mean inflow up to which a wing has no wake, so no induced velocity and no forces
+/// where it holds them, and that from which on it has all of it
+constexpr double NO_WAKE = 0.25, MIN_WIND = 0.5;
+
+/// The share of its wake that a wing has in a mean inflow of `speed`, and the slope of the share.
+std::pair<double, double> wake_share(double speed) {
+    double rise = std::clamp((speed - NO_WAKE) / (MIN_WIND - NO_WAKE), 0.0, 1.0);
+    return {rise * rise * (3 - 2 * rise), 6 * rise * (1 - rise) / (MIN_WIND - NO_WAKE)};
+}
 
 const Derivative &Model::Derivatives::get(const Network &network,
                                           const std::vector<std::string> &from,
@@ -143,7 +150,7 @@ private:
 
 Model::Model(const KiteSystem &system, std::optional<VortexSettings> vortex)
     : run_settings(system.run), plan(std::make_shared<Plan>(system, vortex)),
-      flight(plan->stepping), becalmed(system.wings.size(), 0) {
+      flight(plan->stepping), wakes(system.wings.size()) {
     for (const auto &of_wing : plan->vortex) vortex_wings.emplace_back(of_wing);
     flown_circulation = circulation();
     for (const auto &of_wing : plan->live) live.emplace_back(of_wing);
@@ -195,10 +202,13 @@ void Model::set(const VectorXd &x, const double *p) {
     double since = flight.now();
     run(plan->section_stages, x.data());
     MatrixXd inflow = read("inflow_b");
-    becalmed.assign(system().wings.size(), 0);
-    for (int wing : plan->paneled)
-        becalmed[wing] =
-            inflow(Eigen::all, network().wings[wing].panels).rowwise().mean().norm() < MIN_WIND;
+    wakes.assign(system().wings.size(), {});
+    for (int wing : plan->paneled) {
+        const Indices &panels = network().wings[wing].panels;
+        Vector3d mean = inflow(Eigen::all, panels).rowwise().mean();
+        auto [share, slope] = wake_share(mean.norm());
+        wakes[wing] = {share, slope / panels.size() * mean.stableNormalized()};
+    }
     if (solves()) solve_circulation();
     if (holds) hold(x.data());
     flight.add_time(Part::CIRCULATION, since);
@@ -257,8 +267,14 @@ void Model::solve_from(std::optional<Branch> branch) {
     branch_circulation = circulation();
 }
 
-/// Put the induced velocity, none in a calm, and chord weights of the wings' flows in the
-/// parameters.
+/// The chord weights that the mesh of the wing `wing` gives its panels.
+Eigen::RowVectorXd Model::given_weights(int wing) const {
+    const std::vector<double> &given = system().wings[wing].mesh->chord_weight;
+    return Eigen::Map<const Eigen::RowVectorXd>(given.data(), given.size());
+}
+
+/// Put the induced velocity and chord weights of the wings' flows in the parameters: of each
+/// wing the share of its wake, the weights for the rest those of its mesh.
 void Model::solve_circulation() {
     double *values = flight.values();
     const Field &induced_vel = network().field("p.induced_vel");
@@ -266,33 +282,53 @@ void Model::solve_circulation() {
     MatrixXd induced = MatrixXd::Zero(3, induced_vel.count), weights = chord_weight.read(values);
     for (size_t k = 0; k < vortex_wings.size(); k++) {
         int wing = plan->paneled[k];
-        if (becalmed[wing]) continue;
         const Indices &panels = network().wings[wing].panels;
+        double share = wakes[wing].share;
+        weights(Eigen::all, panels) = given_weights(wing);
+        if (!share) continue;
         WingFlow flow = wing_flow(wing);
         if (branch_circulation.size())
             vortex_wings[k].circulation =
                 flow.inflow.rowwise().mean().norm() * branch_circulation(panels);
         solve(k, flow);
-        induced(Eigen::all, panels) = vortex_wings[k].induced_velocity();
-        weights(Eigen::all, panels) = vortex_wings[k].chord_weights();
+        induced(Eigen::all, panels) = share * vortex_wings[k].induced_velocity();
+        weights(Eigen::all, panels) +=
+            share * (vortex_wings[k].chord_weights() - given_weights(wing));
     }
     induced_vel.write(induced, values);
     chord_weight.write(weights, values);
 }
 
+/// The places from `first` on of the `columns` of a field of `size` numbers each.
+Indices places(const Indices &columns, int size, int first) {
+    Indices found;
+    for (int column : columns)
+        for (int k = 0; k < size; k++) found.push_back(first + size * column + k);
+    return found;
+}
+
+/// The derivative of each wing's share of its wake, a row each, to the section fields.
+MatrixXd Model::wake_slopes() const {
+    int n_panels = network().field("alpha").count, n_sections = network().field("le_b").count;
+    bool deflected = plan->section_fields.size() > 3;
+    MatrixXd slopes =
+        MatrixXd::Zero(wakes.size(), 6 * n_sections + (deflected ? 4 : 3) * n_panels);
+    for (int wing : plan->paneled) {
+        const Indices &panels = network().wings[wing].panels;
+        slopes(wing, places(panels, 3, 6 * n_sections)) =
+            wakes[wing].by_inflow.transpose().replicate(1, panels.size());
+    }
+    return slopes;
+}
+
 /// The derivative of the induced velocities and, below them, the chord weights of all wings to
-/// the section fields, each column by column: nothing of a wing in a calm, or of one to another.
+/// the section fields, each column by column: of each wing at the share of its wake, nothing of
+/// one to another.
 MatrixXd Model::sensitivity() {
     int n_panels = network().field("p.induced_vel").count;
     int n_sections = network().field("le_b").count;
-    bool deflected = plan->section_fields.size() > 3;
-    MatrixXd of_all = MatrixXd::Zero(4 * n_panels, 6 * n_sections + (deflected ? 4 : 3) * n_panels);
-    auto places = [](const Indices &columns, int size, int first) {
-        Indices found;
-        for (int column : columns)
-            for (int k = 0; k < size; k++) found.push_back(first + size * column + k);
-        return found;
-    };
+    MatrixXd by_share = wake_slopes();
+    MatrixXd of_all = MatrixXd::Zero(4 * n_panels, by_share.cols());
     auto join = [](std::initializer_list<Indices> lists) {
         Indices joined;
         for (const Indices &list : lists) joined.insert(joined.end(), list.begin(), list.end());
@@ -300,7 +336,7 @@ MatrixXd Model::sensitivity() {
     };
     for (size_t k = 0; k < vortex_wings.size(); k++) {
         int wing = plan->paneled[k];
-        if (becalmed[wing]) continue;
+        if (!wakes[wing].share) continue;
         const WingPart &part = network().wings[wing];
         Indices rows = join({places(part.panels, 3, 0), places(part.panels, 1, 3 * n_panels)});
         Indices columns = join({places(part.sections, 3, 0),
@@ -308,7 +344,11 @@ MatrixXd Model::sensitivity() {
                                 places(part.panels, 3, 6 * n_sections)});
         if (!system().wings[wing].mesh->deflections.empty())
             columns = join({columns, places(part.panels, 1, 6 * n_sections + 3 * n_panels)});
-        of_all(rows, columns) = vortex_wings[k].sensitivity();
+        of_all(rows, columns) = wakes[wing].share * vortex_wings[k].sensitivity();
+        VectorXd of_whole(rows.size());
+        of_whole << vortex_wings[k].induced_velocity().reshaped(),
+            (vortex_wings[k].chord_weights() - given_weights(wing)).transpose();
+        of_all(rows, Eigen::all) += of_whole * by_share.row(wing);
     }
     return of_all;
 }
@@ -338,15 +378,15 @@ void Model::solve_live(int paneled, const WingFlow &flow) {
     }
 }
 
-/// Put what the wings hold at the state `x`, nothing in a calm, in the parameters that hold it.
+/// Put what the wings hold at the state `x`, of each the share of its wake, in the parameters
+/// that hold it.
 void Model::hold(const double *x) {
     run(plan->held_stages, x);
-    auto calm = [&](int wing) { return becalmed[wing]; };
     for (size_t k = 0; k < plan->held_fields.size(); k++) {
         const std::string &field = plan->held_fields[k];
         MatrixXd held = read(field);
-        for (int wing : plan->paneled | std::views::filter(calm))
-            held(Eigen::all, network().wings[wing].held(field)).setZero();
+        for (int wing : plan->paneled)
+            held(Eigen::all, network().wings[wing].held(field)) *= wakes[wing].share;
         network().field(plan->holding_parameters[k]).write(held, flight.values());
     }
     auto jacobian = std::ranges::find(network().fields, "p.aero_jacobian", &Field::name);
@@ -355,7 +395,7 @@ void Model::hold(const double *x) {
 }
 
 /// The derivatives of the coefficients that linearized wings hold to their inputs, each wing's to
-/// each of its inputs in turn, the circulation following; none in a calm.
+/// each of its inputs in turn, the circulation following, at the share of its wake as it is.
 MatrixXd Model::coefficient_slopes() {
     const std::vector<std::string> causes = {"x.body_vel", "x.body_omega", "x.station_twist",
                                              "p.station_twist"};
@@ -375,7 +415,7 @@ MatrixXd Model::coefficient_slopes() {
     MatrixXd slopes = MatrixXd::Zero(1, network().field("p.aero_jacobian").count);
     for (int wing : plan->paneled) {
         const WingPart &part = network().wings[wing];
-        if (part.slopes.empty() || becalmed[wing]) continue;
+        if (part.slopes.empty() || !wakes[wing].share) continue;
         MatrixXd own = by_cause(part.coefficients, Eigen::all);
         int body = 3 * system.wings[wing].body;
         Eigen::Matrix3d axes = all_axes.col(wing).reshaped(3, 3);
@@ -390,7 +430,7 @@ MatrixXd Model::coefficient_slopes() {
         of_wing.middleCols(2, 3) = own.middleCols(3 * n_bodies + body, 3);
         for (size_t k = 0; k < part.stations.size(); k++)
             of_wing.col(N_FLOW_INPUTS + k) = own.col(twist_of[part.stations[k]]);
-        slopes(0, part.slopes) = of_wing.reshaped().transpose();
+        slopes(0, part.slopes) = wakes[wing].share * of_wing.reshaped().transpose();
     }
     return slopes;
 }
@@ -402,7 +442,7 @@ Indices Model::held_rows(int wing) const {
         const Field &field = network().field(name);
         for (int column : network().wings[wing].held(name))
             for (int k = 0; k < field.size; k++) rows.push_back(first + field.size * column + k);
-        first += field.extent();
+        first += field.size * field.count;
     }
     return rows;
 }
@@ -492,14 +532,22 @@ SparseMatrix Model::response(const std::vector<std::string> &from) {
         found = parameter_rows(solved.sparseView(), first("p.induced_vel"), n);
     }
     if (const std::vector<std::string> &fields = plan->held_fields; !fields.empty()) {
-        SparseMatrix held = derivative(from, fields);
-        held += derivative(parameters, fields) * found;
-        std::set<int> of_calm;
-        for (int wing : plan->paneled)
-            if (becalmed[wing])
-                for (int row : held_rows(wing)) of_calm.insert(row);
-        held.prune([&](int row, int, double) { return !of_calm.contains(row); });
-        found += parameter_rows(held, first(plan->holding_parameters[0]), n);
+        SparseMatrix of_whole = derivative(from, fields);
+        of_whole += derivative(parameters, fields) * found;
+        MatrixXd held = of_whole;
+        MatrixXd by_share = wake_slopes() * derivative(from, plan->section_fields);
+        VectorXd whole(held.rows());
+        for (int first = 0; const std::string &field : fields) {
+            MatrixXd of_field = read(field);
+            whole.segment(first, of_field.size()) = of_field.reshaped();
+            first += of_field.size();
+        }
+        for (int wing : plan->paneled) {
+            Indices rows = held_rows(wing);
+            held(rows, Eigen::all) *= wakes[wing].share;
+            held(rows, Eigen::all) += whole(rows) * by_share.row(wing);
+        }
+        found += parameter_rows(held.sparseView(), first(plan->holding_parameters[0]), n);
     }
     return found;
 }

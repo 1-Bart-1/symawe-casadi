@@ -348,9 +348,49 @@ def test_in_no_flow_a_wing_has_no_load_and_its_derivatives_are_none(aero_mode):
     np.testing.assert_allclose(by_state @ dx, (ahead - behind).ravel() / 2e-4, atol=1e-2)
 
 
+@pytest.mark.parametrize("aero_mode", ["continuous", "direct"])
+def test_the_wake_of_a_wing_comes_in_with_its_inflow_without_a_jump_or_a_kink(aero_mode):
+    model = v3_in((1.0, 0.0, 0.0), aero_mode)
+    x = model.state()
+    gust = np.zeros_like(model.parameters())
+    model.part(gust, "p.wind_ground")[:] = [1.0, 0, 0]
+
+    def moved(speed):
+        """The rate in a wind of `speed` and how it changes with the wind."""
+        p = model.parameters(wind_ground=np.array([speed, 0, 0]))
+        return model.rate(x, p), model.linearize(x, p)[1] @ gust
+
+    for edge in (0.25, 0.5):
+        (below, slope_below), (above, slope_above) = (moved(edge + side) for side in (-1e-7, 1e-7))
+        np.testing.assert_allclose(above, below, atol=1e-5, rtol=0)
+        np.testing.assert_allclose(slope_above, slope_below, atol=1e-3, rtol=0)
+    for speed in (0.3, 0.375, 0.45):
+        ahead, behind = (moved(speed + step)[0] for step in (1e-5, -1e-5))
+        np.testing.assert_allclose(moved(speed)[1], (ahead - behind) / 2e-5, atol=2e-2, rtol=0)
+
+
+def test_the_share_of_its_wake_that_a_wing_has_rises_smoothly_with_its_inflow():
+    """A wake grows with the speed of its flow, so that of one speed tells that of another."""
+    turned = Rotation.from_euler("zyx", [20, -10, 5], degrees=True)
+    wind = turned.apply([np.cos(np.radians(5.0)), 0.0, np.sin(np.radians(5.0))])
+    model = Model(system_of_kites([ribbed_kite(turned)], [ribbed_mesh()],
+                                  json.dumps(SETTINGS)), CIRCULATION)
+
+    def induced(speed):
+        p = model.parameters(wind_ground=speed * wind)
+        return model.evaluate(model.state(), p, "p.induced_vel")["p.induced_vel"]
+
+    whole = induced(0.75)
+    assert np.abs(whole).max() > 0.01 and not induced(0.24).any()
+    for speed, share in ((0.3125, 0.15625), (0.375, 0.5), (0.4375, 0.84375), (0.5, 1.0),
+                         (0.6, 1.0), (15.0, 1.0)):
+        np.testing.assert_allclose(induced(speed), share * speed / 0.75 * whole,
+                                   atol=1e-8 * speed * np.abs(whole).max())
+
+
 def test_in_a_light_wind_a_wing_is_loaded_by_its_polars_alone():
     turned = Rotation.from_euler("zyx", [20, -10, 5], degrees=True)
-    alpha, speed, chord = np.radians(5.0), 0.3, 1.2  # between two angles of the polars
+    alpha, speed, chord = np.radians(5.0), 0.2, 1.2  # between two angles of the polars
     wind = speed * np.array([np.cos(alpha), 0.0, np.sin(alpha)])
     kite = ribbed_kite(turned, chord=chord)
     settings = json.dumps({**SETTINGS, "environment": {**SETTINGS["environment"],

@@ -226,6 +226,8 @@ private:
     void solve_circulation();
     void solve(int paneled, const WingFlow &flow);
     void solve_live(int paneled, const WingFlow &flow);
+    Eigen::RowVectorXd given_weights(int wing) const;
+    MatrixXd wake_slopes() const;
     MatrixXd sensitivity();
     void hold(const double *x);
     MatrixXd coefficient_slopes();
@@ -240,7 +242,12 @@ private:
     Integrator flight;
     std::vector<VortexWing> vortex_wings; ///< of the wings that fly by panels, where solved
     std::vector<std::optional<LiveSections>> live; ///< of the paneled wings
-    std::vector<char> becalmed; ///< each wing in too little wind to have a wake
+    /// How much of its wake a wing has in its mean inflow, and how that follows each panel's.
+    struct Wake {
+        double share = 0;
+        Vector3d by_inflow = Vector3d::Zero();
+    };
+    std::vector<Wake> wakes; ///< of each wing
     VectorXd state, flown_circulation;
     AeroSolve when_solved = AeroSolve::NOW;
     std::optional<Snapshot> awaited; ///< what the solve that the next step goes by starts from
