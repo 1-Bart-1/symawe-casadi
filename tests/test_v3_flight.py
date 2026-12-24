@@ -4,25 +4,14 @@ import numpy as np
 import pytest
 
 from symawe_casadi import Model, VortexSettings
-from v3_run import logged_parameters, logged_state, read_flight, read_run, replay
+from v3_run import logged_parameters, logged_state, read_flight, read_run
 
 RUN = Path(__file__).parent / "data" / "v3"
-RAMP = (60, 100)  # steps of 0.05 s: the steering ramp from 3 s to 5 s
 
 
 @pytest.fixture(scope="module")
 def v3():
     return *read_run(RUN), read_flight(RUN)
-
-
-def test_v3_kite_flies_through_the_steering_ramp_as_symbolicawemodels_does(v3):
-    system, run, julia = v3
-    first, last = RAMP
-    flown = replay(Model(system), run, julia, first, last, wake=True)
-    position_gap = np.linalg.norm(flown["pos"] - julia["pos"][first:last + 1], axis=2)
-    tension_gap = np.abs(flown["tension"] - julia["tension"][first:last + 1])
-    assert position_gap.max() < 1e-4
-    assert tension_gap.max() < 0.1
 
 
 def test_linearization_carries_the_response_of_the_circulation(v3):

@@ -72,5 +72,10 @@
 
 ### Fixed
 
+- A segment pulls and damps over its rest length, as SymbolicAWEModels.jl now has it, and no longer over its present length.
+- `scripts/convert_settings.py` writes `temp_ref: 0` for KiteUtils.jl settings that give no temperature, which is what KiteUtils.jl flies in; left out, this library's 15 degC made the air 5.2 % thinner and every air load that much smaller.
+- A panel's chordwise axis is the part of its chord square to its span, as its normal already was and as VortexStepMethod.jl has both. On a swept or billowed panel it leaned along the span, which moved the forces that `aero_mode: pressure` spreads over the chord (the wing's moment was 20 to 38 % from that of SymbolicAWEModels.jl on a kite of two plates, now the wing's force 1 mm along the chord) and turned the angle that Wagner's lag follows (the force 0.2 to 0.8 % off, now equal). The forces of the other modes do not use that axis.
+- A panel of the kite model has its chord across its span and its drag along the flow of its section, as the solver package has them. The chord was the mean length of the two section chords and the drag square to the wing's span, 8 to 10 % of the force at swept tip panels.
+- A model that solves the circulation of a wing of points lays the sections over the struts as they are and puts the forces on them, held as `p.le_offset` and `p.te_offset`. The offsets of the sections from the struts were those of the kite as built, up to 8 cm from where the V3 kite's circulation was solved. A mesh in the conditions must name its `spanwise_panel_distribution`, the law they are laid by; `UNCHANGED` keeps them as given.
 - A winch reels the tether its document names, with the friction its `dynamics` give; both were guessed before.
 - A pulley's segment that is also a one-segment tether follows the pulley, as in SymbolicAWEModels.jl. It was held at the tether's length, which changes the V3 beam kite's motion.

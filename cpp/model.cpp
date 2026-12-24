@@ -8,6 +8,8 @@
 #include <stdexcept>
 #include <thread>
 
+#include "mesh.hpp"
+
 namespace symawe {
 
 const Derivative &Model::Derivatives::get(const Network &network,
@@ -43,7 +45,11 @@ Model::Plan::Plan(const KiteSystem &system, std::optional<VortexSettings> settin
     if (is_live && !settings)
         throw std::invalid_argument("live polars need the wing's circulation to be solved");
     if (!settings) return;
-    for (const char *solved : {"p.induced_vel", "p.chord_weight"})
+    auto is_laid = [&](int wing) { return system.wings[wing].mesh->law.has_value(); };
+    if (std::ranges::any_of(paneled, is_laid)) laid_parameters = {"p.le_offset", "p.te_offset"};
+    solved_parameters = laid_parameters;
+    solved_parameters.insert(solved_parameters.end(), {"p.induced_vel", "p.chord_weight"});
+    for (const std::string &solved : solved_parameters)
         std::fill_n(has_effect.begin() + network.field(solved).offset,
                     network.field(solved).extent(), 0);
     if (is_live) live.emplace(system);
@@ -143,7 +149,7 @@ Model::Model(const KiteSystem &system, std::optional<VortexSettings> vortex)
     flown_circulation = circulation();
     if (plan->live) live.emplace(*plan->live);
     std::vector<std::string> found = plan->holding_parameters;
-    if (solves()) found.insert(found.end(), {"p.induced_vel", "p.chord_weight"});
+    found.insert(found.end(), plan->solved_parameters.begin(), plan->solved_parameters.end());
     for (const Field &field : network().fields)
         if (field.name.starts_with("p.live_") || field.name == "p.aero_jacobian"
             || std::ranges::find(found, field.name) != found.end())
@@ -252,9 +258,69 @@ void Model::solve_from(std::optional<Branch> branch) {
     branch_circulation = circulation();
 }
 
+/// Lay the sections of the wings whose mesh has a law for it over their struts as they are, but
+/// for a wing in a calm: put their offsets from these in the parameters, and find the wings' flow
+/// with them.
+void Model::lay_sections() {
+    double *values = flight.values();
+    const Field &le_offset = network().field("p.le_offset");
+    const Field &te_offset = network().field("p.te_offset");
+    MatrixXd strut_le = read("strut_le"), strut_te = read("strut_te");
+    MatrixXd le = le_offset.read(values), te = te_offset.read(values);
+    auto all = Eigen::all;
+    for (int wing : plan->paneled) {
+        const AeroMesh &mesh = *system().wings[wing].mesh;
+        if (!mesh.law || becalmed[wing]) continue;
+        const WingPart &part = network().wings[wing];
+        auto [own_le, own_te] =
+            lay_offsets(mesh, strut_le(all, part.struts), strut_te(all, part.struts));
+        le(all, part.sections) = own_le;
+        te(all, part.sections) = own_te;
+    }
+    le_offset.write(le, values);
+    te_offset.write(te, values);
+    plan->stepping->network.reset(values);
+    plan->stepping->network.run(plan->section_stages, values);
+}
+
+/// The derivatives of the offsets that `lay_sections` finds, leading before trailing edges, to
+/// the edges of the struts likewise: nothing of a wing to another's struts.
+MatrixXd Model::offset_slopes() {
+    constexpr double STEP = 1e-6; ///< [m]
+    int n_struts = 3 * network().field("strut_le").count;
+    int n_offsets = 3 * network().field("p.le_offset").count;
+    MatrixXd slopes = MatrixXd::Zero(2 * n_offsets, 2 * n_struts);
+    std::array<MatrixXd, 2> of_all = {read("strut_le"), read("strut_te")};
+    for (int wing : plan->paneled) {
+        const AeroMesh &mesh = *system().wings[wing].mesh;
+        if (!mesh.law || becalmed[wing]) continue;
+        const WingPart &part = network().wings[wing];
+        std::array<Eigen::Matrix3Xd, 2> struts = {of_all[0](Eigen::all, part.struts),
+                                                  of_all[1](Eigen::all, part.struts)};
+        for (int k = 0; k < 2 * struts[0].size(); k++) {
+            int edge = k / struts[0].size(), place = k % struts[0].size();
+            double &moved = struts[edge].data()[place];
+            auto column = slopes.col(edge * n_struts + 3 * part.struts[place / 3] + place % 3);
+            for (double step : {STEP, -STEP}) {
+                moved += step;
+                auto [le, te] = lay_offsets(mesh, struts[0], struts[1]);
+                for (size_t section = 0; section < part.sections.size(); section++) {
+                    int row = 3 * part.sections[section];
+                    column.segment(row, 3) += le.col(section) / (2 * step);
+                    column.segment(n_offsets + row, 3) += te.col(section) / (2 * step);
+                }
+                moved -= step;
+            }
+        }
+    }
+    return slopes;
+}
+
 /// Put the induced velocity, none in a calm, and chord weights of the wings' flows in the
-/// parameters.
+/// parameters, and with them the offsets of the sections they are solved on, where these are laid
+/// over the struts as they are.
 void Model::solve_circulation() {
+    if (!plan->laid_parameters.empty()) lay_sections();
     double *values = flight.values();
     const Field &induced_vel = network().field("p.induced_vel");
     const Field &chord_weight = network().field("p.chord_weight");
@@ -475,8 +541,14 @@ SparseMatrix Model::response(const std::vector<std::string> &from) {
     };
     SparseMatrix found(n, from == parameters ? n : n_states());
     if (solves()) {
-        MatrixXd solved = sensitivity() * derivative(from, plan->section_fields);
-        found = parameter_rows(solved.sparseView(), first("p.induced_vel"), n);
+        SparseMatrix sections = derivative(from, plan->section_fields);
+        if (!plan->laid_parameters.empty()) {
+            MatrixXd laid = offset_slopes() * derivative(from, {"strut_le", "strut_te"});
+            found = parameter_rows(laid.sparseView(), first("p.le_offset"), n);
+            sections += derivative(parameters, plan->section_fields) * found;
+        }
+        MatrixXd solved = sensitivity() * sections;
+        found += parameter_rows(solved.sparseView(), first("p.induced_vel"), n);
     }
     if (const std::vector<std::string> &fields = plan->held_fields; !fields.empty()) {
         SparseMatrix held = derivative(from, fields);
@@ -507,11 +579,16 @@ Linearization Model::linearize(const VectorXd &x, const VectorXd &p,
     linear.by_state += linear.by_parameters * response(network().names_of("x."));
     linear.by_parameters +=
         SparseMatrix(linear.by_parameters * response(network().names_of("p.")));
-    // the parameters that follow lie at the end of them, the circulation's last
+    // the parameters that follow lie at the end of them, the circulation's last, but for the
+    // offsets of sections that are laid with it
     int solved = network().field("p.induced_vel").offset - n_states();
     int held = holding.empty() ? solved : network().field(holding[0]).offset - n_states();
+    bool lays = !plan->laid_parameters.empty();
+    int laid = lays ? network().field("p.le_offset").offset - n_states() : 0;
+    int n_laid = lays ? 2 * network().field("p.le_offset").extent() : 0;
     linear.by_parameters.prune([&](int, int parameter, double) {
-        return parameter < held || (parameter >= solved && !solves());
+        bool is_laid = parameter >= laid && parameter < laid + n_laid;
+        return !is_laid && (parameter < held || (parameter >= solved && !solves()));
     });
     return linear;
 }
@@ -919,7 +996,8 @@ const JacobianPattern &Model::jacobian_pattern(bool solved) {
                 causes.insert(cause.columns.begin(), cause.columns.end());
             }
         std::vector<std::string> following = plan->holding_parameters;
-        following.insert(following.end(), {"p.induced_vel", "p.chord_weight"});
+        following.insert(following.end(), plan->solved_parameters.begin(),
+                         plan->solved_parameters.end());
         const Derivative &effect =
             plan->derivatives.get(network(), following, network().names_of("d."));
         effects.insert(effect.rows.begin(), effect.rows.end());

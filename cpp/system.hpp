@@ -178,6 +178,14 @@ struct Winch {
     double velocity_gain = 0; ///< [N s] of motor torque per speed error
 };
 
+/// How sections are laid over the struts of a wing: evenly or by the cosine along the quarter
+/// chord or splitting each bay, as `spacing` of the vortex step method's says, their trailing
+/// edges longer than straight by `billowing`.
+struct SectionLaw {
+    int spacing;
+    double billowing;
+};
+
 /// The wing's aerodynamic panels, tied to the structural points of its struts.
 ///
 /// Refined section `j` lies between struts `strut_left[j]` and `strut_left[j] + 1` at weight
@@ -188,6 +196,8 @@ struct AeroMesh {
     std::vector<int> strut_left;
     std::vector<double> strut_weight;
     Eigen::Matrix3Xd le_offset_b, te_offset_b; ///< [m]
+    /// by which the sections are laid again as the struts move, where the offsets follow them
+    std::optional<SectionLaw> law = {};
     double inflow_le_frac; ///< share of the leading edge in a strut's apparent wind
     std::vector<double> chord_weight; ///< per panel
     std::vector<double> alpha_grid;   ///< angles of attack [rad] the polars are tabulated at

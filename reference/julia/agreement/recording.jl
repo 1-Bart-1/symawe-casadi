@@ -59,11 +59,22 @@ end
 
 observed_lag(sam) = getu(sam.prob.sys, collect(sam.prob.sys.aero_1.wagner_state))(sam.integrator)
 
-"What `sam` makes of its state now: the rates of it, and forces."
+"The wake `sam` flies its next step on, where its first wing holds one."
+function wake(sam)
+    holds = !isempty(sam.aero) && hasproperty(sam.aero[1], :v_ind) &&
+        hasproperty(sam.aero[1], :chord_weight)
+    holds || return Dict{String, Any}()
+    return Dict{String, Any}("induced_vel" => collect.(eachcol(sam.aero[1].v_ind)),
+                             "chord_weight" => copy(sam.aero[1].chord_weight))
+end
+
+"""What `sam` makes of its state now, on the wake it flies its next step on: the rates of it,
+forces, and that wake."""
 function response(sam)
-    sys = sam.prob.sys
+    SAM.update_run_state!(sam.prob, sam.integrator, sam)
     rows(matrix) = collect.(eachcol(matrix))
-    found = Dict{String, Any}("rates" => Dict{String, Any}(), "outputs" => Dict{String, Any}())
+    found = merge(wake(sam), Dict{String, Any}("rates" => Dict{String, Any}(),
+                                               "outputs" => Dict{String, Any}()))
     rates, outputs = found["rates"], found["outputs"]
     if !isempty(sam.definition.points)
         rates["vel"] = rows(observed(sam, :acc))
@@ -73,7 +84,7 @@ function response(sam)
         rates["body_vel"] = rows(observed(sam, :body_acc_w))
         rates["body_omega"] = rows(observed(sam, :body_α_b))
     end
-    isempty(sam.definition.pulleys) || (rates["pulley_vel"] = observed(sam, :pulley_acc))
+    isempty(sam.definition.pulleys) || (rates["pulley_vel"] = rates_of(sam, "pulley_vel"))
     isempty(sam.definition.winches) || (rates["winch_vel"] = observed(sam, :winch_acc))
     isempty(sam.definition.segments) ||
         (outputs["tension"] = values_of(sam, :segments, :force))
@@ -84,9 +95,35 @@ function response(sam)
             outputs[string(quantity)] = values_of(sam, :wings, quantity)
         end
         rates["station_twist_vel"] = rates_of(sam, "twist_ω")
+        air = values_of(sam, :points, :apparent_mass)
+        any(!iszero, air) && (found["carried_air"] = air)
         lags(sam) && (rates["wake_lag"] = rates_of(sam, string(WAKE_LAG)))
     end
     return found
+end
+
+"Bring `sam` to rest in the shape it has, and solve its aerodynamics there."
+function halt!(sam)
+    for (collection, quantity) in ((:points, :vel_w), (:pulleys, :vel), (:winches, :vel))
+        for i in eachindex(getproperty(sam.definition, collection))
+            still = zero(run_value(sam, collection, i, quantity))
+            set_run_value!(sam, collection, i, quantity, still)
+        end
+    end
+    SAM.fit_body_frames!(sam)
+    for wing in eachindex(sam.definition.wings)
+        set_run_value!(sam, :bodies, wing_body(sam, wing), :vel_w, zeros(3))
+    end
+    SAM.reinit!(sam, sam.prob, sam.integrator.alg; prn=false)
+    return solve!(sam)
+end
+
+"Solve what `sam` holds of its aerodynamics again at the state it is at."
+function solve!(sam)
+    SAM.update_run_state!(sam.prob, sam.integrator, sam)
+    SAM.refresh_aero!(sam)
+    SAM.sync_aero_params!(sam.prob.param_sync, sam.integrator, sam)
+    return sam
 end
 
 """Step `sam` `n_steps` times by `dt` [s] under the winch set values `control`; return the state

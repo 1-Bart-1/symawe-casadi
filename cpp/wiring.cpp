@@ -325,6 +325,9 @@ private:
                 add_fields(pick(names_of(system.wings), lagging), {{name, size}}, Order::COLUMNS);
                 net.owners[name] = lagging;
             }
+        if (!paneled.empty())
+            for (const char *name : {"p.le_offset", "p.te_offset"})
+                net.add_field(name, 3, count_of(&WingPart::sections), {}, Order::COLUMNS);
         add_held_fields();
         if (is_live())
             for (auto [name, size, count] :
@@ -986,16 +989,13 @@ private:
         net.add_field("panel_rho", 1, n_panels);
         net.add_field("alpha", 1, n_panels);
         net.add_field("polar_lines", 6, n_panels);
-        MatrixXd le_offset(3, n_sections), te_offset(3, n_sections);
         bool lags = !lagging.empty(), curved = false, deflected = false;
         for (int wing : paneled) {
-            le_offset(Eigen::all, part(wing).sections) = mesh(wing)->le_offset_b;
-            te_offset(Eigen::all, part(wing).sections) = mesh(wing)->te_offset_b;
             curved |= system.wings[wing].flow_curvature;
             deflected |= !mesh(wing)->deflections.empty();
         }
-        net.add_field("le_b", 3, n_sections, le_offset);
-        net.add_field("te_b", 3, n_sections, te_offset);
+        net.add_field("le_b", 3, n_sections);
+        net.add_field("te_b", 3, n_sections);
         net.eliminate_first = {"panel_rho", "inflow_b", "le_b", "te_b", "panel_force_le",
                                "panel_force_te"};
         if (deflected || surface) net.add_field("panel_deflection", 1, n_panels);
@@ -1024,6 +1024,10 @@ private:
                    {"inflow", {{"strut_inflow", struts}}}, {"rho", {{"strut_rho", struts}}}});
         net.combine("le_b", "strut_le", spread.blend);
         net.combine("te_b", "strut_te", spread.blend);
+        Combination each;
+        for (int section : part(wing).sections) each.push_back({section, section, 1});
+        net.combine("le_b", "p.le_offset", each);
+        net.combine("te_b", "p.te_offset", each);
         net.combine("inflow_b", "strut_inflow", spread.to_panels);
         net.combine("panel_rho", "strut_rho", spread.to_panels);
     }
@@ -1087,8 +1091,7 @@ private:
             panel.insert({"inflow_gap", {"inflow_gap", panels}});
         }
         net.apply(unsteady ? kernel_unsteady_panel_load : kernel_panel_load, n, panel,
-                  {{"spanwise", mesh.spanwise_b},
-                   {"force_scale", Source("c.wing_force_scale", of_panels)}},
+                  {{"force_scale", Source("c.wing_force_scale", of_panels)}},
                   {{"force_le", {{"panel_force_le", panels}}},
                    {"force_te", {{"panel_force_te", panels}}}});
         if (flies_by(wing, AeroMode::PRESSURE)) return add_surface_loads(panel);
@@ -1727,10 +1730,17 @@ Initial initial_values(const KiteSystem &system, const Network &network) {
     }
     std::vector<double> chord_weights;
     Indices lagging;
+    std::vector<WingPart> parts = parts_of(system);
     for (size_t wing = 0; wing < system.wings.size(); wing++)
         if (const AeroMesh *panels = system.wings[wing].panels()) {
             chord_weights.insert(chord_weights.end(), panels->chord_weight.begin(),
                                  panels->chord_weight.end());
+            for (auto [name, offsets] : {std::pair("p.le_offset", &panels->le_offset_b),
+                                         std::pair("p.te_offset", &panels->te_offset_b)}) {
+                MatrixXd all = network.field(name).read(values.data());
+                all(Eigen::all, parts[wing].sections) = *offsets;
+                set(name, all);
+            }
             if (system.wings[wing].wagner) lagging.push_back(wing);
         }
     if (!chord_weights.empty()) {

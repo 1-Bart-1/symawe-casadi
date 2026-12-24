@@ -37,9 +37,9 @@ struct Row {
     std::string name;
     std::function<Place(KiteSystem &, int)> in_system; ///< none where only a model has it
     std::vector<std::string> fields;
-    std::string hint = {};  ///< what to change instead, where it cannot be
-    bool of_all = false;    ///< whether all columns of a field are the component's
-    bool places = false;    ///< whether a system holds it even where its model has it otherwise
+    std::string hint = {}; ///< what to change instead, where it cannot be
+    Indices WingPart::*of_all = nullptr; ///< the columns of a wing that are its own, if many
+    bool places = false; ///< whether a system holds it even where its model has it otherwise
     PropertyKind kind = PropertyKind::NUMBER;
 };
 using Rows = std::vector<Row>;
@@ -125,8 +125,8 @@ const std::map<std::string, Rows> &table() {
         {"points",
          with_held<Point>(joined(
              {{"pos", in(&Point::pos), {"x.pos", "c.fixed_pos", "pos"},
-               "it rides a body or a tube, at its anchor or its tube_frac and tube_offset", false,
-               true},
+               "it rides a body or a tube, at its anchor or its tube_frac and tube_offset",
+               nullptr, true},
               {"vel", in(&Point::vel), {"x.vel", "vel"}, "the point does not move on its own"},
               {"wind", in(&Point::wind), {"p.wind", "wind"},
                "it follows the environment's wind_ground, but in a wind_field per_point"},
@@ -204,10 +204,15 @@ const std::map<std::string, Rows> &table() {
                    std::vector<double> &weights = system.wings.at(index).mesh.value().chord_weight;
                    return Place{weights.data(), 1, int(weights.size())};
                },
-               {"p.chord_weight"}, "it is found with the circulation", true},
-              {"induced_vel", {}, {"p.induced_vel"}, "it is found with the circulation", true},
+               {"p.chord_weight"}, "it is found with the circulation", &WingPart::panels},
+              {"induced_vel", {}, {"p.induced_vel"}, "it is found with the circulation",
+               &WingPart::panels},
+              {"le_offset", {}, {"p.le_offset"}, "it is found with the circulation",
+               &WingPart::sections},
+              {"te_offset", {}, {"p.te_offset"}, "it is found with the circulation",
+               &WingPart::sections},
               {"wake_lag", {}, {"x.wake_lag"}},
-              {"panel_alpha", {}, {"alpha"}, FOLLOWS_WING, true},
+              {"panel_alpha", {}, {"alpha"}, FOLLOWS_WING, &WingPart::panels},
               {"pos", {}, {"wing_pos"}, FOLLOWS_WING},
               {"vel", {}, {"wing_vel"}, FOLLOWS_WING},
               {"acc", {}, {"wing_acc"}, FOLLOWS_WING}},
@@ -319,10 +324,10 @@ std::vector<Columns> columns_of(const KiteNetwork &network, const Row &row, int 
             column = owner - owners->second.begin();
         }
         int count = 1;
-        if (row.of_all) { // the panels of the wing
-            const Indices &panels = network.wings.at(index).panels;
-            if (panels.empty()) continue;
-            column = panels.front(), count = panels.size();
+        if (row.of_all) {
+            const Indices &own = network.wings.at(index).*row.of_all;
+            if (own.empty()) continue;
+            column = own.front(), count = own.size();
         }
         if (column < field->count) found.push_back({&*field, column, count});
     }

@@ -16,7 +16,7 @@ const DT = 0.05             # [s]
 const TOLERANCE = 1e-9      # of the integrator, absolute and relative
 const VSM_TOLERANCE = 1e-11 # of the circulation, relative
 const VSM_MIN_WIND = 0.5    # [m/s] below this apparent wind the circulation is kept
-const FRAME = 10            # steps between the states that are kept outside the ramp
+const FRAME = 20            # steps between the states that are kept whole
 const RAMP = (60, 100)      # steps of the steering ramp, all kept
 const STATE = ((:points, :pos_w, "pos"), (:points, :vel_w, "vel"), (:pulleys, :len, "pulley_len"),
                (:pulleys, :vel, "pulley_vel"), (:tethers, :len, "tether_len"),
@@ -73,15 +73,14 @@ function put_state!(sam, entry, solver)
     SAM.update_run_state!(sam.prob, sam.integrator, sam)
 end
 
-"""The state of `sam` after `step` with the rest lengths and tensions of its segments and the
-wake it flies the next step on, and with its response where the step is one of `FRAME`."""
+"""What is kept of `sam` after `step`: the positions, the rest lengths and tensions of the
+segments and the wake, and where the step is one of `FRAME` the whole state and its response."""
 function entry(sam, step)
-    now = merge(state(sam), Dict{String, Any}("step" => step,
+    now = merge(wake(sam), Dict{String, Any}("step" => step,
+        "pos" => values_of(sam, :points, :pos_w),
         "rest_length" => values_of(sam, :segments, :rest_length),
-        "tension" => values_of(sam, :segments, :force),
-        "induced_vel" => collect.(eachcol(sam.aero[1].v_ind)),
-        "chord_weight" => copy(sam.aero[1].chord_weight)))
-    return step % FRAME == 0 ? merge(now, response(sam)) : now
+        "tension" => values_of(sam, :segments, :force)))
+    return step % FRAME == 0 ? merge(now, state(sam), response(sam)) : now
 end
 
 "The segments of `sam` whose rest length is its own to set: of no tether and over no pulley."
@@ -101,9 +100,13 @@ function fly!(log, sam, logged, steps)
     return log
 end
 
-"The recording of the flight `log` of `sam`: every step of `RAMP`, else every `FRAME`th."
+"""The recording of the flight `log` of `sam`, which is back at its start: every step of `RAMP`,
+else every `FRAME`th, the lengths of its tapes after every step, and the sections that its
+VortexStepMethod wing has at the start, on which the wake logged there was solved."""
 function recording(sam, solver, log)
     kept = [now for now in log if now["step"] % FRAME == 0 || RAMP[1] <= now["step"] <= RAMP[2]]
+    tapes = [i for i in free_segments(sam)
+             if any(now -> now["rest_length"][i] != log[1]["rest_length"][i], log)]
     return Dict(
         "structure" => KiteGeometry.structure_document(sam.definition),
         "settings" => settings(sam),
@@ -115,6 +118,9 @@ function recording(sam, solver, log)
                          "max_iterations" => solver.max_iterations),
         "names" => Dict(kind => names_of(sam, Symbol(kind))
                         for kind in ("bodies", "spanwise_stations")),
+        "wake_sections" => section_maps(SAM.build_section_interp(sam.aero[1].vsm_wing)...),
+        "tapes" => Dict("segments" => tapes .- 1,
+                        "rest_length" => [now["rest_length"][tapes] for now in log]),
         "dt" => DT, "tolerance" => TOLERANCE, "log" => kept)
 end
 
@@ -123,8 +129,8 @@ function main(v3kite_data, out_file=OUT_FILE)
     logged = read_json(joinpath(RUN, "v3_flight.json.gz"))
     sam, solver = v3_kite(v3kite_data, conditions)
     init!(sam; prn=false)
-    put_state!(sam, logged[1], sam.integrator.alg)
     log = fly!([entry(sam, 0)], sam, logged, 1:length(logged)-1)
+    put_state!(sam, logged[1], sam.integrator.alg)
     write_recording(out_file, recording(sam, solver, log))
 end
 

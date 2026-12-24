@@ -114,6 +114,8 @@ function aero_mesh(sam)
         "chord_weight" => mode.chord_weight,
         "spanwise_b" => collect(mode.vsm_wing.spanwise_direction),
         "force_scale" => 1 + mode.aero_scale_chord,
+        "spanwise_panel_distribution" => string(mode.vsm_wing.spanwise_distribution),
+        "billowing_percentage" => mode.vsm_wing.billowing_percentage,
         "alpha" => alpha,
         "cl" => polar(VortexStepMethod.calculate_cl),
         "cd" => polar(VortexStepMethod.calculate_cd),

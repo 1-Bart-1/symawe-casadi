@@ -46,17 +46,20 @@ const HANGING_LINE = """
     flight = JSON.parse(unzipped("v3_flight.json.gz"))
 
     @testset "the V3 kite flies as SymbolicAWEModels.jl logged it" begin
-        model = Model(v3_system())
-        first, last = 61, 101
-        steps = first:last-1
+        recording = JSON.parse(read(`gzip -dc $(joinpath(V3, "..", "agreement", "v3.json.gz"))`,
+                                    String))
+        model = Model(System(document("v3_structure.yml"), document("v3_settings.yml");
+                             conditions=JSON.json(recording["conditions"])))
+        after = Dict(entry["step"] => [entry] for entry in recording["log"])
+        steps = 60:99
         p = reduce(hcat, parameters(model;
-                                    rest_length=logged(flight, "rest_length", k + 1),
-                                    induced_vel=logged(flight, "induced_vel", k),
-                                    chord_weight=logged(flight, "chord_weight", k))
+                                    rest_length=logged(after[k + 1], "rest_length", 1),
+                                    induced_vel=logged(after[k], "induced_vel", 1),
+                                    chord_weight=logged(after[k], "chord_weight", 1))
                    for k in steps)
-        start!(model, logged_state(model, flight, first))
+        start!(model, logged_state(model, after[first(steps)], 1))
         states = fly!(model, p, 0.05)
-        expected = reshape(logged(flight, "pos", last), 3, :)[:, free_points(model)]
+        expected = reshape(logged(after[last(steps) + 1], "pos", 1), 3, :)[:, free_points(model)]
         @test part(model, states[:, end], "x.pos") ≈ expected atol = 1e-3
         @test statistics(model).steps >= length(steps)
         @test all(==(-50.0), part(model, parameters(model; torque=-50.0), "p.torque"))
