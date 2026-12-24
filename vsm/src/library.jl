@@ -497,7 +497,8 @@ function curved_bound_induction(panels::PanelArrays{T}, inflow, aero_centre, cor
         induction=empty_pack(T, 3panels.count^2)) where {T}
     checked(@ccall library.vsm_curved_bound_induction(panels.count::Cint,
         directions_of(T)::Directions, panels::Ptr{PanelPointers}, inflow::Ptr{Cdouble},
-        aero_centre::Cdouble, core_fraction::Ptr{Cdouble}, induction::Ptr{Cdouble})::Cint)
+        aero_centre::Cdouble, core_fraction::Ptr{Cdouble}, 0::Cint, C_NULL::Ptr{Cdouble},
+        C_NULL::Ptr{Cdouble}, induction::Ptr{Cdouble})::Cint)
     return induction
 end
 

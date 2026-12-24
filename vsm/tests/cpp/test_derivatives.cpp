@@ -110,7 +110,8 @@ std::map<std::string, Numbers> solve(const Case &wing, vsm_directions directions
                         inflow, core, induction));
     check(vsm_induction(VSM_WITHOUT_BOUND, N, N, directions, panels.aero_centre, &panels, inflow,
                         core, quarter));
-    check(vsm_curved_bound_induction(N, directions, &panels, inflow, 0.25, core, curved));
+    check(vsm_curved_bound_induction(N, directions, &panels, inflow, 0.25, core, 0, nullptr,
+                                     nullptr, curved));
 
     int n_coefficients = given.at("cl").size() / n_slabs;
     Numbers grid;

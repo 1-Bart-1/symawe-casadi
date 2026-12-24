@@ -147,7 +147,8 @@ public:
 
     /// The state `x` with what `transforms` turn turned to their elevation, azimuth and heading,
     /// each about its base where it stands. Its velocities turn along or, with `update_vel`, are
-    /// those of the transforms' rates. Refuses to turn a fixed point.
+    /// those of the transforms' rates. A fixed point that a transform names is moved where it
+    /// is held, in the model's own numbers.
     VectorXd reposition(const VectorXd &x, const std::vector<Transform> &transforms,
                         bool update_vel);
     const KiteSystem &system() const { return plan->system; }

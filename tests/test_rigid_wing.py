@@ -1,9 +1,10 @@
 import numpy as np
 import pytest
+from scipy.interpolate import CubicSpline
 from scipy.spatial.transform import Rotation
 
 from conftest import system_of
-from symawe_casadi import LibraryError, Model
+from symawe_casadi import LibraryError, Model, create_plate_interpolations
 
 CHORD, MOMENT_FRAC = 1.5, 0.25
 ALPHA = np.array([-180.0, -90.0, -20.0, 0.0, 10.0, 20.0, 90.0, 180.0])
@@ -142,6 +143,37 @@ def test_a_plate_is_loaded_by_the_polar_of_its_wing_at_its_twisted_angle(knot):
     expected = dynamic * (speed**2 * CL[knot] * lift_dir
                           + (speed**2 + side**2) * drag_corr * CD[knot] * drag_dir)
     np.testing.assert_allclose(out["force"][row], expected, atol=2e-3 * np.abs(expected).max())
+
+
+def test_the_polar_of_a_plate_is_a_function_of_the_natural_splines_of_its_lists():
+    alpha_cd = np.linspace(ALPHA[0] - 5, ALPHA[-1] + 5, 7)
+    cd = 0.02 + 1e-3 * alpha_cd**2
+    cl_of, cd_of = create_plate_interpolations(ALPHA, CL, cd, alpha_cd=alpha_cd)
+    angles = np.linspace(ALPHA[0], ALPHA[-1], 57)  # between those of the wing's table of 1441
+    np.testing.assert_allclose(cl_of(angles), CubicSpline(ALPHA, CL, bc_type="natural")(angles),
+                               atol=5e-4 * np.abs(CL).max())
+    np.testing.assert_allclose(cd_of(angles),
+                               CubicSpline(alpha_cd, cd, bc_type="natural")(angles),
+                               atol=5e-4 * cd.max())
+    np.testing.assert_allclose(cl_of(ALPHA), CL, atol=1e-12)
+    assert cl_of(ALPHA[-1] + 30.0) == cl_of(ALPHA[-1]) and cd_of(ALPHA[0] - 30.0) == cd_of(ALPHA[0])
+    same_cl, same_cd = create_plate_interpolations(ALPHA, CL, CD)
+    assert same_cd(ALPHA[2]) == pytest.approx(CD[2]) and same_cl(ALPHA[2]) == pytest.approx(CL[2])
+
+
+@pytest.mark.parametrize("knot", [3, 4])
+def test_a_plate_flies_by_the_function_of_its_polar(knot):
+    twist, speed = np.radians(0.5 * (ALPHA[knot] + ALPHA[knot + 1]) - 4.0), 12.0
+    climb = np.radians(4.0)
+    model = plate_wing(twist, np.array([speed * np.cos(climb), 0, speed * np.sin(climb)]), 1.0)
+    out = model.evaluate(model.state(), model.parameters(g=0.0), "plate_alpha", "force", "rho")
+    cl_of, cd_of = create_plate_interpolations(ALPHA, CL, CD)
+    angle = np.degrees(out["plate_alpha"].item())
+    row = model.names("rho").index("le")
+    dynamic = 0.5 * out["rho"][row].item() * 3.0 * speed**2
+    expected = dynamic * (cl_of(angle) * np.array([-np.sin(climb), 0, np.cos(climb)])
+                          + cd_of(angle) * np.array([np.cos(climb), 0, np.sin(climb)]))
+    np.testing.assert_allclose(out["force"][row], expected, atol=1e-9 * np.abs(expected).max())
 
 
 @pytest.mark.parametrize("station, wing, message", [

@@ -1,4 +1,5 @@
-"""Structure documents from rows by header, their columns and units as `schema/` defines them."""
+"""Structure documents from rows by header, their columns and units as the library defines
+them. Needs PyYAML, the extra `convert` of the package."""
 
 import hashlib
 import re
@@ -7,7 +8,7 @@ from pathlib import Path
 
 import yaml
 
-SCHEMAS = Path(__file__).parents[1] / "schema"
+from .library import library
 
 
 class Loader(yaml.CSafeLoader):
@@ -26,8 +27,9 @@ def load(text):
 
 @cache
 def definition(name):
-    """The definition `name` of `schema/`."""
-    return load((SCHEMAS / f"{name}.yml").read_text())
+    """The definition `name` of the documents: `structure_schema`, `structure_columns` or
+    `settings_schema`."""
+    return load(library.symawe_definition(name.encode()).decode())
 
 
 @cache

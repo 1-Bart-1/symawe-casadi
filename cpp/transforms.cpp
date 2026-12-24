@@ -220,6 +220,20 @@ Eigen::Matrix3d fitted_axes(const Wing &wing, const std::vector<Vector3d> &pos) 
     return evaluate(kernel_placed_wing, references).reshaped(3, 3);
 }
 
+Quaternion frame_quaternion(const Vector3d &x_dir, const Vector3d &ref, bool ref_is_y) {
+    Vector3d x = x_dir.normalized(), square = ref - ref.dot(x) * x;
+    if (!(x_dir.norm() > 0) || !(square.norm() > 1e-12 * ref.norm()))
+        throw std::invalid_argument("a frame needs an x axis and a reference that is not "
+                                    "along it");
+    square.normalize();
+    Eigen::Matrix3d axes;
+    if (ref_is_y)
+        axes << x, square, x.cross(square);
+    else
+        axes << x, square.cross(x), square;
+    return Quaternion(axes);
+}
+
 Pose::Pose(const KiteSystem &system)
     : pos(column(system.points, &Point::pos)), vel(column(system.points, &Point::vel)),
       body_pos(column(system.bodies, &Body::pos)), body_vel(column(system.bodies, &Body::vel)) {

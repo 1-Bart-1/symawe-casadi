@@ -43,6 +43,8 @@ private:
 Evaluated fits_of(const InflatedTube &tube) {
     if (!(tube.radius > 0) || !(tube.pressure > 0))
         throw std::invalid_argument("an inflated tube has a positive radius and pressure");
+    if (tube.constants.size() != 19)
+        throw std::invalid_argument("Breukels' fits take their constants C1 to C19");
     Evaluated fits(kernel_breukels_tube,
                    {number(tube.radius), number(tube.pressure / 1e5),
                     Eigen::Map<const VectorXd>(tube.constants.data(), tube.constants.size())});
@@ -59,6 +61,17 @@ Evaluated fits_of(const InflatedTube &tube) {
 SofteningLaw power_law(double knee, double limit, double exponent, double knee_slope) {
     return {Softening::POWER, limit, knee, exponent, knee_slope};
 }
+
+/// The root of Breukels' cantilever of `tube` at each of its tip's `deflections`.
+Evaluated bent(const InflatedTube &tube, const Eigen::ArrayXd &deflections) {
+    fits_of(tube);
+    MatrixXd tubes(21, deflections.size());
+    tubes.row(0).setConstant(tube.radius), tubes.row(1).setConstant(tube.pressure / 1e5);
+    tubes.bottomRows(19).colwise() =
+        Eigen::Map<const VectorXd>(tube.constants.data(), tube.constants.size());
+    return Evaluated(kernel_breukels_bending, {deflections.matrix().transpose(), tubes});
+}
+
 
 /// A bending curve: moments [N m] over curvatures [1/m].
 struct Curve {
@@ -93,12 +106,16 @@ TubeStiffness breukels_stiffness(const InflatedTube &tube) {
             fits["bending_stiffness"][0]};
 }
 
+double fabric_bending_stiffness(const InflatedTube &tube, double membrane_stiffness) {
+    return membrane_stiffness * M_PI * std::pow(tube.radius, 3);
+}
+
 TubeStiffness membrane_stiffness(const InflatedTube &tube, double membrane_stiffness) {
     double circumference = 2 * M_PI * tube.radius;
     return {membrane_stiffness * circumference,
             membrane_stiffness / (2 * (1 + POISSON_RATIO)) * circumference,
             fits_of(tube)["torsion_stiffness"][0],
-            membrane_stiffness * M_PI * std::pow(tube.radius, 3)};
+            fabric_bending_stiffness(tube, membrane_stiffness)};
 }
 
 SofteningLaw breukels_torsion_law(const InflatedTube &tube) {
@@ -112,13 +129,8 @@ SofteningLaw saturating_bending_law(const InflatedTube &tube) {
 SofteningLaw breukels_bending_law(const InflatedTube &tube) {
     Evaluated fits = fits_of(tube);
     double stiffness = fits["bending_stiffness"][0], collapse = fits["collapse"][0];
-    MatrixXd deflections = Eigen::RowVectorXd::LinSpaced(N_SAMPLES, 0, collapse);
-    MatrixXd tubes(21, N_SAMPLES);
-    tubes.row(0).setConstant(tube.radius), tubes.row(1).setConstant(tube.pressure / 1e5);
-    tubes.bottomRows(19).colwise() =
-        Eigen::Map<const VectorXd>(tube.constants.data(), tube.constants.size());
-    Evaluated bent(kernel_breukels_bending, {deflections, tubes});
-    Curve curve{bent["curvature"].transpose(), bent["moment"].transpose()};
+    Evaluated root = bent(tube, Eigen::ArrayXd::LinSpaced(N_SAMPLES, 0, collapse));
+    Curve curve{root["curvature"].transpose(), root["moment"].transpose()};
     double limit = curve.moment[N_SAMPLES - 1], knee = 0.5 * limit;
     Curve tail = curve.between(knee, 0.999 * limit);
     Eigen::ArrayXd x = (knee / stiffness / tail.curvature).log();
@@ -140,13 +152,39 @@ SofteningLaw comer_levy_bending_law(const InflatedTube &tube, double bending) {
         return power_law(knee, limit, exponent, knee / (limit - knee));
     };
     auto error = [&](double log_exponent) {
-        MatrixXd laws(7, tail.moment.size());
-        laws.row(0) = tail.curvature.transpose(), laws.row(1).setConstant(bending);
-        laws.bottomRows(5).colwise() = law_of(std::exp(log_exponent)).numbers();
-        Eigen::ArrayXd moment = evaluate(kernel_law_moment, {laws}).row(0).transpose();
+        Eigen::ArrayXd moment =
+            law_moment(bending, law_of(std::exp(log_exponent)), tail.curvature);
         return (moment / tail.moment - 1).square().sum();
     };
     return law_of(std::exp(least(error, std::log(MIN_EXPONENT), std::log(MAX_EXPONENT))));
 }
+
+std::map<std::string, LawOf> torsion_laws() {
+    return {{"linear", [](const InflatedTube &) { return SofteningLaw{}; }},
+            {"breukels", breukels_torsion_law}};
+}
+
+std::map<std::string, LawOf> bending_laws(double bending) {
+    return {{"linear", [](const InflatedTube &) { return SofteningLaw{}; }},
+            {"breukels", breukels_bending_law},
+            {"saturating", saturating_bending_law},
+            {"comer_levy", [bending](const InflatedTube &tube) {
+                 return comer_levy_bending_law(tube, bending);
+             }}};
+}
+
+Eigen::ArrayXd law_moment(double rigidity, const SofteningLaw &law,
+                          const Eigen::ArrayXd &strains) {
+    MatrixXd laws(7, strains.size());
+    laws.row(0) = strains.transpose(), laws.row(1).setConstant(rigidity);
+    laws.bottomRows(5).colwise() = law.numbers();
+    return evaluate(kernel_law_moment, {laws}).row(0).transpose();
+}
+
+Eigen::ArrayXd breukels_tip_force(const InflatedTube &tube, const Eigen::ArrayXd &deflections) {
+    return bent(tube, deflections)["moment"].transpose(); // on an arm of 1 m
+}
+
+double breukels_collapse(const InflatedTube &tube) { return fits_of(tube)["collapse"][0]; }
 
 } // namespace symawe

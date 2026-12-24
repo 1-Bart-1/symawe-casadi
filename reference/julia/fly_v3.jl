@@ -2,7 +2,7 @@
 # Flies the V3 kite on SymbolicAWEModels.jl and writes what the Python model needs to fly
 # the same kite on the same inputs: the structure document, the settings file, the run's
 # conditions and aerodynamic mesh, the settled start, and the flight it is compared against.
-# scripts/convert_settings.py makes the first two of kite_utils_structure.yml and
+# symawe-convert-settings makes the first two of kite_utils_structure.yml and
 # kite_utils_settings.yml, whose depower tape is segment 88, 0.2 m to 5.2 m long.
 #
 # It also times the run: the model build (cold, or from the model cache), the first step and

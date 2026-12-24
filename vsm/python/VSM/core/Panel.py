@@ -4,6 +4,7 @@ import numpy as np
 
 from . import library
 from .Filament import BoundFilament
+from .utils import jit_dot, jit_norm
 
 
 class Panel:
@@ -24,10 +25,10 @@ class Panel:
         self._control_point = control_point
         self._bound_point_1, self._bound_point_2 = bound_point_1, bound_point_2
         self._x_airf, self._y_airf, self._z_airf = x_airf, y_airf, z_airf
-        self._width = library.norm(bound_point_2 - bound_point_1)
+        self._width = jit_norm(bound_point_2 - bound_point_1)
         # square to the span, as the flow around the section is
         chords = [self._TE_point_1 - self._LE_point_1, self._TE_point_2 - self._LE_point_2]
-        self._chord = float(np.mean([library.norm(chord - library.dot(chord, z_airf) * z_airf)
+        self._chord = float(np.mean([jit_norm(chord - jit_dot(chord, z_airf) * z_airf)
                                      for chord in chords]))
         self._va = None
         self._ribs = (np.array(self._TE_point_1, float), np.array(self._TE_point_2, float),
@@ -162,7 +163,7 @@ class Panel:
         drawn = [[filament.x1, filament.x2, "green" if k else "magenta"]
                  for k, filament in enumerate(self.filaments[:3])]
         for filament in self.filaments[3:]:
-            far = filament.x1 + self.chord * self.va / library.norm(self.va)
+            far = filament.x1 + self.chord * self.va / jit_norm(self.va)
             drawn.append([filament.x1, far, "orange"] if filament.filament_direction == 1
                          else [far, filament.x1, "red"])
         return drawn

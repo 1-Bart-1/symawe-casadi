@@ -34,6 +34,11 @@ A call gives the same bits whenever it is repeated with the same build of the li
 | external loads that steer the kite | `symawe_steer` | `Model.steer` | `steer` |
 | state after flying with the winches braked | `symawe_find_steady_state` | `Model.find_steady_state` | `find_steady_state` |
 | turn a state as a system | `symawe_reposition` | `Model.reposition` | `reposition` |
+| the frame of a body along a line | `symawe_frame_quaternion` | `frame_quaternion`, `frame_quaternion_xy` | `frame_quaternion`, `frame_quaternion_xy` |
+| rigidities and softening of an inflated tube | `symawe_tube_stiffness`, `symawe_tube_law`, `symawe_tube_law_moment`, `symawe_breukels_tip_force`, `symawe_breukels_collapse` | `tube_rigidities`, `tube_torsion_law`, `tube_bending_law`, `TubeLaw`, `breukels_tip_force`, `breukels_collapse_deflection` | the same, `law_moment`, `law_map` |
+| the polar of a wing of flat plates | `symawe_plate_polar` | `create_plate_interpolations` | `create_plate_interpolations` |
+| the definitions of the documents | `symawe_definition` | `documents.definition` | |
+| a settings file of KiteUtils.jl as the files read here | | `symawe-convert-settings`, `convert_settings.convert` | |
 | check a state and parameters before a run | `symawe_check_run` | `Model.check_run` | `check_run` |
 | how far its segments are stretched | `symawe_segment_stretch_stats` | `Model.segment_stretch_stats` | `segment_stretch_stats` |
 | fly under the winches' holding torque, put back at intervals | `symawe_simulate` | `Model.simulate` | `simulate!` |
@@ -295,7 +300,7 @@ environment:
 
 A model starts with these values. Wind, gravity and rest lengths are parameters, and `run` holds `abs_tol`, `rel_tol`, `sample_freq`, `sim_time`, `aero_interval`, `aero_keep_last` and `min_wind`, which `start`, `step`, `fly` and `simulate` take where a call gives none.
 
-A key of a KiteUtils.jl settings file that is not among these is refused with where it belongs now. `python scripts/convert_settings.py` makes both files of such a settings file and its structure, and tells what it moved and dropped.
+A key of a KiteUtils.jl settings file that is not among these is refused with where it belongs now. The command `symawe-convert-settings` of the wheel, `python -m symawe_casadi.convert_settings`, makes both files of such a settings file and its structure, and tells what it moved and dropped; it needs PyYAML, the extra `convert`. The Julia package has no such function: the conversion is Python code on rows as dictionaries and is not in the library.
 
 ## Lines
 
