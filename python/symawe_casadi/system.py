@@ -6,6 +6,8 @@ import weakref
 from importlib import resources
 from pathlib import Path
 
+import numpy as np
+
 from .components import Component, Components
 from .library import LibraryError, library, taken
 
@@ -89,6 +91,14 @@ class System:
         count = library.symawe_count(self.handle, kind.encode())
         return [library.symawe_name(self.handle, kind.encode(), k).decode()
                 for k in range(count)]
+
+    def ends(self, kind):
+        """The indices of the two points that each of the "segments" joins, or of the two bodies
+        of each of the "tubes", a row each."""
+        ends = np.zeros((len(self.names(kind)), 2), np.intc)
+        for index, pair in enumerate(ends):
+            library.symawe_ends(self.handle, kind.encode(), index, pair)
+        return ends
 
     def add_mesh(self, aero_geometry=None, vsm_settings=None):
         """Give the wing its aerodynamic mesh from files, unless it has one or flies without
