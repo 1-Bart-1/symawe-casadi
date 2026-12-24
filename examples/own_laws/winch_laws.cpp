@@ -4,8 +4,10 @@
 /// size `force`, the reel-out speed `reel_vel` [m/s], the mean `length` [m] of its tethers, the
 /// motor `torque` [N m] and the `set_length` [m] it is given, its `friction` [N m] at the motor
 /// and the `holding_torque` [N m] that keeps its speed; besides, by name, what a winch holds
-/// (`drum_radius`, `gear_ratio`, `inertia`, `brake`, ...). Any other input is the law's own
-/// number: the `dynamics` of the winch give it, and the model holds it as `p.winch_<name>`.
+/// (`drum_radius`, `gear_ratio`, `inertia`, `brake`, ...). Any other input is the law's own:
+/// a number that the `dynamics` of the winch give and the model holds as `p.winch_<name>`, or,
+/// where the kernel has an output `<name>_rate`, a state that the model holds as
+/// `x.winch_<name>` and that starts as the `dynamics` give it, else at zero.
 #include "kernel.hpp"
 
 using namespace vsm;
@@ -41,6 +43,16 @@ const Define generator_winch{{
         SX motor_speed = q["reel_vel"] * q["gear_ratio"] / q["drum_radius"];
         SX torque = q["torque"] - q["generator_gain"] * motor_speed;
         return {{"acc", reeling(q, torque - q["holding_torque"])}};
+    }}};
+
+/// A winch whose motor torque `motor_torque` [N m] follows the torque it is set with a first
+/// order lag of `motor_lag` [s].
+const Define lagged_winch{{
+    "lagged_winch", with_drum({{"torque"}, {"holding_torque"}, {"motor_torque"},
+                               {"motor_lag"}}), {},
+    [](const Symbols &q) -> std::vector<Output> {
+        return {{"acc", reeling(q, q["motor_torque"] - q["holding_torque"])},
+                {"motor_torque_rate", (q["torque"] - q["motor_torque"]) / q["motor_lag"]}};
     }}};
 
 } // namespace

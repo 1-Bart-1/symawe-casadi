@@ -23,10 +23,10 @@ SYMAWE_API const char *symawe_last_error(void);
 
 /* ---- laws of one's own ---- */
 
-struct compiled_kernel; /* what `add_compiled_kernels` of cmake/laws.cmake makes of a kernel */
+struct compiled_kernel; /* what `add_compiled_kernels` of the CMake package makes of a kernel */
 
-/* A law that structure documents may name: of a `kind`, "winch", "line", "tube" or "aero", under
- * a `name`, with the kernel of its equations. */
+/* A law that structure documents may name: of a `kind`, "winch", "line", "tube", "aero" or
+ * "panel", under a `name`, with the kernel of its equations. */
 typedef struct symawe_law {
     const char *kind, *name;
     const struct compiled_kernel *kernel;
@@ -34,9 +34,9 @@ typedef struct symawe_law {
 
 /* Let the documents read from now on name the `laws`, the last of which has no kind: a winch's
  * under `model` of its `dynamics`, a line's as the `law` of its material, a tube's as its `model`,
- * a rigid wing's as its `aero_mode`. A library of laws holds this list as `symawe_laws`, and must
- * stay loaded. A kernel that is not what its kind takes is refused, and so is a name that another
- * kernel has. */
+ * a rigid wing's as its `aero_mode`, that of a wing's panels as the `panel_law` of that. A
+ * library of laws holds this list as `symawe_laws`, and must stay loaded. A kernel that is not
+ * what its kind takes is refused, and so is a name that another kernel has. */
 SYMAWE_API int symawe_add_laws(const symawe_law *laws);
 
 /* ---- kite systems ---- */
@@ -121,6 +121,11 @@ typedef struct {
  * "environment", whose index is 0. A name is to be freed by `symawe_free_text`. */
 SYMAWE_API int symawe_n_properties(const char *kind);
 SYMAWE_API char *symawe_property_name(const char *kind, int index);
+/* The names of the properties that component `index` of a `kind` has besides: the numbers and
+ * states of the own of the law that it follows. */
+SYMAWE_API int symawe_n_own_properties(const symawe_system *system, const char *kind, int index);
+SYMAWE_API char *symawe_own_property_name(const symawe_system *system, const char *kind,
+                                          int index, int number);
 SYMAWE_API int symawe_find_property(symawe_system *system, const char *kind, int index,
                                     const char *name, symawe_property *property);
 

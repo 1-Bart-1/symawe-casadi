@@ -138,7 +138,8 @@ const HANGING_LINE = """
     @testset "a kite flies on a law of one's own, compiled apart" begin
         build = mktempdir()
         example = joinpath(@__DIR__, "..", "examples", "own_laws")
-        run(pipeline(`cmake -S $example -B $build`; stdout=devnull))
+        run(pipeline(`cmake -S $example -B $build -Dsymawe_casadi_DIR=$(cmake_dir())`;
+                     stdout=devnull))
         run(pipeline(`cmake --build $build`; stdout=devnull))
         load_laws(joinpath(build, "libown_laws.so"))
         v3_on(dynamics) =
@@ -166,6 +167,8 @@ const HANGING_LINE = """
         braked = reeling("model: GeneratorWinch, generator_gain: 40.0")
         winch = braked.system.winches[1]
         @test winch.generator_gain == 40.0
+        @test :generator_gain in propertynames(winch)
+        @test !(:generator_gain in propertynames(built_in.system.winches[1]))
         moving = state(braked; winch_vel=0.5)
         acc() = evaluate(braked, moving, nothing, "d.winch_vel")["d.winch_vel"][1]
         before = acc()
@@ -174,6 +177,10 @@ const HANGING_LINE = """
         gain = only(part(braked, 1:length(parameters(braked)), "p.winch_generator_gain"))
         speed = only(part(braked, 1:length(moving), "x.winch_vel"))
         @test linearize(braked, moving, nothing)[2][speed, gain] ≈ -0.5 / winch.inertia
+        lagged = reeling("model: LaggedWinch, motor_lag: 0.2, motor_torque: -50.0")
+        @test lagged.system.winches[1].motor_torque == -50.0
+        @test :motor_torque in propertynames(lagged.system.winches[1])
+        @test only(part(lagged, state(lagged), "x.winch_motor_torque")) == -50.0
         @test_throws "generator_gain is missing" v3_on("model: GeneratorWinch")
         @test_throws "is SailWinch, none of the winch laws" v3_on("model: SailWinch")
     end

@@ -170,12 +170,12 @@ const Define torque_winch{{
 
 const Define cascaded_length_winch{{
     "cascaded_length_winch",
-    with_drive({{"reel_vel"}, {"length"}, {"set_length"}, {"max_vel"}, {"position_gain"},
+    with_drive({{"reel_vel"}, {"length"}, {"set_length"}, {"v_max"}, {"position_gain"},
                 {"velocity_gain"}}),
     {},
     [](const Symbols &q) -> std::vector<Output> {
         return {{"acc", reeling(q, length_control(q["length"], q["reel_vel"], q["set_length"],
-                                                  q["max_vel"], q["position_gain"],
+                                                  q["v_max"], q["position_gain"],
                                                   q["velocity_gain"]))}};
     }}};
 

@@ -257,6 +257,27 @@ char *symawe_property_name(const char *kind, int index) {
     return guarded([&] { return strdup(property_names(kind).at(index).c_str()); }, nullptr);
 }
 
+namespace {
+
+std::vector<std::string> own_names_of(const symawe_system &system, const std::string &kind,
+                                      int index) {
+    if (kind != "environment") require_component(system.system(), kind, index);
+    return own_property_names(system.system(), kind, index);
+}
+
+} // namespace
+
+int symawe_n_own_properties(const symawe_system *system, const char *kind, int index) {
+    return guarded([&] { return int(own_names_of(*system, kind, index).size()); }, -1);
+}
+
+char *symawe_own_property_name(const symawe_system *system, const char *kind, int index,
+                               int number) {
+    return guarded([&] {
+        return strdup(own_names_of(*system, kind, index).at(number).c_str());
+    }, nullptr);
+}
+
 int symawe_find_property(symawe_system *system, const char *kind, int index, const char *name,
                          symawe_property *property) {
     return succeeds([&] {

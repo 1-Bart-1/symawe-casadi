@@ -126,7 +126,15 @@ function property_names(kind)
     return [Symbol(taken(name(k))) for k in 0:count-1]
 end
 
-Base.propertynames(component::Component) = (:name, property_names(getfield(component, :kind))...)
+function Base.propertynames(component::Component)
+    system, kind = getfield(component, :system), getfield(component, :kind)
+    index = getfield(component, :index) - 1
+    count = checked(@ccall library.symawe_n_own_properties(
+        system::Ptr{Cvoid}, kind::Cstring, index::Cint)::Cint)
+    own(k) = @ccall library.symawe_own_property_name(
+        system::Ptr{Cvoid}, kind::Cstring, index::Cint, k::Cint)::Ptr{UInt8}
+    return (:name, property_names(kind)..., (Symbol(taken(own(k))) for k in 0:count-1)...)
+end
 
 Base.show(io::IO, component::Component) =
     print(io, "component ", getfield(component, :index), " of the ",

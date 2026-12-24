@@ -5,6 +5,7 @@
 #pragma once
 
 #include <Eigen/Geometry>
+#include <array>
 #include <map>
 #include <memory>
 #include <numeric>
@@ -97,11 +98,16 @@ struct Point {
     bool free() const { return !fixed && body < 0 && tube < 0; }
 };
 
-/// The equations a component follows, by the name a structure document gives them, and the
-/// numbers that are theirs alone, by the names their kernel reads them by.
+/// The equations a component follows, by the name a structure document gives them, and what is
+/// theirs alone, by the names their kernel reads it by: their numbers, their states as they are
+/// at the start, and the numbers that their kernel takes for constant.
 struct LawChoice {
     std::string name;
-    std::map<std::string, std::vector<double>> numbers = {};
+    std::map<std::string, std::vector<double>> numbers = {}, states = {}, constants = {};
+
+    /// The numbers, constants and states, in this order.
+    auto all() { return std::array{&numbers, &constants, &states}; }
+    auto all() const { return std::array{&numbers, &constants, &states}; }
 };
 
 /// Elastic force [N] of a line over its strain, straight between the rising strains and on
@@ -173,9 +179,6 @@ struct Winch {
     /// through a position and a velocity controller, whose motor takes up the tether's force and
     /// the friction
     LawChoice law = {"TorqueWinch"};
-    double max_vel = 0;       ///< [m/s] the length controller asks for
-    double position_gain = 0; ///< [1/s] of the length controller
-    double velocity_gain = 0; ///< [N s] of motor torque per speed error
 };
 
 /// How sections are laid over the struts of a wing: evenly or by the cosine along the quarter
@@ -292,7 +295,9 @@ struct Wing {
     int base_point = -1; ///< point the frame following the wing turns about, or -1 for the
                          ///< world's origin
     AeroMode aero_mode = AeroMode::CONTINUOUS;
-    LawChoice law = {}; ///< that loads it with `AeroMode::LAW`
+    /// that loads it as a whole with `AeroMode::LAW`, else each of its panels in place of the
+    /// polars' forces; without a name none
+    LawChoice law = {};
     std::optional<AeroMesh> mesh;
     std::vector<std::vector<int>> chords; ///< the points of each station of a wing of points
     std::optional<PlatePolar> plate;
