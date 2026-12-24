@@ -43,7 +43,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           merge-multiple: true
-      - run: sha256sum *.whl > SHA256SUMS
-      - run: gh release upload "$GITHUB_REF_NAME" *.whl SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
+      - run: sha256sum -- *.whl > SHA256SUMS
+      - run: gh release upload "$GITHUB_REF_NAME" ./*.whl SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
         env:
           GH_TOKEN: ${{ github.token }}

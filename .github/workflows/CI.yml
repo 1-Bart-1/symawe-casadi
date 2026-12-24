@@ -12,13 +12,20 @@ concurrency:
 env:
   VSM_ARCH: x86-64-v3
 jobs:
+  licences:
+    name: Licences
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: fsfe/reuse-action@676e2d560c9a403aa252096d99fcab3e1132b0f5 # v6
   cpp:
     name: C++
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: cmake -G Ninja -B build -DVSM_ARCH=$VSM_ARCH -DVSM_TESTS=ON -DSYMAWE_TESTS=ON
+      - run: cmake -G Ninja -B build -DVSM_ARCH="$VSM_ARCH" -DVSM_TESTS=ON -DSYMAWE_TESTS=ON
       - run: cmake --build build
       - run: ctest --test-dir build --output-on-failure
   python:
