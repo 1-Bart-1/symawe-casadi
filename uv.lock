@@ -1727,6 +1727,9 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+convert = [
+    { name = "pyyaml" },
+]
 figures = [
     { name = "matplotlib" },
 ]
@@ -1744,10 +1747,11 @@ requires-dist = [
     { name = "numpy" },
     { name = "pytest", marker = "extra == 'test'" },
     { name = "pytest-xdist", marker = "extra == 'test'" },
+    { name = "pyyaml", marker = "extra == 'convert'" },
     { name = "pyyaml", marker = "extra == 'test'" },
     { name = "scipy" },
 ]
-provides-extras = ["test", "figures"]
+provides-extras = ["convert", "test", "figures"]
 
 [[package]]
 name = "threadpoolctl"

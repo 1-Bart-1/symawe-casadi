@@ -450,6 +450,7 @@ def test_the_command_of_the_package_converts_files_as_the_function_does(tmp_path
     paths = [str(tmp_path / name) for name in ("old.yaml", "old.yml", "new.yaml", "new.yml")]
     settings, structure, told = convert(load(OLD_SETTINGS), document, ("left", "0.2", "5.2"))
     entry = tomllib.loads((REPOSITORY / "pyproject.toml").read_text())["project"]["scripts"]
+    assert list(entry) == ["symawe-convert-settings"]
     module, function = entry["symawe-convert-settings"].split(":")
     monkeypatch.setattr(sys, "argv", ["symawe-convert-settings", *paths, "left", "0.2", "5.2"])
     getattr(importlib.import_module(module), function)()

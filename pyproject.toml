@@ -15,10 +15,10 @@ dependencies = ["numpy", "scipy"]
 [project.optional-dependencies]
 convert = ["pyyaml"]
 test = ["pytest", "pytest-xdist", "pyyaml", "awesio"]
+figures = ["matplotlib"]
 
 [project.scripts]
 symawe-convert-settings = "symawe_casadi.convert_settings:run"
-figures = ["matplotlib"]
 
 [tool.scikit-build]
 minimum-version = "build-system.requires"
