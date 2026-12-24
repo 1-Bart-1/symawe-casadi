@@ -93,8 +93,7 @@ auto with_list(const KiteSystem &system, const std::string &kind, With with) {
     if (kind == "tubes") return with(system.tubes);
     if (kind == "stations") return with(system.stations);
     if (kind == "flaps") return with(system.flaps);
-    if (kind == "wing") return with(std::span(system.wing ? &*system.wing : nullptr,
-                                              system.wing ? 1 : 0));
+    if (kind == "wing") return with(system.wings);
     throw std::invalid_argument("there is no kind of component named " + kind);
 }
 
@@ -118,10 +117,10 @@ const KiteSystem &document_of(const symawe_system &system) {
 
 /// The point named `base_point`, else the one the wing flies about.
 int base_of(const KiteSystem &system, const char *base_point) {
-    if (!base_point && !system.wing)
-        throw std::invalid_argument("a system without a wing needs the base point named that its "
-                                    "pose is held about");
-    if (!base_point) return system.wing->base_point;
+    if (!base_point && (system.wings.empty() || system.wings[0].base_point < 0))
+        throw std::invalid_argument("a system without a wing that hangs from a point needs the "
+                                    "base point named that its pose is held about");
+    if (!base_point) return system.wings[0].base_point;
     for (size_t k = 0; k < system.points.size(); k++)
         if (system.points[k].name == base_point) return k;
     throw std::invalid_argument(std::string("no point named ") + base_point);

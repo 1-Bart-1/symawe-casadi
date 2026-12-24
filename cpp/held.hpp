@@ -223,8 +223,7 @@ void for_each_held(const KiteSystem &system, bool constant, With with) {
     of_kind(system.tubes, names_of(system.tubes));
     of_kind(system.stations, names_of(system.stations));
     of_kind(system.flaps, names_of(system.flaps));
-    std::vector<Wing> wings;
-    if (system.wing) wings.push_back(*system.wing);
+    const std::vector<Wing> &wings = system.wings;
     of_kind(wings, names_of(wings));
     if (!constant && system.environment.wind_field == WindField::PER_POINT) {
         with("p.wind", values_of(system.points, {"wind", &Point::wind}), names_of(system.points));

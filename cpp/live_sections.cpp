@@ -36,19 +36,20 @@ MatrixXd constant_cells(const MatrixXd &values) {
 
 void use_live_polars(KiteSystem &system, const std::string &directory,
                      const std::string &model_size) {
-    if (!system.wing || !system.wing->panels() || system.wing->aero_mode != AeroMode::PRESSURE)
+    if (system.wings.size() != 1 || !system.wings[0].panels()
+        || system.wings[0].aero_mode != AeroMode::PRESSURE)
         throw std::invalid_argument(
-            "live polars need a wing that flies by the pressure on its surface");
-    AeroMesh &mesh = *system.wing->mesh;
+            "live polars need one wing that flies by the pressure on its surface");
+    AeroMesh &mesh = *system.wings[0].mesh;
     mesh.network = std::make_shared<NeuralFoil>(directory, model_size);
     mesh.alpha_grid.clear(), mesh.deflections.clear();
     mesh.cl = mesh.cd = mesh.cm = MatrixXd(mesh.n_panels(), 0);
 }
 
 LiveSections::LiveSections(const KiteSystem &system)
-    : map(std::make_shared<SurfaceMap>(system, PlacedPanels(system))), ribs(ribs_of(system)),
-      rest(contours_of(map->sections)), polars(system.wing->mesh->network, fitted(rest)) {
-    const AeroMesh &mesh = *system.wing->mesh;
+    : map(std::make_shared<SurfaceMap>(system, PlacedPanels(system, 0))), ribs(ribs_of(system)),
+      rest(contours_of(map->sections)), polars(system.wings[0].mesh->network, fitted(rest)) {
+    const AeroMesh &mesh = *system.wings[0].mesh;
     for (int k = 0; k < mesh.n_panels(); k++) places.push_back(place_among_struts(mesh, k));
     for (int rib = 0; rib < int(ribs.size()); rib++) {
         auto distance = [&](const StrutPlace &place) {
@@ -56,7 +57,7 @@ LiveSections::LiveSections(const KiteSystem &system)
         };
         panel_of.push_back(std::ranges::min_element(places, {}, distance) - places.begin());
     }
-    PlacedPanels placed(system);
+    PlacedPanels placed(system, 0);
     Eigen::Matrix3Xd pos_b(3, system.points.size());
     for (size_t k = 0; k < system.points.size(); k++)
         pos_b.col(k) = placed.seen(system.points[k].pos);

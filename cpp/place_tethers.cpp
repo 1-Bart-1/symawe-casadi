@@ -10,17 +10,6 @@
 namespace symawe {
 namespace {
 
-/// Groups of indices that are joined pair by pair.
-class Groups {
-public:
-    explicit Groups(int count) : parents(count) { std::iota(parents.begin(), parents.end(), 0); }
-    int of(int k) const { return parents[k] == k ? k : of(parents[k]); }
-    void join(int a, int b) { parents[of(a)] = of(b); }
-
-private:
-    std::vector<int> parents;
-};
-
 [[noreturn]] void refuse(const Tether &tether, const std::string &problem) {
     throw std::invalid_argument("the tether " + tether.name + " " + problem);
 }
@@ -91,8 +80,8 @@ public:
             if (system.points[k].fixed || on_fixed) held.insert(k);
             for (int body : bodies) riders[joined.of(body)].insert(k);
         }
-        if (system.wing)
-            for (const std::vector<int> &chord : system.wing->chords)
+        for (const Wing &wing : system.wings)
+            for (const std::vector<int> &chord : wing.chords)
                 wing_points.insert(chord.begin(), chord.end());
     }
 

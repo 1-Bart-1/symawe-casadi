@@ -398,11 +398,12 @@ columns:
       unit: "-"
       value: {type: boolean, default: false}
     wing:
-      description: The wing whose frame damps the body. A model has one wing.
+      description: >
+        The wing whose frame damps the body, where it is not a wing's own body or the system has
+        several wings.
       unit: "-"
       value: {$ref: "#/definitions/name"}
       reference: wings
-      read: false
     principal_frame_method:
       description: How principal axes are found, which this library does not need.
       unit: "-"

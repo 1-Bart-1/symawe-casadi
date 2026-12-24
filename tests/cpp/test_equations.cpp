@@ -224,7 +224,7 @@ void check_system(const std::string &name, const KiteSystem &system) {
     const Field &vel = net.field("x.vel");
     x.segment(vel.offset, vel.extent()) += noise(vel.extent(), 3);
     std::vector<std::vector<std::string>> others;
-    if (system.wing && system.wing->panels()) {
+    if (!section_fields(system).empty()) {
         std::vector<std::string> solved = net.names_of("p.live_");
         solved.push_back("p.induced_vel");
         for (const std::string &name : net.names_of("p.aero_")) solved.push_back(name);
@@ -232,13 +232,13 @@ void check_system(const std::string &name, const KiteSystem &system) {
             const Field &field = net.field(name);
             p.segment(field.offset - x.size(), field.extent()) += noise(field.extent(), 2);
         }
-        others.push_back(section_fields(*system.wing->mesh));
+        others.push_back(section_fields(system));
         others.push_back({"aero_force_b"});
         std::vector<std::string> held;
         for (const auto &[field, parameter] : held_fields(system)) held.push_back(field);
         if (!held.empty()) others.push_back(held);
     }
-    if (system.wing) {
+    if (!system.wings.empty()) {
         others.push_back({"acc"});
         others.push_back({"course", "turn_acc", "angle_of_attack"});
     }
@@ -271,17 +271,17 @@ void check_choices(const KiteSystem &v3) {
 /// The V3 with its aerodynamics held, and with the corrections for its motion.
 void check_aerodynamics(const KiteSystem &v3) {
     KiteSystem held = v3, unsteady = v3;
-    held.wing->aero_mode = AeroMode::DIRECT;
+    held.wings[0].aero_mode = AeroMode::DIRECT;
     check_system("V3 with held forces", held);
-    unsteady.wing->wagner = unsteady.wing->flow_curvature = true;
-    unsteady.wing->apparent_mass_share = 1;
+    unsteady.wings[0].wagner = unsteady.wings[0].flow_curvature = true;
+    unsteady.wings[0].apparent_mass_share = 1;
     check_system("V3 in unsteady flow", unsteady);
 }
 
 /// The V3 with polars over the deflection of flaps, some of points and some of bodies.
 void check_flaps(const KiteSystem &v3, const std::string &networks) {
     KiteSystem system = v3;
-    AeroMesh &mesh = *system.wing->mesh;
+    AeroMesh &mesh = *system.wings[0].mesh;
     mesh.deflections = {-0.3, 0, 0.2};
     for (MatrixXd *table : {&mesh.cl, &mesh.cd, &mesh.cm}) {
         MatrixXd plain = *table;
@@ -296,8 +296,8 @@ void check_flaps(const KiteSystem &v3, const std::string &networks) {
     system.flaps = {{.name = "points", .points = {mesh.strut_le[2], hinge, mesh.strut_te[3]}},
                     {.name = "bodies", .points = {}, .body_a = 0, .body_b = 1}};
     check_system("V3 with flaps", system);
-    system.wing->aero_mode = AeroMode::PRESSURE;
-    system.wing->chords = {{mesh.strut_le[1], hinge, mesh.strut_te[1]}};
+    system.wings[0].aero_mode = AeroMode::PRESSURE;
+    system.wings[0].chords = {{mesh.strut_le[1], hinge, mesh.strut_te[1]}};
     VectorXd alpha{{-1, 0, 0.3, 1}}, delta{{-0.2, 0.1}};
     MatrixXd x(6, 2), y(6, 2);
     x << 1, 1, 0.6, 0.6, 0.2, 0.2, 0, 0, 0.3, 0.3, 0.7, 0.7;
@@ -312,9 +312,9 @@ void check_flaps(const KiteSystem &v3, const std::string &networks) {
 
 /// The V3's struts as stations: of a rigid wing, every second one turning, or a plate each.
 void check_stations(const KiteSystem &v3) {
-    const AeroMesh &mesh = *v3.wing->mesh;
+    const AeroMesh &mesh = *v3.wings[0].mesh;
     KiteSystem rigid = v3, plates = v3;
-    rigid.wing->body = 0;
+    rigid.wings[0].body = 0;
     Vector3d middle = v3.points[mesh.strut_le[mesh.strut_le.size() / 2]].pos;
     rigid.bodies.push_back({.name = "wing", .pos = middle, .quat = {1, 0, 0, 0}, .mass = 12,
                             .inertia = {10, 4, 12, 0, 1, 0}, .com_offset = {0.1, 0, 0.2}});
@@ -331,10 +331,10 @@ void check_stations(const KiteSystem &v3) {
         plates.stations.push_back(station);
     }
     check_system("V3 as a rigid wing", rigid);
-    rigid.wing->aero_mode = AeroMode::LINEARIZED;
+    rigid.wings[0].aero_mode = AeroMode::LINEARIZED;
     check_system("V3 as a linearized wing", rigid);
-    plates.wing->aero_mode = AeroMode::PLATE;
-    plates.wing->plate = {{-4, -0.2, 0.3, 4}, {0, -0.5, 1.2, 0}, {1, 0.1, 0.2, 1}};
+    plates.wings[0].aero_mode = AeroMode::PLATE;
+    plates.wings[0].plate = {{-4, -0.2, 0.3, 4}, {0, -0.5, 1.2, 0}, {1, 0.1, 0.2, 1}};
     check_system("V3 of plates", plates);
 }
 
