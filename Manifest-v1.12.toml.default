@@ -2,7 +2,7 @@
 
 julia_version = "1.12.7"
 manifest_format = "2.0"
-project_hash = "ec0dc32389ca0bf6c4f7a44829005104cfd1b1c6"
+project_hash = "4cd1357fbe06a193f123b5aaf79820a61d3a67b3"
 
 [[deps.Artifacts]]
 uuid = "56f22d72-fd6d-98f1-02f0-08ddc0907c33"
@@ -91,11 +91,13 @@ uuid = "8825b5f1-1523-4a40-a010-134de28e6172"
 version = "0.1.0"
 
     [deps.SymAWECasADi.extensions]
+    SymAWECasADiKiteUtilsExt = "KiteUtils"
     SymAWECasADiMakieExt = "MakieControlPlots"
     SymAWECasADiSciMLBaseExt = "SciMLBase"
     SymAWECasADiXfoilExt = "Xfoil"
 
     [deps.SymAWECasADi.weakdeps]
+    KiteUtils = "90980105-b163-44e5-ba9f-8b1c83bb0533"
     MakieControlPlots = "6d616b69-6563-4f6e-8472-6f6c706c6f74"
     SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
     Xfoil = "19641d66-a62d-11e8-2441-8f57a969a9c4"

@@ -5,6 +5,8 @@
 ### Added
 
 - Recordings of SymbolicAWEModels.jl and tests against them for a wing of plates, rigid wings without aerodynamics, holding their forces and linearized, a line with a law of strain and tubes that soften: `tests/test_agreement.py`.
+- Examples of the kite library: the nineteen of SymbolicAWEModels.jl under the same names in Julia, seven of them in Python, each run by a test; `examples/README.md` lists them side by side.
+- A flight log as the `SysLog` of KiteUtils.jl, in Julia with KiteUtils loaded: `keep_log!(model, SysLog)`, `SysLog(model, log)`, `save_log(path, syslog)` and `load_log(SysLog, path)` for its Arrow file.
 - The laws of an inflated tube as functions, in C, Python and Julia: `tube_rigidities`, `tube_torsion_law`, `tube_bending_law` with `law` `breukels`, `saturating`, `comer_levy` or `linear`, which give a `TubeLaw` to evaluate, `breukels_tip_force` and `breukels_collapse_deflection`. They give what the reader gives a tube of that radius, pressure [Pa] and constants.
 - `create_plate_interpolations`: the lift and drag coefficient of a wing's `plate_polar` as functions of the angle of attack. `frame_quaternion` and `frame_quaternion_xy`: the rotation of a body that lies along a line.
 - `symawe-convert-settings`, a command of the wheel, and the modules `symawe_casadi.convert_settings` and `symawe_casadi.documents`, which were scripts of the repository; they need PyYAML, the extra `convert`. `symawe_definition` gives the definitions of the documents that the library is built with.

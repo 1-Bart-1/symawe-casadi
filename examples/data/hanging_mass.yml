@@ -1,0 +1,27 @@
+metadata:
+  name: hanging_mass
+  description: ''
+  note: ''
+  awesIO_version: 0.1.0
+  schema: structure_schema.yml
+  n_points: 2
+  connectivity_sha: d515a8af37debb0d04e7718442eac3160b21b2aac4546bba68e5aefcab5c68da
+
+materials:
+  headers: [name, law, parameters]
+  units: ['-', '-', '-']
+  data:
+    - [spring, linear, {density: 724.0, youngs_modulus: 25464790.894703254}]
+
+points:
+  headers: [name, fixed, body, pos_ENU, extra_mass]
+  units: ['-', '-', '-', m, kg]
+  data:
+    - [anchor, true, null, [2.0, 0.0, 5.0], null]
+    - [mass, false, null, [2.0, 0.0, 2.0], 1.0]
+
+segments:
+  headers: [name, points, rest_length, diameter, material, unit_damping]
+  units: ['-', '-', m, m, '-', N*s]
+  data:
+    - [spring, [anchor, mass], 4.0, 0.005, spring, 50.0]

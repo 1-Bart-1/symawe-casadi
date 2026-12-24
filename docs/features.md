@@ -123,6 +123,8 @@ What the packages here offer beside those they replace: SymbolicAWEModels.jl (SA
 | The wing in its own frame | `plot_body_frame` | `plot_body_frame`, from the front, the side or the top | `test/plots.jl::"the wing is drawn in its own frame from three sides"` |
 | Replay a flight, and record it as a film | `replay`, `record` | `replay` with a slider, `record_flight` to an `.mp4` or a `.gif` | `test/plots.jl::"a flight is replayed by a slider and written as a film"` |
 | Plots of several wings | yes | every wing is drawn; `plot_wing` and `plot_body_frame` take the `wing` | `test/plots.jl::"every wing of two kites is drawn, each where and as it flies"` |
+| A flight log for the viewers of KiteUtils.jl | `Logger`, `log!`, `save_log`: a `SysState` per step in an Arrow file | an extension on KiteUtils: `keep_log!(model, SysLog)`, `SysLog(model, log)`, `save_log(path, syslog)`, `load_log(SysLog, path)`, the fields filled as SAM fills them | `test/syslog.jl::"a flight log is the SysLog of KiteUtils.jl"`, against SAM's recording of the V3 kite |
+| Examples to start from | 19 scripts in `examples/` | the same 19 in Julia under the same names (`cold_start.jl` for `cold_start_inference.jl`), 7 of them in Python, and `own_laws`; `examples/README.md` lists them side by side | `test/examples.jl::"the examples run and find what their systems must give"`, `tests/test_examples.py` |
 | No plotting library unless plots are asked for | an extension | an extension: without MakieControlPlots the plot functions have no methods | `test/runtests.jl::"the package loads without a plotting library"` |
 | Languages | Julia | C, Python, Julia on one compiled library | `test/runtests.jl::"SymAWECasADi"`, `tests/test_versions.py::test_wrappers_of_a_package_declare_one_version` |
 
@@ -137,7 +139,7 @@ Every export of SymbolicAWEModels.jl 0.20.0 and what answers it here, in the Jul
 | `Settings`, `load_settings`, `se` | the settings document that `System` and `read_system` take, `read_project`, `model.run`, `model.system.environment` |
 | `project_file` | `project_file` |
 | `get_data_path`, `set_data_path` | none: files are named by their paths, and a project file names the others beside it |
-| `init_module` | none: there is no folder of data and examples to copy; `examples/own_laws` is in the repository |
+| `init_module` | none: there is no folder of data and examples to copy; `examples/` is in the repository |
 | `PointModel`, `SegmentSpring`, `TetherModel`, `PulleyModel`, `WinchModel`, `BodyModel`, `StationModel`, `WingModel` | the columns of the tables `points`, `segments`, `tethers`, `pulleys`, `winches`, `bodies`, `spanwise_stations` and `wings` that `schema/structure_columns.yml` declares |
 | `DynamicsType`, `DYNAMIC`, `STATIC`, `KINEMATIC`, `BODY_STATIC` | the first three as words of the `type` columns of the document; a point with a `body` rides it, which is `BODY_STATIC` there |
 | `WingType`, `RIGID_DYNAMICS`, `PARTICLE_DYNAMICS`, `QUATERNION`, `REFINE` | `dynamics_type` of a wing: `RIGID_DYNAMICS`, `PARTICLE_DYNAMICS`; the two older words are not read |
@@ -173,7 +175,7 @@ Every export of SymbolicAWEModels.jl 0.20.0 and what answers it here, in the Jul
 | `find_equilibrium!`, `find_steady_state!`, `linearize!` | `find_equilibrium`, `find_steady_state`, `linearize` |
 | `segment_stretch_stats` | `segment_stretch_stats` |
 | `check_live_polar` | `check_live_polar` |
-| `Logger`, `SysLog`, `SysState`, `log!`, `save_log`, `load_log` | `keep_log!`, `Log`, `save_log`, `load_log`; a state is a vector, `save_state`, `load_state` |
+| `Logger`, `SysLog`, `SysState`, `log!`, `save_log`, `load_log` | `keep_log!`, `Log`, `save_log`, `load_log`; with KiteUtils loaded `SysLog(model, log)` and its Arrow file; a state is a vector, `save_state`, `load_state` |
 | `update_from_sysstate!` | `start!(model, x)` with a state of a log or of `load_state`; `load_flight!` |
 | `position_slots` | none: a `Log` holds its fields by name, each with a column per component |
 | `plot_aoa`, `plot_body_frame`, `plot_sphere_trajectory`, `replay`, `record` | `plot_wing`, `plot_body_frame`, `plot_sphere_trajectory`, `replay`, `record_flight` |
@@ -249,10 +251,10 @@ Files and installing:
 
 - Binaries are built for Linux on x86_64 and aarch64 only; the predecessors, being Julia and Python alone, also ran on macOS and Windows.
 - The files that KiteGeometry.jl places a kite from (`variables`, `n_segments`, `transforms` in the file) are not read: KiteGeometry.jl stays the tool for them, and the document it writes is what is read here.
-- A log is a JSON file of the library's own, not the Arrow `SysLog` of KiteUtils.jl, so the viewers of KiteUtils.jl do not read it.
+- A `SysLog` of KiteUtils.jl is written from Julia only, by an extension; Python writes the library's JSON log. In it the circulation of the panels, the set torque of the winches and the fields of a controller stay zero, and a wing that is not a rigid body has a frame of its own after the corners of the panels, where SAM has one per body.
 - A KiteUtils settings file is converted by the Python package only, `symawe-convert-settings`: the conversion works on rows as dictionaries and writes YAML with PyYAML, the extra `convert` of the wheel, and is not in the library, so the Julia package has no function for it.
 - `get_data_path`, `set_data_path` and `init_module` of SAM have no counterpart: files are named by their paths, and there is no folder of data and examples to copy.
-- For the kite library there is one example, `examples/own_laws`; SAM has about twenty to start from.
+- The examples build no system in code from constructors as SAM's do: each reads a structure document, the small ones written by `examples/data/structures.py`. Seven of the nineteen are in Python too. `backend_scaling.jl` times one backend, and `tube_formulations.jl` has no curve of Breukels' own tip force.
 
 Models:
 
