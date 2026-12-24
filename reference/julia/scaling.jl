@@ -39,7 +39,7 @@ function evaluation_time(sam, repeats)
 end
 
 function measure(path, set)
-    sys = KiteGeometry.load_structure(path)
+    sys = KiteGeometry.load_structure(path; strict=false)
     sam = SymbolicAWEModel(set, sys; backend=KernelBackend())
     _, build = timed(() -> init!(sam; remake=true, prn=false))
     rhs = evaluation_time(sam, max(3, 200_000 ÷ length(sam.integrator.u)))

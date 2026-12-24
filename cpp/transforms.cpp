@@ -4,8 +4,8 @@
 #include <set>
 #include <stdexcept>
 
-#include "document.hpp"
 #include "network.hpp"
+#include "schema.hpp"
 #include "wing.h"
 
 namespace symawe {
@@ -82,6 +82,9 @@ public:
         }
     }
 
+    /// From the base to the object.
+    Vector3d arm() const { return object_of(transform) - base(); }
+
 private:
     Vector3d object_of(const Transform &one) const {
         if (!one.object.empty()) return mean(one.object, pose.pos);
@@ -92,7 +95,7 @@ private:
     /// The smallest rotation of the object onto the radial, then the one about the radial that
     /// gives the nose its heading.
     Quaternion rotation() const {
-        Vector3d arm = object_of(transform) - base(), towards = radial();
+        Vector3d arm = this->arm(), towards = radial();
         if (arm.norm() < MIN_ARM)
             throw std::invalid_argument("transform " + transform.name + ": what it turns is at "
                                         "its base, so it has no elevation or azimuth");
@@ -239,6 +242,30 @@ void place(KiteSystem &system, const std::vector<Transform> &transforms) {
         system.bodies[k].pos = pose.body_pos[k];
         system.bodies[k].quat = scalar_first(pose.body_quat[k]);
     }
+}
+
+void raise(KiteSystem &system, double elevation) {
+    if (system.winches.empty())
+        throw std::invalid_argument("an initial elevation needs a winch, from where it is seen");
+    const Winch &winch = system.winches[0];
+    Transform transform{.name = "elevation",
+                        .elevation = elevation,
+                        .base_point = winch.point,
+                        .heads = false,
+                        .bodies = range(system.bodies.size())};
+    if (system.wing) {
+        transform.object = system.wing->origin; // none for a rigid wing, its body
+        transform.body = system.wing->body;
+    } else {
+        const Tether &tether = system.tethers[winch.tethers[0]];
+        transform.object = {{tether.start == winch.point ? tether.end : tether.start, 1.0}};
+    }
+    for (size_t k = 0; k < system.points.size(); k++)
+        if (!system.points[k].fixed) transform.points.push_back(k);
+    Pose pose(system);
+    Vector3d arm = Turn(pose, system, {}, transform).arm();
+    transform.azimuth = std::atan2(arm.y(), arm.x());
+    place(system, {transform});
 }
 
 void reposition(Pose &pose, const KiteSystem &system, const std::vector<Transform> &transforms) {

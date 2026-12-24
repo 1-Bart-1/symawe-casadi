@@ -5,7 +5,10 @@
 ### Added
 
 - A C++ library with a C interface, `include/symawe_casadi.h`, and a Python (`symawe_casadi`) and a Julia (`SymAWECasADi`) package on it. The component equations are written in CasADi and compiled with their Jacobians when the library is built; opening a structure document then needs neither CasADi nor a compiler.
-- `read_system`, `System`: the awesIO structure document KiteGeometry.jl writes and SymbolicAWEModels.jl reads, rigid bodies, tubes and the points riding them included, with a run's wind, brakes and aerodynamic mesh; `split_lines` and `split_tubes` refine it, `remove_wing` and `write` give it back as a document.
+- `read_system`, `System`: the awesIO structure document KiteGeometry.jl writes and SymbolicAWEModels.jl reads, rigid bodies, tubes and the points riding them included, with a run's wind, brakes and aerodynamic mesh; `split_lines` and `split_tubes` refine it, `write` gives it back as a document, its wing and the columns of other packages included, and `remove_wing` takes the wing off.
+- `schema/`: awesIO's structure schema, the columns this library adds to it and the settings it reads. Every document is held to them, with all that is wrong with it in one message.
+- `Model.run`: tolerances, sample rate and duration from the settings, which `start`, `step`, `fly` and `simulate` take where a call gives none.
+- `scripts/convert_settings.py`: a KiteUtils.jl settings file and its structure document as the two files this library reads.
 - `Model`: segment, line and point drag, pulley, winch, wing frame, frame damping, panel aerodynamics, rigid body and inflated Timoshenko tube as one model x' = f(x, p). `evaluate` gives any of its quantities by name, `fly` steps it with the Rosenbrock method Rodas5P on its sparse Jacobian, `find_trim` solves for the state at rest, and `copy` gives every thread its own.
 - `Model.linearize`: the sparse derivatives of the state's rate to the state and to the parameters, the response of the wing's circulation included.
 - `VortexSettings`: with it a `Model` solves the wing's circulation itself, by the Vortex-Step-Method, wherever it is evaluated and at the start of every step.
@@ -34,6 +37,8 @@
 ### Changed
 
 - Both packages are under LGPL-3.0-only; the solver package keeps the MIT notices of the packages it carries over.
+- The settings hold the simulation and its start only. Mass, line drag, winch data and plate polars stand in the structure document, and `p.cd_tether` has a column per segment.
+- The columns `init_stretched_length`, `init_tether_force` and `init_stretch_frac` of tethers place them.
 - A document that names a body, point, segment or material it does not define is refused, as is an unknown name of a model, law or mode.
 
 ### Fixed

@@ -48,9 +48,13 @@ end
 # ---- kite systems ----
 
 """
-    System(structure, settings; conditions=nothing)
+    System(structure, settings; conditions=nothing, strict=true)
 
-The kite system of the YAML text `structure`, with defaults from the YAML text `settings`.
+The kite system of the YAML text `structure`, as the YAML text `settings` starts it.
+
+A text that is not as `schema/` defines it is refused with all that is wrong. Unless
+`strict`, a column of the structure that is not defined there changes nothing and is
+written back.
 
 `conditions`, a JSON or YAML text, may give the wind (`wind_ground`, `wind_field`,
 `profile_law`, `h_ref`, `alpha`, `z0`, `rho_0`, `g`), the brakes of the winches
@@ -60,10 +64,10 @@ the height profile, or `per_point`, a wind of each point's own.
 """
 mutable struct System <: Handle
     handle::Ptr{Cvoid}
-    function System(structure, settings; conditions=nothing)
+    function System(structure, settings; conditions=nothing, strict=true)
         handle = @ccall library.symawe_read_system(
             structure::Cstring, settings::Cstring,
-            something(conditions, "")::Cstring)::Ptr{Cvoid}
+            something(conditions, "")::Cstring, strict::Cint)::Ptr{Cvoid}
         return finalizer(new(checked(handle))) do system
             @ccall library.symawe_free_system(system::Ptr{Cvoid})::Cvoid
         end
@@ -71,13 +75,13 @@ mutable struct System <: Handle
 end
 
 """
-    read_system(structure, settings; conditions=nothing)
+    read_system(structure, settings; conditions=nothing, strict=true)
 
 The [`System`](@ref) of the files at these paths.
 """
-function read_system(structure, settings; conditions=nothing)
+function read_system(structure, settings; conditions=nothing, strict=true)
     text = isnothing(conditions) ? nothing : read(conditions, String)
-    return System(read(structure, String), read(settings, String); conditions=text)
+    return System(read(structure, String), read(settings, String); conditions=text, strict)
 end
 
 """
@@ -109,7 +113,8 @@ read_project(project; conditions=nothing) =
 """
     write_system(path, system, name)
 
-Write the `system`, which must have no wing, as the structure document `name`.
+Write the `system` as it is placed, as the structure document `name`, with all that others
+put in the one it was read from.
 """
 function write_system(path, system::System, name)
     write(path, taken(@ccall library.symawe_write_system(system::Ptr{Cvoid},
@@ -263,6 +268,41 @@ end
 
 Base.copy(model::Model) =
     Model(@ccall library.symawe_copy_model(model::Ptr{Cvoid})::Ptr{Cvoid})
+
+"""
+How a [`Model`](@ref) is flown, as `model.run` has it from the settings until it is changed:
+the bounds `abs_tol` and `rel_tol` of the local error of every state, the steps per second
+`sample_freq` [Hz] and the time `sim_time` [s] of a simulation.
+"""
+struct RunSettings
+    model::Model
+end
+
+const RUN_SETTINGS = (:abs_tol, :rel_tol, :sample_freq, :sim_time)
+Base.propertynames(::RunSettings) = RUN_SETTINGS
+
+function run_setting(run, name)
+    index = findfirst(==(name), RUN_SETTINGS)
+    isnothing(index) && throw(ArgumentError("the run settings are $RUN_SETTINGS"))
+    numbers = @ccall library.symawe_run(getfield(run, :model)::Ptr{Cvoid})::Ptr{Cdouble}
+    return numbers, index
+end
+
+function Base.getproperty(run::RunSettings, name::Symbol)
+    model = getfield(run, :model)
+    return GC.@preserve model unsafe_load(run_setting(run, name)...)
+end
+
+function Base.setproperty!(run::RunSettings, name::Symbol, value)
+    numbers, index = run_setting(run, name)
+    model = getfield(run, :model)
+    GC.@preserve model unsafe_store!(numbers, value, index)
+    return value
+end
+
+Base.getproperty(model::Model, name::Symbol) =
+    name === :run ? RunSettings(model) : getfield(model, name)
+Base.propertynames(::Model) = (fieldnames(Model)..., :run)
 
 """
     fields(model)
@@ -510,17 +550,21 @@ function reposition(model::Model, x, transforms...; update_vel=false)
 end
 
 """
-    simulate!(model, x, p, torque, dt; torque_damp=0.9, reposition_every=0, transforms=())
+    simulate!(model, x, p, torque=nothing, dt=1 / model.run.sample_freq; torque_damp=0.9,
+              reposition_every=0, transforms=())
 
 The states after each step of `dt` [s] from `x`, a column each. Every winch gets the torque
 that holds it, of which the share `torque_damp` is that of the step before, and its number
-of the step's column of `torque` [N m]. After every `reposition_every` steps, unless that is 0,
-the kite is put back where the `transforms` say, as by [`reposition`](@ref).
+of the step's column of `torque` [N m]. After every `reposition_every` steps, unless that is
+0, the kite is put back where the `transforms` say, as by [`reposition`](@ref). Without a
+`torque`, it is nothing for the `sim_time` of `model.run`.
 """
-function simulate!(model::Model, x, p, torque::AbstractMatrix, dt; torque_damp=0.9,
-                   reposition_every=0, transforms=())
+function simulate!(model::Model, x, p, torque=nothing, dt=1 / model.run.sample_freq;
+                   torque_damp=0.9, reposition_every=0, transforms=())
+    n_winches = layout(model, "p.torque")[2]
+    torque = @something torque zeros(n_winches, round(Int, model.run.sim_time / dt))
     n_steps = size(torque, 2)
-    torque = doubles(torque, (layout(model, "p.torque")[2], n_steps), "torques")
+    torque = doubles(torque, (n_winches, n_steps), "torques")
     states = zeros(model.n_states, n_steps)
     checked(@ccall library.symawe_simulate(
         model::Ptr{Cvoid}, given_state(model, x)::Ptr{Cdouble},
@@ -569,11 +613,11 @@ function load_state(path, model::Model)
 end
 
 """
-    start!(model, x; abstol=1e-6, reltol=1e-6)
+    start!(model, x; abstol=model.run.abs_tol, reltol=model.run.rel_tol)
 
 Begin a flight at the state `x`; the tolerances bound the local error of every state.
 """
-function start!(model::Model, x; abstol=1e-6, reltol=1e-6)
+function start!(model::Model, x; abstol=model.run.abs_tol, reltol=model.run.rel_tol)
     x = given_state(model, x)
     checked(@ccall library.symawe_start(model::Ptr{Cvoid}, x::Ptr{Cdouble}, abstol::Cdouble,
                                         reltol::Cdouble)::Cint)
@@ -581,20 +625,21 @@ function start!(model::Model, x; abstol=1e-6, reltol=1e-6)
 end
 
 """
-    step!(model, p, duration)
+    step!(model, p, duration=1 / model.run.sample_freq)
 
 The state after `duration` [s] more, the parameters `p` held.
 """
-step!(model::Model, p, duration) =
+step!(model::Model, p, duration=1 / model.run.sample_freq) =
     vec(fly!(model, reshape(given_parameters(model, p), :, 1), duration))
 
 """
-    fly!(model, parameters, duration)
+    fly!(model, parameters, duration=1 / model.run.sample_freq)
 
 The state after each further step of `duration` [s], a column each, step k with column k of
 `parameters` held.
 """
-function fly!(model::Model, parameters::AbstractMatrix, duration)
+function fly!(model::Model, parameters::AbstractMatrix,
+              duration=1 / model.run.sample_freq)
     n_steps = size(parameters, 2)
     p = doubles(parameters, (model.n_parameters, n_steps), "parameters")
     states = zeros(model.n_states, n_steps)

@@ -16,6 +16,9 @@ dependencies = ["numpy", "scipy"]
 test = ["pytest", "pytest-xdist", "pyyaml"]
 figures = ["matplotlib"]
 
+[dependency-groups]
+dev = ["awesio"] # whose validator tests/test_documents.py compares with
+
 [tool.scikit-build]
 minimum-version = "build-system.requires"
 cmake.version = ">=3.24"
@@ -27,6 +30,10 @@ build-dir = "build/python"
 
 [tool.scikit-build.cmake.define]
 VSM_ARCH = { env = "VSM_ARCH", default = "native" }
+
+[tool.uv.sources]
+# the commit of schema/structure_schema.yml
+awesio = { git = "https://github.com/1-Bart-1/awesIO", rev = "b2ec826a45a1a9fa72f117cfe7303488d9a87012" }
 
 [tool.uv.workspace]
 members = ["vsm"]

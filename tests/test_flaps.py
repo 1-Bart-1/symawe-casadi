@@ -112,7 +112,7 @@ def test_a_flapped_wing_is_linearized_through_deflection_and_circulation(aero_mo
 
 def test_a_flap_needs_three_points_or_two_bodies():
     station = {**FLAPS[0], "flap_points": ["rib0_0", "rib0_te"]}
-    with pytest.raises(LibraryError, match="flap_points .*must name three"):
+    with pytest.raises(LibraryError, match="flap_points must have 3 items"):
         ribbed_wing(TURNED, ribbed_mesh(), stations=[station])
 
 
