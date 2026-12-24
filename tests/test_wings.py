@@ -10,8 +10,8 @@ import test_live_polars as live_polars
 import test_pressure as pressure
 from conftest import (RIBS, SETTINGS, ribbed_kite, ribbed_mesh, section_coefficients,
                       structure_of)
-from documents import definition, load, rows
 from symawe_casadi import LibraryError, Model, System, VortexSettings
+from symawe_casadi.documents import definition, load, rows
 from symawe_casadi.system import read_text
 from v3_run import STATE, V3_VSM, read_flight, run_file
 

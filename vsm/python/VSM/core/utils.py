@@ -5,6 +5,19 @@ import numpy as np
 from . import library
 
 
+def jit_cross(a, b):
+    """Cross product of two vectors, or of the rows of two arrays."""
+    return np.cross(a, b)
+
+
+def jit_norm(value):
+    return float(np.linalg.norm(value))
+
+
+def jit_dot(a, b):
+    return float(np.dot(a, b))
+
+
 def rings_of(bound_point_1, bound_point_2, TE_point_1, TE_point_2, **more):
     return library.Panels(len(bound_point_1), bound_1=bound_point_1, bound_2=bound_point_2,
                           te_1=TE_point_1, te_2=TE_point_2, **more)
@@ -23,6 +36,41 @@ def assemble_AIC_matrices(eval_points, bound_point_1, bound_point_2, TE_point_1,
     return library.induction(
         rings, eval_points, rings_of(bound_point_1, bound_point_2, TE_point_1, TE_point_2),
         np.asarray(wake_speeds)[:, None] * wake_units, core_radius_fraction)
+
+
+def assemble_curved_bound_correction_AIC(eval_points, bound_point_1, bound_point_2, TE_point_1,
+                                         TE_point_2, chord_dir, chords, va_norm, ac_fraction,
+                                         core_radius_fraction, strip_x, strip_w):
+    """What to add to the induction (3, panels, panels) of the trailed vortices alone at the
+    `eval_points` on the quarter chord for the bound vortex being curved, swept or cut by
+    oblique ribs: for each panel that of the wing as it is less that of the wing unrolled onto
+    the panel's tangent, the bound vorticity spread along the chord over the stations `strip_x`
+    with the weights `strip_w`, which add up to 1 (Li, Gaunaa, Pirrung, Ramos-Garcia and Horcas
+    2020)."""
+    if not np.isclose(np.sum(strip_w), 1.0):
+        raise ValueError("the weights of the strips add up to 1")
+    bound_1, bound_2 = library.vectors(bound_point_1), library.vectors(bound_point_2)
+    segments = bound_1 - bound_2
+    widths = np.linalg.norm(segments, axis=1)
+    # the library's panels run from each one's second bound point to the next one's first
+    runs_back = len(widths) > 1 and (np.linalg.norm(bound_1[0] - bound_2[1])
+                                     < np.linalg.norm(bound_2[0] - bound_1[1]))
+    order = slice(None, None, -1) if runs_back else slice(None)
+    panels = rings_of(bound_1[order], bound_2[order], library.vectors(TE_point_1)[order],
+                      library.vectors(TE_point_2)[order], x=library.vectors(chord_dir)[order],
+                      y=(segments / widths[:, None])[order], chord=np.ravel(chords)[order],
+                      width=widths[order], aero_centre=library.vectors(eval_points)[order])
+    inflow = np.outer(np.ravel(va_norm)[order], [1.0, 0.0, 0.0])
+    correction = library.curved_bound_induction(panels, inflow, ac_fraction,
+                                                core_radius_fraction, (strip_x, strip_w))
+    return np.ascontiguousarray(correction[:, order, order])
+
+
+def thin_airfoil_strips(n_strips=24):
+    """Stations x/c along the chord and weights of the bound vorticity of a thin airfoil,
+    sqrt((c - x) / x), at the middles of `n_strips` equal intervals of the angle whose squared
+    sine x/c is; the weights add up to 1 and have their centre at the quarter chord."""
+    return library.chord_strips(n_strips)
 
 
 def induced_velocity_at_points(points, bound_point_1, bound_point_2, TE_point_1, TE_point_2,

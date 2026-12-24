@@ -1,4 +1,5 @@
 /// The C interface: handles around the library's objects, exceptions turned into messages.
+#include <cmath>
 #include <cstring>
 #include <span>
 #include <stdexcept>
@@ -176,6 +177,10 @@ symawe_sparse_matrix view(SparseMatrix &matrix) {
 } // namespace
 
 const char *symawe_last_error(void) { return last_error.c_str(); }
+
+const char *symawe_definition(const char *name) {
+    return guarded([&] { return definition_text(name); }, nullptr);
+}
 
 int symawe_add_laws(const symawe_law *laws) {
     return succeeds([&] {
@@ -559,6 +564,96 @@ int symawe_read_state(const symawe_model *model, const char *text, double *x, do
 
 double symawe_tube_mass(double radius, double length, double areal_density) {
     return guarded([&] { return tube_mass(radius, length, areal_density); }, -1.0);
+}
+
+namespace {
+
+InflatedTube inflated(double radius, double pressure, const double *constants) {
+    return {radius, pressure, constants ? std::vector(constants, constants + 19)
+                                        : std::vector<double>()};
+}
+
+/// EA, GA, GJ and EI of a tube as it begins to deform, by its fabric where that is given.
+TubeStiffness first_stiffness(const InflatedTube &tube, double of_membrane) {
+    return std::isnan(of_membrane) ? breukels_stiffness(tube)
+                                   : membrane_stiffness(tube, of_membrane);
+}
+
+} // namespace
+
+int symawe_tube_stiffness(double radius, double pressure, const double *constants,
+                          double membrane_stiffness, double *stiffness) {
+    return succeeds([&] {
+        TubeStiffness first =
+            first_stiffness(inflated(radius, pressure, constants), membrane_stiffness);
+        store(Vector4d(first.axial, first.shear, first.torsion, first.bending), stiffness);
+    });
+}
+
+int symawe_tube_law(const char *name, int torsion, double radius, double pressure,
+                    const double *constants, double membrane_stiffness,
+                    struct symawe_tube_law *law) {
+    return succeeds([&] {
+        InflatedTube tube = inflated(radius, pressure, constants);
+        double bending = constants || std::isnan(membrane_stiffness)
+                             ? first_stiffness(tube, membrane_stiffness).bending
+                             : fabric_bending_stiffness(tube, membrane_stiffness);
+        auto laws = torsion ? torsion_laws() : bending_laws(bending);
+        if (!laws.contains(name)) {
+            std::string known;
+            for (const auto &[one, law_of] : laws) known += (known.empty() ? "" : ", ") + one;
+            throw std::invalid_argument(std::string("a tube has no law ") + name + " of its "
+                                        + (torsion ? "torsion" : "bending") + ", but " + known);
+        }
+        SofteningLaw found = laws.at(name)(tube);
+        *law = {torsion ? breukels_stiffness(tube).torsion : bending, int(found.softening),
+                found.limit, found.knee, found.exponent, found.knee_slope};
+    });
+}
+
+int symawe_tube_law_moment(const struct symawe_tube_law *law, int n, const double *strain,
+                           double *moment) {
+    return succeeds([&] {
+        SofteningLaw softening{Softening(law->softening), law->limit, law->knee, law->exponent,
+                               law->knee_slope};
+        store(law_moment(law->rigidity, softening, Map<const Eigen::ArrayXd>(strain, n)),
+              moment);
+    });
+}
+
+int symawe_breukels_tip_force(double radius, double pressure, const double *constants, int n,
+                              const double *deflection, double *force) {
+    return succeeds([&] {
+        store(breukels_tip_force(inflated(radius, pressure, constants),
+                                 Map<const Eigen::ArrayXd>(deflection, n)), force);
+    });
+}
+
+double symawe_breukels_collapse(double radius, double pressure, const double *constants) {
+    return guarded([&] { return breukels_collapse(inflated(radius, pressure, constants)); },
+                   -1.0);
+}
+
+int symawe_plate_polar(const char *polar, int n, const double *alpha, double *cl, double *cd) {
+    return succeeds([&] {
+        PlatePolar plate = plate_polar(polar);
+        double first = plate.alpha.front(), step = plate.alpha[1] - first;
+        for (int k = 0; k < n; k++) {
+            double place = std::clamp((alpha[k] * M_PI / 180 - first) / step, 0.0,
+                                      plate.alpha.size() - 1.0);
+            int before = std::min<int>(place, plate.alpha.size() - 2);
+            cl[k] = std::lerp(plate.cl[before], plate.cl[before + 1], place - before);
+            cd[k] = std::lerp(plate.cd[before], plate.cd[before + 1], place - before);
+        }
+    });
+}
+
+int symawe_frame_quaternion(const double *x_dir, const double *ref, int ref_is_y,
+                            double *quat) {
+    return succeeds([&] {
+        store(scalar_first(frame_quaternion(Map<const Vector3d>(x_dir),
+                                            Map<const Vector3d>(ref), ref_is_y)), quat);
+    });
 }
 
 char *symawe_project_file(const char *text, const char *entry) {
