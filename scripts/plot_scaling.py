@@ -16,7 +16,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.ticker import NullFormatter  # noqa: E402
 
-SIDES = {"python": ("Python + CasADi", "#257de0", "o"),
+SIDES = {"python": ("this library", "#257de0", "o"),
          "julia": ("Julia kernel backend", "#f47230", "s")}
 GROWTH = {"lines": "every line split", "kites": "kites side by side",
           "beam": "beam kite, tubes split"}
@@ -34,7 +34,9 @@ def main(results, out):
     for side, (label, color, marker) in SIDES.items():
         for how, column in zip(GROWTH, axes.T):
             path = Path(results) / f"scaling_{side}_{how}.csv"
-            rows = read(path) if path.exists() else []
+            if not path.exists():
+                continue
+            rows = read(path)
             for ax, key in zip(column, PANELS):
                 ax.plot([row["states"] for row in rows], [row[key] for row in rows],
                         marker=marker, color=color, lw=2, ms=7, label=label)

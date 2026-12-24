@@ -2,7 +2,7 @@
 """The V3 wing solved by the awegroup Python Vortex-Step-Method v2.3.0, which agrees with
 VortexStepMethod.jl#415 to 1e-13: its 40 refined panels, their polars, and the circulation
 and coefficients over an angle-of-attack sweep at 5 degrees sideslip, with the settings
-hand-matched between the two codes. tests/test_vsm.py holds the CasADi VSM to them.
+hand-matched between the two codes. tests/test_wing.py holds the VSM here to them.
 
     python reference/python/vsm_reference.py <Vortex-Step-Method checkout> <out.npz>
 """

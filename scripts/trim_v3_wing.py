@@ -1,4 +1,4 @@
-"""The V3 wing trimmed in the wind with the CasADi VSM in the Newton solve.
+"""The V3 wing trimmed in the wind with the VSM in the Newton solve.
 
     python scripts/trim_v3_wing.py <run_dir> [out_dir]
 
@@ -13,51 +13,46 @@ The numbers go to `out_dir`/v3_wing_trim.json.
 import json
 import sys
 import time
-from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 
-from symawe_casadi import Model, compiled, io, vsm
-from symawe_casadi.model import parameters_of, state_of
-from symawe_casadi.replay import STATE, read_flight
-from symawe_casadi.trim import find_trim
+from symawe_casadi import Model, System, VortexSettings
+from symawe_casadi.system import read_text
+from v3_run import logged_parameters, logged_state, read_flight, read_run, run_file
 
-SETTINGS = vsm.Settings(relaxation=0.01, rtol=1e-10, max_iterations=50000)
-
-
-def wing_only(system, start):
-    """The system with every point but the wing's held at its place in `start`."""
-    mesh = system.wing.mesh
-    wing = np.isin(np.arange(len(system.points)), np.r_[mesh.strut_le, mesh.strut_te])
-    return replace(system, points=replace(system.points, fixed=system.points.fixed | ~wing,
-                                          pos=np.asarray(start)))
+SETTINGS = VortexSettings(relaxation=0.01, rtol=1e-10, max_iterations=50000)
 
 
-def largest_acceleration(model, x, p):
-    return float(np.abs(model.rhs(x, p).full().ravel()[model.layout.x_slices()["vel"]]).max())
+def wing_only(run_dir, start):
+    """The system of a run with every point but the wing's held at its place in `start`."""
+    import yaml
+    structure = yaml.safe_load(read_text(run_file(run_dir, "v3_structure.yml")))
+    mesh = read_run(run_dir)[1]["mesh"]
+    wing = {*mesh["strut_le"], *mesh["strut_te"]}
+    points = structure["points"]
+    name, fixed, pos = map(points["headers"].index, ("name", "fixed", "pos_ENU"))
+    for row, place in zip(points["data"], start):
+        row[fixed] = row[fixed] or row[name] not in wing
+        row[pos] = place.tolist()
+    return System(json.dumps(structure), read_text(run_file(run_dir, "v3_settings.yml")),
+                  read_text(run_file(run_dir, "v3_conditions.json")))
 
 
 def main(run_dir, out_dir="results/v3"):
-    system, _ = io.read_run(run_dir)
     flight = read_flight(run_dir)
-    model = Model(wing_only(system, flight["pos"][0]))
-    x = state_of(model, *(flight[k][0] for k in STATE))
-    p = parameters_of(model, flight["rest_length"][0], induced_vel=flight["induced_vel"][0],
-                      chord_weight=flight["chord_weight"][0])
-    mesh = system.wing.mesh
-    wing = vsm.Wing(len(mesh.chord_weight), mesh.alpha_grid, mesh.cl, mesh.cd, mesh.cm, SETTINGS)
-    refresh = vsm.Refresh(model, SETTINGS)
-    driver = compiled.compile_model(model.network, 1e-6, 1e-6)
+    system = wing_only(run_dir, flight["pos"][0])
+    frozen, coupled = Model(system), Model(system, SETTINGS)
+    x = logged_state(frozen, flight, 0)
+    p = logged_parameters(frozen, flight, 0, wake=True)
     result = {}
-    for name, vsm_wing in (("frozen", None), ("vsm", wing)):
+    for name, model in (("frozen", frozen), ("vsm", coupled)):
         start = time.process_time()
-        trimmed = find_trim(model, x, p, tolerance=1e-6, wing=vsm_wing)
+        trimmed = model.find_trim(x, p)
         cpu = time.process_time() - start
-        refreshed = compiled.refresh(driver, refresh.compiled, trimmed, p)
-        result[name] = dict(cpu=cpu,
-                            moved=float(np.abs(trimmed - x)[model.layout.x_slices()["pos"]].max()),
-                            left_with_vsm=largest_acceleration(model, trimmed, refreshed))
+        left = np.abs(coupled.evaluate(trimmed, p, "d.vel")["d.vel"]).max()
+        moved = np.abs(model.part(trimmed - x, "x.pos")).max()
+        result[name] = dict(cpu=cpu, moved=float(moved), left_with_vsm=float(left))
         print(name, result[name])
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)

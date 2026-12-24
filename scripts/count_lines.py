@@ -12,19 +12,32 @@ import sys
 import tokenize
 from pathlib import Path
 
-PYTHON = {
-    "component equations": ["components.py"],
-    "wiring the components": ["kernels.py", "model.py", "network.py"],
-    "generating their code": ["codegen.py"],
-    "running them": ["compiled.py", ("driver.c", None), ("driver.c", "the network"),
-                     ("driver.c", "flying")],
-    "Jacobian": ["elimination.py"],
-    "sparse solver and integrator": ["factorization.py", ("driver.c", "the sparse LU"),
-                                     ("driver.c", "time stepping")],
-    "structure, reading and refining": ["system.py", "io.py", "refine.py"],
-    "time stepping and trim": ["simulate.py", "trim.py"],
+HERE = {
+    "component equations": ["kernels/components.hpp"],
+    "wiring the components": ["kernels/lines.cpp", "kernels/wing.cpp", "kernels/bodies.cpp",
+                              "cpp/network.hpp", "cpp/network.cpp", "cpp/wiring.hpp",
+                              "cpp/wiring.cpp"],
+    "generating their code": ["kernels/kernel.hpp", "kernels/kernel.cpp",
+                              "kernels/generate.cpp"],
+    "running them": ["cpp/compiled_kernel.h", "cpp/simd.hpp", "cpp/compiled_network.hpp",
+                     "cpp/compiled_network.cpp"],
+    "Jacobian": ["cpp/elimination.hpp", "cpp/elimination.cpp"],
+    "sparse solver and integrator": ["cpp/factorization.hpp", "cpp/factorization.cpp",
+                                     "cpp/integrator.hpp", "cpp/integrator.cpp"],
+    "structure, reading and refining": ["cpp/system.hpp", "cpp/system.cpp", "cpp/structure.hpp",
+                                        "cpp/read_structure.cpp", "cpp/write_structure.cpp",
+                                        "cpp/document.hpp", "cpp/document.cpp",
+                                        "cpp/sha256.hpp", "cpp/sha256.cpp"],
+    "time stepping, linearization and trim": ["cpp/model.hpp", "cpp/model.cpp"],
+    "Vortex-Step-Method": ["kernels/vortex.hpp", "kernels/vortices.cpp", "cpp/vortex_wing.hpp",
+                           "cpp/vortex_wing.cpp"],
 }
-PYTHON_VSM = {"Vortex-Step-Method": ["vsm.py", "vortex.py", ("driver.c", "the wing's circulation")]}
+WRAPPERS = {
+    "C interface": ["include/symawe_casadi.h", "cpp/interface.cpp"],
+    "Python package": [f"python/symawe_casadi/{name}.py"
+                       for name in ("__init__", "library", "system", "model", "wing")],
+    "Julia package": ["src/SymAWECasADi.jl"],
+}
 JULIA_VSM = {"Vortex-Step-Method": ["filament.jl", "wake.jl", "panel.jl", "panel_aerodynamics.jl",
                                     "body_aerodynamics.jl", "solver.jl"]}
 JULIA = {
@@ -50,9 +63,9 @@ JULIA = {
                                         "system_structure/system_structure_core.jl",
                                         "system_structure/run_values.jl",
                                         "system_structure/rigid_body.jl"],
-    "time stepping and trim": ["simulate.jl", "equilibrium.jl",
-                               ("symbolic_awe_model.jl", 575, 654),
-                               ("model_management.jl", 573, 757)],
+    "time stepping, linearization and trim": [
+        "simulate.jl", "equilibrium.jl", "linearize.jl", ("symbolic_awe_model.jl", 575, 654),
+        ("model_management.jl", 573, 757)],
 }
 
 
@@ -89,16 +102,13 @@ def julia_lines(path, first=1, last=None):
     return count
 
 
-def package_lines(path, section=None):
-    """Code lines of one of this package's files: a Python one, or the `section` of a C one
-    that a comment ruled with dashes heads, None being what comes before the first."""
+def own_lines(path):
+    """Code lines of one of this package's files."""
     if path.suffix == ".py":
         return python_lines(path)
-    parts = re.split(r"/\* ---- (.*?) -+", path.read_text())
-    source = dict(zip([None, *parts[1::2]], parts[::2]))[section]
-    if section is not None:
-        source = "/*" + source
-    source = re.sub(r"/\*.*?\*/", "", source, flags=re.S)
+    if path.suffix == ".jl":
+        return julia_lines(path)
+    source = re.sub(r"/\*.*?\*/|//[^\n]*", "", path.read_text(), flags=re.S)
     return sum(1 for line in source.splitlines() if line.strip())
 
 
@@ -109,15 +119,16 @@ def table(groups, root, count):
 
 
 def main(julia_checkout, vsm_checkout):
-    package = Path(__file__).resolve().parents[1] / "src" / "symawe_casadi"
-    python = table(PYTHON, package, package_lines)
+    root = Path(__file__).resolve().parents[1]
+    here = table(HERE, root, own_lines)
     julia = table(JULIA, Path(julia_checkout) / "src", julia_lines)
-    python.update(table(PYTHON_VSM, package, package_lines))
     julia.update(table(JULIA_VSM, Path(vsm_checkout) / "src", julia_lines))
-    print(f"{'feature':34s} {'Python':>7s} {'Julia':>7s}")
-    for group in python:
-        print(f"{group:34s} {python[group]:7d} {julia[group]:7d}")
-    print(f"{'total':34s} {sum(python.values()):7d} {sum(julia.values()):7d}")
+    print(f"{'feature':38s} {'here':>7s} {'Julia':>7s}")
+    for group in here:
+        print(f"{group:38s} {here[group]:7d} {julia[group]:7d}")
+    print(f"{'total':38s} {sum(here.values()):7d} {sum(julia.values()):7d}")
+    for wrapper, count in table(WRAPPERS, root, own_lines).items():
+        print(f"{wrapper:38s} {count:7d}")
 
 
 if __name__ == "__main__":

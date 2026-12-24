@@ -15,8 +15,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
 SIDES = {"julia": ("SymbolicAWEModels.jl, its VSM", "#f47230", "-"),
-         "python": ("Python + CasADi, Julia's induced velocity", "#257de0", "--"),
-         "python_vsm": ("Python + CasADi, CasADi VSM", "#2a9d55", ":")}
+         "python": ("this library, Julia's induced velocity", "#257de0", "--"),
+         "python_vsm": ("this library, its own VSM", "#2a9d55", ":")}
 KITE, GROUND_SEGMENT = "1", "1_seg_6"
 
 
@@ -42,7 +42,7 @@ def main(flight, out):
     path.set(xlabel="crosswind y [m]", ylabel="height z [m]", title="kite path, from downwind")
     force.set(xlabel="time [s]", ylabel="tether force at the ground [N]")
     steering.set(xlabel="time [s]", ylabel="steering input [-]")
-    gap.set(xlabel="time [s]", ylabel="position gap [m]", title="Python against Julia")
+    gap.set(xlabel="time [s]", ylabel="position gap [m]", title="this library against Julia")
     path.legend(frameon=False)
     gap.legend(frameon=False)
     for ax in axes.flat:

@@ -1,76 +1,108 @@
 # symawe-casadi
 
-A Python + CasADi core for kite system models: one set of equations, integrated in time for a dynamic simulation and solved for a quasi-steady (trim) state.
+Kite system models from one compiled library, for C, Python and Julia: read a structure document, fly it in time, linearize it, or solve for its state at rest.
 
-The wing's aerodynamics come from a Vortex-Step-Method written in CasADi in `src/symawe_casadi/vsm.py`: the influence matrices, the circulation and the forces are CasADi functions, the circulation is re-solved between time steps, and the trim solve sees how it moves with the wing's shape.
+It reads the awesIO structure document KiteGeometry.jl writes and SymbolicAWEModels.jl reads, so both sides fly the identical kite. The wing's aerodynamics come from the Vortex-Step-Method, whose circulation is re-solved as the wing moves.
 
-Each kind of component is one short function of CasADi symbols in `src/symawe_casadi/components.py`: segment, line and point drag, pulley, winch, wing frame, frame damping, panel aerodynamics, rigid body and inflated tube. `src/symawe_casadi/kernels.py` makes each a kernel: the function and its small Jacobian, which CasADi derives. `Model` wires the kernels' instances into one network, and that network is used twice:
+## Install
 
-- **In time.** The kernels are compiled to C once per machine, eight instances at a time, and serve every kite. `Simulator` lays a model out as index arrays, with no compilation: the order in which to run the kernels, the products that assemble the sparse Jacobian from their small ones, and a block LU planned once on its pattern. `driver.c` then evaluates, factors and steps with Rodas5P, a stiffly accurate Rosenbrock method of order five, and re-solves the wing's circulation between steps. Python makes one call per flight.
-- **At rest.** The same network evaluated on CasADi symbols is `model.rhs`, which a Newton solve takes to the trim.
-
-It reads the awesIO structure document KiteGeometry.jl writes and SymbolicAWEModels.jl reads, so both sides fly the identical kite.
-
-## Install and test
+Installing builds the library, which takes one to three minutes and needs a C++20 compiler; it is tested with GCC 12 and 14 on Linux. CMake downloads everything else it needs. CasADi is only used during this build.
 
 ```bash
-pip install -e ".[test]"
-python -m symawe_casadi.codegen   # compiles the kernels; the first simulation does it otherwise
-pytest
+pip install git+https://github.com/1-Bart-1/symawe-casadi
 ```
 
-The build step needs a C compiler (`cc`, or the one `CC` names) and nothing else; gcc on Linux is what it is tested with. It writes one library to `~/.cache/symawe_casadi`, built again only when the kernels, the driver, CasADi or the processor change.
-
-In a clean container, from the repository root:
-
-```bash
-docker run --rm -v "$PWD":/w -w /w python:3.12 sh -c 'pip install -q -e ".[test]" && pytest'
+```julia
+using Pkg; Pkg.add(url="https://github.com/1-Bart-1/symawe-casadi")
 ```
+
+The library is built for the processor it is built on. For one that runs elsewhere, set `SYMAWE_ARCH` to what GCC's `-march` should be, such as `x86-64-v3`: `pip install . -C cmake.define.SYMAWE_ARCH=x86-64-v3`.
 
 ## Use
 
 ```python
-from symawe_casadi import Model, io
-from symawe_casadi.simulate import Simulator
-from symawe_casadi.trim import find_trim
+from symawe_casadi import Model, VortexSettings, read_system
 
-system = io.read_structure("kite.yml", io.read_settings("settings.yml"))
-model = Model(system)
-x, p = model.initial_state(), model.initial_parameters()
-simulator = Simulator(model.network, dt=0.05)
-simulator.start(x)
-x = simulator.step(p)                         # one step in time
-x_trim = find_trim(model, x, p)               # the state at rest nearby
+system = read_system("kite.yml", "settings.yml", "conditions.json")
+model = Model(system, VortexSettings())     # without settings, the wake is a parameter
+x, p = model.state(), model.parameters(torque=-50.0)
 
-from symawe_casadi import vsm
-refresh = vsm.Refresh(model, vsm.Settings())  # circulation re-solved at a state
-x = Simulator(model.network, dt=0.05).fly(x, [p] * 20, refresh)
+model.start(x)
+states = model.fly([p] * 20, 0.05)          # 20 steps of 0.05 s
+out = model.evaluate(states[-1], p, "pos", "tension")   # one row per point, per segment
+
+a, b = model.linearize(states[-1], p)       # sparse d(x')/dx and d(x')/dp
 ```
 
-A system that is not a kite runs on the same machinery: register its kernel with `kernels.kernel`, wire it into a `Network` whose first fields are the state `x.*`, the parameters `p.*` and the state's rates `d.*`, and give that network to `Simulator`. `scripts/kernel_mwe/chain.py` does this for a chain of point masses in 64 lines, and `scripts/kernel_mwe/chain.jl` flies the same chain with the same Rodas5P in plain Julia:
+```julia
+using SymAWECasADi
+
+system = read_system("kite.yml", "settings.yml"; conditions="conditions.json")
+model = Model(system; vortex=VortexSettings())
+x, p = state(model), parameters(model; torque=-50.0)
+
+start!(model, x)
+states = fly!(model, repeat(p, 1, 20), 0.05)            # 20 steps of 0.05 s
+out = evaluate(model, states[:, end], p, "pos", "tension")   # one column per point
+
+a, b = linearize(model, states[:, end], p)              # sparse d(x')/dx and d(x')/dp
+```
+
+`find_trim` solves for the state at rest of a system that has one near the state given, such as a wing on a bridle held in the wind (`scripts/trim_v3_wing.py`). `docs/interface.md` lists what the three interfaces offer and the names of the model's quantities.
+
+## How it works
+
+```mermaid
+flowchart LR
+    subgraph build ["when the library is built"]
+        equations["component equations in CasADi: kernels/"] --> generated["C code of each, with its Jacobian"]
+    end
+    subgraph run ["when it runs"]
+        document["structure document"] --> network["network: which numbers each component reads and adds to"]
+        network --> rate["rate x' = f(x, p)"]
+        network --> jacobian["sparse Jacobian"]
+        rate --> uses["flight, trim, linearization"]
+        jacobian --> uses
+    end
+    generated --> rate
+    generated --> jacobian
+```
+
+Each kind of component is one short function of CasADi symbols in `kernels/components.hpp`, and CasADi derives its small Jacobian. Both are compiled once, eight instances at a time, and serve every kite. `cpp/wiring.cpp` lays a kite out as index arrays over these kernels, with no compilation. From that one description follow the order to evaluate them in, the products that assemble the sparse Jacobian, and a block LU planned once on its pattern. Flights are stepped by Rodas5P, a stiffly accurate Rosenbrock method of order five.
+
+## A system of your own
+
+A system that is not a kite runs on the same machinery. Write its kernel in CasADi, compile it with the CMake function `symawe_add_kernels`, and wire it into a `Network` that opens with the state `x.*`, the parameters `p.*` and the state's rates `d.*`. `scripts/kernel_mwe` does this in C++ for a chain of point masses, and `scripts/kernel_mwe/chain.jl` flies the same chain with the same Rodas5P in plain Julia:
 
 ```bash
-python scripts/kernel_mwe/chain.py 200    # the number of masses, 20 by default
+cmake -S . -B build -DSYMAWE_TESTS=ON && cmake --build build
+build/scripts/kernel_mwe/chain 200    # the number of masses, 20 by default
 julia --project=scripts/kernel_mwe scripts/kernel_mwe/chain.jl 200
+```
+
+## Test
+
+```bash
+pip install ".[test]" && pytest       # includes the V3 flight held to the Julia run
+cmake -S . -B build -DSYMAWE_TESTS=ON && cmake --build build && ctest --test-dir build
+julia -e 'using Pkg; Pkg.develop(path="."); Pkg.test("SymAWECasADi")'
 ```
 
 ## Reproduce the comparison
 
 ```bash
-pip install -e ".[test,figures]"
-python -m symawe_casadi.codegen
-pytest                          # includes the V3 flight held to the Julia run
-sh scripts/reproduce.sh         # prints the Python column of the timing table, draws the figures into results/
+pip install ".[test,figures]"
+sh scripts/reproduce.sh         # prints one column of the timing table, draws the figures into results/
 ```
 
-The Julia flight, structure documents and kernel-backend tables come from the scripts in `reference/julia`, below; `tests/data/v3` holds what they wrote for the V3 kite. The scaling figure draws the Julia tables beside the Python ones where they are in `results/scaling`.
+The Julia flight, structure documents and kernel-backend tables come from the scripts in `reference/julia`, below; `tests/data/v3` holds what they wrote for the V3 kite. The scaling figure draws the Julia tables beside this library's where they are in `results/scaling`.
 
 ## Studies
 
 - `scripts/scaling.py` and `reference/julia/scaling.jl`: build time and time per step against model size, here and on SymbolicAWEModels.jl's kernel backend, on the same documents. `scripts/plot_scaling.py` draws the figure.
 - `reference/julia/fly_v3.jl` and `scripts/fly_v3.py`: the V3 kite flown on both sides on the same manoeuvre. `reference/julia/beam_structure.jl` writes the placed V3 beam kite.
 - `scripts/profile_v3.py` and `reference/julia/profile_v3.jl`: the CPU time of a V3 step split by what it is spent on, on both sides. `scripts/plot_profile.py` draws them. `scripts/timing_table.py` prints both sides' times as one table.
-- `scripts/trim_v3_wing.py`: the V3 wing trimmed with the CasADi VSM inside the Newton solve, against a trim on frozen aerodynamics.
-- `reference/python/vsm_reference.py`: the Python VSM's answer on the V3 wing, held by `tests/test_vsm.py`.
+- `scripts/trim_v3_wing.py`: the V3 wing trimmed with the VSM inside the Newton solve, against a trim on frozen aerodynamics.
+- `reference/python/vsm_reference.py`: the Python VSM's answer on the V3 wing, held by `tests/test_wing.py`.
 - `scripts/count_lines.py`: lines of code here and in SymbolicAWEModels.jl for the same features.
 - `docs/awetrim_shared_core.md`: what a core shared with AWETrim would look like.
