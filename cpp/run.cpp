@@ -148,20 +148,27 @@ void simulate(Model &model, const VectorXd &x_start, VectorXd p, const Simulatio
     if (simulation.torque.rows() != torque.count)
         throw std::invalid_argument("a simulation needs a torque for every winch");
     if (!(simulation.dt > 0)) throw std::invalid_argument("a simulation needs a positive step");
-    std::string suspicious = check_run(model, x_start, p);
-    VectorXd x = x_start;
+    VectorXd x = simulation.goes_on ? model.present_state() : x_start;
     auto holding = [&]() -> VectorXd {
         model.evaluate(x, p);
         return model.read("holding_torque").row(0).transpose();
     };
-    model.start(x);
-    for (size_t line = 0, end; line < suspicious.size(); line = end + 1) {
-        end = std::min(suspicious.find('\n', line), suspicious.size());
-        model.warn_once(suspicious.substr(line, end - line), suspicious.substr(line, end - line));
+    if (simulation.goes_on && !model.holding())
+        throw std::invalid_argument("the flight of the model is not that of a simulation");
+    if (!simulation.goes_on) {
+        std::string suspicious = check_run(model, x, p);
+        model.start(x);
+        for (size_t line = 0, end; line < suspicious.size(); line = end + 1) {
+            end = std::min(suspicious.find('\n', line), suspicious.size());
+            model.warn_once(suspicious.substr(line, end - line),
+                            suspicious.substr(line, end - line));
+        }
+        model.keep_holding(holding());
     }
-    VectorXd held = holding();
+    VectorXd held = *model.holding();
     for (int step = 0; step < simulation.torque.cols(); step++) {
-        if (simulation.reposition_every && step && step % simulation.reposition_every == 0) {
+        long flown = model.steps_flown();
+        if (simulation.reposition_every && flown && flown % simulation.reposition_every == 0) {
             x = model.reposition(x, simulation.transforms, false);
             model.go_on_from(x);
         }
@@ -169,6 +176,7 @@ void simulate(Model &model, const VectorXd &x_start, VectorXd p, const Simulatio
         for (int k = 0; k < torque.count; k++)
             p[torque.at(0, k) - model.n_states()] = held[k] + simulation.torque(k, step);
         x = model.step(p, simulation.dt);
+        model.keep_holding(held);
         keep(x);
     }
 }
@@ -265,6 +273,7 @@ std::string write_flight(const Model &model) {
     text += ",\n  \"steps_since_solve\": " + std::to_string(at.steps_since_solve);
     if (at.given_aero) text += ",\n  \"given_aero\": " + list_of(*at.given_aero);
     if (at.last_solved) text += ",\n  \"last_solved\": " + list_of(*at.last_solved);
+    if (at.holding) text += ",\n  \"holding\": " + list_of(*at.holding);
     if (at.awaited)
         text += ",\n  \"awaited\": {\"state\": " + list_of(at.awaited->state) + ", \"numbers\": "
                 + list_of(at.awaited->numbers) + ", \"circulation\": "
@@ -296,6 +305,8 @@ void read_flight(Model &model, std::string_view text) {
     at.given_aero.reset();
     at.last_solved.reset();
     at.awaited.reset();
+    at.holding.reset();
+    if (Value held = flight["holding"]; held.given()) at.holding = vector_of(held);
     if (Value given = flight["given_aero"]; given.given()) at.given_aero = vector_of(given);
     if (Value last = flight["last_solved"]; last.given()) at.last_solved = vector_of(last);
     if (Value awaited = flight["awaited"]; awaited.given())

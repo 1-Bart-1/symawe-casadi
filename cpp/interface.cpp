@@ -456,7 +456,7 @@ int symawe_reposition(symawe_model *model, const char *transforms, int update_ve
 
 int symawe_simulate(symawe_model *model, const double *x, const double *p, int n_steps, double dt,
                     const double *torque, double torque_damp, int reposition_every,
-                    const char *transforms, double *states) {
+                    const char *transforms, int go_on, double *states) {
     return succeeds([&] {
         Model &of = model->model;
         int n_winches = of.system().winches.size();
@@ -464,7 +464,8 @@ int symawe_simulate(symawe_model *model, const double *x, const double *p, int n
                               .torque = Map<const MatrixXd>(torque, n_winches, n_steps),
                               .torque_damp = torque_damp,
                               .reposition_every = reposition_every,
-                              .transforms = {}};
+                              .transforms = {},
+                              .goes_on = bool(go_on)};
         if (reposition_every) simulation.transforms = read_transforms(transforms, of.system());
         model->n_stored = 0;
         simulate(of, state_of(of, x), parameters_of(of, p), simulation,

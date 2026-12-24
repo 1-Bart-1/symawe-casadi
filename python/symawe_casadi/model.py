@@ -221,13 +221,15 @@ class Model:
         return turned
 
     def simulate(self, x, p, torque=None, dt=None, torque_damp=0.9, reposition_every=0,
-                 transforms=()):
+                 transforms=(), go_on=False):
         """The states after each step of `dt` [s] from `x`, a row each. Every winch gets the
         torque that holds it, of which the share `torque_damp` is that of the step before, and
         its number of the step's row of `torque` [N m]. After every `reposition_every` steps,
         unless that is 0, the kite is put back where the `transforms` say, as by
         `reposition`. It is a flight begun at `x`, with a log of its own where one is kept, and
-        checked first as by `check_run`, whose lines it warns of.
+        checked first as by `check_run`, whose lines it warns of. With `go_on` it is the model's
+        flight that is gone on with, one that `simulate` flew or `load_flight` put there, as that
+        call would have with more steps: `x` is not read and the run not checked.
 
         By default `dt` is that of the `sample_freq` of `run` and `torque` nothing for its
         `sim_time`."""
@@ -241,7 +243,7 @@ class Model:
         states = np.zeros((len(torque), self.n_states))
         return self.flown(states, library.symawe_simulate, self.checked_state(x),
                           self.checked_parameters(p), len(torque), dt, torque, torque_damp,
-                          reposition_every, transform_text(transforms), states)
+                          reposition_every, transform_text(transforms), go_on, states)
 
     def flown(self, states, fly, *arguments):
         """The `states` that the library's `fly` stores, those of a flight that fails raised

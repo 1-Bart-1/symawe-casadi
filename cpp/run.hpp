@@ -18,13 +18,15 @@ struct Simulation {
     double dt;                ///< [s] of a step
     MatrixXd torque;          ///< [N m] added to what holds each winch, (winches, steps)
     double torque_damp = 0.9; ///< share of a step's holding torque that is the last step's
-    int reposition_every = 0; ///< steps after which the kite is put back, or 0
+    int reposition_every = 0; ///< steps of the flight after which the kite is put back, or 0
     std::vector<Transform> transforms; ///< where to
+    bool goes_on = false; ///< whether it is the model's flight, a simulation's, gone on with
 };
 
 /// Fly from `x`, every winch under the torque that holds it and the simulation's own, and `keep`
 /// the state after each step as it is flown. The run is checked first as by `check_run`, and the
-/// model warns of what that finds suspicious.
+/// model warns of what that finds suspicious. One that goes on takes the flight where the model
+/// is, as the simulation that flew it there would have, and neither reads `x` nor checks.
 void simulate(Model &model, const VectorXd &x, VectorXd p, const Simulation &simulation,
               const std::function<void(const VectorXd &)> &keep);
 

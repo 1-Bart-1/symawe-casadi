@@ -590,6 +590,7 @@ void Model::start(const VectorXd &x, Tolerances tolerances, bool warm) {
     warned.clear();
     flown_time = 0;
     flown_steps = 0;
+    held_torque.reset();
     kept.time.clear();
     kept.numbers.clear();
 }
@@ -599,11 +600,13 @@ void Model::go_on_from(const VectorXd &x) {
     std::vector<std::string> told = std::move(warned);
     double time = flown_time;
     long steps = flown_steps;
+    std::optional<VectorXd> held = std::move(held_torque);
     start(x, flight.tolerances);
     kept = std::move(log);
     warned = std::move(told);
     flown_time = time;
     flown_steps = steps;
+    held_torque = std::move(held);
 }
 
 int FlightLog::first_of(const std::string &name) const {
@@ -651,7 +654,8 @@ FlightState Model::flight_state() const {
     int n_numbers = n_parameters() + plan->stepping->n_constants;
     return {flown_time, flown_steps, flight.tolerances, flight.step_size, when_solved, state,
             Eigen::Map<const VectorXd>(flight.own_numbers(), n_numbers), flown_circulation,
-            branch_circulation, awaited, given_aero, last_solved, steps_since_solve};
+            branch_circulation, awaited, given_aero, last_solved, steps_since_solve,
+            held_torque};
 }
 
 void Model::resume(const FlightState &from) {
@@ -668,6 +672,7 @@ void Model::resume(const FlightState &from) {
     if (from.branch.size()) check_size(from.branch, flown_circulation.size(), "circulations");
     for (const auto *solved : {&from.given_aero, &from.last_solved})
         if (*solved) check_size(**solved, n_solved(), "solved numbers");
+    if (from.holding) check_size(*from.holding, system().winches.size(), "winches");
     if (from.awaited) {
         check_size(from.awaited->state, n_states(), "states");
         check_size(from.awaited->numbers, n_numbers, "parameters and constants");
@@ -681,6 +686,7 @@ void Model::resume(const FlightState &from) {
     awaited = from.awaited;
     given_aero = from.given_aero;
     last_solved = from.last_solved;
+    held_torque = from.holding;
     steps_since_solve = from.steps_since_solve;
     flight.tolerances = from.tolerances;
     flight.step_size = from.step_size;

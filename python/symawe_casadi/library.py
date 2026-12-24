@@ -214,7 +214,7 @@ def load():
         "find_steady_state": (c_int, handle, doubles, doubles, c_double, c_double, doubles),
         "reposition": (c_int, handle, c_char_p, c_int, doubles),
         "simulate": (c_int, handle, doubles, doubles, c_int, c_double, doubles, c_double, c_int,
-                     c_char_p, doubles),
+                     c_char_p, c_int, doubles),
         "check_run": (c_void_p, handle, doubles, doubles),
         "segment_stretch_stats": (c_int, handle, doubles, doubles, doubles, ints),
         "write_state": (c_void_p, handle, doubles, doubles),

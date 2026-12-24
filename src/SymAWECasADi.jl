@@ -874,17 +874,19 @@ end
 
 """
     simulate!(model, x, p, torque=nothing, dt=1 / model.run.sample_freq; torque_damp=0.9,
-              reposition_every=0, transforms=())
+              reposition_every=0, transforms=(), go_on=false)
 
 The states after each step of `dt` [s] from `x`, a column each. Every winch gets the torque
 that holds it, of which the share `torque_damp` is that of the step before, and its number
 of the step's column of `torque` [N m]. After every `reposition_every` steps, unless that is
 0, the kite is put back where the `transforms` say, as by [`reposition`](@ref). Without a
 `torque`, it is nothing for the `sim_time` of `model.run`. The run is checked first as by
-[`check_run`](@ref), whose lines it warns of.
+[`check_run`](@ref), whose lines it warns of. With `go_on` it is the model's flight that is
+gone on with, one that `simulate!` flew or [`load_flight!`](@ref) put there, as that call
+would have with more steps: `x` is not read and the run not checked.
 """
 function simulate!(model::Model, x, p, torque=nothing, dt=1 / model.run.sample_freq;
-                   torque_damp=0.9, reposition_every=0, transforms=())
+                   torque_damp=0.9, reposition_every=0, transforms=(), go_on=false)
     n_winches = layout(model, "p.torque")[2]
     torque = @something torque zeros(n_winches, round(Int, model.run.sim_time / dt))
     n_steps = size(torque, 2)
@@ -894,7 +896,7 @@ function simulate!(model::Model, x, p, torque=nothing, dt=1 / model.run.sample_f
         model::Ptr{Cvoid}, given_state(model, x)::Ptr{Cdouble},
         given_parameters(model, p)::Ptr{Cdouble}, n_steps::Cint, dt::Cdouble,
         torque::Ptr{Cdouble}, torque_damp::Cdouble, reposition_every::Cint,
-        transform_text(transforms)::Cstring, states::Ptr{Cdouble})::Cint)
+        transform_text(transforms)::Cstring, go_on::Cint, states::Ptr{Cdouble})::Cint)
 end
 
 """

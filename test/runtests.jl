@@ -233,6 +233,18 @@ const HANGING_LINE = """
                 v3_system(); vortex=VortexSettings(relaxation=0.01, rtol=1e-6)))
             @test resumed.aero_solve === :lagged && resumed.flight_time == first.flight_time
             @test fly!(resumed, 3, dt) == lagged[:, 6:8]
+
+            p = parameters(model)
+            torque = 0.1 * rand(length(part(model, p, "p.torque")), 6)
+            whole = simulate!(copy(model), x, p, torque, dt; torque_damp=0.5)
+            begun = copy(model)
+            simulate!(begun, x, p, torque[:, 1:4], dt; torque_damp=0.5)
+            file = save_flight(joinpath(directory, "simulation.json"), begun)
+            gone_on = load_flight!(file, copy(model))
+            @test simulate!(gone_on, nothing, p, torque[:, 5:6], dt; torque_damp=0.5,
+                            go_on=true) == whole[:, 5:6]
+            @test simulate!(load_flight!(file, copy(model)), nothing, p, torque[:, 5:6],
+                            dt; torque_damp=0.5) != whole[:, 5:6]
         end
     end
 

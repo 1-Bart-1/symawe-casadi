@@ -329,13 +329,17 @@ SYMAWE_API int symawe_fly(symawe_model *model, int n_steps, double duration,
                           const double *parameters, double *states);
 
 /* Fly for `n_steps` steps of `dt` [s] from the state `x`, as a flight begun there, and store the
- * state after each in the columns of `states`, as `symawe_fly` does. Every winch gets the torque that holds it, of which the share
- * `torque_damp` is that of the step before, and its row of `torque` [N m], (winches, steps).
- * After every `reposition_every` steps, unless that is 0, the kite is put back where the
- * document `transforms` says, as by `symawe_reposition`. */
+ * state after each in the columns of `states`, as `symawe_fly` does. Every winch gets the torque
+ * that holds it, of which the share `torque_damp` is that of the step before, and its row of
+ * `torque` [N m], (winches, steps). After every `reposition_every` steps of the flight, unless
+ * that is 0, the kite is put back where the document `transforms` says, as by
+ * `symawe_reposition`. With `go_on` not 0 it is the model's flight that is gone on with, one that
+ * an earlier call flew or that `symawe_read_flight` put there, as that call would have with more
+ * steps: `x` is not read and the run not checked. */
 SYMAWE_API int symawe_simulate(symawe_model *model, const double *x, const double *p,
                                int n_steps, double dt, const double *torque, double torque_damp,
-                               int reposition_every, const char *transforms, double *states);
+                               int reposition_every, const char *transforms, int go_on,
+                               double *states);
 
 /* How many states the last call of `symawe_fly` or `symawe_simulate` stored. */
 SYMAWE_API int symawe_n_stored(const symawe_model *model);
