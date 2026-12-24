@@ -141,7 +141,8 @@ def convert(settings, document, tape=()):
         if section == "initial":
             given = {**given, **initial}
         if section == "environment":
-            given = {**given, "wind_vec": wind_vector(given)}
+            # KiteUtils.jl takes 0 degC where the settings give no temperature
+            given = {"temp_ref": 0.0, **given, "wind_vec": wind_vector(given)}
         new[section] = {key: value for key, value in given.items()
                         if key in rule["properties"] and (section, key) not in told
                         and (section != "initial" or key in initial)}

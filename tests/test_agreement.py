@@ -180,3 +180,57 @@ def test_a_kite_of_two_plates_solves_the_circulation_of_symbolicawemodels(case):
     last = flown_states(model, recording)[-1]
     logged = rows_of(model, recording, "x.pos", recording["log"][-1]["pos"])
     assert np.abs(model.part(last, "x.pos") - logged).max() < 0.04
+
+
+def force_gap(model, recording, entry):
+    """How far the wing's force is from the one recorded at an `entry`, over that one."""
+    found = model.evaluate(recorded_state(model, recording, entry),
+                           given_parameters(model, recording), "aero_force_b")
+    logged = np.ravel(entry["outputs"]["aero_force_b"])
+    return np.linalg.norm(found["aero_force_b"].ravel() - logged) / np.linalg.norm(logged)
+
+
+def with_inflow_at(recording, le_frac, **conditions):
+    """The model of a `recording` whose panels take the apparent wind at the share `le_frac` of
+    the leading edge's along their struts."""
+    mesh = {**recording["conditions"]["mesh"], "inflow_le_frac": le_frac}
+    return recorded_model(recording, mesh=mesh, **conditions)
+
+
+@pytest.mark.parametrize("case, moving, at_mid_chord", [("direct", 0.32, 0.06),
+                                                        ("direct_split", 0.07, 0.02)])
+def test_held_forces_are_those_of_symbolicawemodels_but_for_where_the_wind_is_taken(
+        case, moving, at_mid_chord):
+    """`AeroDirect` of SymbolicAWEModels.jl takes a panel's apparent wind at the middle of the
+    nearest strut and the air's density at the wing's origin, 2 m below the wing. This library
+    holds the forces of its panels as they follow the motion: the wind at three quarters of the
+    chord, between the two struts beside a panel, the density at each panel's height."""
+    recording = read_recording(case)
+    model, at_middle = recorded_model(recording), with_inflow_at(recording, 0.5)
+    halted = recording["halted"]
+    assert force_gap(model, recording, halted) < 3e-4
+    height = {name: place[2] for name, place in zip(recording["names"]["points"], halted["pos"])}
+    wing = np.mean([z for name, z in height.items() if name[:3] in ("le_", "te_")])
+    thinner = np.exp((height["kcu"] - wing) / 8550)
+    found = model.evaluate(recorded_state(model, recording, halted), model.parameters(),
+                           "aero_force_b")["aero_force_b"].ravel()
+    logged = np.ravel(halted["outputs"]["aero_force_b"])
+    assert np.linalg.norm(found - thinner * logged) < 2e-5 * np.linalg.norm(logged)
+    for entry in ends(recording):
+        assert force_gap(at_middle, recording, entry) < at_mid_chord
+        assert 3 * force_gap(at_middle, recording, entry) < force_gap(model, recording, entry)
+        assert force_gap(model, recording, entry) < moving
+
+
+def test_the_predecessors_kite_of_two_plates_bears_the_air_load_found_here():
+    """In the states that the finder of pull request 510 of SymbolicAWEModels.jl ends in, at
+    rest at 35 and 50 deg and flying across the wind, its loads held as `AeroDirect` has them:
+    at rest the two agree, flying they differ by where the panels take their wind."""
+    recording = read_recording("predecessor_direct")
+    *at_rest, flying = recording["log"]
+    for entry in at_rest:
+        model = recorded_model(recording, wind_ground=entry["wind_ground"])
+        assert force_gap(model, recording, entry) < 3e-3
+    wind = dict(wind_ground=flying["wind_ground"])
+    assert force_gap(with_inflow_at(recording, 0.5, **wind), recording, flying) < 0.015
+    assert 0.1 < force_gap(recorded_model(recording, **wind), recording, flying) < 0.18

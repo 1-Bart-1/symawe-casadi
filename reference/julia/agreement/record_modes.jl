@@ -142,6 +142,8 @@ const KITES = Dict(
     "none" => () -> (two_plate_kite(AeroNone()), Dict("aero_mode" => "none")),
     "continuous" => () -> (two_plate_kite(ContinuousAero()), Dict("aero_mode" => "continuous")),
     "direct" => () -> (two_plate_kite(AeroDirect()), Dict("aero_mode" => "direct")),
+    "direct_split" => () -> (two_plate_kite(AeroDirect(); billowing=false),
+                             Dict("aero_mode" => "direct")),
     "pressure" => () -> (two_plate_kite(AeroPressure(); billowing=false),
                          Dict("aero_mode" => "pressure")),
     "live_polars" => () -> (two_plate_kite(AeroPressure(; live_polars=true); billowing=false),
@@ -190,7 +192,10 @@ function record_kite(case)
             "core_fraction" => solver.core_radius_fraction,
             "max_iterations" => solver.max_iterations)
     end
-    return recording_of(sam, recorded_flight(sam, N_STEPS, DT), conditions; more...)
+    log = recorded_flight(sam, N_STEPS, DT)
+    # held loads follow the motion at the last solve only: at rest they are the panels' own
+    sam.aero[1] isa AeroDirect && (more[:halted] = merge(state(halt!(sam)), response(sam)))
+    return recording_of(sam, log, conditions; more...)
 end
 
 function record_tube(case)

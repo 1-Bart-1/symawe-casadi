@@ -153,9 +153,9 @@ def test_a_pendulum_circles_as_a_conical_one():
 
 # elevation [deg], wind [m/s], branch and the tether force [N] that the finder of pull request
 # 510 of SymbolicAWEModels.jl converges to on this kite, flown on this repository's vsm
-PREDECESSOR = [(30.0, 10.0, "stalled", 1261.4), (40.0, 15.51, "stalled", 3087.8),
+PREDECESSOR = [(30.0, 10.0, "stalled", 1261.5), (40.0, 15.51, "stalled", 3087.8),
                (50.0, 15.51, "stalled", 2631.4), (50.0, 15.51, "attached", 2631.1),
-               (55.0, 15.51, "attached", 2548.1), (60.0, 15.4, "attached", 2463.0),
+               (55.0, 15.51, "attached", 2548.1), (60.0, 15.4, "attached", 2462.3),
                (65.0, 15.51, "attached", 2492.2), (70.0, 12.0, "attached", 1520.7),
                (70.0, 20.0, "attached", 4814.1), (75.0, 15.51, "stalled", 1877.3)]
 

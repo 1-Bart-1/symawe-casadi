@@ -100,6 +100,25 @@ function response(sam)
     return found
 end
 
+"Bring `sam` to rest in the shape it has, and solve its aerodynamics there."
+function halt!(sam)
+    for (collection, quantity) in ((:points, :vel_w), (:pulleys, :vel), (:winches, :vel))
+        for i in eachindex(getproperty(sam.definition, collection))
+            still = zero(run_value(sam, collection, i, quantity))
+            set_run_value!(sam, collection, i, quantity, still)
+        end
+    end
+    SAM.fit_body_frames!(sam)
+    for wing in eachindex(sam.definition.wings)
+        set_run_value!(sam, :bodies, wing_body(sam, wing), :vel_w, zeros(3))
+    end
+    SAM.reinit!(sam, sam.prob, sam.integrator.alg; prn=false)
+    SAM.update_run_state!(sam.prob, sam.integrator, sam)
+    SAM.refresh_aero!(sam)
+    SAM.sync_aero_params!(sam.prob.param_sync, sam.integrator, sam)
+    return sam
+end
+
 """Step `sam` `n_steps` times by `dt` [s] under the winch set values `control`; return the state
 at the start and after every step, with the response at both ends."""
 function recorded_flight(sam, n_steps, dt, control=nothing)
