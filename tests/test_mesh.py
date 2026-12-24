@@ -81,13 +81,13 @@ def polar_file(kind, directory):
         return dict(polar_file_path="polar.arrow")
     tables = section_coefficients(*np.meshgrid(alpha, delta, indexing="ij"))
     if kind == "csv over deflections":
-        rows = [[a, d, *(table[i, j] for table in tables)]
-                for j, d in enumerate(FLAPPED) for i, a in enumerate(ANGLES)]
+        rows = [[angle, flap, *(table[i, j] for table in tables)]
+                for j, flap in enumerate(FLAPPED) for i, angle in enumerate(ANGLES)]
         return dict(polar_file_path=write_table(directory / "polar.csv",
                                                 ["alpha", "delta", "cl", "cd", "cm"], rows))
     return {f"{name}_file_path": write_table(
-        directory / f"{name}.csv", ["", *(f"δ={d}°" for d in FLAPPED)],
-        [[f"α={a}°", *row] for a, row in zip(ANGLES, table)])
+        directory / f"{name}.csv", ["", *(f"δ={flap}°" for flap in FLAPPED)],
+        [[f"α={angle}°", *row] for angle, row in zip(ANGLES, table)])
         for name, table in zip(("cl", "cd", "cm"), tables)}
 
 
@@ -114,11 +114,13 @@ def test_the_kinds_of_airfoil_have_the_coefficients_of_their_formulas(tmp_path):
     tube = [[0.129497416, 0.1936939, -0.0006343596, -0.0003351768],
             [0.04037327, 0.0, 0.00035732496],
             [0.067893516, 0.0, -0.006221264]]  # of VSM 2.3.0, over degrees
-    kinds = {("inviscid", ()): lambda a: (2 * np.pi * np.radians(a), 0 * a, 0 * a),
-             ("polynomials", tuple((name, tuple(c)) for name, c in polynomials.items())):
-             lambda a: [polyval(a, c) for c in polynomials.values()],
-             ("breukels_regression", (("t", 0.1), ("kappa", 0.08))):
-             lambda a: [polyval(a, c) for c in tube]}
+    def powers(coefficients):
+        return lambda angle: [polyval(angle, column) for column in coefficients]
+
+    kinds = {("inviscid", ()): lambda angle: (2 * np.pi * np.radians(angle), 0 * angle, 0 * angle),
+             ("polynomials", tuple((name, tuple(column)) for name, column in polynomials.items())):
+             powers(polynomials.values()),
+             ("breukels_regression", (("t", 0.1), ("kappa", 0.08))): powers(tube)}
     angles = np.arange(-19.0, 19.1, 0.25)
     for (kind, info), formula in kinds.items():
         system = flown()
@@ -290,10 +292,10 @@ def masses_of(system):
     model = Model(system)
     out = model.evaluate(model.state(), model.parameters(), "x.body_quat", "x.body_pos")
     axes = Rotation.from_quat(np.roll(out["x.body_quat"][0], -1))
-    p = model.parameters()
-    xx, yy, zz, xy, xz, yz = model.part(p, "p.body_inertia")[0]
+    parameters = model.parameters()
+    xx, yy, zz, xy, xz, yz = model.part(parameters, "p.body_inertia")[0]
     turned = axes.as_matrix()
-    return (out["x.body_pos"][0] + axes.apply(model.part(p, "p.body_com_offset")[0]),
+    return (out["x.body_pos"][0] + axes.apply(model.part(parameters, "p.body_com_offset")[0]),
             turned @ [[xx, xy, xz], [xy, yy, yz], [xz, yz, zz]] @ turned.T)
 
 
@@ -349,8 +351,8 @@ def test_a_rigid_wing_of_no_given_inertia_has_that_of_the_masses_of_its_points()
     centre, inertia = masses_of(rigid(masses=masses))
     np.testing.assert_allclose(centre, [3.0, 4.0, 100.0])
     arms = TURNED.apply([node["at"] for node in NODES])
-    expected = sum(m * (arm @ arm * np.eye(3) - np.outer(arm, arm))
-                   for m, arm in zip(masses, arms)) / masses.sum()
+    expected = sum(mass * (arm @ arm * np.eye(3) - np.outer(arm, arm))
+                   for mass, arm in zip(masses, arms)) / masses.sum()
     np.testing.assert_allclose(inertia, MASS * expected, atol=1e-12)
 
 
@@ -362,7 +364,8 @@ def test_reference_points_give_a_rigid_wing_its_frame_and_leave_its_mass_where_i
                     "y_ref_points": ["rib2_0", "rib0_0"]}, nodes=nodes)
     model = Model(framed)
     x = model.state()
-    rest = [m.evaluate(m.state(), m.parameters(), "pos")["pos"] for m in (Model(plain), model)]
+    rest = [other.evaluate(other.state(), other.parameters(), "pos")["pos"]
+            for other in (Model(plain), model)]
     np.testing.assert_allclose(*rest, atol=1e-11)
     up = np.array([0.5, 0, 2.0]) / np.hypot(0.5, 2.0)
     axes = np.column_stack([np.cross([0, 1.0, 0], up), [0, 1.0, 0], up])
@@ -377,12 +380,12 @@ def test_reference_points_give_a_rigid_wing_its_frame_and_leave_its_mass_where_i
 def write_wing_obj(path, chord=CHORD, half_span=2.0, n=60):
     """A rectangular wing of NACA 0012 sections, open at its tips."""
     outline = naca(n=n)[:-1] * chord
-    m = len(outline)
+    count = len(outline)
     vertices = [[x, y, z] for y in (-half_span, half_span) for x, z in outline]
-    faces = [face for k in range(m) for a, b in [(k, (k + 1) % m)]
-             for face in ([a, b, b + m], [a, b + m, a + m])]
+    faces = [face for k in range(count) for after in [(k + 1) % count]
+             for face in ([k, after, after + count], [k, after + count, k + count])]
     path.write_text("".join([*(f"v {x} {y} {z}\n" for x, y, z in vertices),
-                             *(f"f {a + 1} {b + 1} {c + 1}\n" for a, b, c in faces)]))
+                             *("f {} {} {}\n".format(*(np.array(face) + 1)) for face in faces)]))
     return path
 
 

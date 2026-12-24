@@ -84,7 +84,7 @@ end
 
 Local airfoil axes for a slice, built so the slice plane contains the chord. With
 `x̂ = [1,0,0]` and the LE `span_tangent`: `ẑ = x̂ × span` (up), `ŷ = ẑ × x̂` (spanwise
-slice normal — the span projected into the `y`-`z` plane), `x̂_c = ŷ × ẑ` (chord,
+slice normal, the span projected into the `y`-`z` plane), `x̂_c = ŷ × ẑ` (chord,
 oriented LE → TE). Slice the mesh with `y_af`. Returns `nothing` if the span is
 parallel to global-x.
 """
