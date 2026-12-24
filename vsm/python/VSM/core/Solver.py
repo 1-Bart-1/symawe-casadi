@@ -178,9 +178,11 @@ class Solver(SymbolicSections):
         found = self.gamma_loop(initial)
         if found[0]:
             return found
-        logging.info("Running again with half the relaxation_factor = %s",
-                     self.relaxation_factor_used / 2)
-        return self.gamma_loop(initial, extra_relaxation_factor=0.5)
+        stable = 0.8 * self.compute_relaxation_factor_limit()
+        again = min(0.5, stable / self.relaxation_factor_used)
+        logging.info("Running again with half the relaxation_factor or the stable one = %s",
+                     again * self.relaxation_factor_used)
+        return self.gamma_loop(initial, extra_relaxation_factor=again)
 
     def gamma_loop(self, gamma_initial, extra_relaxation_factor=1.0):
         """The relaxed iteration: whether it converged, and the circulation, angle of attack

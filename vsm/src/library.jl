@@ -628,16 +628,17 @@ function leg_forces(::Type{T}, leg, inflow, induced, circulation, rho, force=sim
 end
 
 """
-    trefftz_drag(panels, inflow, circulation, rho, drag=empty_pack(T, 1)) -> drag
+    trefftz_drag(T, te_1, te_2, inflow, circulation, rho, drag=empty_pack(T, 1)) -> drag
 
-Packed induced drag [N] of all `panels` in the uniform `inflow`, from their wakes far
-behind.
+Packed induced drag [N] of panels with the packed trailing edge points `te_1` and `te_2` and
+`circulation` in the uniform `inflow`, from their wakes far behind.
 """
-function trefftz_drag(panels::PanelArrays{T}, inflow, circulation, rho,
+function trefftz_drag(::Type{T}, te_1, te_2, inflow, circulation, rho,
         drag=empty_pack(T, 1)) where {T}
-    checked(@ccall library.vsm_trefftz_drag(panels.count::Cint,
-        directions_of(T)::Directions, panels::Ptr{PanelPointers}, inflow::Ptr{Cdouble},
-        circulation::Ptr{Cdouble}, rho::Ptr{Cdouble}, drag::Ptr{Cdouble})::Cint)
+    checked(@ccall library.vsm_trefftz_drag(size(circulation, 1)::Cint,
+        directions_of(T)::Directions, te_1::Ptr{Cdouble}, te_2::Ptr{Cdouble},
+        inflow::Ptr{Cdouble}, circulation::Ptr{Cdouble}, rho::Ptr{Cdouble},
+        drag::Ptr{Cdouble})::Cint)
     return drag
 end
 

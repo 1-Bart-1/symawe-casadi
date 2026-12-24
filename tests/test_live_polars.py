@@ -266,3 +266,12 @@ def test_a_panel_of_a_live_wing_is_checked_against_another_solver():
     assert unsolved.alpha == unsolved.requested and np.isnan(unsolved.cl[1])
     with pytest.raises(LibraryError, match="does not fly by live polars"):
         Model(wing_of(ribbed_mesh()), CIRCULATION).check_live_polar(reference)
+
+    unchecked = live_model()  # a check in the middle of a flight leaves the flight alone
+    for one in (model, unchecked):
+        one.start(bent_state(one))
+        one.step(0.01)
+    later = model.check_live_polar(reference)
+    alpha = model.evaluate(model.present_state(), model.parameters(), "alpha")["alpha"]
+    assert later.requested == pytest.approx(alpha[later.panel, 0], abs=2e-3)
+    np.testing.assert_array_equal(model.step(0.01), unchecked.step(0.01))

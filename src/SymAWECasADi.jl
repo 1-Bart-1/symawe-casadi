@@ -11,8 +11,8 @@ using symawe_casadi_jll: libsymawe_casadi
 import CommonSolve: step! # the one of SciML's solvers, so that both can be used together
 
 export System, read_system, read_project, project_file, write_system, component_names,
-    property_names, add_mesh!, split_lines!, split_tubes!, remove_wing!, use_live_polars!,
-    place!
+    property_names, ends, add_mesh!, split_lines!, split_tubes!, remove_wing!,
+    use_live_polars!, place!
 export Model, VortexSettings, fields, free_points, state, present_state, parameters, part,
     column_names
 export evaluate, rate, linearize, find_equilibrium, steer, find_steady_state, Equilibrium,
@@ -45,6 +45,7 @@ abstract type Handle end
 Base.unsafe_convert(::Type{Ptr{Cvoid}}, object::Handle) = object.handle
 
 include("components.jl")
+include("plots.jl")
 
 """`array` as doubles, refused unless it has the `shape`."""
 function doubles(array, shape, what)
@@ -181,6 +182,22 @@ function component_names(system::Handle, kind)
     name(k) =
         @ccall library.symawe_name(system::Ptr{Cvoid}, kind::Cstring, k::Cint)::Cstring
     return [unsafe_string(checked(name(k))) for k in 0:count_of(system, kind)-1]
+end
+
+"""
+    ends(system, kind)
+
+The indices of the two points that each of the "segments" joins, or of the two bodies of
+each of the "tubes", a column each.
+"""
+function ends(system::Handle, kind)
+    joined = zeros(Cint, 2, count_of(system, kind))
+    for index in axes(joined, 2)
+        checked(@ccall library.symawe_ends(system::Ptr{Cvoid}, kind::Cstring,
+                                           (index - 1)::Cint,
+                                           view(joined, :, index)::Ptr{Cint})::Cint)
+    end
+    return Int.(joined) .+ 1
 end
 
 """

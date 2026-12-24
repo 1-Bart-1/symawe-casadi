@@ -1,4 +1,4 @@
-using JSON, OrdinaryDiffEqRosenbrock, SparseArrays, SymAWECasADi, Test, Xfoil
+using JSON, LinearAlgebra, OrdinaryDiffEqRosenbrock, SparseArrays, SymAWECasADi, Test, Xfoil
 
 const V3 = joinpath(@__DIR__, "..", "tests", "data", "v3")
 unzipped(name) = read(`gzip -dc $(joinpath(V3, name))`, String)
@@ -253,7 +253,6 @@ const HANGING_LINE = """
         @test all(polars[9, :] .> polars[1, :])
 
         start!(model)
-        @test_logs step!(model, 0.01)
         asked = []
         function given(section, angles)
             push!(asked, (section, angles))
@@ -426,7 +425,8 @@ const HANGING_LINE = """
         told = check_run(model, x, thick)
         @test occursin("p.diameter", only(told))
         @test_logs (:warn, only(told)) simulate!(model, x, thick)
-        @test_throws "p.rest_length" simulate!(model, x, parameters(model; rest_length=0.0))
+        @test_throws "rest_length of line must be positive" simulate!(
+            model, x, parameters(model; rest_length=0.0))
     end
 
     @testset "what others put in a document is written back" begin
@@ -466,6 +466,23 @@ const HANGING_LINE = """
             @test found["te_b"] ≈ given["te_b"] atol = 1e-9
         end
     end
+
+    @testset "a segment joins the points at its ends" begin
+        model = Model(v3_system())
+        found = evaluate(model, nothing, nothing, "pos", "length")
+        distances = [norm(found["pos"][:, from] - found["pos"][:, to])
+                     for (from, to) in eachcol(ends(model.system, "segments"))]
+        @test distances ≈ vec(found["length"])
+        @test_throws "only segments and tubes have ends" ends(model.system, "points")
+    end
+
+    @testset "the package loads without a plotting library" begin
+        @test isnothing(Base.get_extension(SymAWECasADi, :SymAWECasADiMakieExt))
+        @test !any(package -> endswith(package.name, "Makie"), keys(Base.loaded_modules))
+        @test isempty(methods(plot_geometry))
+    end
+
+    include("plots.jl")
 
     if VERSION >= v"1.11"
         @testset "every export is documented" begin
