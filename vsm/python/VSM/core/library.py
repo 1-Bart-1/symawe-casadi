@@ -102,6 +102,19 @@ def call(name, *arguments):
         raise LibraryError(library.vsm_last_error().decode())
 
 
+def cross(a, b):
+    """Cross product of two vectors, or of the rows of two arrays."""
+    return np.cross(a, b)
+
+
+def norm(vector):
+    return float(np.linalg.norm(vector))
+
+
+def dot(a, b):
+    return float(np.dot(a, b))
+
+
 def vectors(values):
     """`values` as contiguous rows of three doubles."""
     return np.ascontiguousarray(values, float).reshape(-1, 3)

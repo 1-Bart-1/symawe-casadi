@@ -30,6 +30,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_link_options(vortex_step_method PRIVATE -static-libstdc++ -static-libgcc)
 endif()
 
+install(TARGETS vortex_step_method LIBRARY DESTINATION VSM COMPONENT python)
+install(TARGETS vortex_step_method LIBRARY DESTINATION lib COMPONENT library)
+install(FILES include/vortex_step_method.h DESTINATION include COMPONENT library)
+
 option(VSM_TESTS "Build the tests" OFF)
 if(VSM_TESTS)
   enable_testing()
