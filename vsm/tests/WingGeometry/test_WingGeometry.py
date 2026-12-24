@@ -413,3 +413,28 @@ def test_compute_flat_area_planar_wing_equals_projected():
 
 if __name__ == "__main__":
     pytest.main()
+
+
+def rectangular_wing(n_panels, **options):
+    wing = Wing(n_panels, spanwise_panel_distribution="split_provided", **options)
+    for y in (1.0, 0.0, -1.0):
+        wing.add_section([0, y, 0], [0.8, y, 0], np.zeros((2, 4)))
+    return wing
+
+
+def test_twist_turns_chords_nose_up():
+    wing = rectangular_wing(2)
+    angles = np.array([0.1, 0.0, -0.2])
+    wing.twist(angles)
+    for section, angle in zip(wing.sections, angles):
+        assert np.allclose(section.chord_vector, [0.8 * np.cos(angle), 0, -0.8 * np.sin(angle)])
+
+
+@pytest.mark.parametrize("percentage", [1.0, 5.0])
+def test_billowing_lengthens_the_trailing_edge(percentage):
+    laid = rectangular_wing(40, billowing_percentage=percentage).refine_aerodynamic_mesh()
+    trailing = np.array([section.TE_point for section in laid])
+    arc = np.linalg.norm(np.diff(trailing, axis=0), axis=1).sum()
+    assert np.isclose(2.0, arc * (1 - percentage / 100))
+    assert np.allclose([section.chord_length for section in laid], 0.8)
+    assert np.allclose(trailing[::20], [[0.8, y, 0] for y in (1.0, 0.0, -1.0)])

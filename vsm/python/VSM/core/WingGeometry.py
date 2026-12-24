@@ -36,8 +36,8 @@ class Wing:
 
     `spanwise_panel_distribution` is "uniform" or "cosine" along the quarter-chord line,
     "split_provided", which splits each given panel into equal ones, or "unchanged".
-    `billowing_percentage` is how much longer than straight the trailing edge between two given
-    sections is; it needs "split_provided". With `preserve_section_order` the sections are taken
+    `billowing_percentage` is how much shorter than its arc the straight trailing edge between two
+    given sections is; it needs "split_provided". With `preserve_section_order` the sections are taken
     in the order given, else sorted along the span.
     """
 
