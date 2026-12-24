@@ -163,6 +163,8 @@ const HANGING_LINE = """
         braked = reeling("model: GeneratorWinch, generator_gain: 40.0")
         winch = braked.system.winches[1]
         @test winch.generator_gain == 40.0
+        @test :generator_gain in propertynames(winch)
+        @test !(:generator_gain in propertynames(built_in.system.winches[1]))
         moving = state(braked; winch_vel=0.5)
         acc() = evaluate(braked, moving, nothing, "d.winch_vel")["d.winch_vel"][1]
         before = acc()

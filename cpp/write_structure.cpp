@@ -35,14 +35,15 @@ std::string yaml(const Eigen::MatrixBase<Derived> &vector) {
     return list(numbers);
 }
 
-/// A law as a document names it, in a map under `key` with the numbers of its own.
+/// A law as a document names it, in a map under `key` with the numbers and states of its own.
 std::string yaml(const LawChoice &law, const char *key) {
     std::string text = std::string("{") + key + ": " + yaml(law.name);
-    for (const auto &[name, numbers] : law.numbers) {
-        std::vector<std::string> each;
-        for (double number : numbers) each.push_back(yaml(number));
-        text += ", " + name + ": " + (each.size() == 1 ? each[0] : list(each));
-    }
+    for (const auto *given : {&law.numbers, &law.states})
+        for (const auto &[name, numbers] : *given) {
+            std::vector<std::string> each;
+            for (double number : numbers) each.push_back(yaml(number));
+            text += ", " + name + ": " + (each.size() == 1 ? each[0] : list(each));
+        }
     return text + "}";
 }
 

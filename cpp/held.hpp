@@ -98,10 +98,7 @@ struct Parameters<Winch> {
         {"viscous_friction", &Winch::viscous_friction},
         {"friction_epsilon", &Winch::friction_epsilon},
         {"brake", &Winch::brake},
-        {"speed_controlled", &Winch::speed_controlled},
-        {"max_vel", &Winch::max_vel},
-        {"position_gain", &Winch::position_gain},
-        {"velocity_gain", &Winch::velocity_gain}};
+        {"speed_controlled", &Winch::speed_controlled}};
     static inline const HeldList<Winch> CONSTANTS = {};
 };
 

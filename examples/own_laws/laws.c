@@ -8,6 +8,7 @@
 SYMAWE_API const symawe_law symawe_laws[] = {
     {"winch", "PlainTorqueWinch", &kernel_plain_torque_winch},
     {"winch", "GeneratorWinch", &kernel_generator_winch},
+    {"winch", "LaggedWinch", &kernel_lagged_winch},
     {"line", "straight", &kernel_straight_line},
     {"line", "stiffening", &kernel_stiffening_line},
     {"tube", "tie", &kernel_tie},

@@ -121,6 +121,11 @@ typedef struct {
  * "environment", whose index is 0. A name is to be freed by `symawe_free_text`. */
 SYMAWE_API int symawe_n_properties(const char *kind);
 SYMAWE_API char *symawe_property_name(const char *kind, int index);
+/* The names of the properties that component `index` of a `kind` has besides: the numbers and
+ * states of the own of the law that it follows. */
+SYMAWE_API int symawe_n_own_properties(const symawe_system *system, const char *kind, int index);
+SYMAWE_API char *symawe_own_property_name(const symawe_system *system, const char *kind,
+                                          int index, int number);
 SYMAWE_API int symawe_find_property(symawe_system *system, const char *kind, int index,
                                     const char *name, symawe_property *property);
 

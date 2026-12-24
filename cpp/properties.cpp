@@ -251,42 +251,44 @@ std::invalid_argument not_of_its_law(const std::string &kind, const std::string 
                                  + ", except those whose law has one");
 }
 
-/// The place of the number `name` of the own of the law that a component of a `kind` follows.
-template <typename Component>
-std::function<Place(KiteSystem &, int)> in_law(const std::string &kind, const std::string &name) {
-    return [kind, name](KiteSystem &system, int index) {
-        Component &component = component_of<Component>(system, index);
-        auto found = component.law.numbers.find(name);
-        if (found == component.law.numbers.end()) throw not_of_its_law(kind, name);
-        return Place{found->second.data(), int(found->second.size())};
-    };
-}
-
-/// A kind of component that follows a law: the kind of that law, the prefix of its fields and
-/// the places of the law's own numbers.
+/// A kind of component that follows a law: the kind of that law and the prefix of its fields.
 struct LawFollower {
     const char *law_kind, *prefix;
-    std::function<Place(KiteSystem &, int)> (*in_law)(const std::string &, const std::string &);
 };
 const std::map<std::string, LawFollower> LAW_FOLLOWERS = {
-    {"segments", {"line", Parameters<Segment>::PREFIX, in_law<Segment>}},
-    {"winches", {"winch", Parameters<Winch>::PREFIX, in_law<Winch>}},
-    {"tubes", {"tube", Parameters<Tube>::PREFIX, in_law<Tube>}},
-    {"wing", {"aero", Parameters<Wing>::PREFIX, in_law<Wing>}}};
+    {"segments", {"line", Parameters<Segment>::PREFIX}},
+    {"winches", {"winch", Parameters<Winch>::PREFIX}},
+    {"tubes", {"tube", Parameters<Tube>::PREFIX}},
+    {"wing", {"aero", Parameters<Wing>::PREFIX}}};
 
-/// The property `name` of a `kind` of component where it is no row of the table but a number of
-/// the own of a law that the kind may follow.
+/// The law that component `index` of a `kind` follows, null for a kind that follows none.
+LawChoice *law_of(KiteSystem &system, const std::string &kind, int index) {
+    if (kind == "segments") return &system.segments.at(index).law;
+    if (kind == "winches") return &system.winches.at(index).law;
+    if (kind == "tubes") return &system.tubes.at(index).law;
+    if (kind == "wing") return &system.wings.at(index).law;
+    return nullptr;
+}
+
+/// The property `name` of a `kind` of component where it is no row of the table but a number or
+/// a state of the own of a law that the kind may follow.
 std::optional<Row> own_row(const std::string &kind, const std::string &name) {
     const Rows &rows = rows_of_kind(kind);
     auto follower = LAW_FOLLOWERS.find(kind);
     if (std::ranges::find(rows, name, &Row::name) != rows.end() || follower == LAW_FOLLOWERS.end())
         return {};
-    const auto &[law_kind, prefix, in_law] = follower->second;
-    std::vector<std::string> own = own_names(law_kind);
+    std::vector<std::string> own = own_names(follower->second.law_kind);
     if (std::ranges::find(own, name) == own.end()) return {};
-    return Row{.name = name,
-               .in_system = in_law(kind, name),
-               .fields = {std::string("p.") + prefix + name, std::string("c.") + prefix + name}};
+    auto in_law = [kind, name](KiteSystem &system, int index) {
+        LawChoice &law = *law_of(system, kind, index);
+        for (auto *held : {&law.numbers, &law.states})
+            if (auto found = held->find(name); found != held->end())
+                return Place{found->second.data(), int(found->second.size())};
+        throw not_of_its_law(kind, name);
+    };
+    std::string field = follower->second.prefix + name;
+    return Row{.name = name, .in_system = in_law, .fields = {"x." + field, "p." + field,
+                                                             "c." + field}};
 }
 
 /// A column of a field of a model, or all of them.
@@ -337,6 +339,15 @@ std::string refusal_of(const std::string &kind, const Row &row) {
 std::vector<std::string> property_names(const std::string &kind) {
     std::vector<std::string> names;
     for (const Row &row : rows_of_kind(kind)) names.push_back(row.name);
+    return names;
+}
+
+std::vector<std::string> own_property_names(const KiteSystem &system, const std::string &kind,
+                                            int index) {
+    std::vector<std::string> names;
+    if (const LawChoice *law = law_of(const_cast<KiteSystem &>(system), kind, index))
+        for (const auto *held : {&law->numbers, &law->states})
+            for (const auto &[name, values] : *held) names.push_back(name);
     return names;
 }
 

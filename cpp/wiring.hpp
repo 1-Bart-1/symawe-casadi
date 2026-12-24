@@ -39,6 +39,7 @@ struct KiteNetwork : Network {
     std::map<std::string, std::vector<std::string>> names; ///< per field, where it has them
     std::map<std::string, Indices> owners; ///< of the state's fields that not all have a column of
     std::vector<WingPart> wings; ///< where each wing's numbers lie
+    std::vector<std::string> law_states; ///< the fields of the states of laws, after `x.`
 
     /// The name of the component that `column` of the field `name` belongs to.
     const std::string &component(const std::string &name, int column) const;
@@ -49,8 +50,8 @@ struct KiteNetwork : Network {
 /// of the state's rates, and what lies between them.
 ///
 /// The state holds the free points' positions and velocities, the pulleys' split and rope
-/// speed, the tethers' rest lengths, the winches' reel-out speeds and the bodies' poses and
-/// motions; the parameters what `Parameters` lists, the winches' torques and set lengths, and
+/// speed, the tethers' rest lengths, the winches' reel-out speeds, the bodies' poses and
+/// motions and last the states of the laws that components follow; the parameters what `Parameters` lists, the winches' torques and set lengths, and
 /// last the wings' induced velocity (body frames) and chord weights.
 KiteNetwork wire(const KiteSystem &system);
 

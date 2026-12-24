@@ -118,6 +118,76 @@ def test_a_winch_law_of_ones_own_flies_as_its_equation_integrated_apart():
     assert apart[3] == pytest.approx(RADIUS**2 * MASS * G / GAIN, rel=0.05)
 
 
+LAG, TORQUE, STARTED = 0.2, -5.0, -1.0
+
+
+def lagged(lag=LAG, **more):
+    """A mass on a line from a winch whose motor torque lags, starting at `STARTED`."""
+    dynamics = dict(model="LaggedWinch", motor_lag=lag, motor_torque=STARTED)
+    return hung("linear", linear(), winch=dict(dynamics=dynamics, **more))
+
+
+def lagged_rates(_, state):
+    """`generator_rates` of a winch without generator whose motor torque lags, the last state."""
+    height, speed, rest_length, reel_vel, motor_torque = state
+    tension = (STIFFNESS * (-height - rest_length) + DAMPING * (-speed - reel_vel)) / rest_length
+    return [speed, tension / MASS - G, reel_vel,
+            RADIUS * (motor_torque + RADIUS * abs(tension)) / INERTIA,
+            (TORQUE - motor_torque) / LAG]
+
+
+LAGGED_STATES = (("x.pos", 2), ("x.vel", 2), ("x.tether_len", 0), ("x.winch_vel", 0),
+                 ("x.winch_motor_torque", 0))
+
+
+def test_a_winch_law_with_a_state_of_its_own_flies_as_its_equations_integrated_apart():
+    model, states = flown(lagged(), torque=TORQUE)
+    assert model.names("x.winch_motor_torque") == ["winch"]
+    assert model.part(model.state(), "x.winch_motor_torque")[0, 0] == STARTED
+    apart = solve_ivp(lagged_rates, (0, 1.0), [-1.01 * LENGTH, 0, LENGTH, 0, STARTED], rtol=1e-11,
+                      atol=1e-11, method="Radau").y[:, -1]
+    ours = [model.part(states[-1], field)[0, axis] for field, axis in LAGGED_STATES]
+    assert apart[4] == pytest.approx(TORQUE + (STARTED - TORQUE) * np.exp(-1 / LAG), rel=1e-9)
+    np.testing.assert_allclose(ours, apart, rtol=1e-6, atol=1e-7)
+
+
+def test_a_winch_whose_lag_goes_to_zero_flies_as_the_torque_winch():
+    torque = hung("linear", linear(), winch=dict(dynamics=dict(model="TorqueWinch")))
+    model, built_in = flown(torque, torque=TORQUE)
+    gaps = []
+    for lag in (1e-2, 1e-3, 1e-4):
+        own, states = flown(lagged(lag), torque=TORQUE)
+        gaps.append(max(abs(own.part(states[-1], field)[0, axis]
+                            - model.part(built_in[-1], field)[0, axis])
+                        for field, axis in LAGGED_STATES[:-1]))
+    assert gaps[0] > 1e-3
+    np.testing.assert_allclose(np.divide(gaps[1:], gaps[:-1]), 0.1, rtol=0.1)
+
+
+def test_a_state_of_a_law_is_a_property_has_derivatives_is_found_at_rest_and_is_saved(tmp_path):
+    system = lagged(brake=True)
+    assert system.winches[0].motor_torque == STARTED
+    assert "motor_torque" in dir(system.winches[0]) and "motor_lag" in dir(system.winches[0])
+    system.winches[0].motor_torque = 2 * STARTED
+    model = Model(system)
+    assert model.system.winches[0].motor_torque == 2 * STARTED
+    x, p = model.state(), model.parameters(torque=TORQUE)
+    states = np.arange(model.n_states)
+    motor, speed = (model.part(states, field)[0, 0]
+                    for field in ("x.winch_motor_torque", "x.winch_vel"))
+    by_state = model.linearize(x, model.parameters(winch_brake=0.0))[0]
+    assert by_state[motor, motor] == pytest.approx(-1 / LAG)
+    assert by_state[speed, motor] == pytest.approx(RADIUS / INERTIA)
+    found, how = model.find_equilibrium(x, p, hold_pose=False)
+    assert how.converged
+    assert found[motor] == pytest.approx(TORQUE, rel=1e-12)
+    np.testing.assert_allclose(model.rate(found, p), 0, atol=1e-6)
+    model.save_state(tmp_path / "state.json", found, p)
+    assert json.loads((tmp_path / "state.json").read_text())["x.winch_motor_torque"] == {
+        "names": ["winch"], "numbers": [[found[motor]]]}
+    np.testing.assert_array_equal(model.load_state(tmp_path / "state.json")[0], found)
+
+
 def test_a_line_law_that_is_the_table_law_flies_the_same_flight():
     table = dict(density=0.0, strain=[0.0, 0.1], force=[0.0, 0.1 * STIFFNESS])
     own = dict(density=0.0, stiffness=STIFFNESS)

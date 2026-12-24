@@ -134,6 +134,8 @@ def load():
         "ends": (c_int, handle, c_char_p, c_int, ints),
         "n_properties": (c_int, c_char_p),
         "property_name": (c_void_p, c_char_p, c_int),
+        "n_own_properties": (c_int, c_void_p, c_char_p, c_int),
+        "own_property_name": (c_void_p, c_void_p, c_char_p, c_int, c_int),
         "find_property": (c_int, handle, c_char_p, c_int, c_char_p, POINTER(Property)),
         "default_vortex_settings": (VortexSettings,),
         "build_model": (handle, handle, settings),

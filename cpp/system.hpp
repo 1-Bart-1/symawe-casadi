@@ -89,11 +89,12 @@ struct Point {
     bool free() const { return !fixed && body < 0 && tube < 0; }
 };
 
-/// The equations a component follows, by the name a structure document gives them, and the
-/// numbers that are theirs alone, by the names their kernel reads them by.
+/// The equations a component follows, by the name a structure document gives them, and what is
+/// theirs alone, by the names their kernel reads it by: their numbers, and their states as they
+/// are at the start.
 struct LawChoice {
     std::string name;
-    std::map<std::string, std::vector<double>> numbers = {};
+    std::map<std::string, std::vector<double>> numbers = {}, states = {};
 };
 
 /// Elastic force [N] of a line over its strain, straight between the rising strains and on
@@ -165,9 +166,6 @@ struct Winch {
     /// through a position and a velocity controller, whose motor takes up the tether's force and
     /// the friction
     LawChoice law = {"TorqueWinch"};
-    double max_vel = 0;       ///< [m/s] the length controller asks for
-    double position_gain = 0; ///< [1/s] of the length controller
-    double velocity_gain = 0; ///< [N s] of motor torque per speed error
 };
 
 /// The wing's aerodynamic panels, tied to the structural points of its struts.

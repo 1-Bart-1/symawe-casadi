@@ -15,7 +15,8 @@ namespace symawe {
 
 /// A kind of law: what a model gives the kernel of one for every component that follows it, and
 /// what it takes from it. Any other input or constant of the kernel is a number that the kind's
-/// components or the environment hold, or else the law's own.
+/// components or the environment hold, or else the law's own: a state where the kernel has an
+/// output of its name and `_rate`, its rate, and else a number.
 struct LawKind {
     std::string name;
     std::vector<kernel_quantity> inputs, constants, outputs;
@@ -32,14 +33,21 @@ void add_law(const std::string &kind, const std::string &name, const compiled_ke
 /// The kernel of the law `name` of a `kind`; throws with those there are where it is not one.
 const compiled_kernel &law(const std::string &kind, const std::string &name);
 
-/// The inputs of a law's `kernel` that are its own, or its constants where `constant`.
+/// The inputs of a law's `kernel` that are numbers of its own, or its constants where
+/// `constant`.
 std::vector<kernel_quantity> own_numbers(const LawKind &kind, const compiled_kernel &kernel,
                                          bool constant);
+
+/// The inputs of a law's `kernel` that are states of its own.
+std::vector<kernel_quantity> own_states(const LawKind &kind, const compiled_kernel &kernel);
+
+/// The output of a law's kernel that is the rate of its state `name`.
+inline std::string rate_of(const std::string &name) { return name + "_rate"; }
 
 /// The names of the laws of a `kind`, in the order they were added.
 std::vector<std::string> law_names(const std::string &kind);
 
-/// The names of the numbers of their own that the laws of a `kind` have, in order.
+/// The names of the numbers and states of their own that the laws of a `kind` have, in order.
 std::vector<std::string> own_names(const std::string &kind);
 
 /// The own numbers of the laws that the components of `list` follow, by name: a column per
@@ -61,6 +69,28 @@ std::map<std::string, Eigen::MatrixXd> law_numbers(const std::string &kind,
         }
     }
     return numbers;
+}
+
+/// A state of the laws that some components of a list follow: which of them have it, and its
+/// values at the start, a column each.
+struct LawState {
+    std::vector<int> owners;
+    Eigen::MatrixXd initial;
+};
+
+/// The states of the laws that the components of `list` follow, by name.
+template <typename Component>
+std::map<std::string, LawState> law_states(const std::vector<Component> &list) {
+    std::map<std::string, LawState> states;
+    for (size_t k = 0; k < list.size(); k++)
+        for (const auto &[name, values] : list[k].law.states) {
+            LawState &state = states[name];
+            state.owners.push_back(k);
+            state.initial.conservativeResize(values.size(), state.owners.size());
+            state.initial.rightCols(1) = Eigen::Map<const Eigen::VectorXd>(values.data(),
+                                                                         values.size());
+        }
+    return states;
 }
 
 } // namespace symawe

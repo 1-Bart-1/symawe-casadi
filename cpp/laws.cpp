@@ -59,18 +59,38 @@ const kernel_quantity *find(const kernel_quantity *quantities, int n, const std:
     return found == quantities + n ? nullptr : found;
 }
 
-/// A number of a law's own: an input of its kernel, or a constant.
-struct OwnNumber {
+/// What is a law's own: an input of its kernel, a constant or a state.
+struct Own {
     std::string name;
     int size;
-    bool constant;
+    enum { INPUT, CONSTANT, STATE } role;
+    bool operator==(const Own &) const = default;
 };
 
-std::vector<OwnNumber> own_of(const LawKind &kind, const compiled_kernel &kernel) {
-    std::vector<OwnNumber> own;
+std::vector<Own> own_of(const LawKind &kind, const compiled_kernel &kernel) {
+    std::vector<Own> own;
     for (bool constant : {false, true})
         for (const kernel_quantity &one : own_numbers(kind, kernel, constant))
-            own.push_back({one.name, one.size, constant});
+            own.push_back({one.name, one.size, constant ? Own::CONSTANT : Own::INPUT});
+    for (const kernel_quantity &one : own_states(kind, kernel))
+        own.push_back({one.name, one.size, Own::STATE});
+    return own;
+}
+
+/// The inputs of a `kernel` that its kind neither gives nor holds, or its constants where
+/// `constant`: those whose rate the kernel gives where `state`, else the others.
+std::vector<kernel_quantity> own_where(const LawKind &kind, const compiled_kernel &kernel,
+                                       bool constant, bool state) {
+    const std::vector<kernel_quantity> &given = constant ? kind.constants : kind.inputs;
+    const kernel_quantity *quantities = constant ? kernel.constants : kernel.inputs;
+    std::vector<kernel_quantity> own;
+    for (int k = 0; k < (constant ? kernel.n_constants : kernel.n_inputs); k++) {
+        std::string name = quantities[k].name;
+        bool has_rate = !constant && find(kernel.outputs, kernel.n_outputs, rate_of(name));
+        if (!find(given.data(), given.size(), name)
+            && std::ranges::find(kind.held, name) == kind.held.end() && has_rate == state)
+            own.push_back(quantities[k]);
+    }
     return own;
 }
 
@@ -99,12 +119,14 @@ void require_law(const LawKind &kind, const std::string &name, const compiled_ke
                 refuse("it reads " + sized(*read) + ", which is " + sized(one));
     for (const Law &other : others) {
         if (other.kind != kind.name) continue;
-        for (const OwnNumber &theirs : own_of(kind, *other.kernel))
-            for (const OwnNumber &own : own_of(kind, kernel))
-                if (own.name == theirs.name
-                    && (own.size != theirs.size || own.constant != theirs.constant))
+        for (const Own &theirs : own_of(kind, *other.kernel))
+            for (const Own &own : own_of(kind, kernel))
+                if (own.name == theirs.name && own != theirs)
                     refuse("its " + own.name + " is another number of the law " + other.name);
     }
+    for (const kernel_quantity &state : own_states(kind, kernel))
+        if (find(kernel.outputs, kernel.n_outputs, rate_of(state.name))->size != state.size)
+            refuse("the rate of its state " + sized(state) + " is of another size");
 }
 
 struct Registry {
@@ -183,16 +205,11 @@ const compiled_kernel &law(const std::string &kind, const std::string &name) {
 
 std::vector<kernel_quantity> own_numbers(const LawKind &kind, const compiled_kernel &kernel,
                                          bool constant) {
-    const std::vector<kernel_quantity> &given = constant ? kind.constants : kind.inputs;
-    const kernel_quantity *quantities = constant ? kernel.constants : kernel.inputs;
-    std::vector<kernel_quantity> own;
-    for (int k = 0; k < (constant ? kernel.n_constants : kernel.n_inputs); k++) {
-        std::string name = quantities[k].name;
-        if (!find(given.data(), given.size(), name)
-            && std::ranges::find(kind.held, name) == kind.held.end())
-            own.push_back(quantities[k]);
-    }
-    return own;
+    return own_where(kind, kernel, constant, false);
+}
+
+std::vector<kernel_quantity> own_states(const LawKind &kind, const compiled_kernel &kernel) {
+    return own_where(kind, kernel, false, true);
 }
 
 std::vector<std::string> own_names(const std::string &kind) {
@@ -201,7 +218,7 @@ std::vector<std::string> own_names(const std::string &kind) {
     std::vector<std::string> names;
     for (const Law &one : all.laws) {
         if (one.kind != kind) continue;
-        for (const OwnNumber &own : own_of(law_kind(kind), *one.kernel))
+        for (const Own &own : own_of(law_kind(kind), *one.kernel))
             if (std::ranges::find(names, own.name) == names.end()) names.push_back(own.name);
     }
     return names;
