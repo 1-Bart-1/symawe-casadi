@@ -10,7 +10,7 @@ from . import library
 class Filament(ABC):
     """A straight vortex from `x1`."""
 
-    def __init__(self, x1):
+    def __init__(self, x1=(0.0, 0.0, 0.0)):
         self._x1 = np.array(x1, float)
 
     @property

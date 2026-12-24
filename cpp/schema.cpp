@@ -497,6 +497,14 @@ std::string home_of(const std::string &header) {
 
 } // namespace
 
+const char *definition_text(const std::string &name) {
+    const std::map<std::string, const char *> texts = {{"structure_schema", STRUCTURE_SCHEMA},
+                                                       {"structure_columns", STRUCTURE_COLUMNS},
+                                                       {"settings_schema", SETTINGS_SCHEMA}};
+    if (!texts.count(name)) throw std::invalid_argument("no definition " + name);
+    return texts.at(name);
+}
+
 const std::vector<Block> &structure_blocks() {
     static const std::vector<Block> blocks = [] {
         std::vector<Block> found;

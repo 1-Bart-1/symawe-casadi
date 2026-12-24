@@ -6,7 +6,9 @@ import yaml
 from scipy.spatial.transform import Rotation
 
 from conftest import SETTINGS, at_rest, rates, system_of
-from symawe_casadi import LibraryError, Model, System, tube_mass
+from symawe_casadi import (LibraryError, Model, System, breukels_collapse_deflection,
+                           breukels_tip_force, tube_bending_law, tube_mass, tube_rigidities,
+                           tube_torsion_law)
 
 LENGTH = 2.0
 EA, GA, GJ, EIY, EIZ, SHEAR_COEFF = 1e5, 2e4, 300.0, 800.0, 500.0, 8 / 9
@@ -324,3 +326,105 @@ def test_the_fabric_of_a_tube_weighs_its_surface_times_its_areal_density():
     assert tube_mass(0.1, 2.0, 0.05) == pytest.approx(0.05 * 2 * np.pi * 0.1 * 2.0)
     with pytest.raises(LibraryError, match="not negative"):
         tube_mass(-0.1, 2.0, 0.05)
+
+
+def test_the_rigidities_of_an_inflated_tube_are_those_of_breukels_fits_or_of_its_fabric():
+    stiffness, shear, _, _ = bending_stiffness()
+    _, _, c1, c2 = fits()
+    found = tube_rigidities(RADIUS, PRESSURE, breukels())
+    assert found == pytest.approx((4 * stiffness / RADIUS**2, shear, c1 * c2, stiffness))
+    assert found.EI == found[3] and found.GJ == found[2]
+    membrane, around = 5e4, 2 * np.pi * RADIUS
+    assert tube_rigidities(RADIUS, PRESSURE, breukels(), membrane_stiffness=membrane) \
+        == pytest.approx((membrane * around, membrane / 2.6 * around, c1 * c2,
+                          membrane * np.pi * RADIUS**3))
+    assert tube_rigidities(RADIUS, PRESSURE, list(breukels().values())) == found
+
+
+def test_the_torsion_law_of_a_tube_is_the_arctangent_of_breukels():
+    _, _, c1, c2 = fits()
+    law, twists = tube_torsion_law(RADIUS, PRESSURE, breukels()), np.array([0.01, 0.5, 3.0])
+    assert (law.softening, law.rigidity, law.limit) == ("arctangent", pytest.approx(c1 * c2),
+                                                        pytest.approx(c1))
+    np.testing.assert_allclose(law.moment(twists), c1 * np.arctan(c2 * twists), rtol=1e-9)
+    np.testing.assert_allclose(law(twists), c1 * np.arctan(c2 * twists) / twists, rtol=1e-9)
+    assert law(0.0) == law.rigidity and law.moment(-0.5) == pytest.approx(-law.moment(0.5))
+    linear = tube_torsion_law(RADIUS, PRESSURE, breukels(), law="linear")
+    assert linear.softening == "none" and linear.moment(2.0) == pytest.approx(2 * c1 * c2)
+
+
+def test_the_bending_laws_of_a_tube_are_those_of_breukels_cantilever():
+    """The saturating one is its curve, the other a power law from half its collapse moment
+    with the least-squares exponent of that curve between the two."""
+    stiffness, shear, limit, slope = bending_stiffness()
+    curvatures = np.array([0.01, 0.2, 2.0])
+    saturating = tube_bending_law(RADIUS, PRESSURE, breukels(), law="saturating")
+    assert (saturating.softening, saturating.rigidity) == ("exponential",
+                                                           pytest.approx(stiffness))
+    np.testing.assert_allclose(saturating.moment(curvatures),
+                               limit * (1 - np.exp(-stiffness * curvatures / limit)), rtol=1e-9)
+    collapse = breukels_collapse_deflection(RADIUS, PRESSURE, breukels())
+    deflections = np.linspace(0, collapse, 120)
+    moments = limit * (1 - np.exp(-slope / limit * deflections))
+    along = 3 * (deflections - moments / (8 / 9 * shear))
+    most = moments[-1]
+    knee = most / 2 / stiffness
+    beyond = (moments > most / 2) & (moments < 0.999 * most)
+    x, y = np.log(knee / along[beyond]), np.log((most - moments[beyond]) / (most / 2))
+    exponent = x @ y / (x @ x)
+    law = tube_bending_law(RADIUS, PRESSURE, breukels())
+    assert law.as_map() == pytest.approx(dict(softening="power", limit=most, knee=most / 2,
+                                              exponent=exponent, knee_slope=exponent))
+    np.testing.assert_allclose(law.moment([0.5 * knee, 3 * knee]),
+                               [most / 4, most * (1 - 0.5 * 3.0**-exponent)], rtol=1e-9)
+
+
+def test_the_tip_force_of_breukels_cantilever_is_his_fit_up_to_its_collapse():
+    limit, slope, _, _ = fits()
+    c = {int(name[1:]): value for name, value in breukels().items() if name[1:].isdigit()}
+    deflections = np.array([[0.0, 0.01], [0.05, 0.2]])
+    np.testing.assert_allclose(breukels_tip_force(deflections, RADIUS, PRESSURE, breukels()),
+                               limit * (1 - np.exp(-slope / limit * deflections)), rtol=1e-12)
+    assert breukels_tip_force(0.05, RADIUS, PRESSURE, breukels()) == pytest.approx(
+        limit * (1 - np.exp(-slope / limit * 0.05)))
+    assert breukels_collapse_deflection(RADIUS, PRESSURE, breukels()) == pytest.approx(
+        (c[9] * RADIUS**4 + c[10]) * PRESSURE / 1e5 + c[11] * RADIUS**2 + c[12])
+
+
+def test_the_wrinkling_law_of_a_tube_is_the_section_of_comer_and_levy():
+    membrane, slack = 5e4, np.linspace(1e-3, 2.5, 500)
+    pressure_moment = np.pi * PRESSURE * RADIUS**3
+    taut = np.sin(slack) + (np.pi - slack) * np.cos(slack)
+    moments = pressure_moment / 4 * (2 * np.pi - 2 * slack + np.sin(2 * slack)) / taut
+    curvatures = np.pi * PRESSURE / (2 * membrane * taut)
+    law = tube_bending_law(RADIUS, PRESSURE, law="comer_levy", membrane_stiffness=membrane)
+    assert (law.rigidity, law.knee, law.limit) == pytest.approx(
+        (membrane * np.pi * RADIUS**3, pressure_moment / 2, pressure_moment))
+    wrinkled = moments > 0.52 * pressure_moment
+    np.testing.assert_allclose(law.moment(curvatures[wrinkled]), moments[wrinkled], rtol=0.03)
+    assert law.moment(0.5 * law.knee / law.rigidity) == pytest.approx(law.knee / 2)
+    of_fits = tube_bending_law(RADIUS, PRESSURE, breukels(), law="comer_levy")
+    assert of_fits.rigidity == pytest.approx(bending_stiffness()[0])
+    assert (of_fits.knee, of_fits.limit) == (law.knee, law.limit)
+
+
+@pytest.mark.parametrize("name", ["breukels", "saturating", "comer_levy"])
+def test_a_tube_bends_by_the_law_that_the_function_of_its_name_gives(name):
+    """The law as a function is the one a document names, and its map is that law in one."""
+    law = tube_bending_law(RADIUS, PRESSURE, breukels(), law=name)
+    for moment in (0.3 * law.limit, 0.7 * law.limit):
+        named = curvature_under(inflated(bending_law=name), 1, moment)
+        assert law.moment(named) == pytest.approx(moment, rel=1e-6)
+        assert curvature_under(inflated(bending_law=law.as_map()), 1, moment) \
+            == pytest.approx(named, rel=1e-9)
+
+
+@pytest.mark.parametrize("law_of, message", [
+    (lambda: tube_bending_law(RADIUS, PRESSURE, breukels(), law="cubic"), "no law cubic"),
+    (lambda: tube_torsion_law(RADIUS, PRESSURE, breukels(), law="saturating"), "no law"),
+    (lambda: tube_bending_law(RADIUS, PRESSURE), "C1 to C19"),
+    (lambda: tube_bending_law(0.01, PRESSURE, breukels()), "outside the range"),
+    (lambda: breukels_tip_force(0.1, RADIUS, -1.0, breukels()), "positive")])
+def test_a_law_that_a_tube_cannot_have_is_refused(law_of, message):
+    with pytest.raises((LibraryError, ValueError), match=message):
+        law_of()

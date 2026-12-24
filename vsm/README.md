@@ -62,7 +62,9 @@ Numbers that change:
 
 New: `Wing.twist`, `Wing.billowing_percentage`, a pitch rate along the span, and all outputs for bodies of several wings. The inflow is kept when a body is turned or its points are moved.
 
-Gone: `assemble_curved_bound_correction_AIC` and `thin_airfoil_strips` of `VSM.core.utils`, the dependencies on `numba`, `screeninfo` and `neuralfoil`, and the examples that do not run with 2.3.0 itself: `aoa_correction_test`, `attitude_and_yaw_rate_optimize`, `cmz_sensitivity_default`, `fit_polynomials_polars`, `sensitivity` and `testing_center_of_pressure_calculation` of the V3 kite and `aoa_correction_V3_and_Belloc`, which call an older interface or read files that the package does not hold. Airfoils of type `masure_regression` still work, with the models from [Zenodo](https://doi.org/10.5281/zenodo.16925758) in the folder given as `ml_models_dir`.
+Kept: every public name of every module with its parameters and defaults, which `tests/test_public_names.py` holds to the source of 2.3.0. `assemble_curved_bound_correction_AIC` of `VSM.core.utils` refuses strip weights that do not add up to 1.
+
+Gone: the dependencies on `numba`, `screeninfo` and `neuralfoil`, and the examples that do not run with 2.3.0 itself: `aoa_correction_test`, `attitude_and_yaw_rate_optimize`, `cmz_sensitivity_default`, `fit_polynomials_polars`, `sensitivity` and `testing_center_of_pressure_calculation` of the V3 kite and `aoa_correction_V3_and_Belloc`, which call an older interface or read files that the package does not hold. Airfoils of type `masure_regression` still work, with the models from [Zenodo](https://doi.org/10.5281/zenodo.16925758) in the folder given as `ml_models_dir`.
 
 ### From the Julia package 6.3.1
 

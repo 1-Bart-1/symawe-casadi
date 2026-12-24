@@ -421,8 +421,11 @@ private:
                 tube.torsion_stiffness = at("stiffness_torsion").number();
                 tube.bending_stiffness_y = tube.bending_stiffness_z =
                     at("stiffness_bending").number();
-                tube.torsion_law = read_law(at("torsion_law"), {}, {});
-                tube.bending_law = read_law(at("bending_law"), {}, {});
+                // springs soften by a map of numbers only
+                const std::map<std::string, LawOf> named = {
+                    {"linear", torsion_laws().at("linear")}};
+                tube.torsion_law = read_law(at("torsion_law"), named, {});
+                tube.bending_law = read_law(at("bending_law"), named, {});
             } else {
                 read_rigidities(tubes, row, tube);
             }
@@ -452,26 +455,17 @@ private:
                                 tube.bending_stiffness_y, tube.bending_stiffness_z})
             if (!(rigidity > 0) || !std::isfinite(rigidity))
                 at("name").refuse("has rigidities unset or outside its law's fitted range");
-        const std::map<std::string, LawOf> torsion = {{"breukels", breukels_torsion_law}};
-        const std::map<std::string, LawOf> bending = {
-            {"breukels", breukels_bending_law},
-            {"saturating", saturating_bending_law},
-            {"comer_levy", [&](const InflatedTube &of) {
-                 return comer_levy_bending_law(of, tube.bending_stiffness_y);
-             }}};
-        tube.torsion_law = read_law(at("torsion_law"), torsion, inflated);
-        tube.bending_law = read_law(at("bending_law"), bending, inflated);
+        tube.torsion_law = read_law(at("torsion_law"), torsion_laws(), inflated);
+        tube.bending_law =
+            read_law(at("bending_law"), bending_laws(tube.bending_stiffness_y), inflated);
     }
 
-    using LawOf = std::function<SofteningLaw(const InflatedTube &)>;
-
-    /// A softening law: one of those `by_name`, or `linear`, or a map of its numbers.
-    static SofteningLaw read_law(const Value &law, std::map<std::string, LawOf> by_name,
+    /// A softening law: one of those `by_name`, or a map of its numbers.
+    static SofteningLaw read_law(const Value &law, const std::map<std::string, LawOf> &by_name,
                                  const InflatedTube &tube) {
         if (law.is_map())
             return {choose(SOFTENINGS, law["softening"]), law["limit"].number(),
                     law["knee"].number(), law["exponent"].number(), law["knee_slope"].number()};
-        by_name["linear"] = [](const InflatedTube &) { return SofteningLaw{}; };
         const LawOf &law_of = choose(by_name, law);
         if (law.text() != "linear" && tube.constants.empty())
             law.refuse("needs the material, diameter and pressure of the tube");
@@ -919,6 +913,10 @@ void apply_conditions(KiteSystem &system, const Document &conditions) {
 }
 
 } // namespace
+
+PlatePolar plate_polar(std::string_view text) {
+    return read_plate_polar(Document(text, "the plate polar").root());
+}
 
 KiteSystem read_system(std::string_view structure, std::string_view settings,
                        std::string_view conditions, bool strict) {

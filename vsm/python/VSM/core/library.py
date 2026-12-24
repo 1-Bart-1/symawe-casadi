@@ -109,19 +109,6 @@ def call(name, *arguments):
         raise LibraryError(library.vsm_last_error().decode())
 
 
-def cross(a, b):
-    """Cross product of two vectors, or of the rows of two arrays."""
-    return np.cross(a, b)
-
-
-def norm(vector):
-    return float(np.linalg.norm(vector))
-
-
-def dot(a, b):
-    return float(np.dot(a, b))
-
-
 def vectors(values):
     """`values` as contiguous rows of three doubles."""
     return np.ascontiguousarray(values, float).reshape(-1, 3)
@@ -182,10 +169,23 @@ def induction(rings, points, panels, inflow, core_fraction):
     return out
 
 
-def curved_bound_induction(panels, inflow, aero_centre, core_fraction):
+def chord_strips(n_strips):
+    """Where along the chord, as shares of it, the strips lie that the bound vorticity of a thin
+    airfoil is spread over, and the share of it that each has."""
+    chordwise, share = np.zeros(n_strips), np.zeros(n_strips)
+    call("vsm_chord_strips", n_strips, chordwise, share)
+    return chordwise, share
+
+
+def curved_bound_induction(panels, inflow, aero_centre, core_fraction, strips=((), ())):
+    """What the bound vortex of a wing being curved, swept or cut by oblique ribs adds to the
+    induction without bound vortices at its aerodynamic centres, (axes, panels, panels), its
+    vorticity spread over the `strips` or, without, those of a solve."""
+    chordwise, share = (numbers(part) for part in strips)
     out = np.zeros((3, panels.n, panels.n))
     call("vsm_curved_bound_induction", panels.n, NO_DIRECTIONS, byref(panels),
-         vectors(inflow), float(aero_centre), numbers(core_fraction), out)
+         vectors(inflow), float(aero_centre), numbers(core_fraction), len(share), chordwise,
+         share, out)
     return out
 
 
