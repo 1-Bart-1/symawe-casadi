@@ -2,7 +2,7 @@
 
 julia_version = "1.13.5"
 manifest_format = "2.1"
-project_hash = "bd4df416b388c50f1ec8cb86eac57e1221102203"
+project_hash = "dd428debf6e0e54e1110e4d060cec3ce8f784ae3"
 
 [[deps.Artifacts]]
 uuid = "56f22d72-fd6d-98f1-02f0-08ddc0907c33"
@@ -89,15 +89,17 @@ uuid = "bea87d4a-7f5b-5778-9afe-8cc45184846c"
 version = "7.10.1+0"
 
 [[deps.SymAWECasADi]]
-deps = ["CommonSolve", "SparseArrays", "symawe_casadi_jll"]
+deps = ["CommonSolve", "LinearAlgebra", "SparseArrays", "symawe_casadi_jll"]
 path = "."
 uuid = "8825b5f1-1523-4a40-a010-134de28e6172"
 version = "0.1.0"
 
     [deps.SymAWECasADi.extensions]
+    SymAWECasADiMakieExt = "MakieControlPlots"
     SymAWECasADiSciMLBaseExt = "SciMLBase"
 
     [deps.SymAWECasADi.weakdeps]
+    MakieControlPlots = "6d616b69-6563-4f6e-8472-6f6c706c6f74"
     SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
 
 [[deps.TOML]]
