@@ -251,8 +251,8 @@ end
 """
     use_live_polars!(system; model_size="xlarge")
 
-Fly the wing, one of `aero_mode` pressure, by polars and pressures that NeuralFoil's network
-of `model_size`, "xxsmall" to "xxxlarge", gives as its ribs bend, in place of the mesh's
+Fly the wings of `aero_mode` pressure by polars and pressures that NeuralFoil's network of
+`model_size`, "xxsmall" to "xxxlarge", gives as their ribs bend, in place of their meshes'
 tables.
 """
 function use_live_polars!(system::System; model_size="xlarge")

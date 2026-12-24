@@ -1,5 +1,5 @@
 /// What follows from where the panels of a wing are as it is placed: the flap each belongs to,
-/// and how the pressure on those of a system's one wing loads the points of its ribs.
+/// and how the pressure on them loads the points of its ribs.
 #pragma once
 
 #include "network.hpp"
@@ -43,21 +43,22 @@ struct StrutPlace {
 };
 StrutPlace place_among_struts(const AeroMesh &mesh, int panel);
 
-/// The points along the chord of every strut of the wing's mesh: those of the station that has
+/// The points along the chord of every strut of the mesh of the wing `index`: those of the station that has
 /// both its edges, one where several are placed alike, or else the two edges.
-std::vector<std::vector<int>> ribs_of(const KiteSystem &system);
+std::vector<std::vector<int>> ribs_of(const KiteSystem &system, int index);
 
 /// The flap of the wing `index` nearest to each of its panels along the span.
 std::vector<int> nearest_flaps(const KiteSystem &system, int index, const PlacedPanels &placed);
 
-/// How the surface of every panel loads the points of the ribs it lies between.
+/// How the surface of every panel of the wing `index` loads the points of the ribs it lies
+/// between.
 ///
 /// A node of a panel's contour loads the point nearest along the chord on each of the two ribs,
 /// by how near the rib is. What the points take of a panel is its pressure and friction, a
 /// `residual_share` of what these lack to the panel's force, which adds up to 1, and a
 /// `couple_share` of a force along its normal, which adds up to 0 and to a moment of -1 chord.
 struct SurfaceMap {
-    SurfaceMap(const KiteSystem &system, const PlacedPanels &placed);
+    SurfaceMap(const KiteSystem &system, int index, const PlacedPanels &placed);
 
     /// Add to `traction`, a column per pair, the force of the pressure and friction on the
     /// `surface` of the panel `k`, chordwise and normal, over the dynamic pressure on its area.

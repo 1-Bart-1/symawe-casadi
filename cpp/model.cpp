@@ -37,21 +37,23 @@ Model::Plan::Plan(const KiteSystem &system, std::optional<VortexSettings> settin
     if (settings && paneled.empty())
         throw std::invalid_argument("a system without an aerodynamic mesh has no circulation");
     if (paneled.empty()) return;
-    bool is_live = system.wings[paneled[0]].mesh->network != nullptr;
+    auto has_network = [&](int wing) { return system.wings[wing].mesh->network != nullptr; };
+    bool is_live = std::ranges::any_of(paneled, has_network);
     section_fields = symawe::section_fields(system);
     std::vector<std::string> flow_fields = section_fields;
     if (is_live) flow_fields.push_back("panel_rho");
     section_stages = stages_leading_to(network, flow_fields);
     held_stages = stages_leading_to(network, held_fields);
     if (is_live && !settings)
-        throw std::invalid_argument("live polars need the wing's circulation to be solved");
+        throw std::invalid_argument("live polars need the wings' circulation to be solved");
     if (!settings) return;
     for (const char *solved : {"p.induced_vel", "p.chord_weight"})
         std::fill_n(has_effect.begin() + network.field(solved).offset,
                     network.field(solved).extent(), 0);
-    if (is_live) live.emplace(system);
     for (int wing : paneled) {
         const AeroMesh &mesh = *system.wings[wing].mesh;
+        live.emplace_back();
+        if (has_network(wing)) live.back().emplace(system, wing);
         vortex.push_back(std::make_shared<VortexPlan>(
             LiftTable{mesh.alpha_grid, mesh.cl, mesh.deflections}, *settings));
     }
@@ -144,7 +146,7 @@ Model::Model(const KiteSystem &system, std::optional<VortexSettings> vortex)
       flight(plan->stepping), becalmed(system.wings.size(), 0) {
     for (const auto &of_wing : plan->vortex) vortex_wings.emplace_back(of_wing);
     flown_circulation = circulation();
-    if (plan->live) live.emplace(*plan->live);
+    for (const auto &of_wing : plan->live) live.emplace_back(of_wing);
     std::vector<std::string> found = plan->holding_parameters;
     if (solves()) found.insert(found.end(), {"p.induced_vel", "p.chord_weight"});
     for (const Field &field : network().fields)
@@ -232,9 +234,9 @@ WingFlow Model::wing_flow(int wing) {
     return flow;
 }
 
-void Model::solve(VortexWing &wing, const WingFlow &flow) {
-    if (live) solve_live(flow);
-    else wing.solve(flow);
+void Model::solve(int paneled, const WingFlow &flow) {
+    if (live[paneled]) solve_live(paneled, flow);
+    else vortex_wings[paneled].solve(flow);
 }
 
 void Model::solve_from(std::optional<Branch> branch) {
@@ -250,7 +252,7 @@ void Model::solve_from(std::optional<Branch> branch) {
         vortex_wings[k].circulation.setZero();
         WingFlow flow = wing_flow(plan->paneled[k]);
         flow.inflow.colwise() = Vector3d(std::cos(alpha), 0, std::sin(alpha));
-        solve(vortex_wings[k], flow);
+        solve(k, flow);
     }
     branch_circulation = circulation();
 }
@@ -270,7 +272,7 @@ void Model::solve_circulation() {
         if (branch_circulation.size())
             vortex_wings[k].circulation =
                 flow.inflow.rowwise().mean().norm() * branch_circulation(panels);
-        solve(vortex_wings[k], flow);
+        solve(k, flow);
         induced(Eigen::all, panels) = vortex_wings[k].induced_velocity();
         weights(Eigen::all, panels) = vortex_wings[k].chord_weights();
     }
@@ -314,19 +316,26 @@ MatrixXd Model::sensitivity() {
 /// Solve the circulation with the polars of the sections as they are bent, sampled about its
 /// angles of attack: those at the circulation as it was, or where that was not solved in a like
 /// state, once more about those found.
-void Model::solve_live(const WingFlow &flow) {
-    Eigen::Matrix3d axes = read("axes").reshaped(3, 3);
-    Vector3d origin = read("wing_pos");
-    VortexWing &wing = vortex_wings.front();
-    live->bend({flow.le, flow.te, system().wings[0].mesh->chord_weight},
-               axes.transpose() * (read("pos").colwise() - origin), flow.inflow,
-               read("panel_rho"));
-    auto sample = [&](const VectorXd &alpha) { return live->lift_about(alpha); };
+void Model::solve_live(int paneled, const WingFlow &flow) {
+    int index = plan->paneled[paneled];
+    const WingPart &part = network().wings[index];
+    Eigen::Matrix3d axes = read("axes").col(index).reshaped(3, 3);
+    Vector3d origin = read("wing_pos").col(index);
+    VortexWing &wing = vortex_wings[paneled];
+    LiveSections &sections = *live[paneled];
+    sections.bend({flow.le, flow.te, system().wings[index].mesh->chord_weight},
+                  axes.transpose() * (read("pos").colwise() - origin), flow.inflow,
+                  read("panel_rho")(0, part.panels));
+    auto sample = [&](const VectorXd &alpha) { return sections.lift_about(alpha); };
     bool from_rest = wing.circulation.isZero(0) || branch_circulation.size();
     wing.solve(flow, sample);
     if (from_rest) wing.solve(flow, sample);
-    for (const auto &[parameter, columns] : live->parameters(wing.angle_of_attack()))
-        network().field(parameter).write(columns, flight.values());
+    for (const auto &[parameter, columns] : sections.parameters(wing.angle_of_attack())) {
+        const Field &field = network().field(parameter);
+        MatrixXd all = field.read(flight.values());
+        all(Eigen::all, parameter == "p.live_traction" ? part.pairs : part.panels) = columns;
+        field.write(all, flight.values());
+    }
 }
 
 /// Put what the wings hold at the state `x`, nothing in a calm, in the parameters that hold it.
@@ -400,7 +409,8 @@ Indices Model::held_rows(int wing) const {
 
 void Model::evaluate(const VectorXd &x, const VectorXd &p) {
     check(x, p);
-    if (live) vortex_wings.front().circulation.setZero();
+    for (size_t k = 0; k < live.size(); k++)
+        if (live[k]) vortex_wings[k].circulation.setZero();
     set(x, p.data());
     run(range(network().stages.size()), x.data());
 }

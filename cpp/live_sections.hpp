@@ -9,8 +9,8 @@ namespace symawe {
 
 using namespace vsm;
 
-/// Fly the wing of `system`, one of `AeroMode::PRESSURE`, by polars that the network of
-/// `model_size` in `directory` gives as it flies, in place of the tables of its mesh.
+/// Fly the wings of `system` that are of `AeroMode::PRESSURE` by polars that the network of
+/// `model_size` in `directory` gives as they fly, in place of the tables of their meshes.
 void use_live_polars(KiteSystem &system, const std::string &directory,
                      const std::string &model_size);
 
@@ -18,7 +18,7 @@ void use_live_polars(KiteSystem &system, const std::string &directory,
 /// line between the ribs' edges.
 class LiveSections {
 public:
-    explicit LiveSections(const KiteSystem &system);
+    LiveSections(const KiteSystem &system, int wing);
 
     /// Bend the sections as all points stand at `pos_b` [m], the panels being `row`, in the
     /// inflow [m/s] and the air [kg/m^3] that each panel sees.
@@ -26,8 +26,8 @@ public:
               const Eigen::RowVectorXd &rho);
     /// Sample the polars about the panels' angles of attack `alpha` [rad].
     SampledLift lift_about(const VectorXd &alpha);
-    /// What a model takes of the polars last sampled and of the pressure at `alpha` [rad]: each of
-    /// its parameters `p.live_*`.
+    /// What a model takes of the polars last sampled and of the pressure at `alpha` [rad]: the
+    /// columns of the wing's panels, or pairs, in each of its parameters `p.live_*`.
     std::vector<std::pair<std::string, MatrixXd>> parameters(const VectorXd &alpha) const;
 
 private:

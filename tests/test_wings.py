@@ -5,6 +5,8 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
+import test_live_polars as live_polars
+import test_pressure as pressure
 from conftest import (RIBS, SETTINGS, ribbed_kite, ribbed_mesh, section_coefficients,
                       structure_of)
 from documents import definition, load, rows
@@ -419,3 +421,75 @@ def test_a_system_of_a_rigid_wing_with_stations_and_a_wing_with_flaps_reads_back
     np.testing.assert_allclose(models[1].rate(*start[1]), models[0].rate(*start[0]),
                                rtol=1e-9, atol=1e-9)
     assert models[0].shape("flap_deflection")[0] == 3 and models[0].shape("x.station_twist")[0] == 2
+
+
+def pressed_kites(second, contour=None, **mesh):
+    """Two kites whose ribs have points along their chords, the first flying by the pressure on
+    its surface and the other, smaller and of fewer panels, in the aero mode `second`; and
+    their meshes."""
+    surface = pressure.surface_of(*(contour or pressure.thick_contour()),
+                                  **({} if contour is None else {"deltas": [0.0]}))
+    ribs = dict(fractions=pressure.FRACTIONS, heights=(0, 0, 0), stations=pressure.CHORDS)
+    kites = [ribbed_kite(pressure.TURNED, **ribs, aero_mode="pressure"),
+             beside(ribbed_kite(pressure.TURNED, **ribs, chord=0.8, aero_mode=second))]
+    return kites, [{**ribbed_mesh(**mesh), "surface": surface},
+                   mesh_again({**ribbed_mesh(n_panels=4, **mesh), "surface": surface})]
+
+
+IN_FRAME = pressure.TURNED.apply([12.0, 1.0, 2.0]).tolist()
+"A wind [m/s] that meets the wings of `pressed_kites` from ahead and below"
+RIB_LOADS = ["aero_force_b", "aero_moment_b", "force", "point_force_b", "surface_traction"]
+
+
+def assert_flown_alike(whole, alones, states, fields):
+    """Each kite of the model `whole` has the `fields` and the rates that it has alone, at
+    its state of `states`."""
+    x = put_together(whole, alones, states, "x.")
+    of_alones = [alone.evaluate(state, alone.parameters(), *(set(fields) & set(alone.fields)))
+                 for alone, state in zip(alones, states)]
+    of_whole = whole.evaluate(x, whole.parameters(), *fields)
+    for alone, of_alone in zip(alones, of_alones):
+        named = [field for field in of_alone if field != "surface_traction"]
+        assert_alike(whole, [alone], of_whole, [of_alone], named)
+    np.testing.assert_allclose(
+        of_whole["surface_traction"],
+        np.vstack([of["surface_traction"] for of in of_alones if "surface_traction" in of]),
+        rtol=1e-9, atol=1e-9)
+    assert np.abs(of_whole["point_force_b"]).max() > 1
+    assert_alike(whole, alones, whole.rate(x, whole.parameters()),
+                 [alone.rate(state, alone.parameters()) for alone, state in zip(alones, states)],
+                 state_fields(whole))
+
+
+@pytest.mark.parametrize("second", ["pressure", "continuous"])
+def test_kites_that_fly_by_the_pressure_on_them_each_load_their_own_ribs(second):
+    whole, alones = models_of(*pressed_kites(second, delta=pressure.DELTA), wind=IN_FRAME)
+    noise = np.random.default_rng(5)
+    states = [alone.state() for alone in alones]
+    for alone, state in zip(alones, states):
+        alone.part(state, "x.vel")[:] += noise.standard_normal(alone.shape("x.vel"))
+    assert_flown_alike(whole, alones, states, RIB_LOADS)
+    assert whole.shape("surface_traction")[0] == sum(
+        alone.shape("surface_traction")[0] for alone in alones[:1 + (second == "pressure")])
+
+
+@pytest.mark.parametrize("second", ["pressure", "continuous"])
+def test_kites_of_live_polars_each_bend_their_own_sections(second):
+    kites, meshes = pressed_kites(second, contour=live_polars.symmetric_contour())
+    settings = json.dumps({**SETTINGS, "environment": {**SETTINGS["environment"],
+                                                       "wind_vec": IN_FRAME}})
+    systems = [system_of_kites(some, of_some, settings)
+               for some, of_some in (([kites[0]], [meshes[0]]), ([kites[1]], [meshes[1]]),
+                                     (kites, meshes))]
+    for system in systems[:1 + (second == "pressure")] + systems[2:]:
+        system.use_live_polars("large")
+    *alones, whole = (Model(system, CIRCULATION) for system in systems)
+    states = []
+    for alone, suffix, bent in zip(alones, ("", "_b"), (live_polars.BENT, (0.0, -0.02, 0.01, 0.0))):
+        state = alone.state()
+        for k in range(len(RIBS)):
+            for j, height in zip((0, 1, 2, "te"), bent):
+                row = alone.names("x.pos").index(f"rib{k}_{j}{suffix}")
+                alone.part(state, "x.pos")[row] += pressure.TURNED.apply([0, 0, height])
+        states.append(state)
+    assert_flown_alike(whole, alones, states, RIB_LOADS)

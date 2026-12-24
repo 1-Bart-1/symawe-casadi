@@ -60,9 +60,9 @@ SYMAWE_API int symawe_split_lines(symawe_system *system, int n_parts);
 SYMAWE_API int symawe_split_tubes(symawe_system *system, int n_parts);
 /* Take the wing's frame and aerodynamics off, leaving its points and lines. */
 SYMAWE_API int symawe_remove_wing(symawe_system *system);
-/* Fly the wing, one of `aero_mode` pressure, by polars and pressures that NeuralFoil's network of
- * `model_size`, "xxsmall" to "xxxlarge", gives as its ribs bend, in place of the mesh's tables.
- * `directory` holds the networks' files. */
+/* Fly the wings of `aero_mode` pressure by polars and pressures that NeuralFoil's network of
+ * `model_size`, "xxsmall" to "xxxlarge", gives as their ribs bend, in place of their meshes'
+ * tables. `directory` holds the networks' files. */
 SYMAWE_API int symawe_use_live_polars(symawe_system *system, const char *directory,
                                       const char *model_size);
 /* Turn the system about its base to where the `transforms` put it, a YAML or JSON map of a list

@@ -186,7 +186,7 @@ private:
         std::shared_ptr<const SteppingPlan> stepping;
         Indices paneled; ///< the wings that fly by panels
         std::vector<std::shared_ptr<const VortexPlan>> vortex; ///< of each of these, if solved
-        std::optional<const LiveSections> live;
+        std::vector<std::optional<LiveSections>> live; ///< of the paneled wings
         std::vector<std::string> held_fields, holding_parameters;
         std::vector<std::string> section_fields;
         Indices section_stages; ///< those the wing's flow depends on
@@ -224,8 +224,8 @@ private:
     void set_circulation(const VectorXd &of_all);
     WingFlow wing_flow(int wing);
     void solve_circulation();
-    void solve(VortexWing &wing, const WingFlow &flow);
-    void solve_live(const WingFlow &flow);
+    void solve(int paneled, const WingFlow &flow);
+    void solve_live(int paneled, const WingFlow &flow);
     MatrixXd sensitivity();
     void hold(const double *x);
     MatrixXd coefficient_slopes();
@@ -239,7 +239,7 @@ private:
     std::shared_ptr<const Plan> plan;
     Integrator flight;
     std::vector<VortexWing> vortex_wings; ///< of the wings that fly by panels, where solved
-    std::optional<LiveSections> live;
+    std::vector<std::optional<LiveSections>> live; ///< of the paneled wings
     std::vector<char> becalmed; ///< each wing in too little wind to have a wake
     VectorXd state, flown_circulation;
     AeroSolve when_solved = AeroSolve::NOW;

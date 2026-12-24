@@ -8,7 +8,7 @@ The C header `include/symawe_casadi.h` is the reference; the Python and Julia pa
 | read the one a project file names, or another of its files | `symawe_project_file` | `read_project`, `project_file` | `read_project`, `project_file` |
 | give its wing an aerodynamic mesh from files | `symawe_add_mesh`, `symawe_add_project_mesh` | `System.add_mesh`, `read_system`, `read_project` | `add_mesh!`, `read_system`, `read_project` |
 | refine it | `symawe_split_lines`, `symawe_split_tubes` | `System.split_lines`, `split_tubes` | `split_lines!`, `split_tubes!` |
-| fly its wing by live polars | `symawe_use_live_polars` | `System.use_live_polars` | `use_live_polars!` |
+| fly its wings by live polars | `symawe_use_live_polars` | `System.use_live_polars` | `use_live_polars!` |
 | turn it to an elevation, azimuth and heading | `symawe_place` | `System.place` | `place!` |
 | write it, with its wing or without | `symawe_write_system`, `symawe_remove_wing` | `System.document`, `write`, `remove_wing` | `write_system`, `remove_wing!` |
 | names of its components | `symawe_count`, `symawe_name` | `System.names` | `component_names` |
@@ -276,7 +276,7 @@ A free point with `body_frame_damping` is damped against the frame of its own wi
 
 A wing's `elevation`, `azimuth` and the other outputs are taken about the point of the winch that its lines lead to, else about the fixed point they lead to, else about the origin. So a kite on a fixed tether end needs no winch. A transform of `place` and `reposition` turns the first wing unless its `body` names another, and `write` gives every wing back where it stands.
 
-`aero_mode: pressure` and `use_live_polars` fly a system of one wing, and are refused with more, as is `find_equilibrium` with a pose held. A plate's angle of attack is the field `plate_alpha`.
+Each wing has its own `aero_mode`, and `use_live_polars` gives live polars to every wing that flies by the pressure on its surface. `find_equilibrium` with a pose held is refused with several wings. A plate's angle of attack is the field `plate_alpha`.
 
 ## The mesh of a wing from its files
 

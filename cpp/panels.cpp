@@ -151,9 +151,9 @@ StrutPlace place_among_struts(const AeroMesh &mesh, int panel) {
     return {near, std::clamp(centre - near, 0.0, 1.0)};
 }
 
-std::vector<std::vector<int>> ribs_of(const KiteSystem &system) {
+std::vector<std::vector<int>> ribs_of(const KiteSystem &system, int index) {
     constexpr double ALIKE = 1e-9; ///< [m]
-    const Wing &wing = system.wings.front();
+    const Wing &wing = system.wings[index];
     const AeroMesh &mesh = *wing.mesh;
     std::vector<std::vector<int>> ribs;
     for (size_t strut = 0; strut < mesh.strut_le.size(); strut++) {
@@ -198,10 +198,10 @@ std::vector<int> nearest_flaps(const KiteSystem &system, int index,
     return nearest;
 }
 
-SurfaceMap::SurfaceMap(const KiteSystem &system, const PlacedPanels &placed)
-    : sections(sections_of(*system.wings.front().mesh)) {
-    const AeroMesh &mesh = *system.wings.front().mesh;
-    std::vector<std::vector<int>> ribs = ribs_of(system);
+SurfaceMap::SurfaceMap(const KiteSystem &system, int index, const PlacedPanels &placed)
+    : sections(sections_of(*system.wings[index].mesh)) {
+    const AeroMesh &mesh = *system.wings[index].mesh;
+    std::vector<std::vector<int>> ribs = ribs_of(system, index);
     for (int k = 0; k < mesh.n_panels(); k++) {
         Contour rest = sections[k].at(0, 0).contour;
         int n_nodes = rest.x.size();
