@@ -928,9 +928,6 @@ private:
         const AeroMesh &mesh = *this->mesh(wing);
         const WingPart &own = part(wing);
         int n_struts = own.struts.size(), n = own.panels.size();
-        Combination as_it_is;
-        for (int panel : own.panels) as_it_is.push_back({panel, panel, 1});
-        net.combine("effective_alpha", "alpha", as_it_is);
         if (lags(wing)) {
             Indices one = {wing}, state = {int(std::ranges::find(lagging, wing) - lagging.begin())};
             Combination mean, lacking;
@@ -986,7 +983,8 @@ private:
         if (deflected || n_pairs) net.add_field("panel_deflection", 1, n_panels);
         if (deflected) net.add_field("polar_cells", 12, n_panels);
         if (n_pairs) add_surface_fields();
-        if (!lags && !curved) return;
+        has_effective = lags || curved;
+        if (!has_effective) return;
         net.add_field("effective_alpha", 1, n_panels);
         net.add_field("inflow_gap", 3, n_panels);
         add_fields(names_of(system.wings), {{"wake_deficiency", 1}});
@@ -1063,6 +1061,11 @@ private:
             {"chord_weight", {"p.chord_weight", panels}}};
         net.apply(kernel_panel_alpha, n, panel, {}, {{"alpha", {{"alpha", panels}}}});
         bool unsteady = lags(wing) || system.wings[wing].flow_curvature;
+        if (has_effective) { // what the polars are read at, of every wing where of any
+            Combination as_it_is;
+            for (int k : panels) as_it_is.push_back({k, k, 1});
+            net.combine("effective_alpha", "alpha", as_it_is);
+        }
         if (unsteady) add_unsteady(wing, spread);
         if (!mesh.deflections.empty() || flies_by(wing, AeroMode::PRESSURE)) deflect_panels(wing);
         look_up_polars(wing, unsteady ? "effective_alpha" : "alpha");
@@ -1545,6 +1548,7 @@ private:
     std::vector<std::optional<PlacedPanels>> placed; ///< of a wing of points or a linearized one
     std::vector<std::optional<SurfaceMap>> surfaces; ///< of a wing that flies by the pressure on it
     int n_pairs = 0; ///< of a panel and a point that its surface loads, of all wings
+    bool has_effective = false; ///< whether a wing reads its polars off its angles of attack
     Indices loaded; ///< points that the surfaces load
     KiteNetwork net;
 };

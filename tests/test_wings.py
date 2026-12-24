@@ -572,3 +572,32 @@ def test_two_kites_are_found_flying_crosswind_each_about_its_own_base(v3_pair):
         np.testing.assert_allclose(steered[0][mine], steered[1], rtol=1e-4, atol=1e-6)
         others = np.delete(steered[0], mine, axis=0)
         assert not others.any() and steered[1].any()
+
+
+TWO_KITES = Path(__file__).parent / "data" / "two_kites"
+"The unlike kites as files, which the tests of the Julia package draw"
+
+
+def two_kites_written():
+    kites, meshes = unlike_kites()
+    windy = {**SETTINGS["environment"], "wind_vec": [11.0, 1.5, 2.0]}
+    settings = json.dumps({**SETTINGS, "environment": windy}, indent=1) + "\n"
+    system = system_of_kites(kites, meshes, settings)
+    return {"structure.yml": system.document("two kites"), "settings.json": settings,
+            "conditions.json": json.dumps({"mesh": meshes}, indent=1) + "\n"}
+
+
+def test_the_two_kites_on_file_are_the_unlike_ones_and_say_which_panels_are_whose():
+    for name, text in two_kites_written().items():
+        assert (TWO_KITES / name).read_text() == text, name
+    model = Model(System(*((TWO_KITES / name).read_text()
+                           for name in ("structure.yml", "settings.json", "conditions.json"))))
+    parts = {part: [model.wing_columns(wing, part) for wing in (0, 1)]
+             for part in ("panels", "sections", "struts", "pairs")}
+    assert parts == dict(panels=[range(0, 6), range(6, 10)], sections=[range(0, 7), range(7, 12)],
+                         struts=[range(0, 3), range(3, 6)], pairs=[range(0, 0), range(0, 0)])
+    assert model.shape("le_b")[0] == 12 and model.shape("alpha")[0] == 10
+    with pytest.raises(LibraryError, match="panels, sections, struts and pairs, not ribs"):
+        model.wing_columns(0, "ribs")
+    with pytest.raises(LibraryError, match="no wing number 2 of 2"):
+        model.wing_columns(2, "panels")

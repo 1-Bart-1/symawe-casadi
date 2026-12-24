@@ -97,6 +97,14 @@ class Model:
         return [library.symawe_column_name(self.handle, field.encode(), k).decode()
                 for k in range(self.shape(field)[0])]
 
+    def wing_columns(self, wing, part):
+        """The rows that the wing number `wing` has in the fields of a `part` of all wings, which
+        hold those of one wing after the other: `panels`, `sections`, the edges between and
+        beside the panels, `struts` or `pairs`, of a panel and a point its surface loads."""
+        first = c_int()
+        count = library.symawe_wing_columns(self.handle, wing, part.encode(), byref(first))
+        return range(first.value, first.value + count)
+
     def row(self, vector, field, name):
         """As `part`, the one row of the component `name`."""
         return self.part(vector, field)[..., self.names(field).index(name), :]

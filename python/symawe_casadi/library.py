@@ -149,6 +149,7 @@ def load():
         "field_name": (c_char_p, handle, c_int),
         "field_shape": (c_int, handle, c_char_p, *[POINTER(c_int)] * 3),
         "column_name": (c_char_p, handle, c_char_p, c_int),
+        "wing_columns": (c_int, handle, c_int, c_char_p, POINTER(c_int)),
         "free_points": (c_int, handle, ints),
         "evaluate": (c_int, handle, doubles, doubles),
         "read_field": (c_int, handle, c_char_p, doubles),

@@ -93,7 +93,7 @@ SYMAWE_API int symawe_place(symawe_system *system, const char *transforms);
 
 /* How many components of a `kind` the system has: "points", "segments", "pulleys", "tethers",
  * "winches", "bodies", "tubes", "stations", those of a wing that turn or carry a plate, "flaps"
- * or "wing", of which there is one at most. */
+ * or "wing". */
 SYMAWE_API int symawe_count(const symawe_system *system, const char *kind);
 /* The name of component `index` of a `kind`, valid until the system is changed. */
 SYMAWE_API const char *symawe_name(const symawe_system *system, const char *kind, int index);
@@ -172,6 +172,11 @@ SYMAWE_API int symawe_field_shape(const symawe_model *model, const char *name, i
  * field is of the wing, its panels or its struts. */
 SYMAWE_API const char *symawe_column_name(const symawe_model *model, const char *name,
                                           int column);
+/* How many columns the wing number `wing` has, from `first` on, in the fields of a `part` of all
+ * wings, which hold those of one wing after the other: "panels", "sections", the edges between and
+ * beside the panels, "struts" or "pairs", of a panel and a point that its surface loads. */
+SYMAWE_API int symawe_wing_columns(const symawe_model *model, int wing, const char *part,
+                                   int *first);
 /* The points that the columns of `x.pos` and `x.vel` belong to. */
 SYMAWE_API int symawe_free_points(const symawe_model *model, int *points);
 

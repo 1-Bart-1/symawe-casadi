@@ -23,6 +23,7 @@ The C header `include/symawe_casadi.h` is the reference; the Python and Julia pa
 | state as given; state and parameters as they now are | `symawe_initial_state`; `symawe_present_state`, `symawe_parameters` | `Model.state`; `present_state`, `parameters` | `state`; `present_state`, `parameters` |
 | a part of either by name | `symawe_field_shape` | `Model.part`, `shape` | `part` |
 | the component of a column | `symawe_column_name` | `Model.names`, `row` | `column_names`, `part` with a name |
+| the columns of a wing's panels, sections, struts or pairs | `symawe_wing_columns` | `Model.wing_columns` | `wing_columns` |
 | the model's quantities | `symawe_field_name`, `symawe_free_points` | `Model.fields`, `free_points` | `fields`, `free_points` |
 | evaluate them | `symawe_evaluate`, `symawe_read_field` | `Model.evaluate`, `rate` | `evaluate`, `rate` |
 | linearize its rate, or other quantities | `symawe_linearize` | `Model.linearize` | `linearize` |
@@ -140,7 +141,7 @@ On the V3 kite over 2 s of the logged flight, the circulation refreshed every 0.
 
 ## Plots
 
-The Julia package draws a kite, its flights and its wing's solution once MakieControlPlots is loaded, with a backend of Makie: GLMakie for a window, CairoMakie for files. Without it the package loads no plotting library, and the functions have no methods. Each returns a figure of Makie, which `save("kite.png", figure)` writes. They draw a system of one wing, and refuse one of several.
+The Julia package draws a kite, its flights and its wing's solution once MakieControlPlots is loaded, with a backend of Makie: GLMakie for a window, CairoMakie for files. Without it the package loads no plotting library, and the functions have no methods. Each returns a figure of Makie, which `save("kite.png", figure)` writes. With several wings every wing is drawn.
 
 ```julia
 using CairoMakie, MakieControlPlots, SymAWECasADi
@@ -153,11 +154,11 @@ plot_wing(model, states[:, end])
 
 | function | draws |
 |---|---|
-| `plot_geometry(model, x, p)`, `plot_geometry(system)` | the kite in three dimensions: points, segments, tubes between their bodies' anchors, the wing's panels and the force of the air on each. `tension` colours the segments by their tension, `frames` adds the axes of the wing and of every body, `radius` [m] keeps only what is that near the wing in view |
-| `plot_flight(model, states, p)` | the path of the wing, or of a `point`, and each of the `outputs` over time on an axis of its own: any field by name, or `field => names` for some of its components; a vector gives a line for each of x, y and z, and angles are in degrees. `plot_flight!(figure, ...)` adds a second flight to compare, each under its `label` |
-| `plot_wing(model, x, p)` | along the span, for every panel: angle of attack, the lift coefficient of its polar there, the circulation that gives this lift on its chord in its flow, and the force of the air |
-| `plot_sphere_trajectory(model, states, p)` | where the wing is seen from the point it flies about, on the unit sphere; a list of flights is drawn together |
-| `plot_body_frame(model, x, p; dir)` | the wing's leading and trailing edge and its struts' ends in its own frame, from the `:front`, the `:side` or the `:top`, with `extra_points` such as measured ones over them |
+| `plot_geometry(model, x, p)`, `plot_geometry(system)` | the system in three dimensions: points, segments, tubes between their bodies' anchors, the wings' panels and the force of the air on each. `tension` colours the segments by their tension, `frames` adds the axes of every wing and body, `radius` [m] keeps only what is that near the wings' panels in view |
+| `plot_flight(model, states, p)` | the path of every wing, or of a `point`, and each of the `outputs` over time on an axis of its own: any field by name, or `field => names` for some of its components; a vector gives a line for each of x, y and z, and angles are in degrees. `plot_flight!(figure, ...)` adds a second flight to compare, each under its `label` |
+| `plot_wing(model, x, p; wing)` | of the `wing` of a number or name, else of every wing under its name, along the span, for every panel: angle of attack, the lift coefficient of its polar there, the circulation that gives this lift on its chord in its flow, and the force of the air |
+| `plot_sphere_trajectory(model, states, p)` | where each wing is seen from the point it flies about, on the unit sphere; a list of flights is drawn together |
+| `plot_body_frame(model, x, p; wing, dir)` | the leading and trailing edge of the `wing`, the first by default, and its struts' ends in its own frame, from the `:front`, the `:side` or the `:top`, with `extra_points` such as measured ones over them |
 | `replay(model, states, p)` | the figure of `plot_geometry` with a slider through the flight |
 | `record_flight(path, model, states, p)` | the same as a film, an `.mp4` or a `.gif` |
 
@@ -271,7 +272,7 @@ A mesh with a list `delta` [rad] has polars over the angle of attack and the def
 
 ## Several wings
 
-A system may have several rows of `wings`. A station and a canopy face name theirs in the column `wing`, a point may in `wing_idx`, and a body may in `wing`. Each wing has its own frame, aerodynamics, circulation and outputs: a field of a wing, such as `elevation` or `aero_force_b`, has a row for each, and the fields of panels, sections and struts hold those of all wings, one wing after the other, as do `p.induced_vel` and `p.chord_weight`. The wings do not induce velocity on each other.
+A system may have several rows of `wings`. A station and a canopy face name theirs in the column `wing`, a point may in `wing_idx`, and a body may in `wing`. Each wing has its own frame, aerodynamics, circulation and outputs: a field of a wing, such as `elevation` or `aero_force_b`, has a row for each, and the fields of panels, sections and struts hold those of all wings, one wing after the other, as do `p.induced_vel` and `p.chord_weight`; `wing_columns` says which are those of a wing. The wings do not induce velocity on each other.
 
 A free point with `body_frame_damping` is damped against the frame of its own wing, or of the one wing it hangs from: the wing reached over segments and free points that are not held, as in SymbolicAWEModels.jl. One that hangs from none, or from several, is refused. A body is damped against the wing it names, else the wing it is the body of, else the only wing; with several wings and none named it is damped in its own axes against the ground.
 

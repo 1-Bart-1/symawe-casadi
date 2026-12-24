@@ -322,6 +322,22 @@ const char *symawe_column_name(const symawe_model *model, const char *name, int 
                    nullptr);
 }
 
+int symawe_wing_columns(const symawe_model *model, int wing, const char *part, int *first) {
+    return guarded([&] {
+        static const std::map<std::string, Indices WingPart::*> PARTS = {
+            {"panels", &WingPart::panels}, {"sections", &WingPart::sections},
+            {"struts", &WingPart::struts}, {"pairs", &WingPart::pairs}};
+        require_component(model->model.system(), "wing", wing);
+        auto found = PARTS.find(part);
+        if (found == PARTS.end())
+            throw std::invalid_argument(std::string("a wing has panels, sections, struts and "
+                                                    "pairs, not ") + part);
+        const Indices &columns = model->model.network().wings[wing].*found->second;
+        *first = columns.empty() ? 0 : columns.front();
+        return int(columns.size());
+    }, -1);
+}
+
 int symawe_free_points(const symawe_model *model, int *points) {
     std::ranges::copy(model->model.free_points(), points);
     return 0;

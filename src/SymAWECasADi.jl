@@ -14,7 +14,7 @@ export System, read_system, read_project, project_file, write_system, component_
     property_names, ends, add_mesh!, split_lines!, split_tubes!, remove_wing!,
     use_live_polars!, place!, load_laws
 export Model, VortexSettings, fields, free_points, state, present_state, parameters, part,
-    column_names
+    column_names, wing_columns
 export evaluate, rate, linearize, find_equilibrium, steer, find_steady_state, Equilibrium,
     reposition, start!, step!, fly!, set_timed!, statistics
 export rate!, jacobian!, jacobian_prototype, refresh!, holds_anything
@@ -488,6 +488,20 @@ function column_names(model::Model, field)
     name(k) = @ccall library.symawe_column_name(model::Ptr{Cvoid}, field::Cstring,
                                                 k::Cint)::Cstring
     return [unsafe_string(checked(name(k))) for k in 0:layout(model, field)[2]-1]
+end
+
+"""
+    wing_columns(model, wing, part)
+
+The columns that the wing number `wing` has in the fields of a `part` of all wings, which
+hold those of one wing after the other: `"panels"`, `"sections"`, the edges between and
+beside the panels, `"struts"` or `"pairs"`, of a panel and a point that its surface loads.
+"""
+function wing_columns(model::Model, wing, part)
+    first = Ref{Cint}()
+    count = checked(@ccall library.symawe_wing_columns(
+        model::Ptr{Cvoid}, (wing - 1)::Cint, part::Cstring, first::Ref{Cint})::Cint)
+    return first[]+1:first[]+count
 end
 
 function with_parts(model, vector, prefix, parts)

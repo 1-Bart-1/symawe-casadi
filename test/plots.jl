@@ -177,4 +177,81 @@ entries(fig) = [[entry.label[] for (_, group) in legend.entrygroups[] for entry 
             @test filesize(film) > 0
         end
     end
+
+    @testset "every wing of two kites is drawn, each where and as it flies" begin
+        structure, settings, conditions =
+            (read(joinpath(TWO_KITES, name), String)
+             for name in ("structure.yml", "settings.json", "conditions.json"))
+        slow = VortexSettings(relaxation=0.01, rtol=1e-12, max_iterations=20000)
+        pair = Model(System(structure, settings; conditions); vortex=slow)
+        y, q = state(pair), parameters(pair)
+        names = ["wing", "wing_b"]
+        found = evaluate(pair, y, q, "wing_pos", "axes", "le_b", "te_b", "alpha", "strut_le",
+                         "panel_force_le", "panel_force_te", "aero_force_b", "elevation")
+        sections, of_panels, struts =
+            ([wing_columns(pair, wing, part) for wing in 1:2]
+             for part in ("sections", "panels", "struts"))
+        @test (sections, of_panels, struts) == ([1:7, 8:12], [1:6, 7:10], [1:3, 4:6])
+        frames = [(found["wing_pos"][:, wing], reshape(found["axes"][:, wing], 3, 3))
+                  for wing in 1:2]
+        placed(edge, wing) =
+            frames[wing][1] .+ frames[wing][2] * found[edge][:, sections[wing]]
+
+        ax = only(blocks(plot_geometry(pair, y, q; frames=true), Axis3))
+        mesh = only(drawn(ax, Mesh))[1][]
+        corners = [placed(edge, wing) for edge in ("le_b", "te_b") for wing in 1:2]
+        @test Vector.(Makie.GeometryBasics.coordinates(mesh)) ≈ columns(reduce(hcat, corners))
+        @test length(Makie.GeometryBasics.faces(mesh)) == 2 * (6 + 4)
+        edges = drawn(ax, Lines)
+        @test [places(edge) for edge in edges] ≈ columns.(corners)
+        segments, chords, forces, axes_drawn... = drawn(ax, LineSegments)
+        @test length(places(chords)) == 2 * 12
+        pull = places(forces)[2:2:end] - places(forces)[1:2:end]
+        for wing in 1:2
+            @test normalize(sum(pull[of_panels[wing]])) ≈
+                  normalize(frames[wing][2] * found["aero_force_b"][:, wing])
+        end
+        for (axis, frame) in enumerate(axes_drawn)
+            from, to = places(frame)[1:2:end], places(frame)[2:2:end]
+            @test from ≈ first.(frames)
+            @test normalize.(to - from) ≈ [turn[:, axis] for (_, turn) in frames]
+        end
+
+        fig = plot_wing(pair, y, q)
+        angle = first(blocks(fig, Axis))
+        @test [heights(line) for line in drawn(angle, ScatterLines)] ≈
+              [rad2deg.(vec(found["alpha"])[of_panels[wing]]) for wing in 1:2]
+        @test only(entries(fig)) == names
+        for chosen in (2, "wing_b")
+            one = plot_wing(pair, y, q; wing=chosen)
+            load = only(drawn(last(blocks(one, Axis)), ScatterLines))
+            loads = (found["panel_force_le"] + found["panel_force_te"])[:, 7:10]
+            @test heights(load) ≈ norm.(columns(loads))
+            @test isempty(entries(one))
+        end
+        @test_throws KeyError plot_wing(pair, y, q; wing=3)
+        @test_throws KeyError plot_wing(pair, y, q; wing="none")
+
+        top = only(blocks(plot_body_frame(pair, y, q; wing=2, dir=:top), Axis))
+        @test places(first(drawn(top, Lines))) ≈ columns(found["le_b"][[2, 1], 8:12])
+        @test length(places(only(drawn(top, Scatter)))) == 2 * 3
+        first_wing = only(blocks(plot_body_frame(pair, y, q; dir=:top), Axis))
+        @test places(first(drawn(first_wing, Lines))) ≈ columns(found["le_b"][[2, 1], 1:7])
+
+        flown = fly!(start!(pair), 3, 0.01)
+        flight = plot_flight(pair, flown; outputs=["elevation"], dt=0.01)
+        paths = drawn(only(blocks(flight, Axis3)), Lines)
+        over_time(field) =
+            [evaluate(pair, state, q, field)[field] for state in eachcol(flown)]
+        @test [places(path) for path in paths] ≈
+              [[of[:, wing] for of in over_time("wing_pos")] for wing in 1:2]
+        @test [heights(line) for line in drawn(only(blocks(flight, Axis)), Lines)] ≈
+              [[rad2deg(of[wing]) for of in over_time("elevation")] for wing in 1:2]
+        @test only(entries(flight)) == names
+        sphere = plot_sphere_trajectory(pair, flown; label="flight")
+        @test only(entries(sphere)) == ["flight, wing", "flight, wing_b"]
+        @test length(drawn(only(blocks(sphere, Axis3)), Lines)) ==
+              length(drawn(only(blocks(plot_sphere_trajectory(model, states, p), Axis3)),
+                           Lines)) + 1
+    end
 end
