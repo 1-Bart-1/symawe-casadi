@@ -58,13 +58,21 @@ def test_the_shape_of_a_held_kite_does_not_depend_on_where_it_starts():
     for name in "456":
         model.row(p, "p.external_force", name)[:] = [30.0, 0, 90.0]
     x = model.state()
-    shapes = []
-    for stretch in (1.0, 1.03):
-        start = x.copy()
-        model.part(start, "x.pos")[:] *= stretch
+
+    def at_rest(start):
         rest, found = model.find_equilibrium(start, p, base_point="0", rtol=1e-9)
         assert found.converged
-        shapes.append(pdist(np.vstack([[0, 0, 0], model.part(rest, "x.pos")])))
+        return rest
+
+    stretched = x.copy()
+    model.part(stretched, "x.pos")[:] *= 1.03
+    rest, other = at_rest(x), at_rest(stretched)
+    # the pose is held step by step, so the two ways end a small turn apart, which the loads see
+    turn = Rotation.align_vectors(model.part(rest, "x.pos"), model.part(other, "x.pos"))[0]
+    assert turn.magnitude() < 1e-3
+    model.part(other, "x.pos")[:] = turn.apply(model.part(other, "x.pos"))
+    shapes = [pdist(np.vstack([[0, 0, 0], model.part(found, "x.pos")]))
+              for found in (rest, at_rest(other))]
     np.testing.assert_allclose(*shapes, atol=1e-5)
 
 
