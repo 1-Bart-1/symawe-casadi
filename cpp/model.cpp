@@ -10,14 +10,12 @@
 
 namespace symawe {
 
-/// [m/s] the mean inflow up to which a wing has no wake, so no induced velocity and no forces
-/// where it holds them, and that from which on it has all of it
-constexpr double NO_WAKE = 0.25, MIN_WIND = 0.5;
-
-/// The share of its wake that a wing has in a mean inflow of `speed`, and the slope of the share.
-std::pair<double, double> wake_share(double speed) {
-    double rise = std::clamp((speed - NO_WAKE) / (MIN_WIND - NO_WAKE), 0.0, 1.0);
-    return {rise * rise * (3 - 2 * rise), 6 * rise * (1 - rise) / (MIN_WIND - NO_WAKE)};
+/// The share of its wake that a wing has in a mean inflow of `speed`, all of it from `min_wind`
+/// on and none up to half of that, and the slope of the share.
+std::pair<double, double> wake_share(double speed, double min_wind) {
+    if (speed >= min_wind) return {1, 0};
+    double rise = std::max(2 * speed / min_wind - 1, 0.0);
+    return {rise * rise * (3 - 2 * rise), 12 * rise * (1 - rise) / min_wind};
 }
 
 const Derivative &Model::Derivatives::get(const Network &network,
@@ -206,7 +204,7 @@ void Model::set(const VectorXd &x, const double *p) {
     for (int wing : plan->paneled) {
         const Indices &panels = network().wings[wing].panels;
         Vector3d mean = inflow(Eigen::all, panels).rowwise().mean();
-        auto [share, slope] = wake_share(mean.norm());
+        auto [share, slope] = wake_share(mean.norm(), run_settings.min_wind);
         wakes[wing] = {share, slope / panels.size() * mean.stableNormalized()};
     }
     if (solves()) solve_circulation();
@@ -373,7 +371,9 @@ void Model::solve_live(int paneled, const WingFlow &flow) {
     for (const auto &[parameter, columns] : sections.parameters(wing.angle_of_attack())) {
         const Field &field = network().field(parameter);
         MatrixXd all = field.read(flight.values());
-        all(Eigen::all, parameter == "p.live_traction" ? part.pairs : part.panels) = columns;
+        all(Eigen::all, parameter == "p.live_traction" ? part.pairs
+                        : parameter == "p.live_drift"  ? Indices{index}
+                                                       : part.panels) = columns;
         field.write(all, flight.values());
     }
 }
@@ -638,6 +638,107 @@ void Model::start(const VectorXd &x, Tolerances tolerances, bool warm) {
     given_aero.reset();
     if (warm) flown_circulation = circulation();
     flight.start(tolerances);
+    last_solved.reset();
+    warned.clear();
+    flown_time = 0;
+    flown_steps = 0;
+    kept.time.clear();
+    kept.numbers.clear();
+}
+
+void Model::go_on_from(const VectorXd &x) {
+    FlightLog log = std::move(kept);
+    std::vector<std::string> told = std::move(warned);
+    double time = flown_time;
+    long steps = flown_steps;
+    start(x, flight.tolerances);
+    kept = std::move(log);
+    warned = std::move(told);
+    flown_time = time;
+    flown_steps = steps;
+}
+
+int FlightLog::first_of(const std::string &name) const {
+    int first = 0;
+    for (const Kept &kept : fields) {
+        if (kept.name == name) return first;
+        first += kept.size * kept.count;
+    }
+    throw std::invalid_argument("the log has no field " + name);
+}
+
+const FlightLog::Kept &FlightLog::field(const std::string &name) const {
+    first_of(name);
+    return *std::ranges::find(fields, name, &Kept::name);
+}
+
+void Model::keep_log(const std::vector<std::string> &fields) {
+    std::vector<std::string> all = network().names_of("x.");
+    for (const std::string &name : fields)
+        if (std::ranges::find(all, name) == all.end()) all.push_back(name);
+    FlightLog log;
+    for (const std::string &name : all) {
+        const Field &field = network().field(name);
+        auto names = network().names.find(name);
+        log.fields.push_back({name, field.size, field.count,
+                              names == network().names.end() ? std::vector<std::string>()
+                                                             : names->second});
+    }
+    kept_stages = stages_leading_to(network(), all);
+    kept = std::move(log);
+}
+
+/// Add the time and the log's fields, as they are at the state with what the last step held.
+void Model::record() {
+    run(kept_stages, state.data());
+    read_at.clear();
+    kept.time.push_back(flown_time);
+    for (const FlightLog::Kept &field : kept.fields) {
+        MatrixXd columns = read(field.name);
+        kept.numbers.insert(kept.numbers.end(), columns.data(), columns.data() + columns.size());
+    }
+}
+
+FlightState Model::flight_state() const {
+    int n_numbers = n_parameters() + plan->stepping->n_constants;
+    return {flown_time, flown_steps, flight.tolerances, flight.step_size, when_solved, state,
+            Eigen::Map<const VectorXd>(flight.own_numbers(), n_numbers), flown_circulation,
+            branch_circulation, awaited, given_aero, last_solved, steps_since_solve};
+}
+
+void Model::resume(const FlightState &from) {
+    check_state(from.state);
+    auto check_size = [](const VectorXd &numbers, long size, const char *what) {
+        if (numbers.size() != size)
+            throw std::invalid_argument(std::string("the flight is of another model: its ")
+                                        + what + " are " + std::to_string(numbers.size())
+                                        + ", not " + std::to_string(size));
+    };
+    long n_numbers = n_parameters() + plan->stepping->n_constants;
+    check_size(from.numbers, n_numbers, "parameters and constants");
+    check_size(from.circulation, flown_circulation.size(), "circulations");
+    if (from.branch.size()) check_size(from.branch, flown_circulation.size(), "circulations");
+    for (const auto *solved : {&from.given_aero, &from.last_solved})
+        if (*solved) check_size(**solved, n_solved(), "solved numbers");
+    if (from.awaited) {
+        check_size(from.awaited->state, n_states(), "states");
+        check_size(from.awaited->numbers, n_numbers, "parameters and constants");
+    }
+    set_aero_solve(from.aero_solve);
+    solver.reset();
+    state = from.state;
+    std::ranges::copy(from.numbers, flight.own_numbers());
+    flown_circulation = from.circulation;
+    branch_circulation = from.branch;
+    awaited = from.awaited;
+    given_aero = from.given_aero;
+    last_solved = from.last_solved;
+    steps_since_solve = from.steps_since_solve;
+    flight.tolerances = from.tolerances;
+    flight.step_size = from.step_size;
+    flown_time = from.time;
+    flown_steps = from.steps;
+    read_at.clear();
 }
 
 const VectorXd &Model::step(const VectorXd &p, double duration) {
@@ -645,20 +746,115 @@ const VectorXd &Model::step(const VectorXd &p, double duration) {
     return step_with(p.data(), duration);
 }
 
+void Model::warn_once(const std::string &kind, const std::string &warning) {
+    if (std::ranges::count(warned, kind)) return;
+    warned.push_back(kind);
+    warnings += warning + "\n";
+}
+
+/// Warn once of live polars of shapes their network does not know, and once of a wing that
+/// flies outside the angles they were sampled at.
+void Model::look_at_live_polars() {
+    auto rounded = [](double number) {
+        std::string text = std::to_string(std::round(100 * number) / 100);
+        return text.substr(0, text.find('.') + 3);
+    };
+    double confidence = 1, drift = read("p.live_drift").maxCoeff();
+    for (size_t k = 0; k < live.size(); k++)
+        if (live[k])
+            confidence = std::min(
+                confidence,
+                read("p.live_confidence")(0, network().wings[plan->paneled[k]].panels).minCoeff());
+    if (confidence < 0.5)
+        warn_once("live confidence",
+                  "the live polars are of a section far from those their network was trained "
+                  "on: it trusts them by " + rounded(confidence) + " of 1");
+    if (drift > 1)
+        warn_once("live range",
+                  "the wing is solved outside the angles its live polars were sampled at, by "
+                  + rounded(drift) + " of their reach, where it flies their last value");
+}
+
+LivePanel Model::live_panel(int panel) const {
+    if (!flies_live()) throw std::invalid_argument("the wing does not fly by live polars");
+    Model solved(*this);
+    solved.refresh(state.data());
+    std::optional<LivePanel> found;
+    for (size_t k = 0; k < live.size(); k++) {
+        const Indices &panels = network().wings[plan->paneled[k]].panels;
+        if (!live[k] || (panel >= 0 && !std::ranges::count(panels, panel))) continue;
+        LivePanel own = solved.live[k]->panel(panel < 0 ? -1 : panel - panels.front(),
+                                              solved.vortex_wings[k].angle_of_attack());
+        own.panel += panels.front();
+        if (!found || own.confidence < found->confidence) found = own;
+    }
+    if (!found)
+        throw std::out_of_range("no wing on live polars has the panel " + std::to_string(panel));
+    return *found;
+}
+
+/// The numbers that a solve of what a step holds found, with its `circulation`.
+void Model::gather(const VectorXd &circulation, double *solved) const {
+    const double *values = const_cast<Integrator &>(flight).values();
+    for (int place : solved_places) *solved++ = values[place];
+    std::ranges::copy(circulation, solved);
+}
+
+/// Go by the parameters `p` and by what a step holds: solved where the step is due a solve, else
+/// as the last solve found it.
+void Model::solve_for_step(const double *p) {
+    int interval = run_settings.aero_interval;
+    bool due = !last_solved || (interval > 0 && steps_since_solve >= interval);
+    try {
+        if (when_solved != AeroSolve::NOW) {
+            use(p);
+            take_lagged(due);
+        } else if (due) {
+            set_circulation(flown_circulation);
+            set(state, p);
+            flown_circulation = circulation();
+        } else {
+            use(p);
+            take(last_solved->data());
+        }
+    } catch (const std::runtime_error &failure) {
+        if (!run_settings.aero_keep_last || !last_solved) throw;
+        warn_once("solve", std::string("a solve of the wing's aerodynamics failed, and the step "
+                                       "goes by the last that did not: ") + failure.what());
+        use(p);
+        take(last_solved->data());
+        return;
+    }
+    if (!due) return;
+    if (!last_solved) last_solved.emplace(n_solved());
+    gather(flown_circulation, last_solved->data());
+    steps_since_solve = 0;
+}
+
 const VectorXd &Model::step_with(const double *p, double duration) {
     double since = flight.now();
     if (given_aero) {
         use(p);
-        take(std::exchange(given_aero, {})->data());
-    } else if (when_solved != AeroSolve::NOW && holds_anything()) {
-        use(p);
-        take_lagged();
+        last_solved = std::exchange(given_aero, {});
+        take(last_solved->data());
+        steps_since_solve = 0;
+    } else if (holds_anything()) {
+        solve_for_step(p);
     } else {
-        set_circulation(flown_circulation);
-        set(state, p);
-        flown_circulation = circulation();
+        use(p);
     }
-    flight.advance(state.data(), duration);
+    if (flies_live()) look_at_live_polars();
+    step_start = state;
+    try {
+        flight.advance(state.data(), duration);
+    } catch (...) {
+        state = step_start;
+        throw;
+    }
+    steps_since_solve++;
+    flown_time += duration;
+    flown_steps++;
+    if (!kept.fields.empty()) record();
     flight.add_time(Part::FLIGHT, since);
     return state;
 }
@@ -672,7 +868,7 @@ void Model::set_aero_solve(AeroSolve when) {
 
 Model::Snapshot Model::snapshot() {
     Snapshot now{state, VectorXd(n_parameters() + plan->stepping->n_constants),
-                 flown_circulation, branch_circulation};
+                 flown_circulation, branch_circulation, run_settings.min_wind};
     auto constants = std::copy_n(flight.values() + n_states(), n_parameters(), now.numbers.data());
     std::copy_n(flight.own_numbers() + n_parameters(), plan->stepping->n_constants, constants);
     return now;
@@ -681,11 +877,11 @@ Model::Snapshot Model::snapshot() {
 /// Solve what a step holds from `from` in this model's memory, whatever its own flight is at.
 void Model::solve_at(const Snapshot &from, double *solved) {
     branch_circulation = from.branch;
+    run_settings.min_wind = from.min_wind;
     std::ranges::copy(from.numbers, flight.own_numbers());
     set_circulation(from.circulation);
     set(from.state, nullptr);
-    for (int place : solved_places) *solved++ = flight.values()[place];
-    std::ranges::copy(circulation(), solved);
+    gather(circulation(), solved);
 }
 
 /// Put what a solve found in the numbers the flight goes by.
@@ -699,24 +895,34 @@ Model::Solver &Model::own_solver() {
     return *solver;
 }
 
-/// Take what the solve begun a step ago found, or with none a solve from here, and begin the one
-/// for the next step, which with none is that same one.
-void Model::take_lagged() {
+/// Where the step is `due` a solve, take what the one begun for it found, or with none one from
+/// here; else what the last solve found. Begin the solve for the next step where that is due
+/// one, which after a solve from here is that same one.
+void Model::take_lagged(bool due) {
     bool is_new = !solver;
     Solver &solving = own_solver();
-    bool begins = !awaited;
-    if (begins) awaited = snapshot();
-    if (begins || is_new) solving.begin(*awaited, flight.timed);
-    try {
-        take(solving.result().data());
-    } catch (...) {
-        awaited.reset();
-        throw;
+    bool begins = due && !awaited;
+    if (due) {
+        if (begins) awaited = snapshot();
+        if (begins || is_new) solving.begin(*awaited, flight.timed);
+        try {
+            take(solving.result().data());
+        } catch (...) {
+            awaited.reset();
+            throw;
+        }
+        flight.seconds[int(Part::CIRCULATION)] += solving.seconds_spent();
+    } else {
+        take(last_solved->data());
     }
-    flight.seconds[int(Part::CIRCULATION)] += solving.seconds_spent();
-    if (begins) return;
-    awaited = snapshot();
-    solving.begin(*awaited, flight.timed);
+    int interval = run_settings.aero_interval;
+    bool next_is_due = interval > 0 && (due ? 1 : steps_since_solve + 1) >= interval;
+    if (!next_is_due) {
+        awaited.reset();
+    } else if (!begins) {
+        awaited = snapshot();
+        solving.begin(*awaited, flight.timed);
+    }
 }
 
 void Model::snapshot_aero() {

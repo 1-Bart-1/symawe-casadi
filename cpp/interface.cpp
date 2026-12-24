@@ -34,12 +34,26 @@ struct symawe_system {
     }
 };
 
+/// A log, or that of a `model`.
+struct symawe_log {
+    FlightLog own;
+    const Model *model = nullptr;
+
+    const FlightLog &log() const { return model ? model->log() : own; }
+};
+
 struct symawe_model {
-    explicit symawe_model(Model built) : model(std::move(built)) { system.model = &model; }
+    explicit symawe_model(Model built) : model(std::move(built)) {
+        system.model = &model;
+        log.model = &model;
+    }
 
     Model model;
     Linearization linearization;
     symawe_system system;
+    symawe_log log;
+    int n_stored = 0; ///< states that the last flight of several steps stored
+    std::optional<LivePanel> live_panel; ///< that `symawe_check_live_polar` last looked at
 };
 
 namespace {
@@ -80,7 +94,13 @@ void store(const Matrix &matrix, double *to) {
 }
 
 VortexSettings settings_of(const symawe_vortex_settings &given) {
-    return {given.relaxation, given.rtol, given.max_iterations, given.core_fraction};
+    return {given.relaxation, given.rtol, given.max_iterations, given.core_fraction, given.loop,
+            given.viscosity, bool(given.elliptic_start), bool(given.lifting_line)};
+}
+
+symawe_vortex_settings given_as(const VortexSettings &settings) {
+    return {settings.relaxation, settings.rtol, settings.max_iterations, settings.core_fraction,
+            settings.loop, settings.viscosity, settings.elliptic_start, settings.lifting_line};
 }
 
 /// Call `with` the system's list of the components of a `kind`.
@@ -260,9 +280,12 @@ int symawe_find_property(symawe_system *system, const char *kind, int index, con
     });
 }
 
-symawe_vortex_settings symawe_default_vortex_settings(void) {
-    VortexSettings settings;
-    return {settings.relaxation, settings.rtol, settings.max_iterations, settings.core_fraction};
+symawe_vortex_settings symawe_default_vortex_settings(void) { return given_as({}); }
+
+symawe_vortex_settings symawe_vortex_settings_of(const symawe_system *system) {
+    for (const Wing &wing : system->system().wings)
+        if (wing.mesh) return given_as(wing.mesh->solver);
+    return given_as({});
 }
 
 symawe_model *symawe_build_model(const symawe_system *system,
@@ -459,8 +482,11 @@ int symawe_simulate(symawe_model *model, const double *x, const double *p, int n
                               .reposition_every = reposition_every,
                               .transforms = {}};
         if (reposition_every) simulation.transforms = read_transforms(transforms, of.system());
-        store(simulate(of, state_of(of, x), parameters_of(of, p), simulation),
-              states);
+        model->n_stored = 0;
+        simulate(of, state_of(of, x), parameters_of(of, p), simulation,
+                 [&](const VectorXd &state) {
+                     store(state, states + long(model->n_stored++) * of.n_states());
+                 });
     });
 }
 
@@ -525,7 +551,7 @@ int symawe_fly(symawe_model *model, int n_steps, double duration, const double *
                double *states) {
     return succeeds([&] {
         Model &of = model->model;
-        for (int k = 0; k < n_steps; k++) {
+        for (int &k = model->n_stored = 0; k < n_steps; k++) {
             const double *p = parameters + long(k) * of.n_parameters();
             store(parameters ? of.step(vector(p, of.n_parameters()), duration)
                              : of.step(duration),
@@ -533,6 +559,116 @@ int symawe_fly(symawe_model *model, int n_steps, double duration, const double *
         }
     });
 }
+
+char *symawe_warnings(symawe_model *model) {
+    return strdup(model->model.take_warnings().c_str());
+}
+
+int symawe_check_live_polar(symawe_model *model, int panel, symawe_live_panel *found) {
+    return succeeds([&] {
+        const LivePanel &live = model->live_panel.emplace(model->model.live_panel(panel));
+        *found = {live.panel, live.alpha, live.reynolds, live.confidence, live.flow.n_crit,
+                  live.flow.xtr_upper, live.flow.xtr_lower, live.contour.size(),
+                  int(live.sampled.size())};
+    });
+}
+
+namespace {
+
+const LivePanel &live_panel_of(const symawe_model *model) {
+    if (!model->live_panel) throw std::logic_error("no panel was looked at");
+    return *model->live_panel;
+}
+
+} // namespace
+
+int symawe_live_contour(const symawe_model *model, double *x, double *y) {
+    return succeeds([&] {
+        const Contour &contour = live_panel_of(model).contour;
+        std::ranges::copy(contour.x, x);
+        std::ranges::copy(contour.y, y);
+    });
+}
+
+int symawe_live_coefficients(const symawe_model *model, const double *alpha, int n,
+                             double *coefficients) {
+    return succeeds([&] {
+        const LivePanel &live = live_panel_of(model);
+        Eigen::Map<Eigen::Matrix<double, Eigen::Dynamic, 3, Eigen::RowMajor>> rows(coefficients,
+                                                                                    n, 3);
+        for (int k = 0; k < n; k++) rows.row(k) = live.coefficients(alpha[k]);
+    });
+}
+
+int symawe_n_stored(const symawe_model *model) { return model->n_stored; }
+
+long symawe_steps_flown(const symawe_model *model) { return model->model.steps_flown(); }
+
+double symawe_flight_time(const symawe_model *model) { return model->model.time(); }
+
+char *symawe_write_flight(const symawe_model *model) {
+    return guarded([&] { return strdup(write_flight(model->model).c_str()); }, nullptr);
+}
+
+int symawe_read_flight(symawe_model *model, const char *text) {
+    return succeeds([&] { read_flight(model->model, text); });
+}
+
+int symawe_keep_log(symawe_model *model, const char *const *fields, int n_fields) {
+    return succeeds([&] {
+        Model &of = model->model;
+        of.keep_log(fields ? std::vector<std::string>(fields, fields + n_fields)
+                           : worked_out_fields(of.network()));
+    });
+}
+
+symawe_log *symawe_log_of(symawe_model *model) { return &model->log; }
+
+int symawe_log_n_steps(const symawe_log *log) { return log->log().n_steps(); }
+
+int symawe_log_n_fields(const symawe_log *log) { return log->log().fields.size(); }
+
+const char *symawe_log_field_name(const symawe_log *log, int index) {
+    return guarded([&] { return log->log().fields.at(index).name.c_str(); }, nullptr);
+}
+
+int symawe_log_field_shape(const symawe_log *log, const char *name, int *size, int *count) {
+    return succeeds([&] {
+        const FlightLog::Kept &field = log->log().field(name);
+        *size = field.size;
+        *count = field.count;
+    });
+}
+
+const char *symawe_log_column_name(const symawe_log *log, const char *name, int column) {
+    return guarded([&] { return log->log().field(name).names.at(column).c_str(); }, nullptr);
+}
+
+int symawe_log_time(const symawe_log *log, double *time) {
+    return succeeds([&] { std::ranges::copy(log->log().time, time); });
+}
+
+int symawe_log_read(const symawe_log *log, const char *name, double *numbers) {
+    return succeeds([&] {
+        const FlightLog &of = log->log();
+        const FlightLog::Kept &field = of.field(name);
+        int first = of.first_of(name), extent = field.size * field.count;
+        long width = of.n_steps() ? of.numbers.size() / of.n_steps() : 0;
+        for (int step = 0; step < of.n_steps(); step++)
+            std::copy_n(of.numbers.data() + step * width + first, extent,
+                        numbers + long(step) * extent);
+    });
+}
+
+char *symawe_write_log(const symawe_log *log) {
+    return guarded([&] { return strdup(write_log(log->log()).c_str()); }, nullptr);
+}
+
+symawe_log *symawe_read_log(const char *text) {
+    return guarded([&] { return new symawe_log{read_log(text)}; }, nullptr);
+}
+
+void symawe_free_log(symawe_log *log) { delete log; }
 
 int symawe_set_aero_solve(symawe_model *model, int when) {
     return succeeds([&] {

@@ -21,10 +21,12 @@ MatrixXd in_every_panel(const std::vector<double> &coefficients) {
 struct Tabulated {
     std::vector<double> alpha, cl, cd, cm;
 
-    Tabulated() {
+    /// Lift that falls past `stall` [rad].
+    explicit Tabulated(double stall = INFINITY) {
         for (int k = -20; k <= 20; k++) {
             alpha.push_back(0.05 * k);
-            cl.push_back(2 * M_PI * std::sin(alpha.back()));
+            double past = std::max(std::fabs(alpha.back()) - stall, 0.0);
+            cl.push_back(2 * M_PI * std::sin(alpha.back()) * (1 - 2.5 * past));
             cd.push_back(0.01 + alpha.back() * alpha.back());
             cm.push_back(-0.1 * alpha.back());
         }
@@ -43,7 +45,8 @@ WingFlow curved_wing_in(double incidence) {
     return flow;
 }
 
-VectorXd by_the_c_functions(const WingFlow &flow, const Tabulated &polar) {
+VectorXd by_the_c_functions(const WingFlow &flow, const Tabulated &polar,
+                            bool lifting_line = false, double viscosity = 0) {
     std::vector<MatrixXd> arrays(11, MatrixXd(3, N));
     vsm_panels panels;
     double **places[] = {&panels.x, &panels.y, &panels.z, &panels.chord, &panels.width,
@@ -61,10 +64,11 @@ VectorXd by_the_c_functions(const WingFlow &flow, const Tabulated &polar) {
     double core = 0.05;
     VectorXd circulation = VectorXd::Zero(N), alpha(N), speed(N);
     int failed = vsm_make_panels(N, {}, flow.le.data(), flow.te.data(), 0.25, 0.75, &panels);
-    failed |= vsm_induction(VSM_WITHOUT_OWN_2D, N, N, {}, panels.control_point, &panels,
+    failed |= vsm_induction(lifting_line ? VSM_WITHOUT_BOUND : VSM_WITHOUT_OWN_2D, N, N, {},
+                            lifting_line ? panels.aero_centre : panels.control_point, &panels,
                             flow.inflow.data(), &core, induction.data());
     vsm_wing_flow given{induction.data(), flow.inflow.data(), panels.x, panels.z, panels.chord,
-                        panels.width, polars.data()};
+                        panels.width, polars.data(), viscosity > 0 ? &viscosity : nullptr};
     failed |= vsm_solve_circulation(N, {}, &given, &settings, circulation.data(), alpha.data(),
                                     speed.data(), &report);
     if (failed) throw std::runtime_error(vsm_last_error());
@@ -153,6 +157,60 @@ int main() {
     expect_below("circulation by samples",
                  (sampling.circulation - expected).cwiseAbs().maxCoeff(), 1e-10);
     check_derivatives("samples", sampling, flow, sample);
+
+    VortexSettings on_the_line = settings;
+    on_the_line.lifting_line = true;
+    VortexWing line(std::make_shared<const VortexPlan>(plan->lift, on_the_line));
+    solved(line, flow);
+    expect_below("circulation of a lifting line",
+                 (line.circulation - by_the_c_functions(flow, polar, true)).cwiseAbs().maxCoeff(),
+                 1e-10);
+    check_derivatives("a lifting line", line, flow);
+
+    for (int loop : {VSM_ANDERSON, VSM_NEWTON}) {
+        VortexSettings other = settings;
+        other.loop = loop;
+        VortexWing looped(std::make_shared<const VortexPlan>(plan->lift, other));
+        solved(looped, flow);
+        expect_below("circulation by loop " + std::to_string(loop),
+                     (looped.circulation - expected).cwiseAbs().maxCoeff(), 1e-10);
+    }
+
+    Tabulated stalling(0.2);
+    WingFlow steep = curved_wing_in(0.3);
+    VortexSettings viscous = settings;
+    viscous.loop = VSM_NEWTON;
+    viscous.viscosity = 0.035;
+    auto smoothed_plan = std::make_shared<const VortexPlan>(
+        LiftTable{stalling.alpha, in_every_panel(stalling.cl)}, viscous);
+    VortexWing smoothed(smoothed_plan);
+    solved(smoothed, steep);
+    VectorXd rough = by_the_c_functions(steep, stalling);
+    VectorXd smooth = by_the_c_functions(steep, stalling, false, viscous.viscosity);
+    expect_below("circulation past stall with artificial viscosity",
+                 (smoothed.circulation - smooth).cwiseAbs().maxCoeff(), 1e-9);
+    expect_below("0.01 less the change of a stalled circulation by the artificial viscosity",
+                 0.01 - (smooth - rough).cwiseAbs().maxCoeff(), 0);
+    check_derivatives("artificial viscosity past stall", smoothed, steep);
+    VortexWing attached(smoothed_plan);
+    solved(attached, flow);
+    expect_below("circulation before stall with artificial viscosity",
+                 (attached.circulation - by_the_c_functions(flow, stalling)).cwiseAbs().maxCoeff(),
+                 1e-10);
+
+    VortexSettings from_an_ellipse{.relaxation = 1e-9, .rtol = 1e9, .elliptic_start = true};
+    VortexWing started(std::make_shared<const VortexPlan>(plan->lift, from_an_ellipse));
+    WingFlow straight = flow;
+    for (int k = 0; k <= N; k++) {
+        straight.le.col(k) << 0, 4 - 8.0 * k / N, 0;
+        straight.te.col(k) << 1, 4 - 8.0 * k / N, 0;
+    }
+    started.solve(straight);
+    for (int k = 0; k < N; k++) {
+        double place = (k + 0.5) / N - 0.5;
+        expect_below("the elliptic circulation a solve starts from, panel " + std::to_string(k),
+                     std::fabs(started.circulation[k] - std::sqrt(1 - 4 * place * place)), 1e-6);
+    }
 
     VortexWing hurried(std::make_shared<const VortexPlan>(plan->lift,
                                                           VortexSettings{.max_iterations = 2}));

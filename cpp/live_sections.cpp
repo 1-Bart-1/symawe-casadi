@@ -35,6 +35,15 @@ MatrixXd constant_cells(const MatrixXd &values) {
 
 } // namespace
 
+Eigen::RowVector3d LivePanel::coefficients(double alpha) const {
+    int last = sampled.size() - 1;
+    if (alpha <= sampled[0]) return polar.row(0);
+    if (alpha >= sampled[last]) return polar.row(last);
+    int above = std::ranges::upper_bound(sampled, alpha) - sampled.begin();
+    double share = (alpha - sampled[above - 1]) / (sampled[above] - sampled[above - 1]);
+    return (1 - share) * polar.row(above - 1) + share * polar.row(above);
+}
+
 void use_live_polars(KiteSystem &system, const std::string &directory,
                      const std::string &model_size) {
     auto is_pressed = [](const Wing &wing) {
@@ -55,7 +64,9 @@ void use_live_polars(KiteSystem &system, const std::string &directory,
 LiveSections::LiveSections(const KiteSystem &system, int wing)
     : map(std::make_shared<SurfaceMap>(system, wing, PlacedPanels(system, wing))),
       ribs(ribs_of(system, wing)), rest(contours_of(map->sections)),
-      polars(system.wings[wing].mesh->network, fitted(rest)) {
+      flow(system.wings[wing].mesh->live),
+      polars(system.wings[wing].mesh->network, fitted(rest), flow.offsets, flow.n_crit, 60,
+             flow.xtr_upper, flow.xtr_lower) {
     const AeroMesh &mesh = *system.wings[wing].mesh;
     for (int k = 0; k < mesh.n_panels(); k++) places.push_back(place_among_struts(mesh, k));
     for (int rib = 0; rib < int(ribs.size()); rib++) {
@@ -112,13 +123,30 @@ SampledLift LiveSections::lift_about(const VectorXd &alpha) {
     return {sampled.alpha, sampled.cl};
 }
 
+std::vector<Contour> LiveSections::bent() const {
+    std::vector<Contour> bent = rest;
+    for (size_t k = 0; k < bent.size(); k++) bent[k].y += polars.shape_offset(k, rest[k].x);
+    return bent;
+}
+
+LivePanel LiveSections::panel(int panel, const VectorXd &alpha) const {
+    if (panel < 0) sampled.confidence.minCoeff(&panel);
+    if (panel >= int(places.size()))
+        throw std::out_of_range("the wing has no panel " + std::to_string(panel));
+    Eigen::MatrixX3d polar(sampled.cl.rows(), 3);
+    polar << sampled.cl.col(panel), sampled.cd.col(panel), sampled.cm.col(panel);
+    return {panel, alpha[panel], reynolds[panel], sampled.confidence[panel], flow,
+            bent()[panel], sampled.alpha.col(panel), polar};
+}
+
 std::vector<std::pair<std::string, MatrixXd>>
 LiveSections::parameters(const VectorXd &alpha) const {
-    int n_panels = places.size();
-    MatrixXd samples(3 * sampled.cl.rows(), n_panels);
-    samples << sampled.cl, sampled.cd, sampled.cm;
-    std::vector<Contour> bent = rest;
-    for (int k = 0; k < n_panels; k++) bent[k].y += polars.shape_offset(k, rest[k].x);
+    int n_panels = places.size(), n_samples = sampled.cl.rows();
+    MatrixXd samples(3 * AeroMesh::LiveSampling::MOST, n_panels);
+    for (int k = 0; const MatrixXd *table : {&sampled.cl, &sampled.cd, &sampled.cm})
+        for (int sample = 0; sample < AeroMesh::LiveSampling::MOST; sample++)
+            samples.row(k++) = table->row(std::min(sample, n_samples - 1));
+    std::vector<Contour> bent = this->bent();
     std::vector<VectorXd> pressure = polars.pressure(bent, alpha, reynolds);
     Eigen::Matrix2Xd traction = Eigen::Matrix2Xd::Zero(2, map->panel.size());
     Eigen::Matrix3Xd pattern(3, n_panels);
@@ -130,6 +158,7 @@ LiveSections::parameters(const VectorXd &alpha) const {
     return {{"p.live_alpha", reference.transpose()},
             {"p.live_polars", samples},
             {"p.live_confidence", sampled.confidence.transpose()},
+            {"p.live_drift", MatrixXd::Constant(1, 1, polars.drift(alpha))},
             {"p.live_traction", constant_cells(traction)},
             {"p.live_pattern", constant_cells(pattern)}};
 }

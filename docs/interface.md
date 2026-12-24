@@ -19,7 +19,7 @@ The C header `include/symawe_casadi.h` is the reference; the Python and Julia pa
 | how a model is flown | `symawe_run` | `Model.run` | `model.run` |
 | when a step solves the aerodynamics it holds | `symawe_set_aero_solve`, `symawe_aero_solve_of` | `Model.aero_solve` | `model.aero_solve` |
 | that solve by a worker of the caller | `symawe_n_solved`, `symawe_snapshot_aero`, `symawe_solve_aero`, `symawe_use_aero` | `Model.snapshot_aero`, `solve_aero`, `use_aero` | `snapshot_aero!`, `solve_aero!`, `use_aero!` |
-| settings of the circulation | `symawe_vortex_settings` | `VortexSettings` | `VortexSettings` |
+| settings of the circulation, and those of a wing's VortexStepMethod settings | `symawe_vortex_settings`, `symawe_default_vortex_settings`, `symawe_vortex_settings_of` | `VortexSettings`, `VortexSettings(of=system)` | `VortexSettings`, `VortexSettings(system)` |
 | state as given; state and parameters as they now are | `symawe_initial_state`; `symawe_present_state`, `symawe_parameters` | `Model.state`; `present_state`, `parameters` | `state`; `present_state`, `parameters` |
 | a part of either by name | `symawe_field_shape` | `Model.part`, `shape` | `part` |
 | the component of a column | `symawe_column_name` | `Model.names`, `row` | `column_names`, `part` with a name |
@@ -36,9 +36,14 @@ The C header `include/symawe_casadi.h` is the reference; the Python and Julia pa
 | fly under the winches' holding torque, put back at intervals | `symawe_simulate` | `Model.simulate` | `simulate!` |
 | keep a state and parameters on file | `symawe_write_state`, `symawe_read_state` | `Model.save_state`, `load_state` | `save_state`, `load_state` |
 | fly | `symawe_start`, `symawe_fly` | `Model.start`, `step`, `fly` | `start!`, `step!`, `fly!` |
+| the time of a flight, and the steps of one that failed | `symawe_flight_time`, `symawe_steps_flown`, `symawe_n_stored` | `Model.flight_time`, `FlightFailed.states` | `model.flight_time`, `FlightFailed` |
+| keep a log of a flight, on file too | `symawe_keep_log`, `symawe_log_of`, `symawe_log_*`, `symawe_write_log`, `symawe_read_log`, `symawe_free_log` | `Model.keep_log`, `Model.log`, `Log`, `Log.save`, `load_log` | `keep_log!`, `model.log`, `Log`, `save_log`, `load_log` |
+| go on with a flight from a file | `symawe_write_flight`, `symawe_read_flight` | `Model.save_flight`, `load_flight` | `save_flight`, `load_flight!` |
 | its rate and sparse Jacobian for a solver of others | `symawe_rate`, `symawe_refresh`, `symawe_jacobian_pattern`, `symawe_jacobian` | `Model.right_hand_side` | `ODEProblem`, `rate!`, `refresh!`, `jacobian_prototype`, `jacobian!` |
 | what a flight took | `symawe_flight_statistics`, `symawe_set_timed` | `Model.statistics`, `time` | `statistics`, `set_timed!` |
 | what went wrong | `symawe_last_error` | raises `LibraryError` | throws |
+| what a flight warns of | `symawe_warnings` | `FlightWarning` | `@warn` |
+| a live polar against another solver | `symawe_check_live_polar`, `symawe_live_contour`, `symawe_live_coefficients` | `Model.check_live_polar` | `check_live_polar` |
 | plots of a kite, a flight and a wing's solution | | | `plot_geometry`, `plot_flight`, `plot_flight!`, `plot_wing`, `plot_sphere_trajectory`, `plot_body_frame`, `replay`, `record_flight` |
 
 ## State and parameters
@@ -88,11 +93,12 @@ The parameters `p`, held over each step, are the model's inputs. They start at w
 | `p.held_force_le`, `p.held_force_te` | strut, with held forces | force [N] at its edges, wing body frame; the model sets these itself, as all below |
 | `p.held_traction`, `p.held_traction_moment`, `p.held_residual_arm` | point of a panel, panel, panel, with `aero_mode: pressure` | force [N] of the pressure and friction, its moment [N m] and the arm [m] of what it lacks to the panel's force, wing body frame |
 | `p.aero_inputs`, `p.aero_coefficients`, `p.aero_jacobian` | of a linearized wing | angle of attack, side slip, turn rates and station twists; lift, drag, side force, moments and station moments there; and the derivatives of these to each input in turn |
-| `p.live_alpha`, `p.live_polars`, `p.live_confidence` | panel, with live polars | angle of attack [rad] the polar was sampled about, its lift, drag and moment coefficients from 12 degrees below to 12 above in steps of 3, and the network's confidence in them, from 0 to 1 |
+| `p.live_alpha`, `p.live_polars`, `p.live_confidence` | panel, with live polars | angle of attack [rad] the polar was sampled about, its lift, drag and moment coefficients at the `live_offsets` from it, 9 of each with the last repeated where fewer are sampled, and the network's confidence in them, from 0 to 1 |
+| `p.live_drift` | with live polars | how far the solved angle of attack of a panel is from the one its polar was sampled about, over the reach of the samples to their nearer side: of each wing the largest of its panels |
 | `p.live_traction`, `p.live_pattern` | point of a panel, panel, with live polars | what the pressure on the bent sections adds up to |
 | `p.induced_vel`, `p.chord_weight` | panel | the wake's velocity [m/s] at the panel, wing body frame, and the share of the panel's first section in its chord line; without effect where the model solves the circulation itself |
 
-Other fields to `evaluate` include, per point, `pos`, `vel`, `wind`, `rho`, `mass`, `force` and `acc`; per segment, `tension`, `length` and `rest_length`; per tether, `stretched_length` and `tether_force`; per winch, `winch_force`, `winch_friction` and `holding_torque`; per panel, `alpha`, `le_b`, `te_b` and `inflow_b`; per station, `station_angle`, `station_moment`, `station_mass` and `station_acc`; per flap, `flap_deflection`; and of the wing, `wing_pos`, `wing_vel`, `wing_acc`, `axes`, `omega_b`, `elevation`, `azimuth` and `distance` with their `_vel` and `_acc`, `heading`, `course`, `turn_rate`, `turn_acc`, `apparent_wind_b`, `angle_of_attack`, `side_slip`, `aero_force_b` and `aero_moment_b`. `Model.fields` lists all.
+Other fields to `evaluate` include, per point, `pos`, `vel`, `wind`, `rho`, `mass`, `force`, of which `aero_force` is the wing's aerodynamic force on it and `drag_force` its own drag with half that of each of its segments, and `acc`; per segment, `tension`, `length` and `rest_length`; per tether, `stretched_length` and `tether_force`; per winch, `winch_force`, `winch_friction` and `holding_torque`; per panel, `alpha`, `le_b`, `te_b` and `inflow_b`; per station, `station_angle`, `station_moment`, the `station_aero_moment` and the `station_tether_moment` that add up to it, the one of the air and the other of all else that loads its points, `station_mass` and `station_acc`; per flap, `flap_deflection`; and of the wing, `wing_pos`, `wing_vel`, `wing_acc`, `axes`, `omega_b`, `elevation`, `azimuth` and `distance` with their `_vel` and `_acc`, `heading`, `course`, `turn_rate`, `turn_acc`, `apparent_wind_b`, `angle_of_attack`, `side_slip`, `aero_force_b` and `aero_moment_b`. `Model.fields` lists all.
 
 The fields `c.*` are further numbers that may change between steps, to which `linearize` takes no derivative and which are not part of `p`: `c.profile_law`, `c.h_ref`, `c.alpha`, `c.z0`, `c.rho_0`, `c.temp_ref` and `c.height_ground` of the air; `c.fixed_pos` of fixed points and `c.anchor`, `c.tube_frac` and `c.tube_offset` of riding ones; `c.has_drag` of segments; `c.tube_rest_length`, `c.tube_shear_coeff`, `c.tube_anchor_a` and `c.tube_anchor_b`; `c.station_leading_edge`, `c.station_chord` and `c.station_spanwise`; `c.flap_axis`, `c.flap_chord_a` and `c.flap_chord_b`; `c.wing_force_scale`, `c.wing_inflow_le_frac` and `c.wing_turned_by_stations`. They are changed through `Model.system`.
 
@@ -101,7 +107,7 @@ The fields `c.*` are further numbers that may change between steps, to which `li
 `model.system.segments["kcu"].unit_stiffness = 5e4` changes the number that the next step reads, in the model's own memory: nothing is built again and nothing is copied. A component is found by its index, from 0 in Python and from 1 in Julia, or by its name, among the `points`, `segments`, `pulleys`, `tethers`, `winches`, `bodies`, `tubes`, `stations` and `flaps`; the `environment` is one, the `wings` are a list, and the `wing` is the first of them. A vector reads as an array over the same memory, so `model.system.points[0].pos[2] += 1` works too, and it keeps the model alive.
 
 - The parameters `p.*` and constants `c.*` above are properties under their names without the prefix and the kind: `p.winch_drum_radius` is `winches[...].drum_radius`. So is the state: `pos` and `vel` of free points, `first_length` and `vel` of pulleys, `length` of tethers, `vel` of winches, `pos`, `vel`, `quat` and `omega_b` of bodies, `twist` and `twist_vel` of turning stations, and the wing's `wake_lag`. A quaternion is to be of unit length.
-- What the model works out from them is read the same way, at the state the flight is at, with the circulation solved there: `tension`, `length` and `wind` of segments; `acc`, `force`, `mass`, `rho` and `wind` of points; `total_mass`, `acc` and loads of bodies; the wing's `elevation`, `heading`, `angle_of_attack`, `aero_force_b` and more. It cannot be set. `property_names` lists all of a kind.
+- What the model works out from them is read the same way, at the state the flight is at, with the circulation solved there: `tension`, `length` and `wind` of segments; `acc`, `force`, `aero_force`, `drag_force`, `mass`, `rho` and `wind` of points; `moment`, `aero_moment` and `tether_moment` of stations; `total_mass`, `acc` and loads of bodies; the wing's `elevation`, `heading`, `angle_of_attack`, `aero_force_b` and more. It cannot be set. `property_names` lists all of a kind.
 - Setting what cannot change is refused with the reason: names and connections, laws and tables, and any number that has no effect on this model, such as the `rest_length` of a tether's segment, which follows the tether's `length`.
 - `step`, `fly` and `start` go by the model's own numbers where no parameters or state are given. A call that is given `p` or `x` goes by those and leaves the model's own alone, but for the constants `c.*`, which it shares. `parameters` returns a copy of the parameters as they now are. Copies of a model have numbers of their own.
 - On a `System` the same properties are the numbers that its next model is built from. What follows from how it is placed is NaN there until it is given: a tube's `rest_length`, a flap's `rest_angle` and a winch's `set_length`. Python refuses to change a system as a whole while arrays over its numbers are in use, Julia to use such arrays afterwards.
@@ -194,6 +200,30 @@ On the V3 kite of `tests/data/v3` (steps of 0.05 s, the logged flight from 2.75 
 
 A worker of the caller does the same where the library is to start no thread: `snapshot_aero` takes the state the flight is at and the model's own numbers, `solve_aero` solves there and may run on another thread while the model steps, and `use_aero` hands its result to the next step.
 
+## How often and how the wing is solved
+
+`run` of a model says when a step solves, whatever `aero_solve` is, and the `solver` block of the settings file gives it its first values:
+
+| `run.` | | default |
+|---|---|---|
+| `aero_interval` | steps from one solve to the next, as `vsm_interval` of SymbolicAWEModels.jl; 0 solves no more, so that the flight goes on in the wake and with the held forces of the last solve | 1 |
+| `aero_keep_last` | a step whose solve fails goes by the last solve that did not, and the flight warns of it once, as `vsm_warn_on_fail`; without, the step fails | off |
+| `min_wind` | mean apparent wind [m/s] from which on a wing has all of its wake; below half of it the wing has none, and no forces where it holds them over a step, and in between a share that rises smoothly | 0.5 |
+
+The first step of a flight always solves. Between solves a step takes the numbers of the last one, also where its parameters are given; with `lagged` or `threaded` the solve for a step that is due one starts a step before it, as with an interval of 1. `refresh` solves at once, whatever the interval. A flight warns of each kind of thing once: in Python as a `FlightWarning` when `step`, `fly` or `simulate` return, in Julia by `@warn`, in C by `symawe_warnings`.
+
+How the circulation is solved is in `VortexSettings`, whose one home on file is the `solver_settings` block of the wing's VortexStepMethod settings, the file that `add_mesh` and `read_project` lay its panels by. `VortexSettings(of=system)` (`VortexSettings(system)` in Julia) gives what that block says, for the model to be built with, and takes any setting given over it:
+
+| `solver_settings` | `VortexSettings` | |
+|---|---|---|
+| `relaxation_factor`, `rtol`, `max_iterations`, `core_radius_fraction` | `relaxation`, `rtol`, `max_iterations`, `core_fraction` | as before |
+| `solver_type`: `LOOP`, `ANDERSON`, `NONLIN` | `loop`: 0, 1, 2 | relaxed fixed-point iteration, the same accelerated, Newton's method |
+| `is_with_artificial_viscosity`, `artificial_viscosity_factor` | `viscosity` | the smoothing along the span past stall of Li, Gaunaa, Pirrung and Lonbaek; 0 for none |
+| `type_initial_gamma_distribution`: `ZEROS`, `ELLIPTIC` | `elliptic_start` | what a solve from no circulation starts from; every other solve starts from the last |
+| `aerodynamic_model_type`: `VSM`, `LLT` | `lifting_line` | the flow at the control points, or at the aerodynamic centres by the trailed vortices alone |
+
+The loops are those of the solver package, one definition for both. The derivatives of a solve, which `linearize`, `find_equilibrium` and a `solved` right-hand side use, are those of the solution whatever the loop, the artificial viscosity included; that is why it is refused for polars over a flap's deflection, where its weights would follow the deflection too. `correct_aoa: true` is refused: a kite's forces turn by the angle of attack at the control points. The artificial damping (`artificial_damping`, `k2`, `k4`) is not read: the solver package dropped it for the artificial viscosity. The other keys of the block stay the solver package's: `stagnation_patience` and the `anderson_*` and `newton_*` numbers, of which the loops here take the library's defaults.
+
 ## Structure file
 
 The structure is a YAML or JSON document as awesIO's `structure_schema.yml` defines it: tables of `headers`, `units` and rows of `data`. `schema/structure_schema.yml` is that file, and `schema/structure_columns.yml` declares the columns that this library reads besides, each with its unit, values and default. The library is built with both and holds every document to them. It refuses one with all that is wrong with it, such as `segments row 1 (tether_1) points names kcu2, which is not there in points`.
@@ -218,6 +248,9 @@ system:
 solver:
   abs_tol: 1.0e-6
   rel_tol: 1.0e-6
+  aero_interval: 1 # steps from one solve of the wing's aerodynamics to the next; 0 for no more
+  aero_keep_last: false # whether a failed solve keeps the last one, with a warning
+  min_wind: 0.5 # apparent wind from which on a wing has all of its wake [m/s]
 initial: # what is left out stays as the structure has it
   l_tethers: [250.0] # length the tethers of each winch are placed at [m]
   elevations: [70.0] # of the kite, seen from its winch or its fixed tether end [deg]
@@ -235,7 +268,7 @@ environment:
   height_gnd: 0.0 # height of the ground station above sea level [m]
 ```
 
-A model starts with these values. Wind, gravity and rest lengths are parameters, and `run` holds `abs_tol`, `rel_tol`, `sample_freq` and `sim_time`, which `start`, `step`, `fly` and `simulate` take where a call gives none.
+A model starts with these values. Wind, gravity and rest lengths are parameters, and `run` holds `abs_tol`, `rel_tol`, `sample_freq`, `sim_time`, `aero_interval`, `aero_keep_last` and `min_wind`, which `start`, `step`, `fly` and `simulate` take where a call gives none.
 
 A key of a KiteUtils.jl settings file that is not among these is refused with where it belongs now. `python scripts/convert_settings.py` makes both files of such a settings file and its structure, and tells what it moved and dropped.
 
@@ -307,7 +340,9 @@ An `.obj` file, with x aft, y along the span and z up unless `mesh` gives a `rot
 
 With `aero_mode: pressure` the force of every panel is spread over the chord. The mesh gives the `surface` of each strut's section: angles `alpha` [rad], the contour nodes `x` and `y` in chords, and the pressure and friction coefficients `cp` and `cf` of each node at each angle. With a list `delta` every number is a list over it. A node loads the point nearest along the chord on each of the two ribs beside its panel, a rib being the points of the station that has the strut's edges. The rest of the panel's force and moment is added so that both are kept. The pattern is held over each step and the forces follow the flow.
 
-`use_live_polars` replaces the tables of such a wing by a NeuralFoil network, whose files both packages carry. At the start of every step, as wherever the model is evaluated, the points of each rib bend its section by how far they have moved off the line between its edges, and polars and pressure are sampled anew for the bent sections. It needs `VortexSettings`. `linearize` leaves the sampled polars and pressure as they are, so it lacks the stiffness that a change of camber gives. A low `p.live_confidence`, or an `alpha` more than 12 degrees from `p.live_alpha`, says that the polars are not to be trusted.
+`use_live_polars` replaces the tables of such a wing by a NeuralFoil network, whose files both packages carry. At the start of every step, as wherever the model is evaluated, the points of each rib bend its section by how far they have moved off the line between its edges, and polars and pressure are sampled anew for the bent sections. It needs `VortexSettings`. `linearize` leaves the sampled polars and pressure as they are, so it lacks the stiffness that a change of camber gives. The `airfoil` block of the wing's VortexStepMethod settings says how they are sampled: at the angles `live_offsets` [deg] about each panel's own, 2 to 9 that ascend from below to above zero and every 3 degrees from -12 to 12 unless given, and with the transition of `n_crit`, `xtr_upper` and `xtr_lower`, which the tables of a `neuralfoil` airfoil take as well.
+
+A flight warns once where `p.live_confidence` of a panel falls below 0.5, which says that its section has left the shapes the network was trained on, and once where `p.live_drift` passes 1, where a panel is solved beyond its last sample and flies that sample's value. The confidence is the network's opinion of the shape, not of its answer, so `check_live_polar` compares the answer: it solves the wing in the model's state and hands the bent section of one panel, the one given or the least trusted, to another solver with its Reynolds number and transition, marched from zero to the panel's angle of attack in steps of a degree, and returns the lift, drag and moment coefficient that the panel flies by next to the solver's, at the nearest angle that one solved. In Julia the solver is XFoil after `using Xfoil`, or a `reference` that is given; in Python the `reference` is given, a function of the section and the angles that returns a row of the three coefficients for each angle and NaN where it has none. In C, `symawe_check_live_polar`, `symawe_live_contour` and `symawe_live_coefficients` give the section and the live polar to compare with.
 
 ## Tubes
 
@@ -384,8 +419,27 @@ for _ in range(100):
     x = model.step(model.steer(x, p, found.steering_moment), 0.01)
 ```
 
-A pose need not have a state that keeps the kite loaded: beyond some elevation a kite at rest overflies its lift and collapses, and the search ends without having `converged`. In a mean inflow below 0.25 m/s a wing has no wake: its panels are loaded by their polars alone, and a wing that holds its forces has none. From 0.5 m/s on it has all of it, as in SymbolicAWEModels.jl, which has none below. Between the two the share of the wake, of the induced velocity and of what a wing holds, rises smoothly from none to all, so that the loads and their derivatives have no jump at either speed. In no flow at all the loads and their derivatives are zero, so a kite hanging in still air is balanced as any other. Near stall one shape in one wind can have several circulations. Each solve of the search follows on from the last, the first from the circulation the model holds. With `branch` the first starts from the circulation of the wing as given, at 5 degrees angle of attack for `attached` and 20 for `stalled`, and so does one more where the search has found balance, from which it goes on to the state it returns, so that this depends little on where the search began. A circulation solved anew from the branch in every state would jump between two solutions near stall, and no search settles on a jump.
+A pose need not have a state that keeps the kite loaded: beyond some elevation a kite at rest overflies its lift and collapses, and the search ends without having `converged`. In a mean inflow below half of `run.min_wind`, which is 0.5 m/s unless the settings say otherwise, a wing has no wake: its panels are loaded by their polars alone, and a wing that holds its forces has none. From `run.min_wind` on it has all of it, as in SymbolicAWEModels.jl, which has none below. Between the two the share of the wake, of the induced velocity and of what a wing holds, rises smoothly from none to all, so that the loads and their derivatives have no jump at either speed. In no flow at all the loads and their derivatives are zero, so a kite hanging in still air is balanced as any other. Near stall one shape in one wind can have several circulations. Each solve of the search follows on from the last, the first from the circulation the model holds. With `branch` the first starts from the circulation of the wing as given, at 5 degrees angle of attack for `attached` and 20 for `stalled`, and so does one more where the search has found balance, from which it goes on to the state it returns, so that this depends little on where the search began. A circulation solved anew from the branch in every state would jump between two solutions near stall, and no search settles on a jump.
 
-`simulate` puts every winch under the torque that holds it plus the one given, for the `sim_time` of `run` where none is. `check_run` refuses numbers that are not finite and masses, inertias, lengths and radii that are not positive, all in one message, and returns what is only suspicious: a negative extra mass or damping, a very small inertia, a drag-carrying line of an odd diameter, no stiffness.
+`simulate` puts every winch under the torque that holds it plus the one given, for the `sim_time` of `run` where none is. `check_run` refuses numbers that are not finite and masses, inertias, lengths and radii that are not positive, all in one message, and returns what is only suspicious: a negative extra mass or damping, a very small inertia, a drag-carrying line of an odd diameter, no stiffness, a rigid wing with panels and no stations. `simulate` runs the same check first: it refuses what `check_run` refuses and warns of what is suspicious. A point that is fixed and on a body is refused where the structure is read. One that rides a tube of springs is not, as it is in SymbolicAWEModels.jl: here it rides the straight line between the tube's ends.
+
+## Keeping a flight
+
+`keep_log` begins a log that the model keeps as it flies, whoever steps it: after every step the time, the state and the fields named, or without names every property that a model works out, the forces, tensions, angles and loads of `model.system`. Each is as it is at the new state with what the step held, the circulation above all, so a log costs one pass over the model's equations per step and no solve. `start` and `simulate` begin a flight at time 0 with an empty log.
+
+```python
+log = model.keep_log("tension", "angle_of_attack")
+model.start(x)
+model.fly(500)
+log.time, log.states, log["tension"]  # (steps,), (steps, states), (steps, segments, 1)
+log.save("flight.json")
+load_log("flight.json")["tension"]
+```
+
+A log file is JSON that holds every number as it is, with the names of the components of each field, written and read by the library, so that neither Python nor Julia needs a package for it and both read the same file. The viewers of KiteUtils.jl read its Arrow `SysLog` only; writing that takes a Julia extension that fills a `SysState` per step from the log's fields, and pyarrow in Python, and is not part of this package.
+
+A step that fails, because no step size meets the tolerances or a solve of the circulation does not converge, leaves the flight where that step began, and the log with the steps before it. `fly` and `simulate` raise `FlightFailed`, which says why and holds the states flown until then.
+
+`save_flight` writes where a flight is: the file of `save_state`, which `load_state` reads too, with the constants, the time, the size of the next step, the tolerances, the wing's circulation, and the solve that a lagged step awaits. A model of the same system that loads it, in another process or on another day, flies on to the last bit as the one that wrote it would have. `simulate` is one flight from its start: the holding torque it filters is its own, and it is not gone on with.
 
 A project file names a system's files relative to itself: `sim_settings` and `structural_geometry`, and `aero_geometry` and `vsm_settings` for its aerodynamic mesh, all of which `read_project` reads. `project_file` finds these and any others.

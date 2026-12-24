@@ -203,7 +203,7 @@ public:
         apply<Point>(kernel_point_load, range(n_points),
                      {{"vel", "vel"}, {"wind", "wind"}, {"rho", "rho"},
                       {"mass", "mass"}}, {},
-                     {{"load", {"force"}}});
+                     {{"load", {"force"}}, {"drag", {"drag_force"}}});
         if (n_wings) add_wing_frames();
         add_flaps();
         add_linearized_fields();
@@ -330,9 +330,9 @@ private:
         if (!wings_where([&](int wing) { return is_live(wing); }).empty())
             for (auto [name, size, count] :
                  {std::tuple("p.live_alpha", 1, n_panels),
-                  std::tuple("p.live_polars", 3 * int(LivePolars::default_offsets().size()),
-                             n_panels),
+                  std::tuple("p.live_polars", 3 * AeroMesh::LiveSampling::MOST, n_panels),
                   std::tuple("p.live_confidence", 1, n_panels),
+                  std::tuple("p.live_drift", 1, int(system.wings.size())),
                   std::tuple("p.live_traction", 8, n_pairs),
                   std::tuple("p.live_pattern", 12, n_panels)})
                 net.add_field(name, size, count, {}, Order::COLUMNS);
@@ -424,7 +424,8 @@ private:
     void add_stations() {
         add_fields(names_of(system.stations),
                    {{"station_angle", 1}, {"station_rate", 1}, {"station_acc", 1},
-                    {"station_moment", 1}, {"station_mass", 1}});
+                    {"station_moment", 1}, {"station_aero_moment", 1},
+                    {"station_tether_moment", 1}, {"station_mass", 1}});
         net.apply(kernel_section_angle, turning.size(), {{"twist", "x.station_twist"}}, {},
                   {{"angle", {{"station_angle", turning}}}});
         net.copy("station_rate", turning, "x.station_twist_vel");
@@ -435,21 +436,34 @@ private:
     }
 
 
-    /// The rate of the turning stations, by the loads on their points.
+    /// The rate of the turning stations, by the loads on their points: of the air and, as their
+    /// tether moment, all others.
     void add_station_rates(const Riders &riders) {
         Indices station = pick(column(system.points, &Point::station), riders.on_section);
         int count = station.size();
-        apply<Station>(kernel_section_moment, station,
-                       {{"force", {"force", riders.on_section}},
-                        {"mass", {"mass", riders.on_section}},
-                        {"quat", {"x.body_quat", pick(column(system.points, &Point::body),
-                                                      riders.on_section)}},
-                        {"angle", {"station_angle", station}}},
-                       {{"anchor", Source("c.anchor", riders.on_section)}},
-                       {{"moment", {{"station_moment", station}}}});
-        Combination masses;
-        for (int k = 0; k < count; k++)
+        Combination masses, loads, air;
+        for (int k = 0; k < count; k++) {
             masses.push_back({riders.on_section[k], station[k], 1});
+            loads.push_back({riders.on_section[k], k, 1});
+            air.push_back({riders.on_section[k], k, -1});
+        }
+        net.add_field("airless_force", 3, count);
+        net.combine("airless_force", "force", loads);
+        net.combine("airless_force", "aero_force", air);
+        for (auto [force, moment] :
+             {std::pair(Source("force", riders.on_section), "station_moment"),
+              std::pair(Source("airless_force"), "station_tether_moment")})
+            apply<Station>(kernel_section_moment, station,
+                           {{"force", force},
+                            {"mass", {"mass", riders.on_section}},
+                            {"quat", {"x.body_quat", pick(column(system.points, &Point::body),
+                                                          riders.on_section)}},
+                            {"angle", {"station_angle", station}}},
+                           {{"anchor", Source("c.anchor", riders.on_section)}},
+                           {{"moment", {{moment, station}}}});
+        Indices all = range(system.stations.size());
+        net.copy("station_aero_moment", all, "station_moment");
+        net.copy("station_aero_moment", all, "station_tether_moment", -1);
         net.combine("station_mass", "mass", masses);
         apply<Station>(kernel_section_twist, turning,
                        {{"angle", {"station_angle", turning}},
@@ -517,12 +531,13 @@ private:
                         {"alpha", {"plate_alpha", stations}}, {"rho", {"rho", point}},
                         {"polar_lines", {"plate_lines", stations}}, {"axes", {"axes", the_wing}},
                         {"drag_corr", {"p.wing_drag_corr", the_wing}}},
-                       {}, {{"force", {{"force", point}}}});
+                       {}, {{"force", {{"force", point}, {"aero_force", point}}}});
     }
 
     void add_points() {
         add_fields(names_of(system.points), {{"pos", 3}, {"vel", 3}, {"wind", 3}, {"rho", 1},
-                                             {"mass", 1}, {"force", 3}, {"deceleration", 3}});
+                                             {"mass", 1}, {"force", 3}, {"aero_force", 3},
+                                             {"drag_force", 3}, {"deceleration", 3}});
         Combination held;
         for (int k = 0; k < n_points; k++)
             if (system.points[k].fixed) held.push_back({k, k, 1});
@@ -683,7 +698,8 @@ private:
         apply<Segment>(kernel, which, inputs, {},
                        {{"tension", {{"tension", which}}},
                         {"spring", {{"force", src}, {"force", dst, -1.0}, {"spring", which}}},
-                        {"end_drag", {{"force", src}, {"force", dst}}},
+                        {"end_drag", {{"force", src}, {"force", dst}, {"drag_force", src},
+                                      {"drag_force", dst}}},
                         {"end_mass", {{"mass", src}, {"mass", dst}}}});
     }
 
@@ -1030,7 +1046,7 @@ private:
             return net.apply(kernel_sampled_polars, panels.size(),
                              {{"alpha", {alpha, panels}}, {"reference", {"p.live_alpha", panels}},
                               {"samples", {"p.live_polars", panels}}},
-                             {{"offsets", LivePolars::default_offsets()}},
+                             {{"offsets", mesh.live.all_offsets()}},
                              {{"polar_lines", {{"polar_lines", panels}}}});
         Tables polars = only_for(panels, n_panels, {mesh.alpha_grid, {mesh.cl, mesh.cd, mesh.cm},
                                                     mesh.deflections});
@@ -1099,7 +1115,7 @@ private:
                                     std::pair("_force_te", &mesh.strut_te)})
             net.apply(kernel_to_world, n_struts,
                       {{"axes", {"axes", the_wing}}, {"force_b", {held + edge, own.struts}}}, {},
-                      {{"force", {{"force", *points}}}});
+                      {{"force", {{"force", *points}, {"aero_force", *points}}}});
     }
 
     /// The loads of the air on the rigid wings that it loads as a whole, by the laws that they
@@ -1340,11 +1356,11 @@ private:
         net.combine("point_force_b", "p.held_traction", to_points);
         net.combine("point_force_b", "residual", residuals);
         net.combine("point_force_b", "couple", couples);
-        Indices columns = loaded_by(wing, true);
+        Indices columns = loaded_by(wing, true), in_world = pick(loaded, columns);
         net.apply(kernel_to_world, columns.size(),
                   {{"axes", {"axes", Indices(columns.size(), wing)}},
                    {"force_b", {"point_force_b", columns}}},
-                  {}, {{"force", {{"force", pick(loaded, columns)}}}});
+                  {}, {{"force", {{"force", in_world}, {"aero_force", in_world}}}});
     }
 
     /// The sum of the forces that the points of a wing's surface take and their moment about

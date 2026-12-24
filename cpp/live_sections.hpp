@@ -14,6 +14,23 @@ using namespace vsm;
 void use_live_polars(KiteSystem &system, const std::string &directory,
                      const std::string &model_size);
 
+/// A panel of a wing on live polars as it flies: its section as it is bent, in chords, the flow
+/// about it, how far the network trusts its polar, and the polar, a row of lift, drag and moment
+/// coefficient for each of the angles `sampled` [rad].
+struct LivePanel {
+    int panel;
+    double alpha; ///< [rad]
+    double reynolds, confidence;
+    AeroMesh::LiveSampling flow;
+    Contour contour;
+    VectorXd sampled;
+    Eigen::MatrixX3d polar;
+
+    /// The coefficients at `alpha` [rad] as the wing flies them: on the lines between the
+    /// samples, and beyond these as at the last.
+    Eigen::RowVector3d coefficients(double alpha) const;
+};
+
 /// The airfoils of a wing's panels, their camber bent as the points of its ribs move off the
 /// line between the ribs' edges.
 class LiveSections {
@@ -29,8 +46,12 @@ public:
     /// What a model takes of the polars last sampled and of the pressure at `alpha` [rad]: the
     /// columns of the wing's panels, or pairs, in each of its parameters `p.live_*`.
     std::vector<std::pair<std::string, MatrixXd>> parameters(const VectorXd &alpha) const;
+    /// The `panel` as it was last bent and sampled, at its angle of `alpha` [rad]; with a
+    /// `panel` of -1 the one whose polar the network trusts least.
+    LivePanel panel(int panel, const VectorXd &alpha) const;
 
 private:
+    std::vector<Contour> bent() const;
     std::vector<VectorXd> offsets_of(const PanelRow &row, const Eigen::Matrix3Xd &pos_b,
                                      std::vector<VectorXd> *fractions = nullptr) const;
 
@@ -40,6 +61,7 @@ private:
     Indices panel_of;               ///< the nearest to each rib
     std::vector<VectorXd> rest_offsets; ///< of each rib's points above its chord, in chords
     std::vector<Contour> rest;          ///< of the panels
+    AeroMesh::LiveSampling flow;
     LivePolars polars;
     VectorXd reynolds, reference; ///< of the panels, the latter the angles last sampled about
     SampledPolars sampled;

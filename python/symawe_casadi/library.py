@@ -11,19 +11,36 @@ class LibraryError(RuntimeError):
     """What the library reports of a call that failed."""
 
 
+class FlightFailed(LibraryError):
+    """A step of a flight failed, for the reason the library gives. `states` holds the states
+    after the steps before it, a row each; the model is where that step began."""
+
+    def __init__(self, message, states):
+        super().__init__(message)
+        self.states = states
+
+
 class VortexSettings(ctypes.Structure):
-    """How a wing's circulation is solved, by relaxed fixed-point iteration.
+    """How a wing's circulation is solved.
 
     `relaxation` is the factor of each update, `rtol` the unrelaxed change to stop at over the
     largest circulation, and `core_fraction` the core radius of a bound vortex over its length.
-    What is not given takes the library's default.
+    `loop` is 0 for relaxed fixed-point iteration, 1 for the same accelerated (Anderson) and 2
+    for Newton's method. `viscosity` is the factor of the artificial viscosity along the span
+    where a panel is past stall, 0 for none. With `elliptic_start` a solve from no circulation
+    starts from an elliptic one, and with `lifting_line` the panels see the flow at their
+    aerodynamic centres, of the trailed vortices alone. What is not given takes the library's
+    default, or with `of` a system what the `solver_settings` of its wing's VortexStepMethod
+    settings say.
     """
 
     _fields_ = [("relaxation", c_double), ("rtol", c_double), ("max_iterations", c_int),
-                ("core_fraction", c_double)]
+                ("core_fraction", c_double), ("loop", c_int), ("viscosity", c_double),
+                ("elliptic_start", c_int), ("lifting_line", c_int)]
 
-    def __init__(self, **given):
-        defaults = library.symawe_default_vortex_settings()
+    def __init__(self, of=None, **given):
+        defaults = (library.symawe_vortex_settings_of(of.handle) if of
+                    else library.symawe_default_vortex_settings())
         super().__init__(*(given.pop(name, getattr(defaults, name))
                            for name, _ in self._fields_))
         if given:
@@ -59,9 +76,28 @@ class Property(ctypes.Structure):
 class RunSettings(ctypes.Structure):
     """How a model is flown, from the settings until it is changed: the bounds `abs_tol` and
     `rel_tol` of the local error of every state, the steps per second `sample_freq` [Hz] and the
-    time `sim_time` [s] of a simulation."""
+    time `sim_time` [s] of a simulation.
 
-    _fields_ = [(name, c_double) for name in ("abs_tol", "rel_tol", "sample_freq", "sim_time")]
+    A step solves what it holds of the wing's aerodynamics where it is the first of its flight
+    or `aero_interval` steps after the last that did, 0 for never again; others go by that last
+    solve. So does, with `aero_keep_last`, a step whose solve fails, with a `FlightWarning` once
+    a flight. From a mean apparent wind of `min_wind` [m/s] on a wing has all of its wake, below
+    half of it none, and no forces where it holds them, and in between a share that rises
+    smoothly."""
+
+    _fields_ = [(name, c_double) for name in ("abs_tol", "rel_tol", "sample_freq", "sim_time",
+                                              "aero_interval", "aero_keep_last", "min_wind")]
+
+
+class FlightWarning(UserWarning):
+    """What a model warns of as it flies, once a flight for each kind of thing."""
+
+
+class LivePanel(ctypes.Structure):
+    _fields_ = [("panel", c_int)]
+    _fields_ += [(name, c_double) for name in
+                 ("alpha", "reynolds", "confidence", "n_crit", "xtr_upper", "xtr_lower")]
+    _fields_ += [("n_nodes", c_int), ("n_samples", c_int)]
 
 
 class SparseMatrix(ctypes.Structure):
@@ -136,6 +172,7 @@ def load():
         "property_name": (c_void_p, c_char_p, c_int),
         "find_property": (c_int, handle, c_char_p, c_int, c_char_p, POINTER(Property)),
         "default_vortex_settings": (VortexSettings,),
+        "vortex_settings_of": (VortexSettings, handle),
         "build_model": (handle, handle, settings),
         "copy_model": (handle, handle),
         "free_model": (None, handle),
@@ -176,6 +213,27 @@ def load():
         "run": (POINTER(RunSettings), handle),
         "start": (c_int, handle, doubles, c_double, c_double, c_int),
         "fly": (c_int, handle, c_int, c_double, doubles, doubles),
+        "warnings": (c_void_p, handle),
+        "check_live_polar": (c_int, handle, c_int, POINTER(LivePanel)),
+        "live_contour": (c_int, handle, doubles, doubles),
+        "live_coefficients": (c_int, handle, doubles, c_int, doubles),
+        "n_stored": (c_int, handle),
+        "steps_flown": (c_long, handle),
+        "flight_time": (c_double, handle),
+        "write_flight": (c_void_p, handle),
+        "read_flight": (c_int, handle, c_char_p),
+        "keep_log": (c_int, handle, POINTER(c_char_p), c_int),
+        "log_of": (handle, handle),
+        "log_n_steps": (c_int, handle),
+        "log_n_fields": (c_int, handle),
+        "log_field_name": (c_char_p, handle, c_int),
+        "log_field_shape": (c_int, handle, c_char_p, *[POINTER(c_int)] * 2),
+        "log_column_name": (c_char_p, handle, c_char_p, c_int),
+        "log_time": (c_int, handle, doubles),
+        "log_read": (c_int, handle, c_char_p, doubles),
+        "write_log": (c_void_p, handle),
+        "read_log": (handle, c_char_p),
+        "free_log": (None, handle),
         "set_aero_solve": (c_int, handle, c_int),
         "aero_solve_of": (c_int, handle),
         "n_solved": (c_int, handle),
@@ -188,8 +246,8 @@ def load():
     for name, (result, *arguments) in signatures.items():
         function = getattr(loaded, f"symawe_{name}")
         function.restype, function.argtypes = result, arguments
-        if name not in ("last_error", "default_vortex_settings") and result is not None \
-                and result is not Statistics:
+        if name not in ("last_error", "flight_time") \
+                and result not in (None, Statistics, VortexSettings):
             function.errcheck = checked
     return loaded
 
