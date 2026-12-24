@@ -236,14 +236,15 @@ columns:
       unit: "-"
       value: {type: boolean, default: false}
     dynamics:
-      description: What the winch follows, its motor's torque or a length set to it.
+      description: >
+        What the winch follows: under `model` the name of its law, `TorqueWinch` its motor's
+        torque, `CascadedLengthWinch` a length set to it, or one of a library loaded with laws;
+        beside it the numbers of that law's own, each by the name the law reads it by.
       unit: "-"
       value:
         type: object
         properties:
-          model:
-            enum: [TorqueWinch, CascadedLengthWinch]
-            default: TorqueWinch
+          model: {$ref: "#/definitions/name", default: TorqueWinch}
           friction_epsilon: {$ref: "#/definitions/non_negative", default: 6}
           v_max:
             description: Speed [m/s] that the length controller asks for at most.
@@ -254,7 +255,7 @@ columns:
           velocity_gain:
             description: Motor torque per error of speed [N*s].
             type: number
-        additionalProperties: false
+        additionalProperties: {$ref: "#/definitions/law_number"}
 
   wings:
     dynamics_type:
@@ -412,11 +413,19 @@ columns:
   tubes:
     model:
       description: >
-        Timoshenko's beam or springs between the ends, each as force laws or as the gradient of
-        a strain energy.
+        The name of the tube's law: `timoshenko`, a beam, or `elastic`, springs between the ends,
+        each as force laws or with `_energy` as the gradient of a strain energy, or one of a
+        library loaded with laws. A law with numbers of its own is a map of its name under
+        `model` and of those numbers, each by the name the law reads it by.
       unit: "-"
       value:
-        enum: [timoshenko, timoshenko_energy, elastic, elastic_energy]
+        anyOf:
+          - {$ref: "#/definitions/name"}
+          - type: object
+            required: [model]
+            properties:
+              model: {$ref: "#/definitions/name"}
+            additionalProperties: {$ref: "#/definitions/law_number"}
         default: timoshenko
     anchor_a:
       description: The tube's end in the frame of its first body.
@@ -485,7 +494,8 @@ columns:
       unit: N*m/rad
       value: {type: number}
 
-# the laws of `materials` beyond the schema's
+# the laws of `materials` beyond the schema's; a line may also name one of a library loaded with
+# laws, whose parameters are the line's `density` and the numbers of that law's own
 laws:
   force_over_strain:
     description: >
@@ -501,6 +511,12 @@ laws:
 
 definitions:
   name: {type: string, minLength: 1}
+  law_number:
+    description: A number of a law's own, or several.
+    anyOf:
+      - {type: number}
+      - type: array
+        items: {type: number}
   name_list:
     type: array
     items: {$ref: "#/definitions/name"}

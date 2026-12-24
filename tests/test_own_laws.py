@@ -1,0 +1,228 @@
+"""Laws of one's own: the library of `examples/own_laws`, built as a user builds it."""
+
+import ctypes
+import fcntl
+import json
+import subprocess
+from pathlib import Path
+
+import numpy as np
+import pytest
+from scipy.integrate import solve_ivp
+from scipy.optimize import brentq
+
+from conftest import at_rest, system_of
+from symawe_casadi import LibraryError, Model, System, load_laws
+from symawe_casadi.library import library
+from symawe_casadi.system import read_text
+from v3_run import logged_state, read_flight, run_file
+
+ROOT = Path(__file__).parents[1]
+V3 = ROOT / "tests" / "data" / "v3"
+G, MASS, LENGTH, STIFFNESS, DAMPING = 9.81, 10.0, 2.0, 2e4, 300.0
+RADIUS, INERTIA, GAIN = 0.1, 0.05, 0.5
+TIGHT = 1e-10
+STIFFENING = dict(density=0.0, stiffness=STIFFNESS, cubic_stiffness=4e7)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def own_laws():
+    """The library of the example, built in `build/own_laws` and loaded."""
+    build = ROOT / "build" / "own_laws"
+    build.mkdir(parents=True, exist_ok=True)
+    with open(build / "lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        for arguments in (["-S", ROOT / "examples" / "own_laws", "-B", build], ["--build", build]):
+            subprocess.run(["cmake", *arguments], check=True, capture_output=True)
+    load_laws(build / "libown_laws.so")
+    return ctypes.CDLL(str(build / "libown_laws.so"))
+
+
+def hung(law, parameters, stretch=1.01, winch=None):
+    """A mass on a line of a `law` without weight or drag, hanging from a `winch` if any."""
+    blocks = {}
+    if winch:
+        blocks = dict(tethers=[dict(name="line", segments=["line"])],
+                      winches=[dict(name="winch", tethers=["line"], winch_point="top",
+                                    drum_radius=RADIUS, inertia_total=INERTIA, **winch)])
+    return system_of(
+        materials=[dict(name="rope", law=law, parameters=parameters)],
+        points=[dict(name="top", fixed=True, pos_ENU=[0, 0, 0]),
+                dict(name="mass", pos_ENU=[0, 0, -stretch * LENGTH], extra_mass=MASS)],
+        segments=[dict(name="line", points=["top", "mass"], rest_length=LENGTH, diameter=0.004,
+                       material="rope", unit_damping=DAMPING, drag_coeff=0.0,
+                       compression_frac=1.0, compression_damping_frac=1.0)],
+        **blocks)
+
+
+def linear(stiffness=STIFFNESS):
+    """The parameters of a linear material of a line of this `stiffness` [N] per strain."""
+    return dict(density=0.0, youngs_modulus=stiffness / (np.pi / 4 * 0.004**2))
+
+
+def flown(system, duration=1.0, steps=20, **parameters):
+    """The states of a system's model after each of some steps, at a tight tolerance."""
+    model = Model(system)
+    model.start(model.state(), TIGHT, TIGHT)
+    return model, model.fly([model.parameters(**parameters)] * steps, duration / steps)
+
+
+def test_a_winch_law_that_is_the_torque_winch_flies_the_same_flight():
+    flights = [flown(hung("linear", linear(), winch=dict(dynamics=dict(model=law))), torque=-5.0)
+               for law in ("TorqueWinch", "PlainTorqueWinch")]
+    (model, built_in), (_, own) = flights
+    assert model.part(built_in[-1], "x.tether_len")[0, 0] > LENGTH + 1.0
+    np.testing.assert_allclose(own, built_in, rtol=1e-9, atol=1e-9)
+
+
+def test_the_v3_kite_flies_the_same_on_a_winch_law_that_is_the_torque_winch():
+    structure = read_text(V3 / "v3_structure.yml").decode()
+    conditions = json.loads(read_text(run_file(V3, "v3_conditions.json")))
+    conditions["winch_brake"] = [False]
+    flight, rates, states = read_flight(V3), [], []
+    for law in ("TorqueWinch", "PlainTorqueWinch"):
+        model = Model(System(structure.replace("model: TorqueWinch", f"model: {law}"),
+                             read_text(V3 / "v3_settings.yml"), json.dumps(conditions)))
+        x, p = logged_state(model, flight, 60), model.parameters(torque=-200.0)
+        rates.append(model.rate(x, p))
+        model.start(x, 1e-8, 1e-8)
+        states.append(model.fly([p] * 4, 0.05))
+    reeled = model.part(states[0][-1] - states[0][0], "x.tether_len")[0, 0]
+    assert abs(reeled) > 1e-3
+    np.testing.assert_allclose(rates[1], rates[0], rtol=1e-12, atol=1e-12 * abs(rates[0]).max())
+    # the circulation is iterated to 1e-6, which lets rounding grow to that
+    np.testing.assert_allclose(states[1], states[0], rtol=1e-5, atol=1e-5)
+
+
+def generator_rates(_, state):
+    """The mass under a winch whose generator brakes: height and speed of the mass, rest length
+    of the line and reel-out speed."""
+    height, speed, rest_length, reel_vel = state
+    ratio, stretched = RADIUS, -height
+    tension = (STIFFNESS * (stretched - rest_length) + DAMPING * (-speed - reel_vel)) / rest_length
+    motor_torque = -GAIN * reel_vel / ratio + ratio * abs(tension)
+    return [speed, tension / MASS - G, reel_vel, ratio * motor_torque / INERTIA]
+
+
+def test_a_winch_law_of_ones_own_flies_as_its_equation_integrated_apart():
+    dynamics = dict(model="GeneratorWinch", generator_gain=GAIN)
+    model, states = flown(hung("linear", linear(), winch=dict(dynamics=dynamics)))
+    apart = solve_ivp(generator_rates, (0, 1.0), [-1.01 * LENGTH, 0, LENGTH, 0], rtol=1e-11,
+                      atol=1e-11, method="Radau").y[:, -1]
+    ours = [model.part(states[-1], field)[0, axis] for field, axis in
+            (("x.pos", 2), ("x.vel", 2), ("x.tether_len", 0), ("x.winch_vel", 0))]
+    assert apart[2] > LENGTH + 0.5
+    np.testing.assert_allclose(ours, apart, rtol=1e-6, atol=1e-7)
+    assert apart[3] == pytest.approx(RADIUS**2 * MASS * G / GAIN, rel=0.05)
+
+
+def test_a_line_law_that_is_the_table_law_flies_the_same_flight():
+    table = dict(density=0.0, strain=[0.0, 0.1], force=[0.0, 0.1 * STIFFNESS])
+    own = dict(density=0.0, stiffness=STIFFNESS)
+    (_, of_table), (_, of_own) = (flown(hung(law, parameters, stretch=0.99))
+                                  for law, parameters in (("force_over_strain", table),
+                                                          ("straight", own)))
+    assert np.ptp(of_table[:, 2]) > 0.01
+    np.testing.assert_allclose(of_own, of_table, rtol=1e-9, atol=1e-10)
+
+
+def stiffening_force(strain):
+    return STIFFENING["stiffness"] * strain + STIFFENING["cubic_stiffness"] * strain**3
+
+
+def stiffening_rates(_, state):
+    height, speed = state
+    tension = stiffening_force(-height / LENGTH - 1) - DAMPING / LENGTH * speed
+    return [speed, tension / MASS - G]
+
+
+def test_a_line_law_of_ones_own_flies_as_its_equation_integrated_apart():
+    model, states = flown(hung("stiffening", STIFFENING, stretch=1.03), duration=0.5)
+    apart = solve_ivp(stiffening_rates, (0, 0.5), [-1.03 * LENGTH, 0], rtol=1e-11, atol=1e-11,
+                      method="Radau").y[:, -1]
+    ours = [model.part(states[-1], "x.pos")[0, 2], model.part(states[-1], "x.vel")[0, 2]]
+    assert abs(ours[0] + 1.03 * LENGTH) > 1e-3
+    np.testing.assert_allclose(ours, apart, rtol=1e-7, atol=1e-8)
+    table = dict(density=0.0, strain=[0.0, 0.1], force=[0.0, 0.1 * STIFFNESS])
+    _, of_table = flown(hung("force_over_strain", table, stretch=1.03), duration=0.5)
+    assert abs(model.part(of_table[-1], "x.pos")[0, 2] - ours[0]) > 1e-4
+
+
+def test_a_mass_hangs_where_a_line_law_of_ones_own_gives_its_weight():
+    model = Model(hung("stiffening", STIFFENING))
+    strain = brentq(lambda strain: stiffening_force(strain) - MASS * G, 0, 0.1)
+    height = model.part(at_rest(model, model.parameters()), "x.pos")[0, 2]
+    assert height == pytest.approx(-LENGTH * (1 + strain), rel=1e-9)
+
+
+def test_a_number_of_a_law_changes_in_place_and_has_its_derivative():
+    system = hung("stiffening", STIFFENING,
+                  winch=dict(dynamics=dict(model="GeneratorWinch", generator_gain=GAIN)))
+    assert system.winches[0].generator_gain == GAIN
+    assert system.segments[0].cubic_stiffness == STIFFENING["cubic_stiffness"]
+    model = Model(system)
+    x = model.state(winch_vel=0.3)
+
+    def acceleration():
+        return model.evaluate(x, None, "d.winch_vel")["d.winch_vel"][0, 0]
+
+    before = acceleration()
+    model.system.winches[0].generator_gain = 2 * GAIN
+    assert acceleration() - before == pytest.approx(-GAIN * 0.3 / INERTIA)
+    by_parameters = model.linearize(x, None)[1]
+    states, parameters = np.arange(model.n_states), np.arange(model.n_parameters)
+    gain = model.part(parameters, "p.winch_generator_gain")[0, 0]
+    cubic = model.part(parameters, "p.cubic_stiffness")[0, 0]
+    assert by_parameters[model.part(states, "x.winch_vel")[0, 0], gain] \
+        == pytest.approx(-0.3 / INERTIA)
+    assert by_parameters[model.part(states, "x.vel")[0, 2], cubic] == pytest.approx(0.01**3 / MASS)
+    np.testing.assert_array_equal(model.rate(x), model.right_hand_side().rate(0, x))
+
+
+def test_a_tube_law_of_ones_own_loads_its_bodies():
+    stiffness, damping, apart, speed = 400.0, 30.0, np.array([0.3, 0.0, 1.2]), 0.5
+    bodies = [dict(name=name, pos_ENU=pos, Q_KA2ENU=[1.0, 0, 0, 0], extra_mass=2.0,
+                   extra_inertia_KA=np.eye(3).tolist())
+              for name, pos in (("low", [0.0, 0.0, 0.0]), ("high", apart.tolist()))]
+    system = system_of(bodies=bodies, tubes=[dict(
+        name="tie", bodies=["low", "high"], EA=1.0, GA=1.0, GJ=1.0, EIy=1.0, EIz=1.0,
+        model=dict(model="tie", tie_stiffness=stiffness, tie_damping=damping))])
+    model = Model(system)
+    x = model.state(body_vel=np.array([[0, 0, 0], [0, 0, speed]]))
+    force = model.evaluate(x, None, "body_force")["body_force"]
+    expected = stiffness * apart + damping * np.array([0, 0, speed])
+    np.testing.assert_allclose(force - force.mean(axis=0), [expected, -expected], rtol=1e-12)
+    assert model.system.tubes[0].tie_stiffness == stiffness
+
+
+@pytest.mark.parametrize("blocks, message", [
+    (dict(law="woven", parameters=dict(density=0.0)),
+     "law is woven, none of the line laws .*force_over_strain.*not loaded"),
+    (dict(law="stiffening", parameters=dict(density=0.0, stiffness=1.0)),
+     "cubic_stiffness is missing"),
+    (dict(law="straight", parameters=dict(density=0.0, stiffness=1.0, cubic_stiffness=2.0)),
+     "cubic_stiffness is no number of the law straight"),
+    (dict(law="linear", parameters=linear(), winch=dict(dynamics=dict(model="GeneratorWinch"))),
+     "generator_gain is missing"),
+    (dict(law="linear", parameters=linear(),
+          winch=dict(dynamics=dict(model="SailWinch", generator_gain=1.0))),
+     "model is SailWinch, none of the winch laws .*TorqueWinch.*GeneratorWinch.*not loaded")])
+def test_a_law_that_no_loaded_library_has_or_whose_numbers_are_not_given_is_refused(
+        blocks, message):
+    with pytest.raises(LibraryError, match=message):
+        hung(**blocks)
+
+
+class Law(ctypes.Structure):
+    _fields_ = [("kind", ctypes.c_char_p), ("name", ctypes.c_char_p), ("kernel", ctypes.c_void_p)]
+
+
+@pytest.mark.parametrize("kind, name, kernel, message", [
+    ("winch", "Line", "straight_line", "cannot be the winch law Line: it has no output acc of 1"),
+    ("winch", "GeneratorWinch", "plain_torque_winch", "there is a winch law GeneratorWinch"),
+    ("sail", "Line", "straight_line", "there are no laws of a sail, only of a winch, line, tube")])
+def test_a_kernel_that_is_no_law_of_its_kind_is_refused(own_laws, kind, name, kernel, message):
+    address = ctypes.addressof(ctypes.c_char.in_dll(own_laws, f"kernel_{kernel}"))
+    laws = (Law * 2)(Law(kind.encode(), name.encode(), address), Law())
+    with pytest.raises(LibraryError, match=message):
+        library.symawe_add_laws(laws)

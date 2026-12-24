@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <set>
 #include <stdexcept>
 
@@ -10,6 +11,7 @@
 #include "compiled_network.hpp"
 #include "elimination.hpp"
 #include "held.hpp"
+#include "laws.hpp"
 #include "lines.h"
 #include "panels.hpp"
 #include "wing.h"
@@ -37,6 +39,26 @@ Indices indices_where(const std::vector<Component> &list, Condition condition) {
     for (size_t k = 0; k < list.size(); k++)
         if (condition(list[k])) found.push_back(k);
     return found;
+}
+
+/// Those of `sources` that are inputs of `kernel`.
+std::map<std::string, Source> read_by(const compiled_kernel &kernel,
+                                      std::map<std::string, Source> sources) {
+    std::erase_if(sources, [&](const auto &source) {
+        return std::none_of(kernel.inputs, kernel.inputs + kernel.n_inputs,
+                            [&](const kernel_quantity &input) { return source.first == input.name; });
+    });
+    return sources;
+}
+
+/// Call `with(kernel, members)` for the kernel of every `kind` of law that some of the components
+/// `which` of `list` follow: `members` are the places of those in `which`.
+template <typename Component, typename With>
+void for_each_law(const std::string &kind, const std::vector<Component> &list,
+                  const Indices &which, With with) {
+    std::map<std::string, Indices> by_law;
+    for (size_t k = 0; k < which.size(); k++) by_law[list[which[k]].law.name].push_back(k);
+    for (const auto &[name, members] : by_law) with(law(kind, name), members);
 }
 
 /// The rows of the output `name` in the `stacked` ones of `kernel`.
@@ -522,34 +544,45 @@ private:
         add_rest_lengths();
         add_fields(names_of(segments), {{"tension", 1}, {"spring", 3}});
         add_segment_wind(column(segments, &Segment::src), column(segments, &Segment::dst));
-        pull(kernel_segment, indices_where(segments, [](const Segment &s) { return !s.law; }));
-        Indices by_law =
-            indices_where(segments, [](const Segment &s) { return s.law.has_value(); });
+        auto has_law = [](const Segment &segment) { return !segment.law.name.empty(); };
+        pull(kernel_segment, indices_where(segments, std::not_fn(has_law)));
+        Indices by_law = indices_where(segments, has_law);
         if (by_law.empty()) return;
         std::vector<std::string> names = pick(names_of(segments), by_law);
-        add_fields(names, {{"strain", 1}, {"force_line", 2}});
+        add_fields(names, {{"strain", 1}, {"force_line", 2}, {"line_force", 1}});
         net.apply(kernel_segment_strain, by_law.size(),
                   {{"pos_src", {"pos", pick(column(segments, &Segment::src), by_law)}},
                    {"pos_dst", {"pos", pick(column(segments, &Segment::dst), by_law)}},
                    {"rest_length", {"rest_length", by_law}}},
                   {}, {{"strain", {"strain"}}});
-        net.look_up("force_line", {"strain"}, force_tables(by_law));
-        pull(kernel_nonlinear_segment, by_law,
-             {{"strain", "strain"}, {"force_line", "force_line"}});
+        if (Tables tables = force_tables(by_law); !tables.grid.empty())
+            net.look_up("force_line", {"strain"}, tables);
+        for_each_law("line", segments, by_law,
+                     [&](const compiled_kernel &kernel, const Indices &members) {
+                         Indices following = pick(by_law, members);
+                         apply<Segment>(kernel, following,
+                                        read_by(kernel,
+                                                {{"strain", {"strain", members}},
+                                                 {"force_line", {"force_line", members}},
+                                                 {"rest_length", {"rest_length", following}}}),
+                                        {}, {{"force", {{"line_force", members}}}});
+                     });
+        pull(kernel_segment_of_law, by_law, {{"force", "line_force"}});
     }
 
-    /// The force laws of the segments `which` over all their strains together.
+    /// The tables of force that the segments `which` have, over all their strains together; no
+    /// force where one has none.
     Tables force_tables(const Indices &which) const {
         std::set<double> strains;
-        for (int k : which) {
-            const std::vector<double> &own = system.segments[k].law->strain;
-            strains.insert(own.begin(), own.end());
-        }
+        for (int k : which)
+            if (const std::optional<ForceLaw> &table = system.segments[k].table)
+                strains.insert(table->strain.begin(), table->strain.end());
         std::vector<double> grid(strains.begin(), strains.end());
-        MatrixXd force(which.size(), grid.size());
+        MatrixXd force = MatrixXd::Zero(which.size(), grid.size());
         for (int row = 0; row < force.rows(); row++)
             for (int k = 0; k < force.cols(); k++)
-                force(row, k) = system.segments[which[row]].law->at(grid[k]);
+                if (const std::optional<ForceLaw> &table = system.segments[which[row]].table)
+                    force(row, k) = table->at(grid[k]);
         return {grid, {force}};
     }
 
@@ -587,7 +620,7 @@ private:
     }
 
     /// Winches, each pulled by the segments of its tethers that end at its point and reeling
-    /// to their mean length.
+    /// their mean length as its law says.
     void add_winches() {
         const std::vector<Winch> &winches = system.winches;
         int n = winches.size();
@@ -607,23 +640,24 @@ private:
             }
         net.combine("winch_pull", "spring", pulls);
         net.combine("winch_length", "x.tether_len", lengths);
-        auto following = [&](WinchModel model) {
-            return indices_where(winches, [&](const Winch &w) { return w.model == model; });
-        };
-        Indices torque = following(WinchModel::TORQUE);
-        Indices cascaded = following(WinchModel::CASCADED_LENGTH);
-        apply<Winch>(kernel_torque_winch, torque,
-                     {{"pull", {"winch_pull", torque}}, {"reel_vel", {"x.winch_vel", torque}},
-                      {"torque", {"p.torque", torque}}},
-                     {}, {{"acc", {{"d.winch_vel", torque}}}});
-        apply<Winch>(kernel_cascaded_length_winch, cascaded,
-                     {{"reel_vel", {"x.winch_vel", cascaded}},
-                      {"length", {"winch_length", cascaded}}},
-                     {}, {{"acc", {{"d.winch_vel", cascaded}}}});
         apply<Winch>(kernel_winch_load, range(n),
                      {{"pull", "winch_pull"}, {"reel_vel", "x.winch_vel"}}, {},
                      {{"force", {"winch_force"}}, {"friction", {"winch_friction"}},
                       {"holding_torque", {"holding_torque"}}});
+        for_each_law("winch", winches, range(n),
+                     [&](const compiled_kernel &kernel, const Indices &which) {
+                         std::map<std::string, Source> given;
+                         for (auto [name, field] :
+                              {std::pair("pull", "winch_pull"), std::pair("force", "winch_force"),
+                               std::pair("reel_vel", "x.winch_vel"),
+                               std::pair("length", "winch_length"), std::pair("torque", "p.torque"),
+                               std::pair("set_length", "p.winch_set_length"),
+                               std::pair("friction", "winch_friction"),
+                               std::pair("holding_torque", "holding_torque")})
+                             given.insert({name, {field, which}});
+                         apply<Winch>(kernel, which, read_by(kernel, given), {},
+                                      {{"acc", {{"d.winch_vel", which}}}});
+                     });
     }
 
     /// The body frame of a wing of points, fitted from them.
@@ -1174,16 +1208,12 @@ private:
         apply<Tube>(on_tube, tube, tube_ends(tube, rates), constants, of(riders.on_tube));
     }
 
+    /// The kernel of the law of a `tube`: of a `timoshenko` one that does not soften, the one
+    /// without softening.
     static const compiled_kernel &tube_kernel(const Tube &tube) {
         bool soft = tube.torsion_law.softening != Softening::NONE
                     || tube.bending_law.softening != Softening::NONE;
-        switch (tube.model) {
-        case TubeModel::TIMOSHENKO: return soft ? kernel_soft_tube : kernel_tube;
-        case TubeModel::TIMOSHENKO_ENERGY: return kernel_energy_tube;
-        case TubeModel::ELASTIC: return kernel_elastic_tube;
-        case TubeModel::ELASTIC_ENERGY: return kernel_elastic_energy_tube;
-        }
-        throw std::invalid_argument("the tube " + tube.name + " is of no known model");
+        return tube.law.name == "timoshenko" && !soft ? kernel_tube : law("tube", tube.law.name);
     }
 
     /// Rate of every body's state: the loads of its tubes and of the points riding it.
@@ -1204,7 +1234,8 @@ private:
         for (size_t k = 0; k < tubes.size(); k++)
             by_kernel[&tube_kernel(tubes[k])].push_back(k);
         for (const auto &[kernel, which] : by_kernel)
-            apply<Tube>(*kernel, which, tube_ends(which), riders.tubes.of(*kernel, which),
+            apply<Tube>(*kernel, which, read_by(*kernel, tube_ends(which)),
+                        riders.tubes.of(*kernel, which),
                         {{"force_a", {{"body_force", pick(body_a, which)}}},
                          {"moment_a", {{"body_moment", pick(body_a, which)}}},
                          {"force_b", {{"body_force", pick(body_b, which)}}},

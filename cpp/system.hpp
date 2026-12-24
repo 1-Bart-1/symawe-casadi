@@ -5,6 +5,7 @@
 #pragma once
 
 #include <Eigen/Geometry>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -86,6 +87,13 @@ struct Point {
     bool free() const { return !fixed && body < 0 && tube < 0; }
 };
 
+/// The equations a component follows, by the name a structure document gives them, and the
+/// numbers that are theirs alone, by the names their kernel reads them by.
+struct LawChoice {
+    std::string name;
+    std::map<std::string, std::vector<double>> numbers = {};
+};
+
 /// Elastic force [N] of a line over its strain, straight between the rising strains and on
 /// beyond them.
 struct ForceLaw {
@@ -109,7 +117,8 @@ struct Segment {
     double cd_tether;    ///< drag coefficient, on the diameter times the length
     std::optional<Vector2d> depower_lengths; ///< rest lengths [m] at 0 and 100 % depower
     Flag has_drag = true;
-    std::optional<ForceLaw> law; ///< instead of the stiffness and what is left of it in slack
+    LawChoice law = {}; ///< of its elastic force, instead of the stiffness; without a name none
+    std::optional<ForceLaw> table; ///< that the law `force_over_strain` reads
 
     double cross_section() const { return 0.25 * M_PI * diameter * diameter; }
 };
@@ -134,10 +143,6 @@ struct Tether {
     double length; ///< initial rest length [m]
 };
 
-/// What a winch follows: its motor torque, or a set length through a position and a velocity
-/// controller, whose motor takes up the tether's force and the friction.
-enum class WinchModel { TORQUE, CASCADED_LENGTH };
-
 /// A drum reeling its tethers together.
 struct Winch {
     std::string name;
@@ -154,7 +159,10 @@ struct Winch {
     Flag speed_controlled = false; ///< keeping its speed whatever pulls
     double torque = 0;       ///< [N m] of its motor
     double set_length = NAN; ///< [m] the length controller keeps, or NaN that of its tethers
-    WinchModel model = WinchModel::TORQUE;
+    /// what it follows: `TorqueWinch` its motor torque, `CascadedLengthWinch` a set length
+    /// through a position and a velocity controller, whose motor takes up the tether's force and
+    /// the friction
+    LawChoice law = {"TorqueWinch"};
     double max_vel = 0;       ///< [m/s] the length controller asks for
     double position_gain = 0; ///< [1/s] of the length controller
     double velocity_gain = 0; ///< [N s] of motor torque per speed error
@@ -308,11 +316,6 @@ struct SofteningLaw {
     }
 };
 
-/// A tube is a two-node Timoshenko element, or six springs along the axes of its first body and
-/// about those of its second at rest. Its loads follow from force laws in small rotations or
-/// from its strain energy at finite ones.
-enum class TubeModel { TIMOSHENKO, TIMOSHENKO_ENERGY, ELASTIC, ELASTIC_ENERGY };
-
 /// An inflated tube joining two bodies, unstrained in the bodies' initial pose.
 ///
 /// The stiffnesses of a Timoshenko tube are EA and GA [N], GJ and EI [N m^2]; those of springs
@@ -321,7 +324,10 @@ struct Tube {
     std::string name;
     std::string part_of; ///< the tube it was split from, if any
     int body_a, body_b;
-    TubeModel model = TubeModel::TIMOSHENKO;
+    /// `timoshenko`, a two-node Timoshenko element, or `elastic`, six springs along the axes of
+    /// its first body and about those of its second at rest; with `_energy` its loads follow
+    /// from its strain energy at finite rotations, else from force laws in small ones
+    LawChoice law = {"timoshenko"};
     double axial_stiffness, shear_stiffness, torsion_stiffness;
     double bending_stiffness_y, bending_stiffness_z;
     double rest_length = NAN; ///< [m], or NaN that of the bodies' initial pose

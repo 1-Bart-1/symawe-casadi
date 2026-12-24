@@ -104,7 +104,7 @@ void split_tubes(KiteSystem &system, int n_parts) {
     std::vector<Tube> elements;
     for (const Tube &tube : system.tubes) {
         const Body a = system.bodies[tube.body_a], b = system.bodies[tube.body_b];
-        if (tube.model == TubeModel::ELASTIC || tube.model == TubeModel::ELASTIC_ENERGY)
+        if (tube.law.name.starts_with("elastic"))
             throw std::invalid_argument("the tube " + tube.name
                                         + " is of springs, which do not split");
         Vector3d start = a.pos + rotated(a.quat, tube.anchor_a);

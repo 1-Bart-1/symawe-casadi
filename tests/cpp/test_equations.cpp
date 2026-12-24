@@ -258,10 +258,12 @@ void check_choices(const KiteSystem &v3) {
         system.points[k].wind = noise(3, k);
         system.points[k].fix_sphere = k % 5 == 0;
     }
-    for (size_t k = 0; k < system.segments.size(); k += 3)
-        system.segments[k].law = {{-1, 0, 0.01, 0.02 + 0.001 * k}, {-1, 0, 200, 900}};
+    for (size_t k = 0; k < system.segments.size(); k += 3) {
+        system.segments[k].law = {"force_over_strain"};
+        system.segments[k].table = {{-1, 0, 0.01, 0.02 + 0.001 * k}, {-1, 0, 200, 900}};
+    }
     for (Winch &winch : system.winches) {
-        winch.model = WinchModel::CASCADED_LENGTH;
+        winch.law = {"CascadedLengthWinch"};
         winch.brake = false;
         winch.max_vel = 5, winch.position_gain = 2, winch.velocity_gain = 30;
     }
@@ -340,16 +342,15 @@ void check_stations(const KiteSystem &v3) {
 
 /// The V3 of tubes with every model of a tube, and soft ones.
 void check_tubes(const KiteSystem &v3) {
-    for (TubeModel model : {TubeModel::TIMOSHENKO, TubeModel::TIMOSHENKO_ENERGY,
-                            TubeModel::ELASTIC, TubeModel::ELASTIC_ENERGY})
+    for (const char *model : {"timoshenko", "timoshenko_energy", "elastic", "elastic_energy"})
         for (Softening softening : {Softening::NONE, Softening::ARCTANGENT,
                                     Softening::EXPONENTIAL, Softening::POWER}) {
             KiteSystem system = v3;
             for (Tube &tube : system.tubes) {
-                tube.model = model;
+                tube.law = {model};
                 tube.torsion_law = tube.bending_law = {softening, 40, 10, 2, 1};
             }
-            check_system("V3 of tubes, model " + std::to_string(int(model)) + ", softening "
+            check_system(std::string("V3 of tubes, model ") + model + ", softening "
                              + std::to_string(int(softening)),
                          system);
         }
