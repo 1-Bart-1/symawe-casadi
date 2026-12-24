@@ -3,9 +3,7 @@
 # them, is packed into such an array with its partials as the directions, one of `Float64`s
 # into an array without any.
 
-include("../deps/library_file.jl")
-
-const library = library_file()
+const library = libvortex_step_method
 
 const UNIFORM_SPACING, COSINE_SPACING, SPLIT_SPACING = Cint.(0:2)
 const WHOLE_RINGS, RINGS_WITHOUT_BOUND, RINGS_WITHOUT_OWN_2D = Cint.(0:2)

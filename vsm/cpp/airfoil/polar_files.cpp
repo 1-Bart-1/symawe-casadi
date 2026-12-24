@@ -101,13 +101,13 @@ struct AngleTable {
 
 AngleTable by_angles(NumberTable table) {
     AngleTable found;
-    found.values.resize(table.values.rows(), 0);
     found.delta = VectorXd::Zero(table.values.rows());
     int n_values = 0;
     MatrixXd values(table.values.rows(), table.values.cols());
     for (int k = 0; k < table.values.cols(); k++) {
         std::string name = table.names[k];
-        std::ranges::transform(name, name.begin(), [](unsigned char c) { return std::tolower(c); });
+        std::ranges::transform(name, name.begin(),
+                               [](unsigned char letter) { return std::tolower(letter); });
         if (name == "alpha") found.alpha = DEGREE * table.values.col(k);
         else if (name == "delta") found.delta = DEGREE * table.values.col(k);
         else found.names.push_back(name), values.col(n_values++) = table.values.col(k);

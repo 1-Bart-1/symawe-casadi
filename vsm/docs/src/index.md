@@ -10,7 +10,7 @@ The package keeps the names of [OpenSourceAWE/VortexStepMethod.jl](https://githu
 
 ## Install
 
-Julia 1.12 or later, and a C++20 compiler to build the library with, which takes a few minutes:
+Julia 1.12 or later on x86_64 or aarch64 Linux; the compiled library comes with the binary package `vortex_step_method_jll`:
 
 ```julia
 using Pkg

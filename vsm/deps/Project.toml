@@ -1,6 +1,6 @@
 [deps]
-CMake_jll = "3f4e10e2-61f2-5801-8945-23b9d642d0e6"
-Libdl = "8f399da3-3557-5675-b5ff-fb832c97cbdb"
-Ninja_jll = "76642167-d241-5cee-8c94-7a494e8cb7b7"
-Pkg = "44cfe95a-1eb2-52ea-b672-e2afdf69b78f"
-SHA = "ea8e919c-243c-51af-8825-aaa63cd721ce"
+BinaryBuilder = "12aac903-9f7c-5d81-afc2-d9565ea332ae"
+
+[compat]
+BinaryBuilder = "=0.6.6"
+julia = "1.12"

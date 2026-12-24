@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
+from convert_settings import convert
 from symawe_casadi import Model, System, VortexSettings
 
 RECORDINGS = Path(__file__).parent / "data" / "agreement"
@@ -22,7 +23,8 @@ def read_recording(name):
 
 def recorded_system(recording, **conditions):
     """The system of a `recording`, in its conditions but for those given."""
-    return System(json.dumps(recording["structure"]), json.dumps(recording["settings"]),
+    settings, structure, _ = convert(recording["settings"], recording["structure"])
+    return System(json.dumps(structure), json.dumps(settings),
                   json.dumps({**recording["conditions"], **conditions}))
 
 

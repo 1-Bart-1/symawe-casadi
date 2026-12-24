@@ -7,6 +7,7 @@ Arrays hold one column per point, segment, panel or other component.
 module SymAWECasADi
 
 using SparseArrays
+using symawe_casadi_jll: libsymawe_casadi
 import CommonSolve: step! # the one of SciML's solvers, so that both can be used together
 
 export System, read_system, read_project, project_file, write_system, component_names,
@@ -20,7 +21,7 @@ export rate!, jacobian!, jacobian_prototype, refresh!, holds_anything
 export snapshot_aero!, solve_aero!, use_aero!
 export check_run, simulate!, save_state, load_state
 
-const library = joinpath(dirname(@__DIR__), "deps", "usr", "lib", "libsymawe_casadi.so")
+const library = libsymawe_casadi
 const networks = joinpath(dirname(@__DIR__), "vsm", "data", "neuralfoil")
 
 last_error() = unsafe_string(@ccall library.symawe_last_error()::Cstring)
@@ -101,8 +102,8 @@ The [`System`](@ref) of the files at these paths, with the aerodynamic mesh of t
 """
 function read_system(structure, settings; conditions=nothing, strict=true,
                      aero_geometry=nothing, vsm_settings=nothing)
-    text = isnothing(conditions) ? nothing : read(conditions, String)
-    system = System(read(structure, String), read(settings, String); conditions=text, strict)
+    conditions = isnothing(conditions) ? nothing : read(conditions, String)
+    system = System(read(structure, String), read(settings, String); conditions, strict)
     isnothing(aero_geometry) && isnothing(vsm_settings) && return system
     return add_mesh!(system; aero_geometry, vsm_settings)
 end
