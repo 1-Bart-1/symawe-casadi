@@ -4,6 +4,7 @@
 
 ### Added
 
+- Recordings of SymbolicAWEModels.jl and tests against them for a wing of plates, rigid wings without aerodynamics, holding their forces and linearized, a line with a law of strain and tubes that soften: `tests/test_agreement.py`.
 - `segment_stretch_stats`: the largest and mean stretch of the segments in tension, a pulley's two as one line. `tube_mass`: the mass of a tube's fabric from its areal density.
 - Tubes of springs: `torsion_law` and `bending_law` as a map of numbers soften the springs about the axes with their angles, and `split_tubes` makes a row of stiffer springs of one.
 - A file that KiteGeometry.jl places a kite from is refused as one that is not placed; `docs/interface.md` says which document is read.
@@ -74,6 +75,9 @@
 
 ### Fixed
 
+- A segment between two points of the stations of a rigid wing bore a spring's force and so turned the stations; it is a part of the wing and bears none, as in SymbolicAWEModels.jl (`c.has_spring`).
+- `angular_damping` in the row of a rigid wing's body was overruled by the wing's default of 150 1/s about the span; the body's own counts.
+- `aero_force_b` and `aero_moment_b` of a wing of plates were zero; they are the plates' loads.
 - A call gives the same bits in every process. Eigen cut its matrix products into blocks by the cache sizes of the core a process started on, so on a processor with performance and efficiency cores `linearize` and `find_equilibrium`, and the solver package's `anderson` loop on a wing of 300 panels, gave one of two results by chance: the V3's speed found flying crosswind differed by 5e-11 m/s, two kites found together by up to 2e-4 m/s. The blocks now have the same fixed sizes on every machine, which changes results in their last digits where the caches were larger.
 - A segment pulls and damps over its rest length, as SymbolicAWEModels.jl now has it, and no longer over its present length.
 - `scripts/convert_settings.py` writes `temp_ref: 0` for KiteUtils.jl settings that give no temperature, which is what KiteUtils.jl flies in; left out, this library's 15 degC made the air 5.2 % thinner and every air load that much smaller.
