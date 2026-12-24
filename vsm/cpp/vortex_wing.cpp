@@ -8,7 +8,7 @@
 
 #include "vortices.h"
 
-namespace symawe {
+namespace vsm {
 namespace {
 
 const std::vector<std::string> GIVEN = {"le", "te", "inflow", "circulation"};
@@ -410,4 +410,4 @@ WingCoefficients coefficients(const VortexWing &wing, const WingFlow &flow, doub
             .moment = moment / (load * read("chord").maxCoeff())};
 }
 
-} // namespace symawe
+} // namespace vsm

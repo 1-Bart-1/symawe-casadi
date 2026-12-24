@@ -16,7 +16,7 @@ pip install git+https://github.com/1-Bart-1/symawe-casadi
 using Pkg; Pkg.add(url="https://github.com/1-Bart-1/symawe-casadi")
 ```
 
-The library is built for the processor it is built on. For one that runs elsewhere, set `SYMAWE_ARCH` to what GCC's `-march` should be, such as `x86-64-v3`: `pip install . -C cmake.define.SYMAWE_ARCH=x86-64-v3` for Python, `ENV["SYMAWE_ARCH"] = "x86-64-v3"; Pkg.build("SymAWECasADi")` for Julia.
+The library is built for the processor it is built on. For one that runs elsewhere, set `VSM_ARCH` to what GCC's `-march` should be, such as `x86-64-v3`: `pip install . -C cmake.define.VSM_ARCH=x86-64-v3` for Python, `ENV["VSM_ARCH"] = "x86-64-v3"; Pkg.build("SymAWECasADi")` for Julia.
 
 ## Use
 
@@ -72,7 +72,7 @@ Each kind of component is one short function of CasADi symbols in `kernels/compo
 
 ## A system of your own
 
-A system that is not a kite runs on the same machinery. Write its kernel in CasADi, compile it with the CMake function `symawe_add_kernels`, and wire it into a `Network` that opens with the state `x.*`, the parameters `p.*` and the state's rates `d.*`. `scripts/kernel_mwe` does this in C++ for a chain of point masses, and `scripts/kernel_mwe/chain.jl` flies the same chain with the same Rodas5P in plain Julia:
+A system that is not a kite runs on the same machinery. Write its kernel in CasADi, compile it with the CMake function `add_compiled_kernels`, and wire it into a `Network` that opens with the state `x.*`, the parameters `p.*` and the state's rates `d.*`. `scripts/kernel_mwe` does this in C++ for a chain of point masses, and `scripts/kernel_mwe/chain.jl` flies the same chain with the same Rodas5P in plain Julia:
 
 ```bash
 cmake -S . -B build -DSYMAWE_TESTS=ON && cmake --build build

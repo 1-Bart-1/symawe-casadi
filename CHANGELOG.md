@@ -10,7 +10,7 @@
 - `Model.linearize`: the sparse derivatives of the state's rate to the state and to the parameters, the response of the wing's circulation included.
 - `VortexSettings`: with it a `Model` solves the wing's circulation itself, by the Vortex-Step-Method, wherever it is evaluated and at the start of every step.
 - `Wing`: the Vortex-Step-Method on a wing alone: circulation, its derivative and the coefficients, in the formulation of VortexStepMethod.jl and the Python VSM 2.3.0.
-- `symawe_add_kernels`: a CMake function that compiles kernels written outside the library, for systems that are not kites; `scripts/kernel_mwe` does so for a chain of point masses.
+- `add_compiled_kernels`: a CMake function that compiles kernels written outside the library, for systems that are not kites; `scripts/kernel_mwe` does so for a chain of point masses.
 - `scripts/profile_v3.py`, `reference/julia/profile_v3.jl`, `scripts/plot_profile.py`: where the CPU time of a V3 step goes on each side.
 
 ### Changed

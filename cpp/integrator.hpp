@@ -10,6 +10,8 @@
 
 namespace symawe {
 
+using namespace vsm;
+
 /// A network laid out to be stepped in time; one serves any number of integrators.
 class SteppingPlan {
 public:

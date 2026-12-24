@@ -13,7 +13,7 @@
 #include "kernel.hpp"
 
 using namespace casadi;
-using namespace symawe;
+using namespace vsm;
 
 namespace {
 

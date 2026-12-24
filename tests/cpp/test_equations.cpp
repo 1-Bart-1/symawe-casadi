@@ -15,6 +15,7 @@
 #include "wiring.hpp"
 
 using namespace symawe;
+using namespace vsm;
 
 namespace {
 

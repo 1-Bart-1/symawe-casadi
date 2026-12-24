@@ -2,7 +2,7 @@
 #include "kernel.hpp"
 #include "vortex.hpp"
 
-namespace symawe {
+namespace vsm {
 namespace {
 
 using namespace vortex;
@@ -179,4 +179,4 @@ const Define leg_force{{
     Derivatives::NEVER_TAKEN}};
 
 } // namespace
-} // namespace symawe
+} // namespace vsm

@@ -8,7 +8,7 @@
 #include <array>
 #include <casadi/casadi.hpp>
 
-namespace symawe::vortex {
+namespace vsm::vortex {
 
 using casadi::SX;
 
@@ -176,4 +176,4 @@ inline SX trailed_force(const SX &rho, const SX &net_circulation, const SX &velo
     return rho * net_circulation * cross(velocity, leg);
 }
 
-} // namespace symawe::vortex
+} // namespace vsm::vortex

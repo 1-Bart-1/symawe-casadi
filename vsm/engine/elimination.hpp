@@ -10,7 +10,7 @@
 
 #include "network.hpp"
 
-namespace symawe {
+namespace vsm {
 
 constexpr int BATCH = 4; ///< products one instruction takes
 
@@ -40,4 +40,4 @@ Program differentiate(const Network &network, const std::vector<std::string> &fr
 /// The stages of `network` that the values of the fields `to` depend on.
 Indices stages_leading_to(const Network &network, const std::vector<std::string> &to);
 
-} // namespace symawe
+} // namespace vsm

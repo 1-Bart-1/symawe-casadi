@@ -9,6 +9,8 @@
 #include "structure.hpp"
 
 namespace symawe {
+
+using namespace vsm;
 namespace {
 
 constexpr double PULLEY_EFFICIENCY = 0.95;

@@ -5,7 +5,7 @@
 #include <new>
 #include <vector>
 
-namespace symawe {
+namespace vsm {
 
 /// Four doubles the compiler keeps in one register.
 typedef double quad __attribute__((vector_size(4 * sizeof(double))));
@@ -35,4 +35,4 @@ struct CacheLineAllocator {
 /// Numbers that start at a cache line.
 using Numbers = std::vector<double, CacheLineAllocator<double>>;
 
-} // namespace symawe
+} // namespace vsm

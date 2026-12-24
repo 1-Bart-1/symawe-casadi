@@ -8,21 +8,17 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(CMAKE_C_VISIBILITY_PRESET hidden)
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
-set(SYMAWE_ARCH native CACHE STRING "Processor to compile for, as the compiler's -march takes it")
+set(VSM_ARCH native CACHE STRING "Processor to compile for, as the compiler's -march takes it")
 
 include(cmake/dependencies.cmake)
-include(cmake/kernels.cmake)
+add_subdirectory(vsm)
 
 add_library(symawe_core STATIC
-  cpp/compiled_network.cpp cpp/document.cpp cpp/elimination.cpp cpp/factorization.cpp
-  cpp/integrator.cpp cpp/model.cpp cpp/network.cpp cpp/read_structure.cpp cpp/sha256.cpp
-  cpp/system.cpp cpp/vortex_wing.cpp cpp/wiring.cpp cpp/write_structure.cpp)
+  cpp/document.cpp cpp/factorization.cpp cpp/integrator.cpp cpp/model.cpp
+  cpp/read_structure.cpp cpp/sha256.cpp cpp/system.cpp cpp/wiring.cpp cpp/write_structure.cpp)
 target_include_directories(symawe_core PUBLIC cpp)
-target_compile_features(symawe_core PUBLIC cxx_std_20 c_std_11)
-target_compile_options(symawe_core PUBLIC -march=${SYMAWE_ARCH} -fopenmp-simd)
-target_link_libraries(symawe_core PUBLIC Eigen3::Eigen PRIVATE ryml::ryml m)
-symawe_add_kernels(symawe_core
-  kernels/lines.cpp kernels/wing.cpp kernels/bodies.cpp kernels/vortices.cpp)
+target_link_libraries(symawe_core PUBLIC vsm_core PRIVATE ryml::ryml)
+add_compiled_kernels(symawe_core kernels/lines.cpp kernels/wing.cpp kernels/bodies.cpp)
 
 add_library(symawe_casadi SHARED cpp/interface.cpp)
 target_include_directories(symawe_casadi PUBLIC include)

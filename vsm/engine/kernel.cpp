@@ -2,7 +2,7 @@
 
 #include <stdexcept>
 
-namespace symawe {
+namespace vsm {
 
 Symbols::Symbols(const std::vector<Quantity> &quantities) {
     for (const Quantity &quantity : quantities)
@@ -50,4 +50,4 @@ KernelFunctions::KernelFunctions(const Kernel &kernel) {
                                 {cse(SX::jacobian(result, inputs))});
 }
 
-} // namespace symawe
+} // namespace vsm

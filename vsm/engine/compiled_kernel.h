@@ -1,7 +1,7 @@
 /* What the generator writes of a kernel: how its numbers are stacked, the sparsity of its
  * Jacobian, and both as compiled functions over KERNEL_LANES instances stored lane by lane. */
-#ifndef SYMAWE_COMPILED_KERNEL_H
-#define SYMAWE_COMPILED_KERNEL_H
+#ifndef COMPILED_KERNEL_H
+#define COMPILED_KERNEL_H
 
 enum { KERNEL_LANES = 8 };
 

@@ -1,21 +1,22 @@
 # Kernels are written in CasADi and compiled when the library is built.
 
-add_library(symawe_kernel_generator OBJECT kernels/generate.cpp kernels/kernel.cpp)
-target_include_directories(symawe_kernel_generator PUBLIC kernels)
-target_link_libraries(symawe_kernel_generator PUBLIC casadi::casadi)
-target_compile_features(symawe_kernel_generator PUBLIC cxx_std_20)
+set(engine ${CMAKE_CURRENT_LIST_DIR}/../engine)
+add_library(kernel_generator OBJECT ${engine}/generate.cpp ${engine}/kernel.cpp)
+target_include_directories(kernel_generator PUBLIC ${engine})
+target_link_libraries(kernel_generator PUBLIC casadi::casadi)
+target_compile_features(kernel_generator PUBLIC cxx_std_20)
 
-# symawe_add_kernels(<target> <file.cpp> ...)
+# add_compiled_kernels(<target> <file.cpp> ...)
 #
 # Compile the kernels that each file defines, with their Jacobians, into <target>, which can
 # then include `<file>.h`.
-function(symawe_add_kernels target)
+function(add_compiled_kernels target)
   set(generated ${CMAKE_CURRENT_BINARY_DIR}/generated)
   file(MAKE_DIRECTORY ${generated})
   foreach(file IN LISTS ARGN)
     cmake_path(GET file STEM name)
     add_executable(generate_${name} ${file})
-    target_link_libraries(generate_${name} PRIVATE symawe_kernel_generator)
+    target_link_libraries(generate_${name} PRIVATE kernel_generator)
     add_custom_command(
       OUTPUT ${generated}/${name}.c ${generated}/${name}.h
       COMMAND generate_${name} ${name}

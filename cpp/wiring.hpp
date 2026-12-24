@@ -6,6 +6,8 @@
 
 namespace symawe {
 
+using namespace vsm;
+
 /// Fields that give the wing's flow to the Vortex-Step-Method, wing body frame.
 inline const std::vector<std::string> SECTION_FIELDS = {"le_b", "te_b", "inflow_b"};
 

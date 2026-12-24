@@ -4,7 +4,7 @@
 #include <cmath>
 #include <stdexcept>
 
-namespace symawe {
+namespace vsm {
 namespace {
 
 constexpr int MAX_SLOTS = 512; ///< numbers one kernel may read, or return
@@ -277,4 +277,4 @@ SparseMatrix Derivative::matrix(const double *pool) const {
     return matrix;
 }
 
-} // namespace symawe
+} // namespace vsm

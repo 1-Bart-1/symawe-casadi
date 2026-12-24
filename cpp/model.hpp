@@ -11,6 +11,8 @@
 
 namespace symawe {
 
+using namespace vsm;
+
 /// The derivatives of the state's rate: d(rate) = by_state dx + by_parameters dp.
 struct Linearization {
     SparseMatrix by_state, by_parameters;

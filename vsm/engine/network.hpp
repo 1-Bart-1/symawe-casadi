@@ -14,7 +14,7 @@
 
 #include "compiled_kernel.h"
 
-namespace symawe {
+namespace vsm {
 
 using Eigen::MatrixXd;
 using Eigen::Vector3d;
@@ -181,4 +181,4 @@ MatrixXd evaluate(const compiled_kernel &kernel, const std::vector<MatrixXd> &in
 /// Rows of the output `name` in the stacked outputs of `kernel`: the first and how many.
 std::pair<int, int> output_rows(const compiled_kernel &kernel, const std::string &name);
 
-} // namespace symawe
+} // namespace vsm

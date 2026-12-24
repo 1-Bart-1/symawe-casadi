@@ -7,7 +7,7 @@
 #include <tuple>
 #include <unordered_map>
 
-namespace symawe {
+namespace vsm {
 namespace {
 
 using Place = std::int64_t;
@@ -382,4 +382,4 @@ Indices stages_leading_to(const Network &network, const std::vector<std::string>
     return leading;
 }
 
-} // namespace symawe
+} // namespace vsm

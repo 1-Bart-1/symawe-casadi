@@ -7,7 +7,7 @@
 #include "network.hpp"
 #include "simd.hpp"
 
-namespace symawe {
+namespace vsm {
 
 using SparseMatrix = Eigen::SparseMatrix<double>;
 
@@ -96,4 +96,4 @@ private:
     Program program;
 };
 
-} // namespace symawe
+} // namespace vsm

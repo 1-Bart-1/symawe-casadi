@@ -4,7 +4,7 @@
 #include <numeric>
 #include <stdexcept>
 
-namespace symawe {
+namespace vsm {
 namespace {
 
 void require(bool holds, const std::string &message) {
@@ -213,4 +213,4 @@ std::pair<int, int> output_rows(const compiled_kernel &kernel, const std::string
                                 + name);
 }
 
-} // namespace symawe
+} // namespace vsm

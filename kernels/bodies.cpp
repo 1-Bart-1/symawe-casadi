@@ -3,6 +3,8 @@
 #include "kernel.hpp"
 
 namespace symawe {
+
+using namespace vsm;
 namespace {
 
 using namespace physics;

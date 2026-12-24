@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-namespace symawe {
+namespace vsm {
 
 using casadi::SX;
 
@@ -49,7 +49,7 @@ struct Kernel {
 /// Every kernel defined so far.
 std::vector<Kernel> &registry();
 
-/// Defines a kernel, which `symawe_add_kernels` then compiles.
+/// Defines a kernel, which `add_compiled_kernels` then compiles.
 struct Define {
     explicit Define(Kernel kernel);
 };
@@ -62,4 +62,4 @@ struct KernelFunctions {
     casadi::Function values, jacobian;
 };
 
-} // namespace symawe
+} // namespace vsm

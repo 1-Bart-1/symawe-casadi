@@ -12,7 +12,7 @@
 
 #include "compiled_network.hpp"
 
-namespace symawe {
+namespace vsm {
 
 using Eigen::Matrix3Xd;
 
@@ -94,4 +94,4 @@ WingCoefficients coefficients(const VortexWing &wing, const WingFlow &flow, doub
                               const Vector3d &reference_point, double area,
                               const Vector3d &spanwise);
 
-} // namespace symawe
+} // namespace vsm
