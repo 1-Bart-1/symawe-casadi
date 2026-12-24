@@ -68,6 +68,8 @@ Gone: `assemble_curved_bound_correction_AIC` and `thin_airfoil_strips` of `VSM.c
 
 With default options the forces are now those of the Python package with both of its corrections off. They change by up to 1 % on straight wings and by 0.6 to 2.8 % on swept wings and the V3 kite, because vortex cores and wakes grow as in the Python package and the angle of attack is taken square to the bound vortex. [Switching from 6.3.1](docs/src/switching.md) has the table and the changes in behaviour.
 
+A `solve!` takes less time than in 6.3.1: 0.3 to 0.6 of it from a cold start and 0.4 to 0.85 with `use_gamma_prev` (20 to 100 panels, default loop), and allocates nothing; `examples/bench_solve.jl` repeats the measurement. The Python package solves the V3 kite of `examples/python/TUDELFT_V3_KITE/benchmark_runtime.py` in 12 ms where 2.3.0 takes 94 ms.
+
 The two corrections are off in Julia and on in Python, as they were: `correct_aoa` and `is_with_attached_trailed_force` switch them.
 
 ## Develop
