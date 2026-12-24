@@ -9,5 +9,5 @@ set(SYMAWE_CASADI ${CMAKE_CURRENT_SOURCE_DIR}/../.. CACHE PATH "A checkout of sy
 include(${SYMAWE_CASADI}/cmake/laws.cmake)
 
 add_library(own_laws SHARED laws.c)
-add_compiled_kernels(own_laws winches.cpp lines.cpp tubes.cpp)
+add_compiled_kernels(own_laws winch_laws.cpp line_laws.cpp tube_laws.cpp aero_laws.cpp)
 target_link_libraries(own_laws PRIVATE symawe_laws)

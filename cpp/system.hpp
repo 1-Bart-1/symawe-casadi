@@ -197,8 +197,9 @@ struct AeroMesh {
 /// How the air loads a wing: not at all; by its panels, their forces following the motion or
 /// held in the wing's frame over each step; by its panels likewise, each force spread over the
 /// chord as the pressure on its surface is; as a whole, by coefficients that follow the flow
-/// linearly over each step; or by a flat plate at each of its stations.
-enum class AeroMode { NONE, CONTINUOUS, DIRECT, PRESSURE, LINEARIZED, PLATE };
+/// linearly over each step; by a flat plate at each of its stations; or as a whole by a law
+/// that its document names.
+enum class AeroMode { NONE, CONTINUOUS, DIRECT, PRESSURE, LINEARIZED, PLATE, LAW };
 
 /// The mean of some points, each with its weight.
 using WeightedPoints = std::vector<std::pair<int, double>>;
@@ -247,6 +248,7 @@ struct Wing {
     WeightedPoints origin, z_from, z_to, y_from, y_to; ///< of a wing of points
     int base_point; ///< point the frame following the wing turns about
     AeroMode aero_mode = AeroMode::CONTINUOUS;
+    LawChoice law = {}; ///< that loads it with `AeroMode::LAW`
     std::optional<AeroMesh> mesh;
     std::vector<std::vector<int>> chords; ///< the points of each station of a wing of points
     std::optional<PlatePolar> plate;
@@ -267,7 +269,8 @@ struct Wing {
     bool flow_curvature = false; ///< whether a pitching section has the moment of a curved flow
 
     bool flies_by_panels() const {
-        return aero_mode != AeroMode::NONE && aero_mode != AeroMode::PLATE;
+        return aero_mode != AeroMode::NONE && aero_mode != AeroMode::PLATE
+               && aero_mode != AeroMode::LAW;
     }
     /// The mesh where the wing flies by its panels, else null.
     const AeroMesh *panels() const {

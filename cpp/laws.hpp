@@ -1,5 +1,6 @@
 /// The equations that a structure document chooses by name: the laws of winches, lines and
-/// tubes, the library's own and those of kernels compiled elsewhere alike.
+/// tubes and of the air on a rigid wing, the library's own and those of kernels compiled
+/// elsewhere alike.
 #pragma once
 
 #include <Eigen/Core>
@@ -21,7 +22,7 @@ struct LawKind {
     std::vector<std::string> held; ///< inputs and constants that are not a law's own
 };
 
-/// The kind `name`: "winch", "line" or "tube".
+/// The kind `name`: "winch", "line", "tube" or "aero".
 const LawKind &law_kind(const std::string &name);
 
 /// Let documents name the law `name` of a `kind`, whose equations are `kernel`. Refused where the
@@ -34,6 +35,9 @@ const compiled_kernel &law(const std::string &kind, const std::string &name);
 /// The inputs of a law's `kernel` that are its own, or its constants where `constant`.
 std::vector<kernel_quantity> own_numbers(const LawKind &kind, const compiled_kernel &kernel,
                                          bool constant);
+
+/// The names of the laws of a `kind`, in the order they were added.
+std::vector<std::string> law_names(const std::string &kind);
 
 /// The names of the numbers of their own that the laws of a `kind` have, in order.
 std::vector<std::string> own_names(const std::string &kind);

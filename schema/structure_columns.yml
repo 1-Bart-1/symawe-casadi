@@ -267,9 +267,19 @@ columns:
     aero_mode:
       description: >
         How the air loads the wing: none, continuous, direct, pressure, linearized or plate, or
-        SymbolicAWEModels.jl's name of it.
+        SymbolicAWEModels.jl's name of it; or, for a rigid wing, the name of an aero law of a
+        library loaded with laws, alone or in a map under `mode` with the numbers of that law's
+        own, each by the name the law reads it by.
       unit: "-"
-      value: {$ref: "#/definitions/name", default: continuous}
+      value:
+        anyOf:
+          - {$ref: "#/definitions/name"}
+          - type: object
+            required: [mode]
+            properties:
+              mode: {$ref: "#/definitions/name"}
+            additionalProperties: {$ref: "#/definitions/law_number"}
+        default: continuous
     origin_idx:
       description: The points, weighted, at the origin of the frame of a wing of points.
       unit: "-"

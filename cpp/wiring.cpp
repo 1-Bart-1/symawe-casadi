@@ -44,10 +44,11 @@ Indices indices_where(const std::vector<Component> &list, Condition condition) {
 /// Those of `sources` that are inputs of `kernel`.
 std::map<std::string, Source> read_by(const compiled_kernel &kernel,
                                       std::map<std::string, Source> sources) {
-    std::erase_if(sources, [&](const auto &source) {
-        return std::none_of(kernel.inputs, kernel.inputs + kernel.n_inputs,
-                            [&](const kernel_quantity &input) { return source.first == input.name; });
-    });
+    auto is_read = [&](const std::string &name) {
+        return std::any_of(kernel.inputs, kernel.inputs + kernel.n_inputs,
+                           [&](const kernel_quantity &input) { return name == input.name; });
+    };
+    std::erase_if(sources, [&](const auto &source) { return !is_read(source.first); });
     return sources;
 }
 
@@ -201,6 +202,7 @@ public:
         add_flaps();
         if (mesh()) add_aerodynamics(*mesh());
         if (flies_by(AeroMode::LINEARIZED)) add_linearized(*riders);
+        if (follows_aero_law()) add_aero_law();
         if (system.wing && system.wing->aero_mode == AeroMode::PLATE) add_plates();
         apply<Point>(kernel_point_rates, free,
                      {{"pos", "x.pos"}, {"vel", "x.vel"}, {"force", {"force", free}},
@@ -222,6 +224,18 @@ private:
     bool lags() const { return mesh() && system.wing->wagner; }
 
     bool flies_by(AeroMode mode) const { return mesh() && system.wing->aero_mode == mode; }
+
+    bool follows_aero_law() const {
+        return system.wing && system.wing->aero_mode == AeroMode::LAW;
+    }
+
+    /// The fields of the force [N] and moment [N m] of the air on a wing that it loads as a
+    /// whole, in the wing's frame.
+    std::optional<std::pair<const char *, const char *>> whole_load() const {
+        if (flies_by(AeroMode::LINEARIZED)) return {{"linear_force_b", "linear_moment_b"}};
+        if (follows_aero_law()) return {{"law_force_b", "law_moment_b"}};
+        return {};
+    }
 
     /// Whether the polars are sampled as the wing flies.
     bool is_live() const { return mesh() && mesh()->network; }
@@ -780,11 +794,14 @@ private:
                      {"omega_b", "omega_b"}, {"omega_rate", "omega_rate"},
                      {"wind", "wing_air"}, {"mid_twist", "mid_twist"}},
                     {}, targets);
+        if (auto whole = whole_load()) {
+            net.copy("aero_force_b", {0}, whole->first);
+            net.copy("aero_moment_b", {0}, whole->second);
+            return;
+        }
         if (!mesh()) return;
         if (flies_by(AeroMode::PRESSURE)) return add_surface_outputs();
-        if (!flies_by(AeroMode::LINEARIZED)) return sum_struts("aero_force_b", "aero_moment_b");
-        net.copy("aero_force_b", {0}, "linear_force_b");
-        net.copy("aero_moment_b", {0}, "linear_moment_b");
+        sum_struts("aero_force_b", "aero_moment_b");
     }
 
     /// The frame following the wing, as each of `count` instances of a kernel reads it.
@@ -961,6 +978,26 @@ private:
         net.copy("wing_inflow", {0}, "wing_air");
         net.copy("wing_inflow", {0}, "p.wing_wind_disturbance");
         net.copy("wing_inflow", {0}, "wing_vel", -1);
+    }
+
+    /// The load of the air on a rigid wing as a whole, by the law that it follows.
+    void add_aero_law() {
+        add_wing_inflow();
+        for (auto [name, size] :
+             {std::pair("wing_inflow_b", 3), std::pair("wing_rho", 1), std::pair("wing_alpha", 1),
+              std::pair("wing_beta", 1), std::pair("law_force_b", 3), std::pair("law_moment_b", 3)})
+            net.add_field(name, size, 1);
+        add_density("wing_rho", 1, "wing_pos");
+        net.apply(kernel_wing_flow, 1,
+                  {{"inflow", "wing_inflow"}, {"axes", "axes"}, {"omega_b", "omega_b"}}, {},
+                  {{"inflow_b", {"wing_inflow_b"}}, {"alpha", {"wing_alpha"}},
+                   {"beta", {"wing_beta"}}});
+        const compiled_kernel &kernel = law("aero", system.wing->law.name);
+        apply<Wing>(kernel, {0},
+                    read_by(kernel, {{"inflow_b", "wing_inflow_b"}, {"rho", "wing_rho"},
+                                     {"omega_b", "omega_b"}, {"axes", "axes"},
+                                     {"alpha", "wing_alpha"}, {"beta", "wing_beta"}}),
+                    {}, {{"force_b", {"law_force_b"}}, {"moment_b", {"law_moment_b"}}});
     }
 
     /// The forces on the struts, summed over them to `force`, and their moment about the wing to
@@ -1224,9 +1261,9 @@ private:
                    {{"body_force", 3}, {"body_moment", 3}, {"carried_mass", 1},
                     {"carried_first", 3}, {"carried_second", 6}, {"carried_apparent_mass", 1},
                     {"body_mass", 1}, {"com_offset", 3}, {"body_inertia", 6}});
-        if (flies_by(AeroMode::LINEARIZED))
-            for (auto [load, field] : {std::pair("linear_force_b", "body_force"),
-                                       std::pair("linear_moment_b", "body_moment")})
+        if (auto whole = whole_load())
+            for (auto [load, field] : {std::pair(whole->first, "body_force"),
+                                       std::pair(whole->second, "body_moment")})
                 net.apply(kernel_to_world, 1, {{"axes", "axes"}, {"force_b", load}}, {},
                           {{"force", {{field, {system.wing->body}}}}});
         Indices body_a = column(tubes, &Tube::body_a), body_b = column(tubes, &Tube::body_b);

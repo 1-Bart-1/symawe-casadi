@@ -130,6 +130,50 @@ const HANGING_LINE = """
         @test_throws "changed as a whole" pos[1]
     end
 
+    @testset "a kite flies on a law of one's own, compiled apart" begin
+        build = mktempdir()
+        example = joinpath(@__DIR__, "..", "examples", "own_laws")
+        run(pipeline(`cmake -S $example -B $build`; stdout=devnull))
+        run(pipeline(`cmake --build $build`; stdout=devnull))
+        load_laws(joinpath(build, "libown_laws.so"))
+        v3_on(dynamics) =
+            System(replace(document("v3_structure.yml"), "model: TorqueWinch" => dynamics),
+                   document("v3_settings.yml");
+                   conditions=unzipped("v3_conditions.json.gz"))
+        function reeling(dynamics)
+            model = Model(v3_on(dynamics))
+            model.system.winches[1].brake = false
+            model.system.winches[1].torque = -200.0
+            return model
+        end
+        built_in, own = reeling("model: TorqueWinch"), reeling("model: PlainTorqueWinch")
+        x = logged_state(own, flight, 61)
+        @test rate(own, x, nothing) ≈ rate(built_in, x, nothing) rtol = 1e-12
+        flights = map((built_in, own)) do model
+            start!(model, x; abstol=1e-8, reltol=1e-8)
+            fly!(model, 4, 0.05)
+        end
+        # the circulation is iterated to 1e-6, which lets rounding grow to that
+        @test flights[2] ≈ flights[1] rtol = 1e-5
+        @test !isapprox(part(own, flights[2][:, end], "x.tether_len"),
+                        part(own, x, "x.tether_len"); atol=1e-3)
+
+        braked = reeling("model: GeneratorWinch, generator_gain: 40.0")
+        winch = braked.system.winches[1]
+        @test winch.generator_gain == 40.0
+        @test :generator_gain in propertynames(winch)
+        moving = state(braked; winch_vel=0.5)
+        acc() = evaluate(braked, moving, nothing, "d.winch_vel")["d.winch_vel"][1]
+        before = acc()
+        winch.generator_gain = 60.0
+        @test acc() - before ≈ -20.0 * 0.5 / winch.inertia
+        gain = only(part(braked, 1:length(parameters(braked)), "p.winch_generator_gain"))
+        speed = only(part(braked, 1:length(moving), "x.winch_vel"))
+        @test linearize(braked, moving, nothing)[2][speed, gain] ≈ -0.5 / winch.inertia
+        @test_throws "generator_gain is missing" v3_on("model: GeneratorWinch")
+        @test_throws "is SailWinch, none of the winch laws" v3_on("model: SailWinch")
+    end
+
     @testset "numbers in use keep their model" begin
         vectors = [Model(v3_system()).system.points[k].pos for k in 2:9]
         expected = [copy(vector) for vector in vectors]

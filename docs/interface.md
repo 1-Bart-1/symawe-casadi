@@ -5,6 +5,7 @@ The C header `include/symawe_casadi.h` is the reference; the Python and Julia pa
 | what | C | Python | Julia |
 |---|---|---|---|
 | read a kite system | `symawe_read_system` | `read_system`, `System` | `read_system`, `System` |
+| let documents name laws of one's own | `symawe_add_laws` | `load_laws` | `load_laws` |
 | read the one a project file names, or another of its files | `symawe_project_file` | `read_project`, `project_file` | `read_project`, `project_file` |
 | give its wing an aerodynamic mesh from files | `symawe_add_mesh`, `symawe_add_project_mesh` | `System.add_mesh`, `read_system`, `read_project` | `add_mesh!`, `read_system`, `read_project` |
 | refine it | `symawe_split_lines`, `symawe_split_tubes` | `System.split_lines`, `split_tubes` | `split_lines!`, `split_tubes!` |
@@ -279,6 +280,32 @@ A row of the table `tubes` joins two `bodies`, from `anchor_a` to `anchor_b` [m]
 | `elastic_energy` | the same springs as the gradient of their energy | the same |
 
 With a `material`, `diameter` and `pressure` a Timoshenko tube takes the rigidities it is not given from Breukels' fits, or from its fabric's `membrane_stiffness` [N/m]. Its `torsion_law` (`linear`, `breukels`) and `bending_law` (`linear`, `breukels`, `saturating`, `comer_levy`) say how it softens as it deforms; either may also be a map of a `softening` (`arctangent`, `exponential`, `power`) with its `limit` [N m] and, for `power`, its `knee`, `exponent` and `knee_slope`.
+
+## Laws of one's own
+
+A winch's `dynamics` name its law under `model`, a line's material names one as its `law`, a tube its `model` and a rigid wing its `aero_mode`. Each name stands for a kernel, the library's own or one compiled elsewhere: write the kernel in CasADi as `kernels/` does, compile it with `add_compiled_kernels` into a shared library of your own, and list it there as `symawe_laws`, by kind and name. `examples/own_laws` is such a library, to copy; it needs a checkout of this repository for `cmake/laws.cmake`, which is all it includes, and CasADi, which CMake finds or downloads, but not the library itself, built or installed.
+
+```bash
+cmake -S examples/own_laws -B build/own_laws && cmake --build build/own_laws
+```
+
+```python
+from symawe_casadi import load_laws
+load_laws("build/own_laws/libown_laws.so")    # Julia: load_laws(path); C: symawe_add_laws(symawe_laws)
+```
+
+A document read afterwards may name these laws, and a model of it flies, linearizes and is balanced on them as on the library's own. One that names a law no loaded library has is refused with the laws there are.
+
+| kind | named by | a model gives the kernel | and takes |
+|---|---|---|---|
+| `winch` | `model` of the winch's `dynamics` | `pull` (3) [N] of its tethers on its point and its size `force`, `reel_vel` [m/s], `length` [m], the mean of its tethers', `torque` [N m] and `set_length` [m] as set, `friction` and `holding_torque` [N m] | `acc` [m/s^2] of reeling out |
+| `line` | `law` of the segment's material | `strain`, `rest_length` [m] | `force` [N], elastic; damping, drag and mass stay the segment's |
+| `aero` | `aero_mode` of a rigid wing, a name or a map with the name under `mode` | `inflow_b` (3) [m/s], the air past the wing in its frame, its angle of attack `alpha` and side slip `beta` [rad], `rho` [kg/m^3], `omega_b` (3) [rad/s], `axes` (9), the rotation from the wing's frame to the world by columns | `force_b` [N] and `moment_b` [N m] about the origin of the wing's body, in its frame; they are the wing's `aero_force_b` and `aero_moment_b` |
+| `tube` | `model` of the tube, a name or a map with the name under `model` | `pos_a`, `vel_a`, `quat_a`, `omega_b_a` and the same of `_b`, the bodies' states; as constants `rest_length`, `axes`, `rest_rot_a`, `rest_rot_b`, `rest_rotation`, `rest_origin_offset` of how it was placed | `force_a`, `force_b` [N] on the bodies and `moment_a`, `moment_b` [N m] about their origins |
+
+A kernel reads only what it declares. An input that is none of these is first a number that its kind of component holds, by the name after the prefix in the table of parameters (`drum_radius`, `inertia`, `brake`; `diameter`, `unit_damping`; `axial_stiffness`, `damping`; `drag_frac`) or the environment's (`g`, `wind_ground`), and else the law's own: the document gives it beside the law's name, in the winch's `dynamics`, the material's `parameters` (with the line's `density`), the tube's `model` or the wing's `aero_mode`, as a number or a list of as many as the kernel declares. The model holds it as `p.winch_<name>`, `p.<name>`, `p.tube_<name>` or `p.wing_<name>` with a column per component, `c.` for a constant of the kernel, so it is a property of the component, changes in place and has its derivative like any other. A number the law needs and the document lacks is refused, and so is one it does not read.
+
+A kernel that lacks an output of its kind, reads a given quantity at another size or is compiled without its Jacobian is refused when it is added, as is a name that another kernel has. The library's own laws are entries of the same list: `TorqueWinch`, `CascadedLengthWinch`, `force_over_strain`, `timoshenko`, `timoshenko_energy`, `elastic`, `elastic_energy`; the aero modes of panels and plates are not laws. A law has no state of its own, and an aero law loads a rigid wing as a whole: a wing of points, and the twist of a rigid wing's stations, have none.
 
 ## Conditions
 

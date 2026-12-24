@@ -135,13 +135,19 @@ const std::map<std::string, bool> WING_DYNAMICS = {{"PARTICLE_DYNAMICS", false},
 const std::map<std::string, bool> TWISTS = {{"STATIC", false}, {"DYNAMIC", true}};
 const char *const FLAP_TYPE = "KINEMATIC"; ///< of a station that is a flap
 
-/// The aero mode `name` names, SymbolicAWEModels.jl's own names for it included.
-AeroMode aero_mode(const Value &name) {
+/// Give a `wing` the aero mode that `mode` names, SymbolicAWEModels.jl's own names for it
+/// included, or the aero law of that name, alone or in a map under `mode` with its numbers.
+void read_aero_mode(const Value &mode, Wing &wing) {
+    Value name = mode.is_map() ? mode["mode"] : mode;
     std::string short_name;
     for (char letter : name.text())
         if (letter != '_') short_name += std::tolower(letter);
     if (size_t at = short_name.find("aero"); at != std::string::npos) short_name.erase(at, 4);
-    return choose(AERO_MODES, name, short_name);
+    std::map<std::string, AeroMode> modes = AERO_MODES;
+    for (const std::string &own : law_names("aero")) modes.insert({own, AeroMode::LAW});
+    wing.aero_mode = choose(modes, name, modes.contains(name.text()) ? name.text() : short_name);
+    wing.law = {};
+    if (wing.aero_mode == AeroMode::LAW) wing.law = chosen_law("aero", name, mode, {"mode"});
 }
 
 /// The natural cubic spline through `values` at the rising `knots`, at every one of `at`.
@@ -613,7 +619,7 @@ private:
         } else {
             read_frame(wing);
         }
-        wing.aero_mode = aero_mode(at("aero_mode"));
+        read_aero_mode(at("aero_mode"), wing);
         wing.drag_corr = at("drag_corr").number();
         wing.force_scale = 1 + at("aero_scale_chord").number();
         wing.aero_z_offset = at("aero_z_offset").number();
@@ -855,12 +861,15 @@ void apply_conditions(KiteSystem &system, const Document &conditions) {
     }
     if (Value mode = conditions["aero_mode"]; mode.given()) {
         if (!system.wing) mode.refuse("is given for a structure without a wing");
-        system.wing->aero_mode = aero_mode(mode);
+        read_aero_mode(mode, *system.wing);
         if (system.wing->aero_mode == AeroMode::PLATE && !system.wing->plate)
             mode.refuse("is plate, which the wing's row must say for its stations to be read so");
     }
     if (system.wing && system.wing->aero_mode == AeroMode::LINEARIZED && system.wing->body < 0)
         throw std::invalid_argument("the aero mode linearized needs a rigid wing");
+    if (system.wing && system.wing->aero_mode == AeroMode::LAW && system.wing->body < 0)
+        throw std::invalid_argument("the aero law " + system.wing->law.name + " loads a wing as "
+                                    "a whole, which needs a rigid wing");
     if (Value unsteady = conditions["unsteady"]; unsteady.given()) {
         if (!system.wing) unsteady.refuse("is given for a structure without a wing");
         read_unsteady(unsteady, *system.wing);

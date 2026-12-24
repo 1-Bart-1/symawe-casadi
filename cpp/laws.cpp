@@ -40,7 +40,12 @@ const std::vector<LawKind> KINDS = {
      {{"rest_length", 1}, {"axes", 9}, {"rest_rot_a", 9}, {"rest_rot_b", 9},
       {"rest_rotation", 9}, {"rest_origin_offset", 3}, {"torsion_law", 5}, {"bending_law", 5}},
      {{"force_a", 3}, {"moment_a", 3}, {"force_b", 3}, {"moment_b", 3}},
-     held_names<Tube>()}};
+     held_names<Tube>()},
+    {"aero",
+     {{"inflow_b", 3}, {"rho", 1}, {"omega_b", 3}, {"axes", 9}, {"alpha", 1}, {"beta", 1}},
+     {},
+     {{"force_b", 3}, {"moment_b", 3}},
+     held_names<Wing>()}};
 
 struct Law {
     std::string kind, name;
@@ -52,6 +57,21 @@ const kernel_quantity *find(const kernel_quantity *quantities, int n, const std:
         std::find_if(quantities, quantities + n,
                      [&](const kernel_quantity &one) { return name == one.name; });
     return found == quantities + n ? nullptr : found;
+}
+
+/// A number of a law's own: an input of its kernel, or a constant.
+struct OwnNumber {
+    std::string name;
+    int size;
+    bool constant;
+};
+
+std::vector<OwnNumber> own_of(const LawKind &kind, const compiled_kernel &kernel) {
+    std::vector<OwnNumber> own;
+    for (bool constant : {false, true})
+        for (const kernel_quantity &one : own_numbers(kind, kernel, constant))
+            own.push_back({one.name, one.size, constant});
+    return own;
 }
 
 /// Refuse a `kernel` that is not a law `name` of a `kind` beside the `others`.
@@ -77,16 +97,14 @@ void require_law(const LawKind &kind, const std::string &name, const compiled_ke
             if (const kernel_quantity *read = find(quantities, n, one.name);
                 read && read->size != one.size)
                 refuse("it reads " + sized(*read) + ", which is " + sized(one));
-    for (bool constant : {false, true})
-        for (const kernel_quantity &own : own_numbers(kind, kernel, constant))
-            for (const Law &other : others)
-                for (bool as_constant : {false, true})
-                    for (const kernel_quantity &theirs :
-                         own_numbers(kind, *other.kernel, as_constant))
-                        if (other.kind == kind.name && std::string(own.name) == theirs.name
-                            && (own.size != theirs.size || constant != as_constant))
-                            refuse("its " + sized(own) + " is another number of the law "
-                                   + other.name);
+    for (const Law &other : others) {
+        if (other.kind != kind.name) continue;
+        for (const OwnNumber &theirs : own_of(kind, *other.kernel))
+            for (const OwnNumber &own : own_of(kind, kernel))
+                if (own.name == theirs.name
+                    && (own.size != theirs.size || own.constant != theirs.constant))
+                    refuse("its " + own.name + " is another number of the law " + other.name);
+    }
 }
 
 struct Registry {
@@ -142,13 +160,23 @@ void add_law(const std::string &kind, const std::string &name, const compiled_ke
     registry().add({kind, name, &kernel});
 }
 
-const compiled_kernel &law(const std::string &kind, const std::string &name) {
+std::vector<std::string> law_names(const std::string &kind) {
     Registry &all = registry();
     std::lock_guard lock(all.guard);
-    if (const Law *found = all.find(kind, name)) return *found->kernel;
-    std::string known;
+    std::vector<std::string> names;
     for (const Law &one : all.laws)
-        if (one.kind == kind) known += (known.empty() ? "" : ", ") + one.name;
+        if (one.kind == kind) names.push_back(one.name);
+    return names;
+}
+
+const compiled_kernel &law(const std::string &kind, const std::string &name) {
+    Registry &all = registry();
+    {
+        std::lock_guard lock(all.guard);
+        if (const Law *found = all.find(kind, name)) return *found->kernel;
+    }
+    std::string known;
+    for (const std::string &one : law_names(kind)) known += (known.empty() ? "" : ", ") + one;
     throw std::invalid_argument(name + ", none of the " + law_kind(kind).name + " laws " + known
                                 + ": the library that has it is not loaded");
 }
@@ -171,11 +199,11 @@ std::vector<std::string> own_names(const std::string &kind) {
     Registry &all = registry();
     std::lock_guard lock(all.guard);
     std::vector<std::string> names;
-    for (const Law &one : all.laws)
-        for (bool constant : {false, true})
-            for (const kernel_quantity &own : own_numbers(law_kind(kind), *one.kernel, constant))
-                if (one.kind == kind && std::ranges::find(names, own.name) == names.end())
-                    names.push_back(own.name);
+    for (const Law &one : all.laws) {
+        if (one.kind != kind) continue;
+        for (const OwnNumber &own : own_of(law_kind(kind), *one.kernel))
+            if (std::ranges::find(names, own.name) == names.end()) names.push_back(own.name);
+    }
     return names;
 }
 

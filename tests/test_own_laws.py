@@ -11,10 +11,11 @@ import pytest
 from scipy.integrate import solve_ivp
 from scipy.optimize import brentq
 
-from conftest import at_rest, system_of
+from conftest import SETTINGS, at_rest, ribbed_mesh, ribbed_wing, system_of
 from symawe_casadi import LibraryError, Model, System, load_laws
 from symawe_casadi.library import library
 from symawe_casadi.system import read_text
+from test_rigid_wing import TURNED, wing_of
 from v3_run import logged_state, read_flight, run_file
 
 ROOT = Path(__file__).parents[1]
@@ -23,6 +24,7 @@ G, MASS, LENGTH, STIFFNESS, DAMPING = 9.81, 10.0, 2.0, 2e4, 300.0
 RADIUS, INERTIA, GAIN = 0.1, 0.05, 0.5
 TIGHT = 1e-10
 STIFFENING = dict(density=0.0, stiffness=STIFFNESS, cubic_stiffness=4e7)
+SLENDER = dict(mode="slender", area=12.0, lift_slope=5.0, drag_coeff=0.1)
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -195,6 +197,40 @@ def test_a_tube_law_of_ones_own_loads_its_bodies():
     assert model.system.tubes[0].tie_stiffness == stiffness
 
 
+def slender_force(inflow, rho, lift_slope=SLENDER["lift_slope"]):
+    """The force of the air on the example's slender wing, in its frame."""
+    speed, across = np.linalg.norm(inflow), np.cross(inflow, [0, 1, 0])
+    lift = lift_slope * np.arctan2(inflow[2], inflow[0]) * across / np.linalg.norm(across)
+    return 0.5 * rho * SLENDER["area"] * speed**2 * (lift + SLENDER["drag_coeff"] * inflow / speed)
+
+
+def test_an_aero_law_of_ones_own_loads_a_rigid_wing_as_a_whole():
+    system = wing_of(wind=(9.0, 2.0, 1.0), aero_mode=SLENDER)
+    velocity = np.array([[1.0, -2.0, 0.5]])
+    for one in (system, System(system.document("slender"), json.dumps(SETTINGS))):
+        model, still = Model(one), Model(wing_of(wind=(9.0, 2.0, 1.0)))
+        fields = ("aero_force_b", "aero_moment_b", "body_force", "wing_air", "wing_rho")
+        out = model.evaluate(model.state(body_vel=velocity), None, *fields)
+        inflow, rho = TURNED.inv().apply(out["wing_air"][0] - velocity[0]), out["wing_rho"][0, 0]
+        force = slender_force(inflow, rho)
+        assert np.linalg.norm(force) > 100.0
+        np.testing.assert_allclose(out["aero_force_b"][0], force, rtol=1e-12)
+        np.testing.assert_array_equal(out["aero_moment_b"], 0.0)
+        unloaded = still.evaluate(still.state(body_vel=velocity), None, "body_force")
+        np.testing.assert_allclose(out["body_force"] - unloaded["body_force"],
+                                   [TURNED.apply(force)], rtol=1e-9)
+    model.system.wing.lift_slope = 2.0
+    out = model.evaluate(model.state(body_vel=velocity), None, "aero_force_b")
+    np.testing.assert_allclose(out["aero_force_b"][0], slender_force(inflow, rho, 2.0), rtol=1e-12)
+
+
+def test_an_aero_law_is_refused_for_a_wing_of_points():
+    with pytest.raises(LibraryError, match="the aero law slender .* needs a rigid wing"):
+        ribbed_wing(TURNED, ribbed_mesh(), aero_mode=SLENDER)
+    with pytest.raises(LibraryError, match="aero_mode mode is gliding, none of .*slender"):
+        wing_of(aero_mode=dict(mode="gliding"))
+
+
 @pytest.mark.parametrize("blocks, message", [
     (dict(law="woven", parameters=dict(density=0.0)),
      "law is woven, none of the line laws .*force_over_strain.*not loaded"),
@@ -220,7 +256,8 @@ class Law(ctypes.Structure):
 @pytest.mark.parametrize("kind, name, kernel, message", [
     ("winch", "Line", "straight_line", "cannot be the winch law Line: it has no output acc of 1"),
     ("winch", "GeneratorWinch", "plain_torque_winch", "there is a winch law GeneratorWinch"),
-    ("sail", "Line", "straight_line", "there are no laws of a sail, only of a winch, line, tube")])
+    ("sail", "Line", "straight_line",
+     "there are no laws of a sail, only of a winch, line, tube, aero")])
 def test_a_kernel_that_is_no_law_of_its_kind_is_refused(own_laws, kind, name, kernel, message):
     address = ctypes.addressof(ctypes.c_char.in_dll(own_laws, f"kernel_{kernel}"))
     laws = (Law * 2)(Law(kind.encode(), name.encode(), address), Law())

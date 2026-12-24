@@ -35,6 +35,17 @@ std::string yaml(const Eigen::MatrixBase<Derived> &vector) {
     return list(numbers);
 }
 
+/// A law as a document names it, in a map under `key` with the numbers of its own.
+std::string yaml(const LawChoice &law, const char *key) {
+    std::string text = std::string("{") + key + ": " + yaml(law.name);
+    for (const auto &[name, numbers] : law.numbers) {
+        std::vector<std::string> each;
+        for (double number : numbers) each.push_back(yaml(number));
+        text += ", " + name + ": " + (each.size() == 1 ? each[0] : list(each));
+    }
+    return text + "}";
+}
+
 const char *const UNSET = "null";
 
 /// The cells of a row by their headers, and the row of the document that has its others.
@@ -207,7 +218,10 @@ private:
             {AeroMode::DIRECT, "direct"},     {AeroMode::PRESSURE, "pressure"},
             {AeroMode::LINEARIZED, "linearized"}, {AeroMode::PLATE, "plate"}};
         Cells cells = moved(table, 0);
-        cells.emplace_back("aero_mode", yaml(MODES.at(system.wing->aero_mode)));
+        const Wing &wing = *system.wing;
+        cells.emplace_back("aero_mode", wing.aero_mode == AeroMode::LAW
+                                            ? yaml(wing.law, "mode")
+                                            : yaml(MODES.at(wing.aero_mode)));
         return {{0, cells}};
     }
 

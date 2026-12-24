@@ -46,9 +46,9 @@ Base.unsafe_convert(::Type{Ptr{Cvoid}}, object::Handle) = object.handle
 """
     load_laws(path)
 
-Let the structure documents read from now on name the laws of the library at `path`, one built
-as `examples/own_laws` is: a winch's under `model` of its `dynamics`, a line's as the `law` of
-its material, a tube's as its `model`.
+Let the structure documents read from now on name the laws of the library at `path`, one
+built as `examples/own_laws` is: a winch's under `model` of its `dynamics`, a line's as the
+`law` of its material, a tube's as its `model`, a rigid wing's as its `aero_mode`.
 """
 function load_laws(path)
     laws = Base.Libc.Libdl.dlsym(Base.Libc.Libdl.dlopen(path), :symawe_laws)

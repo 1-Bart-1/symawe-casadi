@@ -225,8 +225,8 @@ const Rows &rows_of_kind(const std::string &kind) {
 
 /// What a model is built as, which none of its numbers can change.
 const std::set<std::string> STRUCTURE = {
-    "name", "fixed", "body", "tube", "station", "wind_field", "src", "dst", "law", "first",
-    "second", "segments", "tethers", "point", "points", "model", "body_a", "body_b",
+    "name", "fixed", "body", "tube", "station", "wind_field", "src", "dst", "law", "table",
+    "first", "second", "segments", "tethers", "point", "points", "model", "body_a", "body_b",
     "torsion_law", "bending_law", "turns", "aero_mode", "mesh", "chords", "plate", "origin",
     "base_point", "wagner", "flow_curvature", "apparent_mass_share", "depower_lengths",
     "aero_z_offset", "geometry_axes_b", "geometry_pos_b"};
@@ -244,8 +244,7 @@ const Row &row_of(const std::string &kind, const std::string &name) {
     throw std::invalid_argument("the " + kind + " have no " + name + ", only " + all);
 }
 
-/// The kinds of component that follow a law: the kind of that law, and the place of a number of
-/// its own in a component.
+/// The place of the number `name` of the own of the law that a component follows.
 template <typename Component>
 std::function<Place(KiteSystem &, int)> in_law(const std::string &name) {
     return [name](KiteSystem &system, int index) {
@@ -257,6 +256,8 @@ std::function<Place(KiteSystem &, int)> in_law(const std::string &name) {
         return Place{found->second.data(), int(found->second.size())};
     };
 }
+/// A kind of component that follows a law: the kind of that law, the prefix of its fields and
+/// the places of the law's own numbers.
 struct LawFollower {
     const char *law_kind, *prefix;
     std::function<Place(KiteSystem &, int)> (*in_law)(const std::string &);
@@ -264,21 +265,22 @@ struct LawFollower {
 const std::map<std::string, LawFollower> LAW_FOLLOWERS = {
     {"segments", {"line", Parameters<Segment>::PREFIX, in_law<Segment>}},
     {"winches", {"winch", Parameters<Winch>::PREFIX, in_law<Winch>}},
-    {"tubes", {"tube", Parameters<Tube>::PREFIX, in_law<Tube>}}};
+    {"tubes", {"tube", Parameters<Tube>::PREFIX, in_law<Tube>}},
+    {"wing", {"aero", Parameters<Wing>::PREFIX, in_law<Wing>}}};
 
-/// The property `name` of a `kind` of component: one of `table`, or a number of the own of a
-/// law that the kind may follow.
-Row property_row(const std::string &kind, const std::string &name) {
+/// The property `name` of a `kind` of component where it is no row of the table but a number of
+/// the own of a law that the kind may follow.
+std::optional<Row> own_row(const std::string &kind, const std::string &name) {
     const Rows &rows = rows_of_kind(kind);
     auto follower = LAW_FOLLOWERS.find(kind);
     if (std::ranges::find(rows, name, &Row::name) != rows.end() || follower == LAW_FOLLOWERS.end())
-        return row_of(kind, name);
+        return {};
     const auto &[law_kind, prefix, in_law] = follower->second;
     std::vector<std::string> own = own_names(law_kind);
-    if (std::ranges::find(own, name) == own.end()) return row_of(kind, name);
-    return {.name = name,
-            .in_system = in_law(name),
-            .fields = {std::string("p.") + prefix + name, std::string("c.") + prefix + name}};
+    if (std::ranges::find(own, name) == own.end()) return {};
+    return Row{.name = name,
+               .in_system = in_law(name),
+               .fields = {std::string("p.") + prefix + name, std::string("c.") + prefix + name}};
 }
 
 /// A column of a field of a model, or all of them.
@@ -333,7 +335,8 @@ std::vector<std::string> property_names(const std::string &kind) {
 
 Property system_property(KiteSystem &system, const KiteNetwork &network, const std::string &kind,
                          int index, const std::string &name) {
-    Row row = property_row(kind, name);
+    std::optional<Row> own = own_row(kind, name);
+    const Row &row = own ? *own : row_of(kind, name);
     if (!row.in_system)
         throw std::invalid_argument("the " + name + " of the " + kind
                                     + " is only known to a model, which works it out");
@@ -349,7 +352,8 @@ Property system_property(KiteSystem &system, const KiteNetwork &network, const s
 
 Property model_property(Model &model, const std::string &kind, int index,
                         const std::string &name) {
-    Row row = property_row(kind, name);
+    std::optional<Row> own = own_row(kind, name);
+    const Row &row = own ? *own : row_of(kind, name);
     std::vector<Columns> columns = columns_of(model.network(), row, index);
     if (columns.empty())
         throw std::invalid_argument("the model has no " + name + " of the " + kind
