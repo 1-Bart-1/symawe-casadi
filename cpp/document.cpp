@@ -47,6 +47,7 @@ Value Value::operator[](const std::string &key) const {
 }
 
 bool Value::is_list() const { return given() && node.is_seq(); }
+bool Value::is_map() const { return given() && node.is_map(); }
 
 std::vector<Value> Value::items() const {
     if (!is_list()) refuse("must be a list");

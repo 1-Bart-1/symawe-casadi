@@ -1,4 +1,6 @@
 /// The kernels of air, lines, points, pulleys and winches.
+#include <functional>
+
 #include "components.hpp"
 #include "kernel.hpp"
 
@@ -9,88 +11,181 @@ namespace {
 
 using namespace physics;
 
-Kernel atmosphere(const std::string &name, ProfileLaw law) {
-    return {"atmosphere_" + name,
-            {{"pos", 3}},
-            {{"wind_ground", 3}, {"h_ref"}, {"alpha"}, {"z0"}, {"rho_0"}, {"temp_ref"},
-             {"height_ground"}},
+Kernel wind(const std::string &name, ProfileLaw law) {
+    return {"wind_" + name,
+            {{"pos", 3}, {"wind_ground", 3}},
+            {{"h_ref"}, {"alpha"}, {"z0"}},
             [law](const Symbols &q) -> std::vector<Output> {
-                SX z = q["pos"](2);
-                return {{"wind", q["wind_ground"]
-                                     * wind_factor(z, law, q["h_ref"], q["alpha"], q["z0"])},
-                        {"rho", air_density(z, q["rho_0"], q["temp_ref"], q["height_ground"])}};
+                return {{"wind", q["wind_ground"] * wind_factor(q["pos"](2), law, q["h_ref"],
+                                                                q["alpha"], q["z0"])}};
             }};
 }
 
-const Define constant{atmosphere("constant", CONSTANT)};
-const Define exponential{atmosphere("exponential", EXPONENTIAL)};
-const Define logarithmic{atmosphere("logarithmic", LOGARITHMIC)};
-const Define exponential_logarithmic{
-    atmosphere("exponential_logarithmic", EXPONENTIAL_LOGARITHMIC)};
+const Define constant{wind("constant", CONSTANT)};
+const Define exponential{wind("exponential", EXPONENTIAL)};
+const Define logarithmic{wind("logarithmic", LOGARITHMIC)};
+const Define exponential_logarithmic{wind("exponential_logarithmic", EXPONENTIAL_LOGARITHMIC)};
+
+const Define density{{
+    "air_density",
+    {{"pos", 3}},
+    {{"rho_0"}, {"temp_ref"}, {"height_ground"}},
+    [](const Symbols &q) -> std::vector<Output> {
+        return {{"rho", air_density(q["pos"](2), q["rho_0"], q["temp_ref"],
+                                    q["height_ground"])}};
+    }}};
+
+/// What a segment pulls and weighs, `tension` being its own of the length and extension rate.
+std::vector<Output> segment_loads(
+    const Symbols &q, const std::function<SX(const SX &length, const SX &rate)> &tension_of) {
+    SX delta = q["pos_dst"] - q["pos_src"], length = smooth_norm(delta);
+    SX along = delta / length;
+    SX tension = tension_of(length,
+                            dot(q["vel_dst"] - q["vel_src"], along) - q["rest_rate"]);
+    SX rho = air_density(0.5 * (q["pos_src"](2) + q["pos_dst"](2)), q["rho_0"], q["temp_ref"],
+                         q["height_ground"]);
+    SX apparent_wind = q["wind"] - 0.5 * (q["vel_src"] + q["vel_dst"]);
+    SX drag = segment_drag(length, along, apparent_wind, rho, q["has_drag"] * q["cd_tether"],
+                           q["diameter"]);
+    SX mass = rope_mass(q["rest_length"], q["density"], q["diameter"]);
+    return {{"tension", tension},
+            {"spring", tension * along},
+            {"end_drag", 0.5 * drag},
+            {"end_mass", 0.5 * mass}};
+}
+
+std::vector<Quantity> segment_inputs(std::initializer_list<Quantity> of_its_law) {
+    std::vector<Quantity> inputs = {{"pos_src", 3}, {"pos_dst", 3}, {"vel_src", 3},
+                                    {"vel_dst", 3}, {"wind", 3},    {"rest_length"},
+                                    {"rest_rate"},  {"diameter"},   {"density"},
+                                    {"cd_tether"},  {"unit_damping"}};
+    inputs.insert(inputs.end(), of_its_law);
+    return inputs;
+}
+const std::vector<Quantity> SEGMENT_CONSTANTS = {
+    {"has_drag"}, {"rho_0"}, {"temp_ref"}, {"height_ground"}};
 
 const Define segment{{
     "segment",
-    {{"pos_src", 3}, {"pos_dst", 3}, {"vel_src", 3}, {"vel_dst", 3}, {"wind_src", 3},
-     {"wind_dst", 3}, {"rest_length"}, {"rest_rate"}},
-    {{"unit_stiffness"}, {"unit_damping"}, {"compression_frac"}, {"compression_damping_frac"},
-     {"diameter"}, {"drag_coeff"}, {"density"}, {"rho_0"}, {"temp_ref"}, {"height_ground"}},
+    segment_inputs({{"unit_stiffness"}, {"compression_frac"}, {"compression_damping_frac"}}),
+    SEGMENT_CONSTANTS, [](const Symbols &q) {
+        return segment_loads(q, [&](const SX &length, const SX &rate) {
+            return segment_tension(length, q["rest_length"], rate, q["unit_stiffness"],
+                                   q["unit_damping"], q["compression_frac"],
+                                   q["compression_damping_frac"]);
+        });
+    }}};
+
+const Define segment_strain{{
+    "segment_strain", {{"pos_src", 3}, {"pos_dst", 3}, {"rest_length"}}, {},
     [](const Symbols &q) -> std::vector<Output> {
-        SX delta = q["pos_dst"] - q["pos_src"], length = smooth_norm(delta);
-        SX along = delta / length;
-        SX extension_rate = dot(q["vel_dst"] - q["vel_src"], along) - q["rest_rate"];
-        SX tension = segment_tension(length, q["rest_length"], extension_rate,
-                                     q["unit_stiffness"], q["unit_damping"],
-                                     q["compression_frac"], q["compression_damping_frac"]);
-        SX rho = air_density(0.5 * (q["pos_src"](2) + q["pos_dst"](2)), q["rho_0"],
-                             q["temp_ref"], q["height_ground"]);
-        SX apparent_wind = 0.5 * (q["wind_src"] + q["wind_dst"])
-                           - 0.5 * (q["vel_src"] + q["vel_dst"]);
-        SX drag = segment_drag(length, along, apparent_wind, rho, q["drag_coeff"],
-                               q["diameter"]);
-        SX mass = q["rest_length"] * q["density"] * casadi::pi * sq(q["diameter"] / 2);
-        return {{"tension", tension},
-                {"spring", tension * along},
-                {"end_drag", 0.5 * drag},
-                {"end_mass", 0.5 * mass}};
+        return {{"strain", smooth_norm(q["pos_dst"] - q["pos_src"]) / q["rest_length"] - 1}};
+    }}};
+
+/// A segment whose elastic force is read from a table over its strain, slack included.
+const Define nonlinear_segment{{
+    "nonlinear_segment", segment_inputs({{"strain"}, {"force_line", 2}}), SEGMENT_CONSTANTS,
+    [](const Symbols &q) {
+        return segment_loads(q, [&](const SX &, const SX &rate) {
+            SX force = q["force_line"](0) + q["force_line"](1) * q["strain"];
+            return nonlinear_tension(force, q["rest_length"], rate, q["unit_damping"]);
+        });
+    }}};
+
+const Define segment_length{{
+    "segment_length", {{"pos_src", 3}, {"pos_dst", 3}}, {},
+    [](const Symbols &q) -> std::vector<Output> {
+        return {{"length", smooth_norm(q["pos_dst"] - q["pos_src"])}};
     }}};
 
 const Define point_load{{
     "point_load",
-    {{"vel", 3}, {"wind", 3}, {"rho"}, {"mass"}},
-    {{"drag_coeff"}, {"area"}, {"g"}},
-    [](const Symbols &q) -> std::vector<Output> {
-        SX drag = point_drag(q["wind"] - q["vel"], q["rho"], q["drag_coeff"], q["area"]);
-        return {{"load", drag - vertcat(0, 0, q["mass"] * q["g"])}};
-    }}};
-
-const Define point_acceleration{{
-    "point_acceleration",
-    {{"force", 3}, {"mass"}, {"deceleration", 3}},
+    {{"vel", 3}, {"wind", 3}, {"rho"}, {"mass"}, {"drag_coeff"}, {"area"},
+     {"external_force", 3}, {"g"}},
     {},
     [](const Symbols &q) -> std::vector<Output> {
-        return {{"acc", q["force"] / q["mass"] - q["deceleration"]}};
+        SX drag = point_drag(q["wind"] - q["vel"], q["rho"], q["drag_coeff"], q["area"]);
+        return {{"load", drag + q["external_force"] - vertcat(0, 0, q["mass"] * q["g"])}};
+    }}};
+
+const Define point_rates{{
+    "point_rates",
+    {{"pos", 3}, {"vel", 3}, {"force", 3}, {"mass"}, {"deceleration", 3}, {"apparent_mass"},
+     {"damping_w", 3}, {"fix_static"}, {"fix_sphere"}},
+    {},
+    [](const Symbols &q) -> std::vector<Output> {
+        Confinement confined{q["fix_static"], q["fix_sphere"], unit(q["pos"])};
+        SX acc = q["force"] / (q["mass"] + q["apparent_mass"]) - q["deceleration"]
+                 - q["damping_w"] * q["vel"];
+        return {{"vel", confined.of_motion(q["vel"])}, {"acc", confined.of_motion(acc)}};
+    }}};
+
+/// The speed of a rope or drum behind its brake.
+const Define brake{{
+    "brake", {{"speed"}, {"brake"}}, {},
+    [](const Symbols &q) -> std::vector<Output> {
+        return {{"speed", if_else(is_set(q["brake"]), 0, q["speed"])}};
     }}};
 
 const Define pulley{{
     "pulley",
-    {{"tension_1"}, {"tension_2"}, {"pulley_vel"}},
-    {{"rope_mass"}, {"efficiency"}, {"damping"}, {"friction_epsilon"}},
+    {{"tension_1"}, {"tension_2"}, {"pulley_vel"}, {"length"}, {"density"}, {"diameter"},
+     {"efficiency"}, {"damping"}, {"friction_epsilon"}, {"brake"}},
+    {},
     [](const Symbols &q) -> std::vector<Output> {
-        return {{"acc", pulley_acceleration(q["tension_1"], q["tension_2"], q["pulley_vel"],
-                                            q["rope_mass"], q["efficiency"], q["damping"],
-                                            q["friction_epsilon"])}};
+        SX acc = pulley_acceleration(q["tension_1"], q["tension_2"], q["pulley_vel"],
+                                     rope_mass(q["length"], q["density"], q["diameter"]),
+                                     q["efficiency"], q["damping"], q["friction_epsilon"]);
+        return {{"acc", if_else(is_set(q["brake"]), 0, acc)}};
     }}};
 
-const Define winch{{
-    "winch",
-    {{"pull", 3}, {"reel_vel"}, {"torque"}},
-    {{"drum_radius"}, {"gear_ratio"}, {"inertia"}, {"coulomb_friction"}, {"viscous_friction"},
-     {"friction_epsilon"}},
+std::vector<Quantity> with_drive(std::vector<Quantity> inputs) {
+    for (const char *name : {"drum_radius", "gear_ratio", "inertia", "coulomb_friction",
+                             "viscous_friction", "friction_epsilon", "brake",
+                             "speed_controlled"})
+        inputs.push_back({name});
+    return inputs;
+}
+
+Drive drive_of(const Symbols &q) {
+    return {q["drum_radius"], q["gear_ratio"], q["inertia"], q["coulomb_friction"],
+            q["viscous_friction"], q["friction_epsilon"]};
+}
+
+/// The acceleration under the motor's `torque` beyond the holding one, unless the winch is
+/// braked or keeps its speed.
+SX reeling(const Symbols &q, const SX &torque) {
+    return if_else(is_set(q["brake"]) || is_set(q["speed_controlled"]), 0,
+                   drive_of(q).acceleration(torque));
+}
+
+const Define torque_winch{{
+    "torque_winch", with_drive({{"pull", 3}, {"reel_vel"}, {"torque"}}), {},
     [](const Symbols &q) -> std::vector<Output> {
-        return {{"acc", winch_acceleration(smooth_norm(q["pull"]), q["reel_vel"], q["torque"],
-                                           q["drum_radius"], q["gear_ratio"], q["inertia"],
-                                           q["coulomb_friction"], q["viscous_friction"],
-                                           q["friction_epsilon"])}};
+        SX holding = drive_of(q).holding_torque(smooth_norm(q["pull"]), q["reel_vel"]);
+        return {{"acc", reeling(q, q["torque"] - holding)}};
+    }}};
+
+const Define cascaded_length_winch{{
+    "cascaded_length_winch",
+    with_drive({{"reel_vel"}, {"length"}, {"set_length"}, {"max_vel"}, {"position_gain"},
+                {"velocity_gain"}}),
+    {},
+    [](const Symbols &q) -> std::vector<Output> {
+        return {{"acc", reeling(q, length_control(q["length"], q["reel_vel"], q["set_length"],
+                                                  q["max_vel"], q["position_gain"],
+                                                  q["velocity_gain"]))}};
+    }}};
+
+/// What a winch feels: the force [N] of its tethers, its friction [N m] at the motor and the
+/// motor torque [N m] that holds its speed.
+const Define winch_load{{
+    "winch_load", with_drive({{"pull", 3}, {"reel_vel"}}), {},
+    [](const Symbols &q) -> std::vector<Output> {
+        SX force = smooth_norm(q["pull"]);
+        return {{"force", force},
+                {"friction", drive_of(q).friction(q["reel_vel"])},
+                {"holding_torque", drive_of(q).holding_torque(force, q["reel_vel"])}};
     }}};
 
 } // namespace

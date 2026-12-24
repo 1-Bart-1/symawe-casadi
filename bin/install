@@ -1,0 +1,38 @@
+#!/bin/bash -eu
+
+usage="Usage: ./bin/install [options]
+Install the packages of the tracked Manifest-v<version>.toml.default and build the library.
+  -y, --yes      ask nothing
+  --update       update the packages instead, leaving the tracked manifest alone
+  +1.12, +1.13   the Julia to install for, else the one on the path
+  -h, --help     print this"
+
+update=false channel=""
+for argument in "$@"; do
+    case "$argument" in
+        -y|--yes) ;;
+        --update) update=true ;;
+        +*) channel="$argument" ;;
+        -h|--help) echo "$usage"; exit 0 ;;
+        *) echo "$usage" >&2; exit 1 ;;
+    esac
+done
+
+cd "$(dirname "$0")/.."
+export JULIA_PKG_SERVER_REGISTRY_PREFERENCE=eager
+julia=(julia)
+[[ -n $channel ]] && julia+=("$channel")
+version=$("${julia[@]}" --startup-file=no -e 'print("v", VERSION.major, ".", VERSION.minor)')
+manifest="Manifest-$version.toml"
+
+if [[ $update == true ]]; then
+    touch "$manifest"
+    "${julia[@]}" --project=. -e 'using Pkg; Pkg.update()'
+    exit
+fi
+if [[ ! -f $manifest.default ]]; then
+    echo "Julia ${version#v} is not supported: there is no $manifest.default" >&2
+    exit 1
+fi
+cp "$manifest.default" "$manifest"
+"${julia[@]}" --project=. -e 'using Pkg; Pkg.instantiate(); Pkg.build(verbose=true); Pkg.precompile()'

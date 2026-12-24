@@ -103,7 +103,6 @@ The Julia flight, structure documents and kernel-backend tables come from the sc
 - `reference/julia/fly_v3.jl` and `scripts/fly_v3.py`: the V3 kite flown on both sides on the same manoeuvre. `reference/julia/beam_structure.jl` writes the placed V3 beam kite.
 - `scripts/profile_v3.py` and `reference/julia/profile_v3.jl`: the CPU time of a V3 step split by what it is spent on, on both sides. `scripts/plot_profile.py` draws them. `scripts/timing_table.py` prints both sides' times as one table.
 - `scripts/trim_v3_wing.py`: the V3 wing trimmed with the VSM inside the Newton solve, against a trim on frozen aerodynamics.
-- `reference/python/vsm_reference.py`: the Python VSM's answer on the V3 wing, held by `tests/test_wing.py`.
 - `scripts/count_lines.py`: lines of code here and in SymbolicAWEModels.jl for the same features.
 - `docs/awetrim_shared_core.md`: what a core shared with AWETrim would look like.
 

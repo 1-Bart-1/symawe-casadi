@@ -4,7 +4,7 @@
 /// frame (east, north, up) [m].
 #pragma once
 
-#include <Eigen/Core>
+#include <Eigen/Geometry>
 #include <optional>
 #include <string>
 #include <utility>
@@ -12,13 +12,21 @@
 
 namespace symawe {
 
+using Eigen::Vector2d;
 using Eigen::Vector3d;
 using Eigen::Vector4d;
+/// A symmetric matrix as xx, yy, zz, xy, xz, yz.
+using Symmetric = Eigen::Vector<double, 6>;
+
+/// Where the air's velocity comes from: the ground wind along the height profile, or a wind of
+/// its own at every point.
+enum class WindField { PROFILE, PER_POINT };
 
 /// Gravity, atmosphere and wind.
 struct Environment {
     double g = 9.81;
     Vector3d wind_ground = Vector3d::Zero(); ///< wind vector [m/s] at the reference height
+    WindField wind_field = WindField::PROFILE;
     int profile_law = 0; ///< 0 constant, 1 exponential, 2 logarithmic, 3 exponential-logarithmic
     double h_ref = 6.0;         ///< reference height [m] of the wind profile
     double alpha = 0.08163;     ///< exponent of the exponential wind profile
@@ -33,16 +41,32 @@ struct Point {
     std::string name;
     Vector3d pos = Vector3d::Zero();
     bool fixed = false;
-    double extra_mass = 0; ///< [kg] on top of half the mass of each attached line
-    double area = 0;       ///< drag area [m^2]
+    double extra_mass = 0;    ///< [kg] on top of half the mass of each attached line
+    double apparent_mass = 0; ///< [kg] of air carried along, without weight
+    double area = 0;          ///< drag area [m^2]
     double drag_coeff = 0;
     Vector3d damping_b = Vector3d::Zero(); ///< [1/s] per wing body axis against the frame
                                            ///< following the wing
+    Vector3d damping_w = Vector3d::Zero(); ///< [1/s] per world axis against the ground
+    Vector3d external_force = Vector3d::Zero(); ///< [N], world frame
+    Vector3d wind = Vector3d::Zero(); ///< [m/s] of its own, for `WindField::PER_POINT`
+    bool fix_static = false;          ///< held where it is
+    bool fix_sphere = false;          ///< moving only towards and from the world's origin
     int body = -1; ///< body the point rides rigidly, where it is placed
     int tube = -1; ///< tube whose deflected centreline it rides, where it is placed
+    int station = -1; ///< station of a rigid wing it turns with, besides riding its body
 
     /// Whether the point moves on its own, with a state of its own.
     bool free() const { return !fixed && body < 0 && tube < 0; }
+};
+
+/// Elastic force [N] of a line over its strain, straight between the rising strains and on
+/// beyond them.
+struct ForceLaw {
+    std::vector<double> strain, force;
+
+    double at(double strain) const;
+    auto operator<=>(const ForceLaw &) const = default;
 };
 
 /// A straight spring-damper line between two points.
@@ -56,6 +80,7 @@ struct Segment {
     double unit_damping;   ///< [N s]
     double compression_frac, compression_damping_frac; ///< of both, where it is slack
     bool has_drag = true;
+    std::optional<ForceLaw> law; ///< instead of the stiffness and what is left of it in slack
 
     double cross_section() const { return 0.25 * M_PI * diameter * diameter; }
 };
@@ -64,9 +89,11 @@ struct Segment {
 struct Pulley {
     std::string name;
     int first, second;
+    double length; ///< rest length [m] of both together
     double efficiency;
     double damping;          ///< [N s/m]
     double friction_epsilon; ///< [m/s]
+    bool brake = false;
 };
 
 /// A chain of equal segments whose total rest length is a state.
@@ -76,17 +103,28 @@ struct Tether {
     double length; ///< initial rest length [m]
 };
 
-/// A torque-controlled drum reeling one tether.
+/// What a winch follows: its motor torque, or a set length through a position and a velocity
+/// controller, whose motor takes up the tether's force and the friction.
+enum class WinchModel { TORQUE, CASCADED_LENGTH };
+
+/// A drum reeling its tethers together.
 struct Winch {
     std::string name;
-    int tether, point;
+    std::vector<int> tethers;
+    int point;
     double drum_radius; ///< [m]
     double gear_ratio;
     double inertia;          ///< [kg m^2] seen from the motor
     double coulomb_friction; ///< [N]
     double viscous_friction; ///< [N s/m]
     double friction_epsilon; ///< [rad/s] of the motor
+    double initial_vel = 0;  ///< reel-out speed [m/s] at the start
     bool brake = false;
+    bool speed_controlled = false; ///< keeping its speed whatever pulls
+    WinchModel model = WinchModel::TORQUE;
+    double max_vel = 0;       ///< [m/s] the length controller asks for
+    double position_gain = 0; ///< [1/s] of the length controller
+    double velocity_gain = 0; ///< [N s] of motor torque per speed error
 };
 
 /// The wing's aerodynamic panels, tied to the structural points of its struts.
@@ -109,35 +147,122 @@ struct AeroMesh {
     int n_panels() const { return chord_weight.size(); }
 };
 
+/// How the air loads a wing: not at all; by its panels, their forces following the motion or
+/// held in the wing's frame over each step; or by a flat plate at each of its stations.
+enum class AeroMode { NONE, CONTINUOUS, DIRECT, PLATE };
+
 /// The mean of some points, each with its weight.
 using WeightedPoints = std::vector<std::pair<int, double>>;
 
-/// A wing of points whose body frame is fitted from weighted point groups.
-struct Wing {
-    WeightedPoints origin, z_from, z_to, y_from, y_to;
-    int base_point; ///< point the frame following the wing turns about
-    std::optional<AeroMesh> mesh;
+/// Lift and drag coefficients of a flat plate over its angle of attack [rad].
+struct PlatePolar {
+    std::vector<double> alpha, cl, cd;
 };
 
-/// A rigid body with its centre of mass at its origin and its principal axes along its frame.
+/// A section of a wing: of a rigid one it turns about a line along the span through its leading
+/// edge with the points it names, by an angle that is given or that its loads change; of a wing
+/// of plates it is the plate at its one point.
+struct Station {
+    std::string name;
+    std::vector<int> points;
+    bool turns = false;    ///< whether its loads turn it
+    Vector3d leading_edge; ///< [m], as the chord and span in the wing's body frame, untwisted
+    Vector3d chord;        ///< [m], to the trailing edge
+    Vector3d spanwise;     ///< unit vector
+    double twist = 0;       ///< [rad], nose up; where it turns, at the start
+    double moment_frac = 0; ///< place along the chord that its loads' moment is taken about
+    double damping = 50;    ///< [1/s] of its turning
+    double stiffness = 0;   ///< [N m/rad] against its turning
+    double mass = 0;        ///< [kg] that turns with it besides its points'
+    double area = 0;        ///< [m^2] of its plate
+};
+
+/// A wing whose body frame is that of a rigid body or fitted from weighted groups of points.
+struct Wing {
+    std::string name;
+    Vector3d wind_disturbance = Vector3d::Zero(); ///< [m/s] on top of the wind at its origin
+    Vector3d wind = Vector3d::Zero(); ///< [m/s] of its own, for `WindField::PER_POINT`
+    int body = -1; ///< the body it is, or -1 for a wing of points
+    WeightedPoints origin, z_from, z_to, y_from, y_to; ///< of a wing of points
+    int base_point; ///< point the frame following the wing turns about
+    AeroMode aero_mode = AeroMode::CONTINUOUS;
+    std::optional<AeroMesh> mesh;
+    std::optional<PlatePolar> plate;
+    double drag_corr = 1; ///< factor on the drag of its plates
+    bool turned_by_stations = true; ///< whether the loads on its stations' points turn it
+    bool wagner = false; ///< whether its circulation lags its angle of attack, by Wagner's law
+    Vector2d wagner_gains{0.165, 0.335}, wagner_rates{0.0455, 0.3};
+    double apparent_mass_share = 0; ///< of the air its panels would carry along as flat plates,
+                                    ///< that its points do
+    bool flow_curvature = false; ///< whether a pitching section has the moment of a curved flow
+
+    /// The mesh where the wing flies by its panels, else null.
+    const AeroMesh *panels() const {
+        bool by_panels = aero_mode == AeroMode::CONTINUOUS || aero_mode == AeroMode::DIRECT;
+        return mesh && by_panels ? &*mesh : nullptr;
+    }
+};
+
+/// A rigid body, to whose own mass the points riding it are added.
 struct Body {
     std::string name;
-    Vector3d pos;
-    Vector4d quat;    ///< body-to-world rotation, scalar first
-    double mass;      ///< [kg], without the points riding it
-    Vector3d inertia; ///< principal moments of inertia [kg m^2]
+    Vector3d pos;  ///< of its frame's origin
+    Vector4d quat; ///< body-to-world rotation, scalar first
+    double mass;   ///< [kg], without the points riding it
+    Symmetric inertia; ///< [kg m^2] about its own centre of mass, body axes
+    Vector3d com_offset = Vector3d::Zero(); ///< centre of its own mass [m], body frame
     bool fixed = false;
+    double apparent_mass = 0; ///< [kg] of air carried along, without weight
+    Vector3d external_force = Vector3d::Zero();    ///< [N] at its centre of mass, world frame
+    Vector3d external_force_b = Vector3d::Zero();  ///< [N] at its centre of mass, body frame
+    Vector3d external_moment_b = Vector3d::Zero(); ///< [N m], body frame
+    Vector3d angular_damping = Vector3d::Zero();   ///< [1/s] per body axis against the spin of
+                                                   ///< the frame following the wing
+    Vector3d damping_b = Vector3d::Zero(); ///< [1/s] per wing body axis against that frame
+    Vector3d damping_w = Vector3d::Zero(); ///< [1/s] per world axis against the ground
+    bool fix_static = false;               ///< held where it is
+    bool fix_sphere = false; ///< moving only towards and from the world's origin
 };
 
-/// An inflated tube joining two bodies, a two-node Timoshenko element unstrained in the
-/// bodies' initial pose.
+/// How a tube's rigidity in bending or torsion softens with the moment, up to a limit: not at
+/// all, or with a moment that follows an arctangent of the strain, an exponential, or a power law
+/// beyond a knee.
+enum class Softening { NONE, ARCTANGENT, EXPONENTIAL, POWER };
+
+struct SofteningLaw {
+    Softening softening = Softening::NONE;
+    double limit = 1;      ///< [N m]; pi/2 of it for an arctangent
+    double knee = 1;       ///< [N m] up to where a power law is linear
+    double exponent = 1;   ///< of its curvature that the lack to the limit decays with
+    double knee_slope = 1; ///< of that decay at the knee, over the knee's curvature
+
+    /// The numbers the kernels know the law by.
+    Eigen::Vector<double, 5> numbers() const {
+        return {double(softening), limit, knee, exponent, knee_slope};
+    }
+};
+
+/// A tube is a two-node Timoshenko element, or six springs along the axes of its first body and
+/// about those of its second at rest. Its loads follow from force laws in small rotations or
+/// from its strain energy at finite ones.
+enum class TubeModel { TIMOSHENKO, TIMOSHENKO_ENERGY, ELASTIC, ELASTIC_ENERGY };
+
+/// An inflated tube joining two bodies, unstrained in the bodies' initial pose.
+///
+/// The stiffnesses of a Timoshenko tube are EA and GA [N], GJ and EI [N m^2]; those of springs
+/// [N/m] and [N m/rad].
 struct Tube {
     std::string name;
     int body_a, body_b;
-    double axial_stiffness, shear_stiffness;     ///< EA, GA [N]
-    double torsion_stiffness, bending_stiffness; ///< GJ, EI [N m^2], the same about both axes
-    double shear_coeff;
-    double damping; ///< Rayleigh stiffness-proportional damping [s]
+    TubeModel model = TubeModel::TIMOSHENKO;
+    double axial_stiffness, shear_stiffness, torsion_stiffness;
+    double bending_stiffness_y, bending_stiffness_z;
+    double shear_coeff = 1;
+    double damping = 0; ///< Rayleigh stiffness-proportional damping [s]
+    Vector3d anchor_a = Vector3d::Zero(), anchor_b = Vector3d::Zero(); ///< of its ends from the
+                                                                       ///< bodies' origins [m],
+                                                                       ///< body frames
+    SofteningLaw torsion_law, bending_law; ///< of a Timoshenko tube
 };
 
 /// Everything a model is assembled from.
@@ -151,6 +276,7 @@ struct KiteSystem {
     std::vector<Body> bodies;
     std::vector<Tube> tubes;
     std::optional<Wing> wing;
+    std::vector<Station> stations; ///< of the wing, those that turn or carry a plate
 };
 
 /// The member `member` of every one of `list`.
@@ -163,13 +289,23 @@ auto column(const std::vector<Component> &list, Value Component::*member) {
     return values;
 }
 
+/// The unit quaternion along the scalar-first `quat`, and back.
+Eigen::Quaterniond quaternion_of(const Vector4d &quat);
+Vector4d scalar_first(const Eigen::Quaterniond &quat);
+
+/// `vector` turned by the scalar-first quaternion `quat`.
+Vector3d rotated(const Vector4d &quat, const Vector3d &vector);
+
+/// The rest length [m] of a pulley's or a tether's `segments` together.
+double rest_length(const KiteSystem &system, const std::vector<int> &segments);
+
 /// Split every line that carries drag and runs over no pulley into `n_parts` segments.
 ///
 /// The new points lie evenly on each line and carry only the line's own mass; each part keeps
 /// the line's material, so the chain is as stiff and as heavy as the line it replaces.
 void split_lines(KiteSystem &system, int n_parts);
 
-/// Split every tube into `n_parts` elements of equal length.
+/// Split every tube, each a Timoshenko one, into `n_parts` elements of equal length.
 ///
 /// The new bodies lie evenly on each tube's chord, turned as its first body. Each takes
 /// 1/n_parts of the mean mass of the tube's end bodies, with the inertia of a thin rod of its

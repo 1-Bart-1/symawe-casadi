@@ -6,7 +6,7 @@ Arrays hold one row per point, segment, panel or other component.
 
 from .library import LibraryError, VortexSettings
 from .model import Model
-from .system import System, read_system
-from .wing import Wing
+from .system import System, project_file, read_project, read_system
 
-__all__ = ["LibraryError", "Model", "System", "VortexSettings", "Wing", "read_system"]
+__all__ = ["LibraryError", "Model", "System", "VortexSettings", "project_file",
+           "read_project", "read_system"]

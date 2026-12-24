@@ -76,15 +76,15 @@ end
 
     @testset "a trimmed state is at rest" begin
         settings = document("v3_settings.yml")
-        hanging = System("""
+        hanging_text = """
             materials: {headers: [name, law, parameters],
                         data: [[line, linear, {density: 724.0, youngs_modulus: 8.0e+9}]]}
             points: {headers: [name, fixed, pos_ENU, extra_mass],
                      data: [[top, true, [0, 0, 10], 0], [end, false, [0, 0, 8.99], 5]]}
             segments: {headers: [name, points, rest_length, diameter, material],
                        data: [[line, [top, end], 1.0, 0.004, line]]}
-            """, settings)
-        model = Model(hanging)
+            """
+        model = Model(System(hanging_text, settings))
         x = find_trim(model, state(model), parameters(model))
         @test maximum(abs, rate(model, x, parameters(model))) < 1e-6
         out = evaluate(model, x, parameters(model), "tension")
@@ -92,26 +92,38 @@ end
         @test_throws ErrorException evaluate(model, x, parameters(model), "nothing")
         @test_throws DimensionMismatch rate(model, x[1:2], parameters(model))
         @test_throws DimensionMismatch state(model; vel=zeros(1, 3))
-    end
+        @test isempty(check_run(model, x, parameters(model)))
+        @test_throws "mass of end must be positive" check_run(
+            model, x, parameters(model; extra_mass=[0 -5.0]))
 
-    @testset "a flat wing alone" begin
-        alpha = collect(-0.5:0.1:0.5)
-        n = 16
-        polar(line) = repeat(reshape(line, 1, :), n)
-        cl, cd, cm = 2π .* alpha, fill(0.01, length(alpha)), zero(alpha)
-        wing = Wing(alpha, polar(cl), polar(cd), polar(cm))
-        span = range(5, -5, n + 1)
-        le = reduce(hcat, [0.0, y, 0.0] for y in span)
-        te = le .+ [1.0, 0, 0]
-        inflow = repeat([10.0, 0, 1.0], 1, n)
-        @test_throws ErrorException sensitivity(wing)
-        @test_throws DimensionMismatch solve!(wing, le', te', inflow')
-        @test_throws DimensionMismatch Wing(alpha, polar(cl), polar(cd)', polar(cm))
-        solve!(wing, le, te, inflow)
-        found = coefficients(wing, 1.225, (0.25, 0, 0), 10.0)
-        @test 0.7 * 2π / (1 + 2 / 10) < found.cl / 0.1 < 2π
-        @test abs(found.cs) < 1e-10
-        @test size(sensitivity(wing)) == (4n, 9n + 6)
+        held, balance = find_equilibrium(model, x, parameters(model); base_point="top")
+        @test Bool(balance.converged) && held ≈ x
+        settled = find_steady_state(model, x, parameters(model); duration=0.2)
+        @test settled ≈ x atol = 1e-5
+        states = simulate!(model, x, parameters(model), zeros(0, 4), 0.05)
+        @test states[:, end] ≈ settled atol = 1e-5
+        by_state, _ = linearize(model, x, parameters(model), "tension", "pos")
+        @test size(by_state) == (1 + 3 * 2, length(x))
+
+        aside = (base_point="top", rot_point="end", elevation=-60.0, azimuth=90.0,
+                 heading=0.0)
+        turned = part(model, reposition(model, x, aside), "x.pos")
+        length_hung = hypot((part(model, x, "x.pos") - [0, 0, 10])...)
+        @test turned ≈ [0, cosd(60) * length_hung, 10 - sind(60) * length_hung] atol = 1e-9
+        placed = place!(System(hanging_text, settings), aside)
+        @test part(model, state(Model(placed)), "x.pos")[2] ≈ cosd(60) * 1.01
+
+        mktempdir() do directory
+            file = save_state(joinpath(directory, "state.json"), model, x, parameters(model))
+            @test load_state(file, model) == (x, parameters(model))
+            write(joinpath(directory, "line.yaml"), hanging_text)
+            write(joinpath(directory, "settings.yaml"), settings)
+            project = joinpath(directory, "system.yaml")
+            write(project, "system: {sim_settings: settings.yaml, " *
+                           "structural_geometry: line.yaml}")
+            @test state(Model(read_project(project))) == state(model)
+            @test_throws "vsm_settings is missing" project_file(project, "vsm_settings")
+        end
     end
 
     if VERSION >= v"1.11"

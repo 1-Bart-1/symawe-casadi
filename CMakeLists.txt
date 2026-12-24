@@ -14,8 +14,9 @@ include(cmake/dependencies.cmake)
 add_subdirectory(vsm)
 
 add_library(symawe_core STATIC
-  cpp/document.cpp cpp/factorization.cpp cpp/integrator.cpp cpp/model.cpp
-  cpp/read_structure.cpp cpp/sha256.cpp cpp/system.cpp cpp/wiring.cpp cpp/write_structure.cpp)
+  cpp/document.cpp cpp/equilibrium.cpp cpp/factorization.cpp cpp/integrator.cpp
+  cpp/model.cpp cpp/read_structure.cpp cpp/run.cpp cpp/sha256.cpp cpp/system.cpp
+  cpp/transforms.cpp cpp/tube_laws.cpp cpp/wiring.cpp cpp/write_structure.cpp)
 target_include_directories(symawe_core PUBLIC cpp)
 target_link_libraries(symawe_core PUBLIC vsm_core PRIVATE ryml::ryml)
 add_compiled_kernels(symawe_core kernels/lines.cpp kernels/wing.cpp kernels/bodies.cpp)

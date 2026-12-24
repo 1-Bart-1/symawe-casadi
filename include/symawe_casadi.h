@@ -27,8 +27,9 @@ typedef struct symawe_system symawe_system;
 
 /* The system of the YAML document `structure`, with defaults from the YAML document `settings`.
  * `conditions`, a JSON or YAML document or NULL, may give the wind (`wind_ground`,
- * `profile_law`, `h_ref`, `alpha`, `z0`, `rho_0`, `g`), the brakes of the winches
- * (`winch_brake`) and the wing's aerodynamic mesh (`mesh`). These are texts, not paths. */
+ * `wind_field`, `profile_law`, `h_ref`, `alpha`, `z0`, `rho_0`, `g`), the brakes of the winches
+ * (`winch_brake`), the wing's aerodynamic mesh (`mesh`), how its loads are found (`aero_mode`)
+ * and what its motion adds (`unsteady`). These are texts, not paths. */
 SYMAWE_API symawe_system *symawe_read_system(const char *structure, const char *settings,
                                              const char *conditions);
 SYMAWE_API void symawe_free_system(symawe_system *system);
@@ -43,9 +44,16 @@ SYMAWE_API int symawe_split_lines(symawe_system *system, int n_parts);
 SYMAWE_API int symawe_split_tubes(symawe_system *system, int n_parts);
 /* Take the wing's frame and aerodynamics off, leaving its points and lines. */
 SYMAWE_API int symawe_remove_wing(symawe_system *system);
+/* Turn the system about its base to where the `transforms` put it, a YAML or JSON map of a list
+ * `transforms` of maps, angles in degrees. Each gives `elevation` and `azimuth` of what it turns,
+ * seen from its base, and the `heading` of its nose. It may give a `name`; its `base_point`, else
+ * the one the wing flies about, with the `base_pos` [m] it is moved to, or `base_transform`, whose
+ * object is the base; what it turns, a `rot_point` or a `body`, else the wing; and the `points`
+ * and `bodies` that turn along, else all but the fixed points. */
+SYMAWE_API int symawe_place(symawe_system *system, const char *transforms);
 
 /* How many components of a `kind` the system has: "points", "segments", "pulleys", "tethers",
- * "winches", "bodies" or "tubes". */
+ * "winches", "bodies", "tubes" or "stations", those of a wing that turn or carry a plate. */
 SYMAWE_API int symawe_count(const symawe_system *system, const char *kind);
 /* The name of component `index` of a `kind`, valid until the system is changed. */
 SYMAWE_API const char *symawe_name(const symawe_system *system, const char *kind, int index);
@@ -86,6 +94,10 @@ SYMAWE_API int symawe_n_fields(const symawe_model *model);
 SYMAWE_API const char *symawe_field_name(const symawe_model *model, int index);
 SYMAWE_API int symawe_field_shape(const symawe_model *model, const char *name, int *size,
                                   int *count, int *first);
+/* The name of the component that `column` of the field `name` belongs to; NULL also where the
+ * field is of the wing, its panels or its struts. */
+SYMAWE_API const char *symawe_column_name(const symawe_model *model, const char *name,
+                                          int column);
 /* The points that the columns of `x.pos` and `x.vel` belong to. */
 SYMAWE_API int symawe_free_points(const symawe_model *model, int *points);
 
@@ -102,9 +114,11 @@ typedef struct {
     const double *value;
 } symawe_sparse_matrix;
 
-/* The derivatives of the state's rate to the state and to the parameters at `x` and `p`, valid
- * until the model is linearized again or freed. */
+/* The derivatives to the state and to the parameters at `x` and `p` of the `n_fields` `fields`,
+ * their numbers one after the other, or of the state's rate where there are none. Valid until the
+ * model is linearized again or freed. */
 SYMAWE_API int symawe_linearize(symawe_model *model, const double *x, const double *p,
+                                const char *const *fields, int n_fields,
                                 symawe_sparse_matrix *by_state,
                                 symawe_sparse_matrix *by_parameters);
 
@@ -113,12 +127,64 @@ SYMAWE_API int symawe_linearize(symawe_model *model, const double *x, const doub
 SYMAWE_API int symawe_find_trim(symawe_model *model, const double *x_guess, const double *p,
                                 double tolerance, double *x);
 
+/* How `symawe_find_equilibrium` went. */
+typedef struct {
+    int converged, iterations;
+    double residual;  /* the largest load left unbalanced [N], [N m] */
+    double moment[3]; /* about the base point [N m], world frame, that the pose is held against */
+} symawe_equilibrium;
+
+/* The state `x` at rest near `x_guess` where the kite is out of balance by nothing but a turn as
+ * one piece about the point named `base_point`, or the one the wing flies about where that is
+ * NULL: to within `rtol` times its weight and the air's load on it, in `max_iterations` Newton
+ * steps at most. Where these do not suffice `x` is the last of them. */
+SYMAWE_API int symawe_find_equilibrium(symawe_model *model, const double *x_guess,
+                                       const double *p, const char *base_point, double rtol,
+                                       int max_iterations, double *x,
+                                       symawe_equilibrium *found);
+
+/* The state `x` after flying `duration` [s] in steps of `dt` from `x_start`, every winch braked
+ * and a rigid wing held on its sphere about the world's origin. */
+SYMAWE_API int symawe_find_steady_state(symawe_model *model, const double *x_start,
+                                        const double *p, double duration, double dt, double *x);
+
+/* Turn the state `x` as `symawe_place` does the system, each transform about its base where it
+ * stands. The velocities turn along or, with `update_vel`, are those of turning at the rates
+ * `elevation_vel`, `azimuth_vel` and `turn_rate` [deg/s] of the transforms. */
+SYMAWE_API int symawe_reposition(symawe_model *model, const char *transforms, int update_vel,
+                                 double *x);
+
 /* Begin a flight at the state `x`; the tolerances bound the local error of every state. */
 SYMAWE_API int symawe_start(symawe_model *model, const double *x, double abstol, double reltol);
 /* Fly on for `n_steps` steps of `duration` [s], step k with column k of `parameters` held over
  * it, and store the state after each in the columns of `states`. */
 SYMAWE_API int symawe_fly(symawe_model *model, int n_steps, double duration,
                           const double *parameters, double *states);
+
+/* Fly for `n_steps` steps of `dt` [s] from the state `x` and store the state after each in the
+ * columns of `states`. Every winch gets the torque that holds it, of which the share
+ * `torque_damp` is that of the step before, and its row of `torque` [N m], (winches, steps).
+ * After every `reposition_every` steps, unless that is 0, the kite is put back where the
+ * document `transforms` says, as by `symawe_reposition`. */
+SYMAWE_API int symawe_simulate(symawe_model *model, const double *x, const double *p,
+                               int n_steps, double dt, const double *torque, double torque_damp,
+                               int reposition_every, const char *transforms, double *states);
+
+/* Refuse a state and parameters that would break a run, all that is wrong with them in one
+ * message: numbers that are not finite, and masses, inertias, lengths and radii that are not
+ * positive. Returns a line for each number that is only suspicious. */
+SYMAWE_API char *symawe_check_run(symawe_model *model, const double *x, const double *p);
+
+/* A state and parameters as a JSON document that gives, per field, the names of its components
+ * and their numbers; and the numbers of one read back, refused unless it is of the same fields
+ * and components. */
+SYMAWE_API char *symawe_write_state(const symawe_model *model, const double *x, const double *p);
+SYMAWE_API int symawe_read_state(const symawe_model *model, const char *text, double *x,
+                                 double *p);
+
+/* The file that the text of a project document names under `system` `entry`, such as
+ * `structural_geometry`. */
+SYMAWE_API char *symawe_project_file(const char *text, const char *entry);
 
 /* What the flight took since it began. The CPU seconds are counted once the model is timed. */
 typedef struct {
@@ -129,34 +195,6 @@ typedef struct {
 
 SYMAWE_API void symawe_set_timed(symawe_model *model, int timed);
 SYMAWE_API symawe_statistics symawe_flight_statistics(const symawe_model *model);
-
-/* ---- a wing alone, by the Vortex-Step-Method ---- */
-
-typedef struct symawe_wing symawe_wing;
-
-/* A wing of panels in a row whose polars `cl`, `cd`, `cm`, (n_panels, n_angles), are tabulated
- * at the angles of attack `alpha` [rad]. */
-SYMAWE_API symawe_wing *symawe_build_wing(int n_panels, int n_angles, const double *alpha,
-                                          const double *cl, const double *cd, const double *cm,
-                                          const symawe_vortex_settings *settings);
-SYMAWE_API void symawe_free_wing(symawe_wing *wing);
-
-/* Solve the wing's `circulation` [m^2/s], (n_panels), from the one it is given with, in the flow
- * of the section edges `le` and `te` [m], (3, n_panels + 1), and the panels' `inflow` [m/s],
- * (3, n_panels). A stalled wing may have several: which one is found depends on the first.
- * `induced_vel` is the velocity [m/s] at each panel's control point and `chord_weight` the share
- * of its first section in its chord line. */
-SYMAWE_API int symawe_solve_wing(symawe_wing *wing, const double *le, const double *te,
-                                 const double *inflow, double *circulation, double *induced_vel,
-                                 double *chord_weight);
-/* The derivative of `induced_vel` and, below it, `chord_weight` to `le`, `te` and `inflow` in
- * the flow last solved, (4 n_panels, 9 n_panels + 6). */
-SYMAWE_API int symawe_wing_sensitivity(symawe_wing *wing, double *sensitivity);
-/* The coefficients of lift, drag, side force and moment (3) in the flow last solved, uniform
- * and of density `rho` [kg/m^3], on the reference `area` [m^2] and the largest chord. */
-SYMAWE_API int symawe_wing_coefficients(const symawe_wing *wing, double rho,
-                                        const double *reference_point, double area,
-                                        const double *spanwise, double *coefficients);
 
 #ifdef __cplusplus
 }

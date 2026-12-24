@@ -16,9 +16,9 @@ namespace symawe {
 /// `settings`.
 ///
 /// `conditions`, a JSON or YAML document of a SymbolicAWEModels.jl run or empty, may give the
-/// wind (`wind_ground`, `profile_law`, `h_ref`, `alpha`, `z0`, `rho_0`, `g`), the brakes of
-/// the winches (`winch_brake`) and the wing's aerodynamic mesh (`mesh`), its strut points
-/// named as in the structure document.
+/// wind (`wind_ground`, `wind_field`, `profile_law`, `h_ref`, `alpha`, `z0`, `rho_0`, `g`), the
+/// brakes of the winches (`winch_brake`) and the wing's aerodynamic mesh (`mesh`), its strut
+/// points named as in the structure document.
 KiteSystem read_system(std::string_view structure, std::string_view settings,
                        std::string_view conditions);
 

@@ -1,12 +1,14 @@
 """The model of a kite system, x' = f(x, p): evaluated, flown, linearized and trimmed."""
 
 import weakref
-from ctypes import byref, c_int
+from ctypes import byref, c_char_p, c_int
+from pathlib import Path
 
 import numpy as np
 import scipy.sparse as sp
 
-from .library import SparseMatrix, library
+from .library import Equilibrium, SparseMatrix, library, taken
+from .system import transform_text
 
 
 class Model:
@@ -63,6 +65,15 @@ class Model:
         return vector[..., first:first + rows * columns].reshape(
             *vector.shape[:-1], rows, columns)
 
+    def names(self, field):
+        """The names of the components that the rows of a `field` belong to, in order."""
+        return [library.symawe_column_name(self.handle, field.encode(), k).decode()
+                for k in range(self.shape(field)[0])]
+
+    def row(self, vector, field, name):
+        """As `part`, the one row of the component `name`."""
+        return self.part(vector, field)[..., self.names(field).index(name), :]
+
     def state(self, **parts):
         """The state of the system as given, at rest, but for the `parts` given by name, such
         as `vel`; one number fills its part."""
@@ -96,12 +107,13 @@ class Model:
         rates = self.evaluate(x, p, *(f for f in self.fields if f.startswith("d.")))
         return np.concatenate([rate.ravel() for rate in rates.values()])
 
-    def linearize(self, x, p):
-        """The derivatives of the state's rate to the state and to the parameters, as scipy
-        sparse matrices."""
+    def linearize(self, x, p, *fields):
+        """The derivatives of the `fields`, their numbers one after the other, or else of the
+        state's rate, to the state and to the parameters, as scipy sparse matrices."""
         matrices = SparseMatrix(), SparseMatrix()
+        names = (c_char_p * len(fields))(*(field.encode() for field in fields))
         library.symawe_linearize(self.handle, self.checked_state(x), self.checked_parameters(p),
-                                 *map(byref, matrices))
+                                 names, len(fields), *map(byref, matrices))
         return tuple(map(copied, matrices))
 
     def find_trim(self, x_guess, p, tolerance=1e-6):
@@ -112,6 +124,71 @@ class Model:
         library.symawe_find_trim(self.handle, self.checked_state(x_guess),
                                  self.checked_parameters(p), tolerance, x)
         return x
+
+    def find_equilibrium(self, x_guess, p, base_point=None, rtol=1e-4, max_iterations=200):
+        """The state at rest near `x_guess` where the kite is out of balance by nothing but a turn
+        as one piece about the `base_point`, by default the one the wing flies about, and an
+        `Equilibrium` that says how well.
+
+        It is converged where no load is left of more than `rtol` times the kite's weight and
+        the air's load on it."""
+        x, found = np.zeros(self.n_states), Equilibrium()
+        library.symawe_find_equilibrium(
+            self.handle, self.checked_state(x_guess), self.checked_parameters(p),
+            base_point and base_point.encode(), rtol, max_iterations, x, byref(found))
+        return x, found
+
+    def find_steady_state(self, x, p, duration=2.0, dt=None):
+        """The state after flying for `duration` [s] in steps of `dt`, by default a tenth of it,
+        with every winch braked and a rigid wing held on its sphere about the world's origin."""
+        after = np.zeros(self.n_states)
+        library.symawe_find_steady_state(self.handle, self.checked_state(x),
+                                         self.checked_parameters(p), duration,
+                                         duration / 10 if dt is None else dt, after)
+        return after
+
+    def reposition(self, x, *transforms, update_vel=False):
+        """The state `x` turned to where the `transforms` of `System.place` put it, each about its
+        base where it stands. The velocities turn along or, with `update_vel`, are those of
+        turning at the rates `elevation_vel`, `azimuth_vel` and `turn_rate` [deg/s] of the
+        transforms."""
+        turned = np.array(self.checked_state(x))
+        library.symawe_reposition(self.handle, transform_text(transforms), update_vel, turned)
+        return turned
+
+    def simulate(self, x, p, torque, dt, torque_damp=0.9, reposition_every=0, transforms=()):
+        """The states after each step of `dt` [s] from `x`, a row each. Every winch gets the
+        torque that holds it, of which the share `torque_damp` is that of the step before, and
+        its number of the step's row of `torque` [N m]. After every `reposition_every` steps,
+        unless that is 0, the kite is put back where the `transforms` say, as by
+        `reposition`."""
+        torque = np.ascontiguousarray(torque, float)
+        n_winches = self.shape("p.torque")[0]
+        if torque.ndim != 2 or torque.shape[1] != n_winches:
+            raise ValueError(f"each step takes {n_winches} torques")
+        states = np.zeros((len(torque), self.n_states))
+        library.symawe_simulate(self.handle, self.checked_state(x), self.checked_parameters(p),
+                                len(torque), dt, torque, torque_damp, reposition_every,
+                                transform_text(transforms), states)
+        return states
+
+    def check_run(self, x, p):
+        """Refuse a state and parameters that would break a run, all that is wrong with them in
+        one message; return a line for each number that is only suspicious."""
+        return taken(library.symawe_check_run(self.handle, self.checked_state(x),
+                                              self.checked_parameters(p))).splitlines()
+
+    def save_state(self, path, x, p):
+        """Write a state and parameters as a JSON file that names whose each number is."""
+        Path(path).write_text(taken(library.symawe_write_state(
+            self.handle, self.checked_state(x), self.checked_parameters(p))))
+
+    def load_state(self, path):
+        """The state and the parameters of a file of `save_state`, refused unless it is of the
+        same fields and components."""
+        x, p = np.zeros(self.n_states), np.zeros(self.n_parameters)
+        library.symawe_read_state(self.handle, Path(path).read_bytes(), x, p)
+        return x, p
 
     def start(self, x, abstol=1e-6, reltol=1e-6):
         """Begin a flight at the state `x`; the tolerances bound the local error of every

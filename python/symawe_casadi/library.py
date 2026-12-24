@@ -30,6 +30,15 @@ class VortexSettings(ctypes.Structure):
             raise TypeError(f"VortexSettings has no {', '.join(given)}")
 
 
+class Equilibrium(ctypes.Structure):
+    """How `Model.find_equilibrium` went: whether it `converged`, its Newton `iterations`, the
+    largest load left unbalanced, `residual` [N], [N m], and the `moment` [N m] about the base
+    point that the pose is held against."""
+
+    _fields_ = [("converged", c_int), ("iterations", c_int), ("residual", c_double),
+                ("moment", c_double * 3)]
+
+
 class SparseMatrix(ctypes.Structure):
     _fields_ = [("n_rows", c_int), ("n_columns", c_int), ("column_start", POINTER(c_int)),
                 ("row", POINTER(c_int)), ("value", POINTER(c_double))]
@@ -48,6 +57,14 @@ def checked(result, function, arguments):
     if result is None or result == -1:
         raise LibraryError(library.symawe_last_error().decode())
     return result
+
+
+def taken(text):
+    """A text that the library handed over, as a string."""
+    try:
+        return ctypes.cast(text, c_char_p).value.decode()
+    finally:
+        library.symawe_free_text(text)
 
 
 def array_of(number, name):
@@ -80,6 +97,7 @@ def load():
         "split_lines": (c_int, handle, c_int),
         "split_tubes": (c_int, handle, c_int),
         "remove_wing": (c_int, handle),
+        "place": (c_int, handle, c_char_p),
         "count": (c_int, handle, c_char_p),
         "name": (c_char_p, handle, c_char_p, c_int),
         "default_vortex_settings": (VortexSettings,),
@@ -93,20 +111,27 @@ def load():
         "n_fields": (c_int, handle),
         "field_name": (c_char_p, handle, c_int),
         "field_shape": (c_int, handle, c_char_p, *[POINTER(c_int)] * 3),
+        "column_name": (c_char_p, handle, c_char_p, c_int),
         "free_points": (c_int, handle, ints),
         "evaluate": (c_int, handle, doubles, doubles),
         "read_field": (c_int, handle, c_char_p, doubles),
-        "linearize": (c_int, handle, doubles, doubles, *[POINTER(SparseMatrix)] * 2),
+        "linearize": (c_int, handle, doubles, doubles, POINTER(c_char_p), c_int,
+                      *[POINTER(SparseMatrix)] * 2),
         "find_trim": (c_int, handle, doubles, doubles, c_double, doubles),
+        "find_equilibrium": (c_int, handle, doubles, doubles, c_char_p, c_double, c_int, doubles,
+                             POINTER(Equilibrium)),
+        "find_steady_state": (c_int, handle, doubles, doubles, c_double, c_double, doubles),
+        "reposition": (c_int, handle, c_char_p, c_int, doubles),
+        "simulate": (c_int, handle, doubles, doubles, c_int, c_double, doubles, c_double, c_int,
+                     c_char_p, doubles),
+        "check_run": (c_void_p, handle, doubles, doubles),
+        "write_state": (c_void_p, handle, doubles, doubles),
+        "read_state": (c_int, handle, c_char_p, doubles, doubles),
+        "project_file": (c_void_p, c_char_p, c_char_p),
         "start": (c_int, handle, doubles, c_double, c_double),
         "fly": (c_int, handle, c_int, c_double, doubles, doubles),
         "set_timed": (None, handle, c_int),
         "flight_statistics": (Statistics, handle),
-        "build_wing": (handle, c_int, c_int, *[doubles] * 4, settings),
-        "free_wing": (None, handle),
-        "solve_wing": (c_int, handle, *[doubles] * 6),
-        "wing_sensitivity": (c_int, handle, doubles),
-        "wing_coefficients": (c_int, handle, c_double, doubles, c_double, doubles, doubles),
     }
     for name, (result, *arguments) in signatures.items():
         function = getattr(loaded, f"symawe_{name}")

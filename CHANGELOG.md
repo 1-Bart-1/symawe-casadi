@@ -9,13 +9,22 @@
 - `Model`: segment, line and point drag, pulley, winch, wing frame, frame damping, panel aerodynamics, rigid body and inflated Timoshenko tube as one model x' = f(x, p). `evaluate` gives any of its quantities by name, `fly` steps it with the Rosenbrock method Rodas5P on its sparse Jacobian, `find_trim` solves for the state at rest, and `copy` gives every thread its own.
 - `Model.linearize`: the sparse derivatives of the state's rate to the state and to the parameters, the response of the wing's circulation included.
 - `VortexSettings`: with it a `Model` solves the wing's circulation itself, by the Vortex-Step-Method, wherever it is evaluated and at the start of every step.
-- `Wing`: the Vortex-Step-Method on a wing alone: circulation, its derivative and the coefficients, in the formulation of VortexStepMethod.jl and the Python VSM 2.3.0.
 - `add_compiled_kernels`: a CMake function that compiles kernels written outside the library, for systems that are not kites; `scripts/kernel_mwe` does so for a chain of point masses.
+- Parameters in flight: wind, loads, masses, damping, stiffness, brakes, constraints and the data of winches, pulleys, bodies, tubes and wings are `p.*` fields with a named column per component.
+- Constraints and loads: `fix_static`, `fix_sphere`, external forces and moments, apparent mass, damping against the world and the wing, pulley brakes, winches of set speed, of cascaded length control and of several tethers, wind per point.
+- Outputs: elevation, azimuth, heading, course, their rates, angle of attack, side slip and loads of the wing, stretched length and force of tethers, winch forces; `linearize` differentiates any of them.
+- `place`, `reposition`: a system or a state turned to an elevation, azimuth and heading, with angular rates.
+- Tubes: two bending stiffnesses, anchors, spring tubes, strain-energy forms, and the Breukels, Comer-Levy and saturating laws.
+- Rigid wings with stations of static or dynamic twist, and flat-plate aerodynamics.
+- `aero_mode: direct` holds the panels' forces over a step; `unsteady` adds Wagner's lag, entrained air and flow curvature.
+- Segments that follow a table of force over strain.
+- `find_equilibrium`, with the kite's pose held, and `find_steady_state`.
+- `check_run`, `simulate`, `save_state`, `load_state`, `read_project`, `project_file`.
 - `scripts/profile_v3.py`, `reference/julia/profile_v3.jl`, `scripts/plot_profile.py`: where the CPU time of a V3 step goes on each side.
 
 ### Changed
 
-- A document that names a body, point, segment or material it does not define is refused, as is a winch of another model than `TorqueWinch` or one that names several tethers.
+- A document that names a body, point, segment or material it does not define is refused, as is an unknown name of a model, law or mode.
 
 ### Fixed
 

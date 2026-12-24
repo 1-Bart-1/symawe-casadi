@@ -25,6 +25,7 @@ public:
     /// The items of a list, as the parser holds them.
     std::vector<ryml::ConstNodeRef> children() const;
     bool is_list() const;
+    bool is_map() const;
 
     double number() const;
     double number(double otherwise) const { return given() ? number() : otherwise; }

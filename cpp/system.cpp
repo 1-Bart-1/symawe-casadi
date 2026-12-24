@@ -14,6 +14,24 @@ void require_parts(int n_parts) {
 
 } // namespace
 
+Eigen::Quaterniond quaternion_of(const Vector4d &quat) {
+    return Eigen::Quaterniond(quat[0], quat[1], quat[2], quat[3]).normalized();
+}
+
+Vector4d scalar_first(const Eigen::Quaterniond &quat) {
+    return {quat.w(), quat.x(), quat.y(), quat.z()};
+}
+
+Vector3d rotated(const Vector4d &quat, const Vector3d &vector) {
+    return quaternion_of(quat) * vector;
+}
+
+double rest_length(const KiteSystem &system, const std::vector<int> &segments) {
+    double length = 0;
+    for (int k : segments) length += system.segments[k].rest_length;
+    return length;
+}
+
 void split_lines(KiteSystem &system, int n_parts) {
     require_parts(n_parts);
     if (n_parts == 1) return;
@@ -66,22 +84,31 @@ void split_tubes(KiteSystem &system, int n_parts) {
     std::vector<Tube> elements;
     for (const Tube &tube : system.tubes) {
         const Body a = system.bodies[tube.body_a], b = system.bodies[tube.body_b];
-        Vector3d chord = b.pos - a.pos;
-        starts.push_back(a.pos), chords.push_back(chord);
+        if (tube.model == TubeModel::ELASTIC || tube.model == TubeModel::ELASTIC_ENERGY)
+            throw std::invalid_argument("the tube " + tube.name
+                                        + " is of springs, which do not split");
+        Vector3d start = a.pos + rotated(a.quat, tube.anchor_a);
+        Vector3d chord = b.pos + rotated(b.quat, tube.anchor_b) - start;
+        starts.push_back(start), chords.push_back(chord);
         double mass = 0.5 * (a.mass + b.mass) / n_parts, length = chord.norm() / n_parts;
         for (int i = 1; i <= n_parts; i++) {
             Tube element = tube;
             element.name = tube.name + "_" + std::to_string(i);
             element.damping = tube.damping / (n_parts * n_parts);
-            if (i > 1) element.body_a = system.bodies.size() - 1;
+            if (i > 1) {
+                element.body_a = system.bodies.size() - 1;
+                element.anchor_a.setZero();
+            }
             if (i < n_parts) {
                 element.body_b = system.bodies.size();
+                element.anchor_b.setZero();
                 system.bodies.push_back(
                     {.name = tube.name + "_body_" + std::to_string(i),
-                     .pos = a.pos + double(i) / n_parts * chord,
+                     .pos = start + double(i) / n_parts * chord,
                      .quat = a.quat,
                      .mass = mass,
-                     .inertia = Vector3d::Constant(mass * length * length / 12)});
+                     .inertia = mass * length * length / 12
+                                * Symmetric{1, 1, 1, 0, 0, 0}});
             }
             elements.push_back(element);
         }
@@ -96,8 +123,17 @@ void split_tubes(KiteSystem &system, int n_parts) {
     }
 }
 
+double ForceLaw::at(double x) const {
+    int cell = std::ranges::upper_bound(strain, x) - strain.begin() - 1;
+    cell = std::clamp(cell, 0, static_cast<int>(strain.size()) - 2);
+    double slope = (force[cell + 1] - force[cell]) / (strain[cell + 1] - strain[cell]);
+    return force[cell] + slope * (x - strain[cell]);
+}
+
 void remove_wing(KiteSystem &system) {
     system.wing.reset();
+    system.stations.clear();
+    for (Point &point : system.points) point.station = -1;
     for (Segment &segment : system.segments) segment.has_drag = true;
 }
 

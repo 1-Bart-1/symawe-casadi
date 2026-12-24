@@ -53,8 +53,9 @@ VectorXd numbers_of(const casadi::DM &column) {
     return Eigen::Map<VectorXd>(numbers.data(), numbers.size());
 }
 
+std::map<std::string, KernelFunctions> made; ///< of the kernels met, by name
+
 const KernelFunctions &functions_of(const compiled_kernel &kernel) {
-    static std::map<std::string, KernelFunctions> made;
     auto found = made.find(kernel.name);
     if (found != made.end()) return found->second;
     for (const Kernel &written : registry())
@@ -174,6 +175,9 @@ void check_network(const std::string &name, const Network &net, const VectorXd &
     Dual expected = run(net, given, direction);
     check(gap(found, stacked(net, rate, expected.value)) < 1e-8, name + ": rate");
 
+    // the rate leaves out the stages that lead to nothing but outputs
+    plan.network.reset(flight.values());
+    plan.network.run(range(net.stages.size()), flight.values());
     std::vector<std::vector<std::string>> targets = {rate};
     targets.insert(targets.end(), others.begin(), others.end());
     for (const std::vector<std::string> &to : targets) {
@@ -181,8 +185,9 @@ void check_network(const std::string &name, const Network &net, const VectorXd &
         Numbers pool = derivative.pool();
         derivative.evaluate(plan.network, flight.values(), pool.data());
         VectorXd slope = derivative.matrix(pool.data()) * direction;
-        check(gap(slope, stacked(net, to, expected.tangent)) < 1e-11,
-              name + ": derivative of " + to[0]);
+        double off = gap(slope, stacked(net, to, expected.tangent));
+        check(off < 1e-11, name + ": derivative of " + to[0] + ", by " + std::to_string(off * 1e12)
+                               + "e-12");
     }
     VectorXd by_state = flight.jacobian() * direction.head(x.size());
     direction.tail(p.size()).setZero();
@@ -192,17 +197,107 @@ void check_network(const std::string &name, const Network &net, const VectorXd &
 
 void check_system(const std::string &name, const KiteSystem &system) {
     Network net = wire(system);
-    std::vector<double> x0 = initial_state(system, net), p0 = initial_parameters(system, net);
+    auto [x0, p0] = initial_values(system, net);
     VectorXd x = Eigen::Map<VectorXd>(x0.data(), x0.size());
     VectorXd p = Eigen::Map<VectorXd>(p0.data(), p0.size());
     x += 1e-3 * noise(x.size(), 0);
+    const Field &vel = net.field("x.vel");
+    x.segment(vel.offset, vel.extent()) += noise(vel.extent(), 3);
     std::vector<std::vector<std::string>> others;
-    if (system.wing && system.wing->mesh) {
+    if (system.wing && system.wing->panels()) {
         const Field &induced = net.field("p.induced_vel");
         p.segment(induced.offset - x.size(), induced.extent()) += noise(induced.extent(), 2);
         others.push_back(SECTION_FIELDS);
+        others.push_back(STRUT_FORCES);
+    }
+    if (system.wing) {
+        others.push_back({"acc"});
+        others.push_back({"course", "turn_acc", "angle_of_attack"});
     }
     check_network(name, net, x, p, others);
+}
+
+/// The V3 with what else its points, winches and air can do.
+void check_choices(const KiteSystem &v3) {
+    for (int law = 0; law <= 3; law++) {
+        KiteSystem system = v3;
+        system.environment.profile_law = law;
+        check_system("V3 in the wind of law " + std::to_string(law), system);
+    }
+    KiteSystem system = v3;
+    system.environment.wind_field = WindField::PER_POINT;
+    for (size_t k = 0; k < system.points.size(); k++) {
+        system.points[k].wind = noise(3, k);
+        system.points[k].fix_sphere = k % 5 == 0;
+    }
+    for (size_t k = 0; k < system.segments.size(); k += 3)
+        system.segments[k].law = {{-1, 0, 0.01, 0.02 + 0.001 * k}, {-1, 0, 200, 900}};
+    for (Winch &winch : system.winches) {
+        winch.model = WinchModel::CASCADED_LENGTH;
+        winch.brake = false;
+        winch.max_vel = 5, winch.position_gain = 2, winch.velocity_gain = 30;
+    }
+    check_system("V3 in a wind per point, its winches cascaded, some lines by a law", system);
+}
+
+/// The V3 with its aerodynamics held, and with the corrections for its motion.
+void check_aerodynamics(const KiteSystem &v3) {
+    KiteSystem held = v3, unsteady = v3;
+    held.wing->aero_mode = AeroMode::DIRECT;
+    check_system("V3 with held forces", held);
+    unsteady.wing->wagner = unsteady.wing->flow_curvature = true;
+    unsteady.wing->apparent_mass_share = 1;
+    check_system("V3 in unsteady flow", unsteady);
+}
+
+/// The V3's struts as stations: of a rigid wing, every second one turning, or a plate each.
+void check_stations(const KiteSystem &v3) {
+    const AeroMesh &mesh = *v3.wing->mesh;
+    KiteSystem rigid = v3, plates = v3;
+    rigid.wing->body = 0;
+    Vector3d middle = v3.points[mesh.strut_le[mesh.strut_le.size() / 2]].pos;
+    rigid.bodies.push_back({.name = "wing", .pos = middle, .quat = {1, 0, 0, 0}, .mass = 12,
+                            .inertia = {10, 4, 12, 0, 1, 0}, .com_offset = {0.1, 0, 0.2}});
+    for (size_t strut = 0; strut < mesh.strut_le.size(); strut++) {
+        std::vector<int> points = {mesh.strut_le[strut], mesh.strut_te[strut]};
+        Vector3d le = v3.points[points[0]].pos, te = v3.points[points[1]].pos;
+        Station station{.name = std::to_string(strut), .points = points, .turns = strut % 2 == 0,
+                        .leading_edge = le - middle, .chord = te - le,
+                        .spanwise = Vector3d::UnitY(), .twist = 0.05, .moment_frac = 0.25,
+                        .stiffness = 30, .mass = 0.1, .area = 2};
+        for (int k : points) rigid.points[k].body = 0, rigid.points[k].station = strut;
+        rigid.stations.push_back(station);
+        station.turns = false, station.points.resize(1);
+        plates.stations.push_back(station);
+    }
+    check_system("V3 as a rigid wing", rigid);
+    plates.wing->aero_mode = AeroMode::PLATE;
+    plates.wing->plate = {{-4, -0.2, 0.3, 4}, {0, -0.5, 1.2, 0}, {1, 0.1, 0.2, 1}};
+    check_system("V3 of plates", plates);
+}
+
+/// The V3 of tubes with every model of a tube, and soft ones.
+void check_tubes(const KiteSystem &v3) {
+    for (TubeModel model : {TubeModel::TIMOSHENKO, TubeModel::TIMOSHENKO_ENERGY,
+                            TubeModel::ELASTIC, TubeModel::ELASTIC_ENERGY})
+        for (Softening softening : {Softening::NONE, Softening::ARCTANGENT,
+                                    Softening::EXPONENTIAL, Softening::POWER}) {
+            KiteSystem system = v3;
+            for (Tube &tube : system.tubes) {
+                tube.model = model;
+                tube.torsion_law = tube.bending_law = {softening, 40, 10, 2, 1};
+            }
+            check_system("V3 of tubes, model " + std::to_string(int(model)) + ", softening "
+                             + std::to_string(int(softening)),
+                         system);
+        }
+}
+
+/// No kernel with derivatives was left out of the systems above.
+void check_all_kernels_met() {
+    for (const Kernel &kernel : registry())
+        if (kernel.derivatives != Derivatives::NEVER_TAKEN)
+            check(made.contains(kernel.name), "the kernel " + kernel.name + " is in no system");
 }
 
 /// `n` links hanging from the anchor, a little shaken.
@@ -253,11 +348,15 @@ int main(int, char **arguments) {
     std::string directory = arguments[1], conditions = read_text(arguments[2]);
     std::string settings = read_text(directory + "/v3_settings.yml");
     std::string points = read_text(directory + "/v3_structure.yml");
-    check_system("V3", read_system(points, settings, conditions));
+    KiteSystem v3 = read_system(points, settings, conditions);
+    check_system("V3", v3);
+    check_choices(v3);
+    check_aerodynamics(v3);
+    check_stations(v3);
     check_system("V3 reeling, without a mesh", read_system(points, settings, ""));
-    check_system("V3 of tubes",
-                 read_system(read_text(directory + "/v3_beam_structure.yml"), settings, ""));
+    check_tubes(read_system(read_text(directory + "/v3_beam_structure.yml"), settings, ""));
     check_chain(5);
+    check_all_kernels_met();
     check_work_grows_linearly();
     check_refusals();
     return n_failed != 0;

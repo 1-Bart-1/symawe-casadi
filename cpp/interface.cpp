@@ -3,6 +3,8 @@
 #include <stdexcept>
 #include <type_traits>
 
+#include "equilibrium.hpp"
+#include "run.hpp"
 #include "model.hpp"
 #include "structure.hpp"
 #include "symawe_casadi.h"
@@ -17,11 +19,6 @@ struct symawe_system {
 struct symawe_model {
     Model model;
     Linearization linearization;
-};
-
-struct symawe_wing {
-    VortexWing wing;
-    std::optional<WingFlow> solved; ///< the flow last solved, where that succeeded
 };
 
 namespace {
@@ -57,11 +54,6 @@ VortexSettings settings_of(const symawe_vortex_settings &given) {
     return {given.relaxation, given.rtol, given.max_iterations, given.core_fraction};
 }
 
-const WingFlow &solved_flow(const symawe_wing *wing) {
-    if (!wing->solved) throw std::logic_error("the wing has not been solved in a flow");
-    return *wing->solved;
-}
-
 /// Call `with` the system's list of the components of a `kind`.
 template <typename With>
 auto with_list(const KiteSystem &system, const std::string &kind, With with) {
@@ -72,6 +64,7 @@ auto with_list(const KiteSystem &system, const std::string &kind, With with) {
     if (kind == "winches") return with(system.winches);
     if (kind == "bodies") return with(system.bodies);
     if (kind == "tubes") return with(system.tubes);
+    if (kind == "stations") return with(system.stations);
     throw std::invalid_argument("there is no kind of component named " + kind);
 }
 
@@ -110,6 +103,10 @@ int symawe_split_tubes(symawe_system *system, int n_parts) {
 
 int symawe_remove_wing(symawe_system *system) {
     return succeeds([&] { remove_wing(system->system); });
+}
+
+int symawe_place(symawe_system *system, const char *transforms) {
+    return succeeds([&] { place(system->system, read_transforms(transforms, system->system)); });
 }
 
 int symawe_count(const symawe_system *system, const char *kind) {
@@ -175,6 +172,11 @@ int symawe_field_shape(const symawe_model *model, const char *name, int *size, i
     });
 }
 
+const char *symawe_column_name(const symawe_model *model, const char *name, int column) {
+    return guarded([&] { return model->model.network().component(name, column).c_str(); },
+                   nullptr);
+}
+
 int symawe_free_points(const symawe_model *model, int *points) {
     std::ranges::copy(model->model.free_points(), points);
     return 0;
@@ -192,11 +194,13 @@ int symawe_read_field(symawe_model *model, const char *name, double *columns) {
 }
 
 int symawe_linearize(symawe_model *model, const double *x, const double *p,
-                     symawe_sparse_matrix *by_state, symawe_sparse_matrix *by_parameters) {
+                     const char *const *fields, int n_fields, symawe_sparse_matrix *by_state,
+                     symawe_sparse_matrix *by_parameters) {
     return succeeds([&] {
         Model &of = model->model;
         model->linearization =
-            of.linearize(vector(x, of.n_states()), vector(p, of.n_parameters()));
+            of.linearize(vector(x, of.n_states()), vector(p, of.n_parameters()),
+                         {fields, fields + n_fields});
         *by_state = view(model->linearization.by_state);
         *by_parameters = view(model->linearization.by_parameters);
     });
@@ -209,6 +213,96 @@ int symawe_find_trim(symawe_model *model, const double *x_guess, const double *p
         store(of.find_trim(vector(x_guess, of.n_states()), vector(p, of.n_parameters()),
                            tolerance), x);
     });
+}
+
+int symawe_find_equilibrium(symawe_model *model, const double *x_guess, const double *p,
+                            const char *base_point, double rtol, int max_iterations, double *x,
+                            symawe_equilibrium *found) {
+    return succeeds([&] {
+        Model &of = model->model;
+        const KiteSystem &system = of.system();
+        int base = -1;
+        for (size_t k = 0; base_point && k < system.points.size(); k++)
+            if (system.points[k].name == base_point) base = k;
+        if (base_point && base < 0)
+            throw std::invalid_argument(std::string("no point named ") + base_point);
+        if (!base_point && !system.wing)
+            throw std::invalid_argument("a system without a wing needs the base point named that "
+                                        "its pose is held about");
+        if (!base_point) base = system.wing->base_point;
+        EquilibriumSettings settings{.rtol = rtol, .max_iterations = max_iterations};
+        Equilibrium rest = find_equilibrium(of, vector(x_guess, of.n_states()),
+                                            vector(p, of.n_parameters()), base, settings);
+        store(rest.x, x);
+        *found = {rest.converged, rest.iterations, rest.residual,
+                  {rest.moment[0], rest.moment[1], rest.moment[2]}};
+    });
+}
+
+int symawe_find_steady_state(symawe_model *model, const double *x_start, const double *p,
+                             double duration, double dt, double *x) {
+    return succeeds([&] {
+        Model &of = model->model;
+        store(find_steady_state(of, vector(x_start, of.n_states()),
+                                vector(p, of.n_parameters()), duration, dt), x);
+    });
+}
+
+int symawe_reposition(symawe_model *model, const char *transforms, int update_vel, double *x) {
+    return succeeds([&] {
+        Model &of = model->model;
+        store(of.reposition(vector(x, of.n_states()), read_transforms(transforms, of.system()),
+                            update_vel), x);
+    });
+}
+
+int symawe_simulate(symawe_model *model, const double *x, const double *p, int n_steps, double dt,
+                    const double *torque, double torque_damp, int reposition_every,
+                    const char *transforms, double *states) {
+    return succeeds([&] {
+        Model &of = model->model;
+        int n_winches = of.system().winches.size();
+        Simulation simulation{.dt = dt,
+                              .torque = Map<const MatrixXd>(torque, n_winches, n_steps),
+                              .torque_damp = torque_damp,
+                              .reposition_every = reposition_every,
+                              .transforms = {}};
+        if (reposition_every) simulation.transforms = read_transforms(transforms, of.system());
+        store(simulate(of, vector(x, of.n_states()), vector(p, of.n_parameters()), simulation),
+              states);
+    });
+}
+
+char *symawe_check_run(symawe_model *model, const double *x, const double *p) {
+    return guarded(
+        [&] {
+            Model &of = model->model;
+            return strdup(check_run(of, vector(x, of.n_states()), vector(p, of.n_parameters()))
+                              .c_str());
+        },
+        nullptr);
+}
+
+char *symawe_write_state(const symawe_model *model, const double *x, const double *p) {
+    return guarded(
+        [&] {
+            const Model &of = model->model;
+            return strdup(write_state(of, vector(x, of.n_states()), vector(p, of.n_parameters()))
+                              .c_str());
+        },
+        nullptr);
+}
+
+int symawe_read_state(const symawe_model *model, const char *text, double *x, double *p) {
+    return succeeds([&] {
+        auto [state, parameters] = read_state(model->model, text);
+        store(state, x);
+        store(parameters, p);
+    });
+}
+
+char *symawe_project_file(const char *text, const char *entry) {
+    return guarded([&] { return strdup(project_file(text, entry).c_str()); }, nullptr);
 }
 
 int symawe_start(symawe_model *model, const double *x, double abstol, double reltol) {
@@ -244,57 +338,4 @@ symawe_statistics symawe_flight_statistics(const symawe_model *model) {
             .solve_seconds = seconds(Part::SOLVE),
             .circulation_seconds = seconds(Part::CIRCULATION),
             .total_seconds = seconds(Part::FLIGHT)};
-}
-
-symawe_wing *symawe_build_wing(int n_panels, int n_angles, const double *alpha, const double *cl,
-                               const double *cd, const double *cm,
-                               const symawe_vortex_settings *settings) {
-    return guarded([&] {
-        auto table = [&](const double *values) {
-            return MatrixXd(Map<const MatrixXd>(values, n_panels, n_angles));
-        };
-        Polars polars{{alpha, alpha + n_angles}, table(cl), table(cd), table(cm)};
-        return new symawe_wing{
-            VortexWing(std::make_shared<VortexPlan>(std::move(polars), settings_of(*settings))),
-            {}};
-    }, nullptr);
-}
-
-void symawe_free_wing(symawe_wing *wing) { delete wing; }
-
-int symawe_solve_wing(symawe_wing *wing, const double *le, const double *te,
-                      const double *inflow, double *circulation, double *induced_vel,
-                      double *chord_weight) {
-    return succeeds([&] {
-        int n = wing->wing.plan->n_panels();
-        auto columns = [](const double *values, int count) {
-            return Matrix3Xd(Map<const Matrix3Xd>(values, 3, count));
-        };
-        WingFlow flow{columns(le, n + 1), columns(te, n + 1), columns(inflow, n)};
-        wing->solved.reset();
-        wing->wing.circulation = vector(circulation, n);
-        wing->wing.solve(flow);
-        wing->solved = flow;
-        store(wing->wing.circulation, circulation);
-        store(wing->wing.induced_velocity(), induced_vel);
-        store(wing->wing.chord_weights(), chord_weight);
-    });
-}
-
-int symawe_wing_sensitivity(symawe_wing *wing, double *sensitivity) {
-    return succeeds([&] {
-        solved_flow(wing);
-        store(wing->wing.sensitivity(), sensitivity);
-    });
-}
-
-int symawe_wing_coefficients(const symawe_wing *wing, double rho, const double *reference_point,
-                             double area, const double *spanwise, double *into) {
-    return succeeds([&] {
-        WingCoefficients found = coefficients(wing->wing, solved_flow(wing), rho,
-                                              Vector3d(reference_point), area,
-                                              Vector3d(spanwise));
-        into[0] = found.lift, into[1] = found.drag, into[2] = found.side;
-        store(found.moment, into + 3);
-    });
 }

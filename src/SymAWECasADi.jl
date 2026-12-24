@@ -8,11 +8,12 @@ module SymAWECasADi
 
 using SparseArrays
 
-export System, read_system, write_system, component_names, split_lines!, split_tubes!,
-    remove_wing!
-export Model, VortexSettings, fields, free_points, state, parameters, part
-export evaluate, rate, linearize, find_trim, start!, step!, fly!, set_timed!, statistics
-export Wing, solve!, sensitivity, coefficients
+export System, read_system, read_project, project_file, write_system, component_names,
+    split_lines!, split_tubes!, remove_wing!, place!
+export Model, VortexSettings, fields, free_points, state, parameters, part, column_names
+export evaluate, rate, linearize, find_trim, find_equilibrium, find_steady_state,
+    Equilibrium, reposition, start!, step!, fly!, set_timed!, statistics
+export check_run, simulate!, save_state, load_state
 
 const library = joinpath(dirname(@__DIR__), "deps", "usr", "lib", "libsymawe_casadi.so")
 
@@ -21,6 +22,15 @@ last_error() = unsafe_string(@ccall library.symawe_last_error()::Cstring)
 """The `result` of a call, or the library's message thrown where it says that it failed."""
 checked(result::Integer) = result == -1 ? error(last_error()) : Int(result)
 checked(result) = result == C_NULL ? error(last_error()) : result
+
+"""A `text` that the library handed over, as a string."""
+function taken(text)
+    try
+        return unsafe_string(checked(text))
+    finally
+        @ccall library.symawe_free_text(text::Ptr{UInt8})::Cvoid
+    end
+end
 
 """An object of the library, freed with its last reference here."""
 abstract type Handle end
@@ -41,9 +51,11 @@ end
 
 The kite system of the YAML text `structure`, with defaults from the YAML text `settings`.
 
-`conditions`, a JSON or YAML text, may give the wind (`wind_ground`, `profile_law`, `h_ref`,
-`alpha`, `z0`, `rho_0`, `g`), the brakes of the winches (`winch_brake`) and the wing's
-aerodynamic mesh (`mesh`).
+`conditions`, a JSON or YAML text, may give the wind (`wind_ground`, `wind_field`,
+`profile_law`, `h_ref`, `alpha`, `z0`, `rho_0`, `g`), the brakes of the winches
+(`winch_brake`), the wing's aerodynamic mesh (`mesh`), how its loads are found (`aero_mode`)
+and what its motion adds (`unsteady`). The `wind_field` is `profile`, the ground wind along
+the height profile, or `per_point`, a wind of each point's own.
 """
 mutable struct System <: Handle
     handle::Ptr{Cvoid}
@@ -68,18 +80,39 @@ function read_system(structure, settings; conditions=nothing)
 end
 
 """
+    project_file(project, entry)
+
+The path of the file that the project file `project` names under `system` `entry`, such as
+"vsm_settings", relative to itself.
+"""
+function project_file(project, entry)
+    text = read(project, String)
+    name = try
+        taken(@ccall library.symawe_project_file(text::Cstring, entry::Cstring)::Ptr{UInt8})
+    catch problem
+        error("$project: $(problem.msg)")
+    end
+    return joinpath(dirname(project), name)
+end
+
+"""
+    read_project(project; conditions=nothing)
+
+The [`System`](@ref) of the `structural_geometry` and `sim_settings` that a project file
+names, with the `conditions` at a path.
+"""
+read_project(project; conditions=nothing) =
+    read_system(project_file(project, "structural_geometry"),
+                project_file(project, "sim_settings"); conditions)
+
+"""
     write_system(path, system, name)
 
 Write the `system`, which must have no wing, as the structure document `name`.
 """
 function write_system(path, system::System, name)
-    text = checked(@ccall library.symawe_write_system(system::Ptr{Cvoid},
-                                                      name::Cstring)::Ptr{UInt8})
-    try
-        write(path, unsafe_string(text))
-    finally
-        @ccall library.symawe_free_text(text::Ptr{UInt8})::Cvoid
-    end
+    write(path, taken(@ccall library.symawe_write_system(system::Ptr{Cvoid},
+                                                         name::Cstring)::Ptr{UInt8}))
     return path
 end
 
@@ -87,7 +120,7 @@ end
     component_names(system, kind)
 
 The names of the components of a `kind`, in order: "points", "segments", "pulleys",
-"tethers", "winches", "bodies" or "tubes".
+"tethers", "winches", "bodies", "tubes" or "stations".
 """
 function component_names(system::System, kind)
     count = checked(@ccall library.symawe_count(system::Ptr{Cvoid}, kind::Cstring)::Cint)
@@ -125,6 +158,31 @@ Take the wing's frame and aerodynamics off, leaving its points and lines.
 """
 function remove_wing!(system::System)
     checked(@ccall library.symawe_remove_wing(system::Ptr{Cvoid})::Cint)
+    return system
+end
+
+"""The `transforms`, named tuples or dictionaries, as the text the library reads."""
+transform_text(transforms) = """{"transforms": [$(join(map(json, transforms), ", "))]}"""
+json(value::Union{NamedTuple,AbstractDict}) =
+    "{" * join(("\"$name\": $(json(item))" for (name, item) in pairs(value)), ", ") * "}"
+json(value::Union{AbstractVector,Tuple}) = "[" * join(map(json, value), ", ") * "]"
+json(value::Real) = string(value)
+json(value) = repr(string(value))
+
+"""
+    place!(system, transforms...)
+
+Turn the system about its base to where the `transforms` put it.
+
+A transform is a named tuple or dictionary, angles in degrees: the `elevation` and `azimuth`
+of what it turns, seen from its base, and the `heading` of its nose. It may give a `name`;
+its `base_point`, else the one the wing flies about, with the `base_pos` [m] it is moved to,
+or `base_transform`, whose object is the base; what it turns, a `rot_point` or a `body`,
+else the wing; and the `points` and `bodies` that turn along, else all but the fixed points.
+"""
+function place!(system::System, transforms...)
+    text = transform_text(transforms)
+    checked(@ccall library.symawe_place(system::Ptr{Cvoid}, text::Cstring)::Cint)
     return system
 end
 
@@ -235,6 +293,28 @@ function part(model::Model, vector, field)
     return reshape(view(vector, offset+1:offset+rows*columns), rows, columns)
 end
 
+"""
+    part(model, vector, field, name)
+
+The one column of the component `name`.
+"""
+function part(model::Model, vector, field, name)
+    column = findfirst(==(name), column_names(model, field))
+    isnothing(column) && throw(KeyError(name))
+    return view(part(model, vector, field), :, column)
+end
+
+"""
+    column_names(model, field)
+
+The names of the components that the columns of a `field` belong to, in order.
+"""
+function column_names(model::Model, field)
+    name(k) = @ccall library.symawe_column_name(model::Ptr{Cvoid}, field::Cstring,
+                                                k::Cint)::Cstring
+    return [unsafe_string(checked(name(k))) for k in 0:layout(model, field)[2]-1]
+end
+
 function with_parts(model, vector, prefix, parts)
     for (name, value) in parts
         field = "$prefix$name"
@@ -320,16 +400,19 @@ function SparseArrays.SparseMatrixCSC(matrix::SparseView)
 end
 
 """
-    linearize(model, x, p)
+    linearize(model, x, p, fields...)
 
-The derivatives of the state's rate to the state and to the parameters, as sparse matrices.
+The derivatives of the `fields`, their numbers one after the other, or else of the state's
+rate, to the state and to the parameters, as sparse matrices.
 """
-function linearize(model::Model, x, p)
+function linearize(model::Model, x, p, fields...)
+    names = collect(String, fields)
     by_state, by_parameters = Ref{SparseView}(), Ref{SparseView}()
     x, p = given_state(model, x), given_parameters(model, p)
     GC.@preserve model begin
         checked(@ccall library.symawe_linearize(
-            model::Ptr{Cvoid}, x::Ptr{Cdouble}, p::Ptr{Cdouble}, by_state::Ref{SparseView},
+            model::Ptr{Cvoid}, x::Ptr{Cdouble}, p::Ptr{Cdouble}, names::Ptr{Cstring},
+            length(names)::Cint, by_state::Ref{SparseView},
             by_parameters::Ref{SparseView})::Cint)
         return SparseMatrixCSC(by_state[]), SparseMatrixCSC(by_parameters[])
     end
@@ -349,6 +432,125 @@ function find_trim(model::Model, x_guess, p; tolerance=1e-6)
                                             p::Ptr{Cdouble}, tolerance::Cdouble,
                                             x::Ptr{Cdouble})::Cint)
     return x
+end
+
+"""
+How [`find_equilibrium`](@ref) went: whether it `converged`, its Newton `iterations`, the
+largest load left unbalanced, `residual` [N], [N m], and the `moment` [N m] about the base
+point that the pose is held against.
+"""
+struct Equilibrium
+    converged::Cint
+    iterations::Cint
+    residual::Cdouble
+    moment::NTuple{3, Cdouble}
+end
+
+"""
+    find_equilibrium(model, x_guess, p; base_point=nothing, rtol=1e-4, max_iterations=200)
+
+The state at rest near `x_guess` where the kite is out of balance by nothing but a turn as
+one piece about the `base_point`, by default the one the wing flies about, and an
+[`Equilibrium`](@ref). It is converged where no load is left of more than `rtol` times the
+kite's weight and the air's load on it.
+"""
+function find_equilibrium(model::Model, x_guess, p; base_point=nothing, rtol=1e-4,
+                          max_iterations=200)
+    x, found = similar(given_state(model, x_guess)), Ref{Equilibrium}()
+    name = isnothing(base_point) ? C_NULL : String(base_point)
+    checked(@ccall library.symawe_find_equilibrium(
+        model::Ptr{Cvoid}, given_state(model, x_guess)::Ptr{Cdouble},
+        given_parameters(model, p)::Ptr{Cdouble}, name::Cstring, rtol::Cdouble,
+        max_iterations::Cint, x::Ptr{Cdouble}, found::Ref{Equilibrium})::Cint)
+    return x, found[]
+end
+
+"""
+    find_steady_state(model, x, p; duration=2.0, dt=duration / 10)
+
+The state after flying for `duration` [s] in steps of `dt` with every winch braked and a
+rigid wing held on its sphere about the world's origin.
+"""
+function find_steady_state(model::Model, x, p; duration=2.0, dt=duration / 10)
+    after = similar(given_state(model, x))
+    checked(@ccall library.symawe_find_steady_state(
+        model::Ptr{Cvoid}, given_state(model, x)::Ptr{Cdouble},
+        given_parameters(model, p)::Ptr{Cdouble}, duration::Cdouble, dt::Cdouble,
+        after::Ptr{Cdouble})::Cint)
+    return after
+end
+
+"""
+    reposition(model, x, transforms...; update_vel=false)
+
+The state `x` turned to where the `transforms` of [`place!`](@ref) put it, each about its
+base where it stands. The velocities turn along or, with `update_vel`, are those of turning
+at the rates `elevation_vel`, `azimuth_vel` and `turn_rate` [deg/s] of the transforms.
+"""
+function reposition(model::Model, x, transforms...; update_vel=false)
+    text, turned = transform_text(transforms), copy(given_state(model, x))
+    checked(@ccall library.symawe_reposition(model::Ptr{Cvoid}, text::Cstring,
+                                             update_vel::Cint, turned::Ptr{Cdouble})::Cint)
+    return turned
+end
+
+"""
+    simulate!(model, x, p, torque, dt; torque_damp=0.9, reposition_every=0, transforms=())
+
+The states after each step of `dt` [s] from `x`, a column each. Every winch gets the torque
+that holds it, of which the share `torque_damp` is that of the step before, and its number
+of the step's column of `torque` [N m]. After every `reposition_every` steps, unless that is 0,
+the kite is put back where the `transforms` say, as by [`reposition`](@ref).
+"""
+function simulate!(model::Model, x, p, torque::AbstractMatrix, dt; torque_damp=0.9,
+                   reposition_every=0, transforms=())
+    n_steps = size(torque, 2)
+    torque = doubles(torque, (layout(model, "p.torque")[2], n_steps), "torques")
+    states = zeros(model.n_states, n_steps)
+    checked(@ccall library.symawe_simulate(
+        model::Ptr{Cvoid}, given_state(model, x)::Ptr{Cdouble},
+        given_parameters(model, p)::Ptr{Cdouble}, n_steps::Cint, dt::Cdouble,
+        torque::Ptr{Cdouble}, torque_damp::Cdouble, reposition_every::Cint,
+        transform_text(transforms)::Cstring, states::Ptr{Cdouble})::Cint)
+    return states
+end
+
+"""
+    check_run(model, x, p)
+
+Refuse a state and parameters that would break a run, all that is wrong with them in one
+message; return a line for each number that is only suspicious.
+"""
+function check_run(model::Model, x, p)
+    told = taken(@ccall library.symawe_check_run(
+        model::Ptr{Cvoid}, given_state(model, x)::Ptr{Cdouble},
+        given_parameters(model, p)::Ptr{Cdouble})::Ptr{UInt8})
+    return split(told, '\n'; keepempty=false)
+end
+
+"""
+    save_state(path, model, x, p)
+
+Write a state and parameters as a JSON file that names whose each number is.
+"""
+function save_state(path, model::Model, x, p)
+    write(path, taken(@ccall library.symawe_write_state(
+        model::Ptr{Cvoid}, given_state(model, x)::Ptr{Cdouble},
+        given_parameters(model, p)::Ptr{Cdouble})::Ptr{UInt8}))
+    return path
+end
+
+"""
+    load_state(path, model)
+
+The state and the parameters of a file of [`save_state`](@ref), refused unless it is of the
+same fields and components.
+"""
+function load_state(path, model::Model)
+    text, x, p = read(path, String), zeros(model.n_states), zeros(model.n_parameters)
+    checked(@ccall library.symawe_read_state(model::Ptr{Cvoid}, text::Cstring,
+                                             x::Ptr{Cdouble}, p::Ptr{Cdouble})::Cint)
+    return x, p
 end
 
 """
@@ -418,89 +620,6 @@ Evaluations, steps and CPU seconds of the flight so far, by name.
 function statistics(model::Model)
     taken = @ccall library.symawe_flight_statistics(model::Ptr{Cvoid})::Statistics
     return NamedTuple(name => getfield(taken, name) for name in fieldnames(Statistics))
-end
-
-# ---- a wing alone ----
-
-"""
-    Wing(alpha, cl, cd, cm; settings=VortexSettings())
-
-A wing of panels in a row by the Vortex-Step-Method, whose polars `cl`, `cd` and `cm`,
-(panels, angles), are tabulated at the angles of attack `alpha` [rad].
-
-[`solve!`](@ref) starts from what its field `circulation` [m^2/s] holds, at first zero, and
-leaves its result there; a stalled wing may have several, and which one is found depends on
-the first. It leaves the velocity [m/s] at each panel's control point in `induced_vel` and
-the share of the panel's first section in its chord line in `chord_weight`.
-"""
-mutable struct Wing <: Handle
-    handle::Ptr{Cvoid}
-    circulation::Vector{Float64}
-    induced_vel::Matrix{Float64}
-    chord_weight::Vector{Float64}
-    function Wing(alpha, cl, cd, cm; settings=VortexSettings())
-        n_panels, n_angles = size(cl)
-        polars = [doubles(table, (n_panels, n_angles), "polar values")
-                  for table in (cl, cd, cm)]
-        handle = @ccall library.symawe_build_wing(
-            n_panels::Cint, n_angles::Cint,
-            doubles(alpha, (n_angles,), "angles of attack")::Ptr{Cdouble},
-            polars[1]::Ptr{Cdouble}, polars[2]::Ptr{Cdouble}, polars[3]::Ptr{Cdouble},
-            Ref(settings.options)::Ref{VortexOptions})::Ptr{Cvoid}
-        wing = new(checked(handle), zeros(n_panels), zeros(3, n_panels), zeros(n_panels))
-        return finalizer(wing) do wing
-            @ccall library.symawe_free_wing(wing::Ptr{Cvoid})::Cvoid
-        end
-    end
-end
-
-"""
-    solve!(wing, le, te, inflow)
-
-Solve the circulation in the flow of the section edges `le` and `te` [m], a column per
-section, and the `inflow` [m/s], a column per panel.
-"""
-function solve!(wing::Wing, le, te, inflow)
-    n_panels = length(wing.circulation)
-    le = doubles(le, (3, n_panels + 1), "edge coordinates")
-    te = doubles(te, (3, n_panels + 1), "edge coordinates")
-    inflow = doubles(inflow, (3, n_panels), "velocity components")
-    checked(@ccall library.symawe_solve_wing(
-        wing::Ptr{Cvoid}, le::Ptr{Cdouble}, te::Ptr{Cdouble}, inflow::Ptr{Cdouble},
-        wing.circulation::Ptr{Cdouble}, wing.induced_vel::Ptr{Cdouble},
-        wing.chord_weight::Ptr{Cdouble})::Cint)
-    return wing.circulation
-end
-
-"""
-    sensitivity(wing)
-
-The derivative of `induced_vel` and `chord_weight` to `le`, `te` and `inflow` in the flow
-last solved, each flattened column by column and stacked in this order.
-"""
-function sensitivity(wing::Wing)
-    n_panels = length(wing.circulation)
-    derivative = zeros(4 * n_panels, 9 * n_panels + 6)
-    checked(@ccall library.symawe_wing_sensitivity(wing::Ptr{Cvoid},
-                                                   derivative::Ptr{Cdouble})::Cint)
-    return derivative
-end
-
-"""
-    coefficients(wing, rho, reference_point, area; spanwise=(0, 1, 0))
-
-The coefficients of lift, drag, side force and moment in the flow last solved, uniform and
-of density `rho` [kg/m^3], on the reference `area` [m^2] and the largest chord, lift square
-to the inflow and to `spanwise`.
-"""
-function coefficients(wing::Wing, rho, reference_point, area; spanwise=(0, 1, 0))
-    found = zeros(6)
-    checked(@ccall library.symawe_wing_coefficients(
-        wing::Ptr{Cvoid}, rho::Cdouble,
-        doubles(collect(reference_point), (3,), "coordinates")::Ptr{Cdouble}, area::Cdouble,
-        doubles(collect(spanwise), (3,), "coordinates")::Ptr{Cdouble},
-        found::Ptr{Cdouble})::Cint)
-    return NamedTuple{(:cl, :cd, :cs, :cmx, :cmy, :cmz)}(found)
 end
 
 end

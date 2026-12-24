@@ -3,7 +3,7 @@ import json
 import numpy as np
 import pytest
 
-from symawe_casadi import System
+from symawe_casadi import Model, System
 
 SETTINGS = {
     "system": {"g_earth": 9.81}, "tether": {"cd_tether": 0.958},
@@ -15,12 +15,24 @@ SETTINGS = {
 }
 
 
-def system_of(wind=(0, 0, 0), **blocks):
-    """The system of a structure document whose `blocks` are lists of rows by header."""
-    document = {block: {"headers": list(rows[0]), "data": [list(row.values()) for row in rows]}
-                for block, rows in blocks.items()}
-    environment = {**SETTINGS["environment"], "wind_vec": list(wind)}
-    return System(json.dumps(document), json.dumps({**SETTINGS, "environment": environment}))
+def system_of(wind=(0, 0, 0), conditions=None, settings=None, **blocks):
+    """The system of a structure document whose `blocks` are lists of rows by header, in the
+    run's `conditions`, with `SETTINGS` or others."""
+    settings = settings or SETTINGS
+    document = {}
+    for block, rows in blocks.items():
+        headers = list(dict.fromkeys(header for row in rows for header in row))
+        document[block] = {"headers": headers,
+                           "data": [[row.get(header) for header in headers] for row in rows]}
+    environment = {**settings["environment"], "wind_vec": list(wind)}
+    return System(json.dumps(document), json.dumps({**settings, "environment": environment}),
+                  conditions and json.dumps(conditions))
+
+
+def rates(system, *fields, state=None, **parameters):
+    """The `fields` of a system's model at its initial state but for the parts in `state`."""
+    model = Model(system)
+    return model.evaluate(model.state(**(state or {})), model.parameters(**parameters), *fields)
 
 
 def hanging_line(n_segments, end_mass=10.0, stretch=1.01, wind=(0.0, 0.0, 0.0), **blocks):
