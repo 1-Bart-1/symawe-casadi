@@ -314,15 +314,15 @@ const HANGING_LINE = """
         settings = document("v3_settings.yml")
         refused(message, changes...; settings=settings) =
             @test_throws message System(replace(HANGING_LINE, changes...), settings)
-        refused("points pos_ENU must be in m, not mm", "\"-\", m, kg" => "\"-\", mm, kg")
+        refused("points units item 4 must be m, not mm", "\"-\", m, kg" => "\"-\", mm, kg")
         refused("must be pos_ENU", "body, pos_ENU" => "body, pos_CAD")
-        refused("segments headers lack material", "diameter, material" => "diameter",
+        refused("segments row 1 (line) material is missing", "diameter, material" => "diameter",
                 "m, m, \"-\"" => "m, m", "0.004, line" => "0.004")
         refused("segments row 1 (line) points names hook, which is not there in points",
                 "[top, end]" => "[top, hook]")
         refused("(end) extra_mass is -5", "8.99], 5" => "8.99], -5")
         refused("not the number", "n_points: 2" => "n_points: 3")
-        refused("segments has no units", "units: [\"-\", \"-\", m, m, \"-\"]\n" => "")
+        refused("segments has no units", "  units: [\"-\", \"-\", m, m, \"-\"]\n" => "")
         refused("points area must be in m^2", "extra_mass" => "extra_mass, area",
                 "m, kg" => "m, kg, mm^2", "0, 10], 0]" => "0, 10], 0, 1]",
                 "8.99], 5" => "8.99], 5, 1")
@@ -337,7 +337,7 @@ const HANGING_LINE = """
         end
         refused("abs_tol must be of the type number";
                 settings=replace(settings, "abs_tol: 1.0e-6" => "abs_tol: fine"))
-        refused("has no wind_vec"; settings=replace(settings, r"wind_vec.*\n" => ""))
+        refused("has no wind_vec"; settings=replace(settings, r" *wind_vec.*\n" => ""))
     end
 
     @testset "the settings give the run and the air their numbers" begin
@@ -378,7 +378,7 @@ const HANGING_LINE = """
             @test state(Model(written)) ≈ state(Model(system))
             text = read(path, String)
             @test count("red", text) == 2
-            @test occursin(r"viewer:\s+camera: \[1, 2.5\]", text)
+            @test occursin("\"viewer\": {\"camera\": [1, 2.5]}", text)
             @test read(write_system(joinpath(directory, "again.yml"), written, "line"),
                        String) == text
         end
