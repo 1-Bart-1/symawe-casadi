@@ -117,6 +117,7 @@ def load():
     handle, settings = c_void_p, POINTER(VortexSettings)
     signatures = {
         "last_error": (c_char_p,),
+        "add_laws": (c_int, c_void_p),
         "read_system": (handle, c_char_p, c_char_p, c_char_p, c_int),
         "free_system": (None, handle),
         "write_system": (c_void_p, handle, c_char_p),
@@ -193,3 +194,13 @@ def load():
 
 
 library = load()
+law_libraries = []
+
+
+def load_laws(path):
+    """Let the structure documents read from now on name the laws of the library at `path`, one
+    built as `examples/own_laws` is: a winch's under `model` of its `dynamics`, a line's as the
+    `law` of its material, a tube's as its `model`, a rigid wing's as its `aero_mode`."""
+    laws = ctypes.CDLL(str(path))
+    library.symawe_add_laws(ctypes.addressof(ctypes.c_char.in_dll(laws, "symawe_laws")))
+    law_libraries.append(laws)

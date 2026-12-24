@@ -229,7 +229,7 @@ double rest_length_of(const KiteSystem &system, const Tether &tether, const Teth
     if (!start.force || *start.force == 0) return stretched;
     const Segment &first = system.segments[tether.segments.at(0)];
     for (int k : tether.segments)
-        if (system.segments[k].law
+        if (!system.segments[k].law.name.empty()
             || std::abs(system.segments[k].unit_stiffness - first.unit_stiffness)
                    > 1e-8 * first.unit_stiffness)
             refuse(tether, "needs segments of one linear stiffness for an init_tether_force");

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <set>
 #include <stdexcept>
 
@@ -10,6 +11,7 @@
 #include "compiled_network.hpp"
 #include "elimination.hpp"
 #include "held.hpp"
+#include "laws.hpp"
 #include "lines.h"
 #include "panels.hpp"
 #include "wing.h"
@@ -29,6 +31,27 @@ MatrixXd columns(const std::vector<Component> &list,
 /// The columns of `matrix` at `indices`.
 MatrixXd columns_at(const MatrixXd &matrix, const Indices &indices) {
     return matrix(Eigen::all, indices);
+}
+
+/// Those of `sources` that are inputs of `kernel`.
+std::map<std::string, Source> read_by(const compiled_kernel &kernel,
+                                      std::map<std::string, Source> sources) {
+    auto is_read = [&](const std::string &name) {
+        return std::any_of(kernel.inputs, kernel.inputs + kernel.n_inputs,
+                           [&](const kernel_quantity &input) { return name == input.name; });
+    };
+    std::erase_if(sources, [&](const auto &source) { return !is_read(source.first); });
+    return sources;
+}
+
+/// Call `with(kernel, members)` for the kernel of every `kind` of law that some of the components
+/// `which` of `list` follow: `members` are the places of those in `which`.
+template <typename Component, typename With>
+void for_each_law(const std::string &kind, const std::vector<Component> &list,
+                  const Indices &which, With with) {
+    std::map<std::string, Indices> by_law;
+    for (size_t k = 0; k < which.size(); k++) by_law[list[which[k]].law.name].push_back(k);
+    for (const auto &[name, members] : by_law) with(law(kind, name), members);
 }
 
 /// The rows of the output `name` in the `stacked` ones of `kernel`.
@@ -184,6 +207,7 @@ public:
         if (n_wings) add_wing_frames();
         add_flaps();
         add_linearized_fields();
+        add_aero_laws();
         if (!paneled.empty()) add_panel_fields();
         for (int wing : paneled) add_aerodynamics(wing);
         add_plate_fields();
@@ -210,6 +234,19 @@ private:
 
     bool flies_by(int wing, AeroMode mode) const {
         return mesh(wing) && system.wings[wing].aero_mode == mode;
+    }
+
+    /// The wings that the air loads as a whole by a law.
+    Indices lawful() const {
+        return wings_where([&](int k) { return system.wings[k].aero_mode == AeroMode::LAW; });
+    }
+
+    /// The fields of the force [N] and moment [N m] of the air on a wing that it loads as a
+    /// whole, in the wing's frame.
+    std::optional<std::pair<const char *, const char *>> whole_load(int wing) const {
+        if (flies_by(wing, AeroMode::LINEARIZED)) return {{"linear_force_b", "linear_moment_b"}};
+        if (system.wings[wing].aero_mode == AeroMode::LAW) return {{"law_force_b", "law_moment_b"}};
+        return {};
     }
 
     /// Whether the polars of a wing are sampled as it flies.
@@ -587,34 +624,45 @@ private:
         add_rest_lengths();
         add_fields(names_of(segments), {{"tension", 1}, {"spring", 3}});
         add_segment_wind(column(segments, &Segment::src), column(segments, &Segment::dst));
-        pull(kernel_segment, indices_where(segments, [](const Segment &s) { return !s.law; }));
-        Indices by_law =
-            indices_where(segments, [](const Segment &s) { return s.law.has_value(); });
+        auto has_law = [](const Segment &segment) { return !segment.law.name.empty(); };
+        pull(kernel_segment, indices_where(segments, std::not_fn(has_law)));
+        Indices by_law = indices_where(segments, has_law);
         if (by_law.empty()) return;
         std::vector<std::string> names = pick(names_of(segments), by_law);
-        add_fields(names, {{"strain", 1}, {"force_line", 2}});
+        add_fields(names, {{"strain", 1}, {"force_line", 2}, {"line_force", 1}});
         net.apply(kernel_segment_strain, by_law.size(),
                   {{"pos_src", {"pos", pick(column(segments, &Segment::src), by_law)}},
                    {"pos_dst", {"pos", pick(column(segments, &Segment::dst), by_law)}},
                    {"rest_length", {"rest_length", by_law}}},
                   {}, {{"strain", {"strain"}}});
-        net.look_up("force_line", {"strain"}, force_tables(by_law));
-        pull(kernel_nonlinear_segment, by_law,
-             {{"strain", "strain"}, {"force_line", "force_line"}});
+        if (Tables tables = force_tables(by_law); !tables.grid.empty())
+            net.look_up("force_line", {"strain"}, tables);
+        for_each_law("line", segments, by_law,
+                     [&](const compiled_kernel &kernel, const Indices &members) {
+                         Indices following = pick(by_law, members);
+                         apply<Segment>(kernel, following,
+                                        read_by(kernel,
+                                                {{"strain", {"strain", members}},
+                                                 {"force_line", {"force_line", members}},
+                                                 {"rest_length", {"rest_length", following}}}),
+                                        {}, {{"force", {{"line_force", members}}}});
+                     });
+        pull(kernel_segment_of_law, by_law, {{"force", "line_force"}});
     }
 
-    /// The force laws of the segments `which` over all their strains together.
+    /// The tables of force that the segments `which` have, over all their strains together; no
+    /// force where one has none.
     Tables force_tables(const Indices &which) const {
         std::set<double> strains;
-        for (int k : which) {
-            const std::vector<double> &own = system.segments[k].law->strain;
-            strains.insert(own.begin(), own.end());
-        }
+        for (int k : which)
+            if (const std::optional<ForceLaw> &table = system.segments[k].table)
+                strains.insert(table->strain.begin(), table->strain.end());
         std::vector<double> grid(strains.begin(), strains.end());
-        MatrixXd force(which.size(), grid.size());
+        MatrixXd force = MatrixXd::Zero(which.size(), grid.size());
         for (int row = 0; row < force.rows(); row++)
             for (int k = 0; k < force.cols(); k++)
-                force(row, k) = system.segments[which[row]].law->at(grid[k]);
+                if (const std::optional<ForceLaw> &table = system.segments[which[row]].table)
+                    force(row, k) = table->at(grid[k]);
         return {grid, {force}};
     }
 
@@ -652,7 +700,7 @@ private:
     }
 
     /// Winches, each pulled by the segments of its tethers that end at its point and reeling
-    /// to their mean length.
+    /// their mean length as its law says.
     void add_winches() {
         const std::vector<Winch> &winches = system.winches;
         int n = winches.size();
@@ -672,23 +720,24 @@ private:
             }
         net.combine("winch_pull", "spring", pulls);
         net.combine("winch_length", "x.tether_len", lengths);
-        auto following = [&](WinchModel model) {
-            return indices_where(winches, [&](const Winch &w) { return w.model == model; });
-        };
-        Indices torque = following(WinchModel::TORQUE);
-        Indices cascaded = following(WinchModel::CASCADED_LENGTH);
-        apply<Winch>(kernel_torque_winch, torque,
-                     {{"pull", {"winch_pull", torque}}, {"reel_vel", {"x.winch_vel", torque}},
-                      {"torque", {"p.torque", torque}}},
-                     {}, {{"acc", {{"d.winch_vel", torque}}}});
-        apply<Winch>(kernel_cascaded_length_winch, cascaded,
-                     {{"reel_vel", {"x.winch_vel", cascaded}},
-                      {"length", {"winch_length", cascaded}}},
-                     {}, {{"acc", {{"d.winch_vel", cascaded}}}});
         apply<Winch>(kernel_winch_load, range(n),
                      {{"pull", "winch_pull"}, {"reel_vel", "x.winch_vel"}}, {},
                      {{"force", {"winch_force"}}, {"friction", {"winch_friction"}},
                       {"holding_torque", {"holding_torque"}}});
+        for_each_law("winch", winches, range(n),
+                     [&](const compiled_kernel &kernel, const Indices &which) {
+                         std::map<std::string, Source> given;
+                         for (auto [name, field] :
+                              {std::pair("pull", "winch_pull"), std::pair("force", "winch_force"),
+                               std::pair("reel_vel", "x.winch_vel"),
+                               std::pair("length", "winch_length"), std::pair("torque", "p.torque"),
+                               std::pair("set_length", "p.winch_set_length"),
+                               std::pair("friction", "winch_friction"),
+                               std::pair("holding_torque", "holding_torque")})
+                             given.insert({name, {field, which}});
+                         apply<Winch>(kernel, which, read_by(kernel, given), {},
+                                      {{"acc", {{"d.winch_vel", which}}}});
+                     });
     }
 
     /// The body frames of the wings of points, fitted from them.
@@ -829,13 +878,13 @@ private:
                      {"omega_rate", "omega_rate"}, {"wind", "wing_air"},
                      {"mid_twist", "mid_twist"}},
                     {}, targets);
-        for (int wing : paneled) {
-            if (flies_by(wing, AeroMode::PRESSURE)) {
+        for (int wing = 0; wing < n_wings; wing++) {
+            if (auto whole = whole_load(wing)) {
+                net.combine("aero_force_b", whole->first, {{wing, wing, 1}});
+                net.combine("aero_moment_b", whole->second, {{wing, wing, 1}});
+            } else if (flies_by(wing, AeroMode::PRESSURE)) {
                 add_surface_outputs(wing);
-            } else if (flies_by(wing, AeroMode::LINEARIZED)) {
-                net.combine("aero_force_b", "linear_force_b", {{wing, wing, 1}});
-                net.combine("aero_moment_b", "linear_moment_b", {{wing, wing, 1}});
-            } else {
+            } else if (mesh(wing)) {
                 sum_struts(wing, "aero_force_b", "aero_moment_b");
             }
         }
@@ -1050,6 +1099,35 @@ private:
                       {{"force", {{"force", *points}}}});
     }
 
+    /// The loads of the air on the rigid wings that it loads as a whole, by the laws that they
+    /// follow.
+    void add_aero_laws() {
+        Indices wings = lawful();
+        if (wings.empty()) return;
+        for (auto [name, size] : {std::pair("wing_alpha", 1), std::pair("wing_beta", 1),
+                                  std::pair("law_force_b", 3), std::pair("law_moment_b", 3)})
+            net.add_field(name, size, n_wings);
+        net.apply(kernel_wing_flow, wings.size(),
+                  {{"inflow", {"wing_inflow", wings}}, {"axes", {"axes", wings}},
+                   {"omega_b", {"omega_b", wings}}},
+                  {},
+                  {{"inflow_b", {{"wing_inflow_b", wings}}}, {"alpha", {{"wing_alpha", wings}}},
+                   {"beta", {{"wing_beta", wings}}}});
+        for_each_law("aero", system.wings, wings,
+                     [&](const compiled_kernel &kernel, const Indices &members) {
+                         Indices which = pick(wings, members);
+                         std::map<std::string, Source> given;
+                         for (auto [name, field] :
+                              {std::pair("inflow_b", "wing_inflow_b"), std::pair("rho", "wing_rho"),
+                               std::pair("omega_b", "omega_b"), std::pair("axes", "axes"),
+                               std::pair("alpha", "wing_alpha"), std::pair("beta", "wing_beta")})
+                             given.insert({name, {field, which}});
+                         apply<Wing>(kernel, which, read_by(kernel, given), {},
+                                     {{"force_b", {{"law_force_b", which}}},
+                                      {"moment_b", {{"law_moment_b", which}}}});
+                     });
+    }
+
     /// The forces on a wing's struts, summed over them to `force`, and their moment about the
     /// wing to `moment`, in its frame.
     void sum_struts(int wing, const std::string &force, const std::string &moment) {
@@ -1081,26 +1159,28 @@ private:
         }
     }
 
-    /// The fields of the wings that are loaded as a whole, and the wind that each wing as a
-    /// whole meets, in the world's frame, where a wing reads it.
+    /// The fields of the wings that are loaded as a whole, by coefficients or by a law, and the
+    /// wind that each wing as a whole meets, in the world's frame, where a wing reads it.
     void add_linearized_fields() {
-        bool linearized = has_any(&WingPart::inputs);
-        if (!linearized && !n_pairs) return;
+        bool linearized = has_any(&WingPart::inputs), whole = linearized || !lawful().empty();
+        if (!whole && !n_pairs) return;
         net.add_field("wing_inflow", 3, n_wings);
         net.copy("wing_inflow", range(n_wings), "wing_air");
         net.copy("wing_inflow", range(n_wings), "p.wing_wind_disturbance");
         net.copy("wing_inflow", range(n_wings), "wing_vel", -1);
-        if (!linearized) return;
-        for (const char *name : {"wing_inflow_b", "solved_force_b", "solved_moment_b",
-                                 "linear_force_b", "linear_moment_b"})
-            net.add_field(name, 3, n_wings);
+        if (!whole) return;
+        net.add_field("wing_inflow_b", 3, n_wings);
         net.add_field("wing_rho", 1, n_wings);
+        add_density("wing_rho", n_wings, "wing_pos");
+        if (!linearized) return;
+        for (const char *name : {"solved_force_b", "solved_moment_b", "linear_force_b",
+                                 "linear_moment_b"})
+            net.add_field(name, 3, n_wings);
         net.add_field("station_air_moment", 1, system.stations.size());
         net.add_field("aero_inputs", 1, count_of(&WingPart::inputs));
         int n_coefficients = count_of(&WingPart::coefficients);
         for (const char *name : {"solved_coefficients", "aero_coefficients"})
             net.add_field(name, 1, n_coefficients);
-        add_density("wing_rho", n_wings, "wing_pos");
         net.copy("aero_coefficients", range(n_coefficients), "p.aero_coefficients");
     }
 
@@ -1342,17 +1422,16 @@ private:
         apply<Tube>(on_tube, tube, tube_ends(tube, rates), constants, of(riders.on_tube));
     }
 
+    /// The kernel of the law of a `tube`: of a `timoshenko` one that does not soften, the one
+    /// without softening.
     static const compiled_kernel &tube_kernel(const Tube &tube) {
         bool soft = tube.torsion_law.softening != Softening::NONE
                     || tube.bending_law.softening != Softening::NONE;
-        switch (tube.model) {
-        case TubeModel::TIMOSHENKO: return soft ? kernel_soft_tube : kernel_tube;
-        case TubeModel::TIMOSHENKO_ENERGY: return kernel_energy_tube;
-        case TubeModel::ELASTIC: return soft ? kernel_soft_elastic_tube : kernel_elastic_tube;
-        case TubeModel::ELASTIC_ENERGY:
-            return soft ? kernel_soft_elastic_energy_tube : kernel_elastic_energy_tube;
-        }
-        throw std::invalid_argument("the tube " + tube.name + " is of no known model");
+        static const std::map<std::string, const compiled_kernel *> unsoftened = {
+            {"timoshenko", &kernel_tube}, {"elastic", &kernel_elastic_tube},
+            {"elastic_energy", &kernel_elastic_energy_tube}};
+        auto plain = unsoftened.find(tube.law.name);
+        return soft || plain == unsoftened.end() ? law("tube", tube.law.name) : *plain->second;
     }
 
     /// Rate of every body's state: the loads of its tubes and of the points riding it.
@@ -1363,18 +1442,20 @@ private:
                    {{"body_force", 3}, {"body_moment", 3}, {"carried_mass", 1},
                     {"carried_first", 3}, {"carried_second", 6}, {"carried_apparent_mass", 1},
                     {"body_mass", 1}, {"com_offset", 3}, {"body_inertia", 6}});
-        for (int wing : wings_where([&](int k) { return flies_by(k, AeroMode::LINEARIZED); }))
-            for (auto [load, field] : {std::pair("linear_force_b", "body_force"),
-                                       std::pair("linear_moment_b", "body_moment")})
-                net.apply(kernel_to_world, 1,
-                          {{"axes", {"axes", {wing}}}, {"force_b", {load, {wing}}}}, {},
-                          {{"force", {{field, {system.wings[wing].body}}}}});
+        for (int wing = 0; wing < n_wings; wing++)
+            if (auto whole = whole_load(wing))
+                for (auto [load, field] : {std::pair(whole->first, "body_force"),
+                                           std::pair(whole->second, "body_moment")})
+                    net.apply(kernel_to_world, 1,
+                              {{"axes", {"axes", {wing}}}, {"force_b", {load, {wing}}}}, {},
+                              {{"force", {{field, {system.wings[wing].body}}}}});
         Indices body_a = column(tubes, &Tube::body_a), body_b = column(tubes, &Tube::body_b);
         std::map<const compiled_kernel *, Indices> by_kernel;
         for (size_t k = 0; k < tubes.size(); k++)
             by_kernel[&tube_kernel(tubes[k])].push_back(k);
         for (const auto &[kernel, which] : by_kernel)
-            apply<Tube>(*kernel, which, tube_ends(which), riders.tubes.of(*kernel, which),
+            apply<Tube>(*kernel, which, read_by(*kernel, tube_ends(which)),
+                        riders.tubes.of(*kernel, which),
                         {{"force_a", {{"body_force", pick(body_a, which)}}},
                          {"moment_a", {{"body_moment", pick(body_a, which)}}},
                          {"force_b", {{"body_force", pick(body_b, which)}}},

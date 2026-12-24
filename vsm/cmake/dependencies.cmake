@@ -4,15 +4,17 @@ include(FetchContent)
 # a project that includes this one uses them too
 set(CMAKE_FIND_PACKAGE_TARGETS_GLOBAL ON)
 
-# only its headers are used, so its own build is left alone
-FetchContent_Declare(Eigen3
-  URL https://gitlab.com/libeigen/eigen/-/archive/3.4.0/eigen-3.4.0.tar.gz
-  URL_HASH SHA256=8586084f71f9bde545ee7fa6d00288b264a2b7ac3607b974e54d13e7162c1c72
-  SOURCE_SUBDIR no_build SYSTEM FIND_PACKAGE_ARGS 3.4)
-FetchContent_MakeAvailable(Eigen3)
-if(NOT TARGET Eigen3::Eigen)
-  add_library(Eigen3::Eigen INTERFACE IMPORTED GLOBAL)
-  target_include_directories(Eigen3::Eigen INTERFACE ${eigen3_SOURCE_DIR})
+# only its headers are used, so its own build is left alone; kernels alone do without it
+if(NOT VSM_KERNELS_ALONE)
+  FetchContent_Declare(Eigen3
+    URL https://gitlab.com/libeigen/eigen/-/archive/3.4.0/eigen-3.4.0.tar.gz
+    URL_HASH SHA256=8586084f71f9bde545ee7fa6d00288b264a2b7ac3607b974e54d13e7162c1c72
+    SOURCE_SUBDIR no_build SYSTEM FIND_PACKAGE_ARGS 3.4)
+  FetchContent_MakeAvailable(Eigen3)
+  if(NOT TARGET Eigen3::Eigen)
+    add_library(Eigen3::Eigen INTERFACE IMPORTED GLOBAL)
+    target_include_directories(Eigen3::Eigen INTERFACE ${eigen3_SOURCE_DIR})
+  endif()
 endif()
 
 if(VSM_KERNEL_SOURCES)

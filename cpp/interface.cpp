@@ -5,6 +5,7 @@
 #include <type_traits>
 
 #include "equilibrium.hpp"
+#include "laws.hpp"
 #include "run.hpp"
 #include "mesh.hpp"
 #include "model.hpp"
@@ -147,6 +148,13 @@ symawe_sparse_matrix view(SparseMatrix &matrix) {
 } // namespace
 
 const char *symawe_last_error(void) { return last_error.c_str(); }
+
+int symawe_add_laws(const symawe_law *laws) {
+    return succeeds([&] {
+        for (const symawe_law *one = laws; one->kind; one++)
+            add_law(one->kind, one->name, *one->kernel);
+    });
+}
 
 symawe_system *symawe_read_system(const char *structure, const char *settings,
                                   const char *conditions, int strict) {
