@@ -165,6 +165,12 @@ public:
     void look_up(const std::string &target, const std::vector<std::string> &sources,
                  Tables tables);
 
+    /// Say of the stages added since there were `first` that they are idle at times: they then
+    /// add nothing, and an evaluation that is told so leaves them out.
+    void idle_since(size_t first) {
+        for (size_t k = first; k < stages.size(); k++) idle_stages.push_back(k);
+    }
+
     const Field &field(const std::string &name) const { return fields[index_of(name)]; }
     int index_of(const std::string &name) const;
     /// The fields whose names start with `prefix`, in order, and those names.
@@ -175,6 +181,7 @@ public:
 
     std::vector<Field> fields;
     std::vector<Stage> stages;
+    Indices idle_stages; ///< those that add nothing at times
     int size = 0;
     /// fields in the order the derivatives' chain rule should go through them, before others
     std::vector<std::string> eliminate_first;

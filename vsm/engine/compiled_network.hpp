@@ -49,8 +49,10 @@ public:
     void reset(double *values) const;
     /// Run the `stages`, in order, on `values`.
     void run(const Indices &stages, double *values) const;
-    /// Fill the `pool` with the derivatives of the kernels, where `program` places them.
-    void run_jacobians(const Program &program, const double *values, double *pool) const;
+    /// Fill the `pool` with the derivatives of the kernels, where `program` places them: zeros
+    /// for the idle stages while they add nothing, `idle`.
+    void run_jacobians(const Program &program, const double *values, double *pool,
+                       bool idle) const;
 
 private:
     /// An index array of a kernel stage names each block's places in the values; a negative
@@ -89,6 +91,7 @@ private:
                                       double *room);
 
     int n_given;
+    std::vector<char> is_idle; ///< each stage, at times
     Numbers start;
     std::vector<std::variant<KernelStage, CombineStage, LookupStage>> stages;
 };
@@ -102,8 +105,10 @@ public:
 
     /// The numbers `evaluate` works in.
     Numbers pool() const;
-    /// Find the derivatives at the `values` the network last ran on.
-    void evaluate(const CompiledNetwork &network, const double *values, double *pool) const;
+    /// Find the derivatives at the `values` the network last ran on; while its idle stages add
+    /// nothing, `idle`, without evaluating what they take part in.
+    void evaluate(const CompiledNetwork &network, const double *values, double *pool,
+                  bool idle = false) const;
     double entry(const double *pool, int k) const { return pool[program.entries[k]]; }
     SparseMatrix matrix(const double *pool) const;
 

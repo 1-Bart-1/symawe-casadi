@@ -178,9 +178,11 @@ VectorXd noise(int n, unsigned seed) {
     return VectorXd::NullaryExpr(n, [&] { return normal(generator); });
 }
 
-/// The compiled rate at `x`, `p` and its derivatives against the equations.
+/// The compiled rate at `x`, `p` and its derivatives against the equations, and where the idle
+/// stages of the network add nothing there, `idle`, the same without them.
 void check_network(const std::string &name, const Network &net, const VectorXd &x,
-                   const VectorXd &p, const std::vector<std::vector<std::string>> &others = {}) {
+                   const VectorXd &p, const std::vector<std::vector<std::string>> &others = {},
+                   bool idle = false) {
     SteppingPlan plan(net);
     VectorXd given(x.size() + p.size()), direction = noise(given.size(), 1);
     given << x, p;
@@ -213,6 +215,12 @@ void check_network(const std::string &name, const Network &net, const VectorXd &
     direction.tail(p.size()).setZero();
     check(gap(by_state, stacked(net, rate, run(net, given, direction).tangent)) < 1e-11,
           name + ": Jacobian");
+    if (!idle) return;
+    flight.idle = true;
+    check(Eigen::Map<const VectorXd>(flight.rate(x.data()), x.size()) == found,
+          name + ": rate without the idle stages");
+    check(gap(flight.jacobian() * direction.head(x.size()), by_state) < 1e-14,
+          name + ": Jacobian without the idle stages");
 }
 
 void check_system(const std::string &name, const KiteSystem &system) {
@@ -242,7 +250,10 @@ void check_system(const std::string &name, const KiteSystem &system) {
         others.push_back({"acc"});
         others.push_back({"course", "turn_acc", "angle_of_attack"});
     }
-    check_network(name, net, x, p, others);
+    const Environment &air = system.environment;
+    check_network(name, net, x, p, others,
+                  air.wind_field == WindField::PROFILE
+                      && air.profile_law.number == CONSTANT_PROFILE);
 }
 
 /// The V3 with what else its points, winches and air can do.
@@ -378,7 +389,7 @@ std::pair<double, double> work_per_link(int n) {
     Network net = chain(n);
     Program program = differentiate(net, net.names_of("x."), net.names_of("d."));
     double products = 0;
-    for (const Program::Phase &phase : program.phases)
+    for (const Program::Phase &phase : program.products.phases)
         products += BATCH * (phase.in_a_row + phase.sharing_b) + phase.single;
     return {program.entries.size() / double(n), products / n};
 }

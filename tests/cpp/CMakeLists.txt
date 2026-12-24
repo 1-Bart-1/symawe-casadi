@@ -27,6 +27,17 @@ if(SYMAWE_HAS_THREAD_SANITIZER)
 endif()
 add_test(NAME aero_thread COMMAND test_aero_thread ${v3} ${conditions})
 
+# what a rate, a Jacobian and a step of the V3 cost; the memory they ask for is counted where the
+# linker can wrap the allocator
+add_executable(test_step_work test_step_work.cpp)
+target_link_libraries(test_step_work PRIVATE symawe_core)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_compile_definitions(test_step_work PRIVATE COUNTS_ALLOCATIONS)
+  target_link_options(test_step_work PRIVATE
+    LINKER:--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=aligned_alloc,--wrap=posix_memalign)
+endif()
+add_test(NAME step_work COMMAND test_step_work ${v3} ${conditions})
+
 # a kite on the laws of the example, flown as a program of a user's own does
 set(symawe_casadi_DIR ${PROJECT_SOURCE_DIR}/cmake)
 add_subdirectory(${PROJECT_SOURCE_DIR}/examples/own_laws own_laws)

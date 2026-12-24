@@ -22,7 +22,8 @@ public:
 
     int n_states, n_parameters, n_constants, rate_offset;
     CompiledNetwork network;
-    Indices rate_stages; ///< those the state's rate depends on
+    Indices rate_stages;      ///< those the state's rate depends on,
+    Indices busy_rate_stages; ///< and of them those left while the idle stages add nothing
     Derivative jacobian; ///< of the rate to the state
     BlockLU lu;
 
@@ -79,6 +80,7 @@ public:
     Tolerances tolerances;
     double step_size = 0; ///< [s] that the next step tries
     bool timed = false;
+    bool idle = false; ///< whether the network's idle stages add nothing, and are left out
     std::array<double, int(Part::COUNT)> seconds{};
     Evaluations evaluations;
     const std::shared_ptr<const SteppingPlan> plan;

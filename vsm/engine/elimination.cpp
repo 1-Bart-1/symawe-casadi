@@ -38,6 +38,19 @@ struct Product {
     auto key() const { return std::pair(row, column); }
 };
 
+/// The products of a program, placed as they are until the pool's layout is known.
+struct Planned {
+    std::vector<Program::Phase> phases;
+    std::vector<Place> target, a, b;
+};
+
+/// Whether each stage of `network` is one of its idle ones.
+std::vector<char> idle_stages_of(const Network &network) {
+    std::vector<char> idle(network.stages.size(), 0);
+    for (int k : network.idle_stages) idle[k] = 1;
+    return idle;
+}
+
 /// The derivatives of a kernel stage, places counted from its own first.
 std::vector<Derivative> derivatives_of(const Network &network, const Apply &stage) {
     const compiled_kernel &kernel = *stage.kernel;
@@ -149,12 +162,8 @@ public:
         program.sums_offset = n_derivatives + program.constants.size();
         program.size = program.sums_offset + n_sums;
         if (program.size > INT32_MAX) throw std::length_error("the model's Jacobian is too large");
-        for (auto *places : {&targets, &a, &b})
-            std::ranges::transform(*places, places->begin(),
-                                   [&](Place place) { return final_place(place); });
-        program.target.assign(targets.begin(), targets.end());
-        program.a.assign(a.begin(), a.end());
-        program.b.assign(b.begin(), b.end());
+        program.products = placed(all);
+        program.busy_products = placed(busy);
         for (const Edge &edge : edges) {
             program.rows.push_back(edge.row);
             program.columns.push_back(edge.column);
@@ -164,6 +173,15 @@ public:
     }
 
 private:
+    Program::Products placed(const Planned &planned) const {
+        Program::Products products{planned.phases, {}, {}, {}};
+        for (auto [from, to] : {std::pair(&planned.target, &products.target),
+                                std::pair(&planned.a, &products.a),
+                                std::pair(&planned.b, &products.b)})
+            for (Place place : *from) to->push_back(final_place(place));
+        return products;
+    }
+
     /// The derivatives of each stage on a path from the start to the end, a place in the pool
     /// given to the stages that have any.
     std::vector<std::vector<Derivative>> relevant_derivatives() {
@@ -186,6 +204,7 @@ private:
                 leads[d.column] = 1;
             }
         }
+        std::vector<char> idle = idle_stages_of(network);
         for (size_t k = 0; k < stages.size(); k++) {
             const auto *apply = std::get_if<Apply>(&network.stages[k]);
             program.stage_offsets.push_back(apply && !stages[k].empty() ? n_derivatives : -1);
@@ -194,7 +213,9 @@ private:
                 throw std::invalid_argument(std::string("the kernel ") + apply->kernel->name
                                             + " has no derivatives");
             for (Derivative &d : stages[k]) d.place += n_derivatives;
+            Place first = n_derivatives;
             n_derivatives += Place(blocks_of(apply->count)) * apply->kernel->n_nonzeros * LANES;
+            if (idle[k]) idle_derivatives.emplace_back(first, n_derivatives);
         }
         return stages;
     }
@@ -216,6 +237,15 @@ private:
         return ONE - found->second;
     }
     double value_of(Place constant) const { return program.constants[ONE - constant]; }
+
+    /// Whether the number at `place` is zero while the idle stages add nothing: a derivative of
+    /// theirs, or a sum of products that each have such a number.
+    bool rests(Place place) const {
+        if (place >= SUMS) return !is_busy[place - SUMS];
+        return std::ranges::any_of(idle_derivatives, [&](const auto &range) {
+            return place >= range.first && place < range.second;
+        });
+    }
 
     Place final_place(Place place) const {
         if (place < 0) return program.constants_offset + (ONE - place);
@@ -291,7 +321,13 @@ private:
             if (into.place == NO_SUM_YET) into.place = SUMS + n_sums++;
             product.target = into.place;
         }
-        add_phase(summed);
+        is_busy.resize(n_sums, 0);
+        std::vector<Product> left;
+        for (const Product &product : summed)
+            if (!rests(product.a) && !rests(product.b)) left.push_back(product);
+        for (const Product &product : left) is_busy[product.target - SUMS] = 1;
+        add_phase(summed, all);
+        add_phase(left, busy);
     }
 
     /// Whether the product needs no sum of its own, being a number of the pool or a constant,
@@ -306,8 +342,8 @@ private:
         return true;
     }
 
-    /// Group the products into batches and add them to the program.
-    void add_phase(const std::vector<Product> &products) {
+    /// Group the products into batches and add them to those `planned`.
+    static void add_phase(const std::vector<Product> &products, Planned &planned) {
         enum Kind { SINGLE, IN_A_ROW, SHARING_B, SHARING_A };
         auto step = [&](size_t k) {
             if (k + 1 >= products.size()) return SINGLE;
@@ -334,13 +370,13 @@ private:
             single.insert(single.end(), products.begin() + start, products.begin() + end);
             start = end;
         }
-        program.phases.push_back(
+        planned.phases.push_back(
             {long(in_a_row.size()), long(sharing.size()), long(single.size())});
         for (const auto *group : {&in_a_row, &sharing, &single})
             for (const Product &product : *group) {
-                targets.push_back(product.target);
-                a.push_back(product.a);
-                b.push_back(product.b);
+                planned.target.push_back(product.target);
+                planned.a.push_back(product.a);
+                planned.b.push_back(product.b);
             }
     }
 
@@ -348,7 +384,9 @@ private:
     std::vector<char> starts, ends;
     std::vector<Edge> edges; ///< sorted by key
     std::unordered_map<double, int> constant_numbers = {{1.0, 0}};
-    std::vector<Place> targets, a, b;
+    Planned all, busy; ///< every product, and those left while the idle stages add nothing
+    std::vector<std::pair<Place, Place>> idle_derivatives; ///< of each idle stage, first and end
+    std::vector<char> is_busy; ///< each sum, by a product that is left then
     Place n_derivatives = 0, n_sums = 0;
     Program program = [] {
         Program empty;
@@ -366,11 +404,14 @@ Program differentiate(const Network &network, const std::vector<std::string> &fr
     return eliminator.finish();
 }
 
-Indices stages_leading_to(const Network &network, const std::vector<std::string> &to) {
-    std::vector<char> needed(network.fields.size(), 0);
+Indices stages_leading_to(const Network &network, const std::vector<std::string> &to,
+                          bool idle) {
+    std::vector<char> needed(network.fields.size(), 0), left_out(network.stages.size(), 0);
     for (const std::string &name : to) needed[network.index_of(name)] = 1;
+    if (idle) left_out = idle_stages_of(network);
     Indices leading;
     for (int k = network.stages.size(); k-- > 0;) {
+        if (left_out[k]) continue;
         bool writes = false;
         Indices reads;
         if (const auto *apply = std::get_if<Apply>(&network.stages[k])) {

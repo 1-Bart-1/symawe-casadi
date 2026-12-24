@@ -624,10 +624,16 @@ private:
         blow("segment_wind", n, "segment_pos");
     }
 
-    /// Add the wind of the height profile at `pos` to `wind`.
+    /// Add the wind at `pos` to `wind`: the ground's, and what the height profile adds to it by
+    /// a stage that is idle under the constant law.
     void blow(const std::string &wind, int count, const std::string &pos) {
+        Combination everywhere;
+        for (int k = 0; k < count; k++) everywhere.push_back({0, k, 1});
+        net.combine(wind, "p.wind_ground", everywhere);
+        size_t first = net.stages.size();
         apply<Environment>(kernel_profile_wind, Indices(count, 0), {{"pos", pos.c_str()}}, {},
-                           {{"wind", {wind.c_str()}}});
+                           {{"excess", {wind.c_str()}}});
+        net.idle_since(first);
     }
 
     /// The speeds of pulley ropes and drums, stopped by the brakes.

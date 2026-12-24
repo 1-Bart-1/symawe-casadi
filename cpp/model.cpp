@@ -182,7 +182,9 @@ double *Model::own_number(int place) {
 
 /// Go by the parameters `p`, or where that is null the model's own.
 void Model::use(const double *p) {
-    require_profile_law(*own_number(plan->profile_law));
+    double profile_law = *own_number(plan->profile_law);
+    require_profile_law(profile_law);
+    flight.idle = profile_law == CONSTANT_PROFILE;
     if (!p) read_at.clear();
     flight.use(p);
 }

@@ -72,6 +72,7 @@ struct RunSettings {
 
 /// Refuse the number of a wind profile that there is none of.
 void require_profile_law(double law);
+constexpr int CONSTANT_PROFILE = 0; ///< the profile law of a wind that is the ground's everywhere
 
 struct Point {
     std::string name;

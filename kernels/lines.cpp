@@ -11,13 +11,14 @@ namespace {
 
 using namespace physics;
 
+/// What the wind's profile adds to the ground wind at `pos`: nothing by the constant law.
 const Define profile_wind{{
     "profile_wind",
     {{"pos", 3}, {"wind_ground", 3}},
     {{"profile_law"}, {"h_ref"}, {"alpha"}, {"z0"}},
     [](const Symbols &q) -> std::vector<Output> {
-        return {{"wind", q["wind_ground"] * wind_factor(q["pos"](2), q["profile_law"],
-                                                        q["h_ref"], q["alpha"], q["z0"])}};
+        SX factor = wind_factor(q["pos"](2), q["profile_law"], q["h_ref"], q["alpha"], q["z0"]);
+        return {{"excess", q["wind_ground"] * (factor - 1)}};
     }}};
 
 const Define density{{

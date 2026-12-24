@@ -5,7 +5,7 @@ from scipy.spatial.transform import Rotation
 
 from symawe_casadi import Model
 from test_flaps import CIRCULATION
-from test_properties import SYSTEMS, in_motion, moved, tube
+from test_properties import SYSTEMS, in_motion, lines, moved, tube
 
 
 def model_of(which):
@@ -43,6 +43,18 @@ def test_the_rate_and_jacobian_are_those_of_the_model(which, solved):
         expected = model.linearize(x, None)[0].toarray()
         np.testing.assert_allclose(jacobian.toarray(), expected, rtol=1e-6,
                                    atol=1e-8 * abs(expected).max())
+
+
+@pytest.mark.parametrize("built, changed", [(0, 3), (3, 0), (0, 1), (2, 0)])
+def test_a_wind_profile_changed_in_place_flies_as_the_system_built_with_it(built, changed):
+    model, reference = (in_motion(lambda: lines(profile_law=law)) for law in (built, changed))
+    model.system.environment.profile_law = changed
+    x = model.present_state()
+    ours, theirs = model.right_hand_side(), reference.right_hand_side()
+    np.testing.assert_allclose(ours.rate(0, x), theirs.rate(0, x), rtol=1e-12, atol=1e-12)
+    np.testing.assert_allclose(ours.jacobian(0, x).toarray(), theirs.jacobian(0, x).toarray(),
+                               rtol=1e-12, atol=1e-12)
+    np.testing.assert_allclose(model.step(0.05), reference.step(0.05), rtol=1e-9, atol=1e-12)
 
 
 def test_scipy_flies_as_the_library():

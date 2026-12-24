@@ -43,10 +43,10 @@ void append_places(std::vector<int> &places, const Field &field, int number,
                              : spare);
 }
 
-/// pool[target] += pool[a] pool[b] for every product of the program.
-void run_products(const Program &program, double *pool) {
-    const int *target = program.target.data(), *a = program.a.data(), *b = program.b.data();
-    for (const Program::Phase &phase : program.phases) {
+/// pool[target] += pool[a] pool[b] for every one of the `products`.
+void run_products(const Program::Products &products, double *pool) {
+    const int *target = products.target.data(), *a = products.a.data(), *b = products.b.data();
+    for (const Program::Phase &phase : products.phases) {
         for (long i = 0; i < phase.in_a_row; i++, target++, a++, b++)
             store(pool + *target, load(pool + *target) + load(pool + *a) * load(pool + *b));
         for (long i = 0; i < phase.sharing_b; i++, target++, a++, b++)
@@ -130,7 +130,9 @@ const double *CellTable::numbers_at(int column, const double *at) const {
     return numbers.data() + (cell * cells[0].count() + cells[0].holding(at[0])) * size;
 }
 
-CompiledNetwork::CompiledNetwork(const Network &network, int n_given) : n_given(n_given) {
+CompiledNetwork::CompiledNetwork(const Network &network, int n_given)
+    : n_given(n_given), is_idle(network.stages.size(), 0) {
+    for (int k : network.idle_stages) is_idle[k] = 1;
     std::vector<double> base = network.base();
     start.assign(base.begin(), base.end());
     start.push_back(0); // where the lanes left over write to
@@ -282,13 +284,17 @@ void CompiledNetwork::run(const LookupStage &stage, double *values) {
     }
 }
 
-void CompiledNetwork::run_jacobians(const Program &program, const double *values,
-                                    double *pool) const {
+void CompiledNetwork::run_jacobians(const Program &program, const double *values, double *pool,
+                                    bool idle) const {
     alignas(64) double in[MAX_SLOTS * LANES], room[MAX_SLOTS * LANES];
     for (size_t k = 0; k < stages.size(); k++) {
         if (program.stage_offsets[k] < 0) continue;
         const auto &stage = std::get<KernelStage>(stages[k]);
         double *out = pool + program.stage_offsets[k];
+        if (idle && is_idle[k]) {
+            std::fill_n(out, long(blocks_of(stage.count)) * stage.kernel->n_nonzeros * LANES, 0.0);
+            continue;
+        }
         for (int block = 0; block < blocks_of(stage.count); block++) {
             gather(stage, block, values, in);
             stage.kernel->jacobian(in, constants_of(stage, block, values, room),
@@ -312,11 +318,11 @@ Numbers Derivative::pool() const {
     return pool;
 }
 
-void Derivative::evaluate(const CompiledNetwork &network, const double *values,
-                          double *pool) const {
-    network.run_jacobians(program, values, pool);
+void Derivative::evaluate(const CompiledNetwork &network, const double *values, double *pool,
+                          bool idle) const {
+    network.run_jacobians(program, values, pool, idle);
     std::fill(pool + program.sums_offset, pool + program.size, 0.0);
-    run_products(program, pool);
+    run_products(idle ? program.busy_products : program.products, pool);
 }
 
 SparseMatrix Derivative::matrix(const double *pool) const {
