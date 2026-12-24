@@ -1,4 +1,4 @@
-using JSON, SparseArrays, SymAWECasADi, Test
+using JSON, OrdinaryDiffEqRosenbrock, SparseArrays, SymAWECasADi, Test
 
 const V3 = joinpath(@__DIR__, "..", "tests", "data", "v3")
 unzipped(name) = read(`gzip -dc $(joinpath(V3, name))`, String)
@@ -59,6 +59,134 @@ end
         copies = [copy(model) for _ in 1:4]
         together = fetch.([Threads.@spawn fly(copy) for copy in copies])
         @test all(==(alone), together)
+    end
+
+    @testset "a number changed in place is the one the next step reads" begin
+        system = v3_system()
+        model = Model(system)
+        x, dt = logged_state(model, flight, 251), 0.05
+        start!(model, x)
+        plain, other = step!(copy(model), dt), copy(model)
+
+        name = component_names(system, "segments")[3]
+        for segment in (model.system.segments[3], other.system.segments[name])
+            segment.unit_stiffness *= 0.5
+            segment.has_drag = !segment.has_drag
+        end
+        point = model.system.points[free_points(model)[5]]
+        point.external_force = [0.0, 0.0, 9.0]
+        point.external_force[2] = 5
+        other.system.points[point.name].external_force = [0.0, 5.0, 9.0]
+        @test part(model, parameters(model), "p.external_force", point.name) == [0, 5, 9]
+        changed = step!(model, dt)
+        @test changed == step!(other, dt)
+        @test !isapprox(changed, plain; rtol=1e-9)
+        @test point.pos == part(model, changed, "x.pos", point.name)
+        @test point.pos !== point.pos && point.pos == present_state(model)[13:15]
+
+        system.segments[3].unit_stiffness = model.system.segments[3].unit_stiffness
+        @test Model(system).system.segments[3].unit_stiffness ==
+              model.system.segments[3].unit_stiffness
+        @test model.system.winches[1].brake isa Bool
+        @test model.system.environment.profile_law isa Int
+        @test size(model.system.wing.induced_vel, 1) == 3
+        @test :tension in propertynames(model.system.segments[1])
+
+        tension = model.system.segments[3].tension
+        x = present_state(model)
+        @test tension ≈ evaluate(model, x, nothing, "tension")["tension"][3]
+        @test_throws "cannot be changed" model.system.segments[3].tension = 3.0
+        @test_throws "cannot be changed" point.acc[1] = 3.0
+        @test_throws "is part of what a model is built as" point.fixed = true
+        @test_throws "have no stiffness" model.system.segments[3].stiffness
+        @test_throws DimensionMismatch point.external_force = [1.0, 2.0]
+        @test_throws KeyError model.system.points["nowhere"]
+        @test_throws BoundsError model.system.points[0]
+        @test_throws "changes only by its numbers" Model(model.system)
+        @test_throws "no kind of component" property_names(:kites)
+
+        pos = system.points[2].pos
+        split_lines!(system, 2)
+        @test_throws "changed as a whole" pos[1]
+    end
+
+    @testset "numbers in use keep their model" begin
+        vectors = [Model(v3_system()).system.points[k].pos for k in 2:9]
+        expected = [copy(vector) for vector in vectors]
+        GC.gc()
+        crowd = [Model(v3_system()) for _ in 1:4]
+        @test vectors == expected && length(crowd) == 4
+    end
+
+    @testset "the aerodynamics are solved a step early, on another core" begin
+        model = Model(v3_system(); vortex=VortexSettings(relaxation=0.01, rtol=1e-6))
+        x, dt = logged_state(model, flight, 251), 0.05
+        function flown(when::Symbol)
+            late = copy(model)
+            late.aero_solve = when
+            return fly!(start!(late, x), 8, dt)
+        end
+        lagged = flown(:lagged)
+        @test flown(:threaded) == lagged
+        @test flown(:now) != lagged
+        @test flown(:now)[:, 1] == lagged[:, 1]
+        @test Model(v3_system(); aero_solve=:threaded).aero_solve === :threaded
+        @test_throws ArgumentError model.aero_solve = :later
+
+        own = start!(copy(model), x)
+        solved = solve_aero!(snapshot_aero!(own))
+        states = map(1:8) do k
+            use_aero!(own, solved)
+            k == 1 && return step!(own, dt)
+            worker = Threads.@spawn solve_aero!($(snapshot_aero!(own)))
+            state = step!(own, dt)
+            solved = fetch(worker)
+            return state
+        end
+        @test reduce(hcat, states) == lagged
+    end
+
+    @testset "the solvers of SciML fly the V3 as the library does" begin
+        settings = VortexSettings(relaxation=0.01, rtol=1e-10, max_iterations=20000)
+        model = Model(v3_system(); vortex=settings)
+        model.system.segments[3].unit_stiffness *= 0.9
+        start!(model, logged_state(model, flight, 251))
+        x, dx = present_state(model), zeros(model.n_states)
+        for solved in (false, true)
+            solved || refresh!(model, x)
+            @test rate!(dx, model, x; solved) ≈ rate(model, x, nothing) rtol = 1e-7
+            jacobian = jacobian!(jacobian_prototype(model; solved), model, x; solved)
+            direction = [sin(k) for k in eachindex(x)] .* 1e-6
+            ahead, behind = (rate!(similar(x), model, x .+ side .* direction; solved)
+                             for side in (1, -1))
+            @test 2 .* (jacobian * direction) ≈ ahead - behind rtol = 1e-4
+        end
+        held = jacobian_prototype(model)
+        refresh!(model, x)
+        calls(dx, model, x, held) =
+            (@allocated(rate!(dx, model, x)), @allocated(jacobian!(held, model, x)))
+        calls(dx, model, x, held)
+        @test calls(dx, model, x, held) == (0, 0)
+
+        problem = ODEProblem(model, (0.0, 0.5))
+        pos(x) = part(model, x, "x.pos")
+        gaps = map((1e-4, 1e-6, 1e-8)) do tolerance
+            options = (abstol=tolerance, reltol=tolerance)
+            theirs = solve(problem, Rodas5P(); options..., save_everystep=false)
+            ours = fly!(start!(copy(model), x; options...), 10, 0.05)
+            maximum(abs, pos(theirs.u[end]) - pos(ours[:, end]))
+        end
+        @test gaps[3] < 1e-6
+        @test issorted(gaps; rev=true)
+        @test present_state(model) == x
+
+        solved = ODEProblem(model, (0.0, 0.1); refresh_every=0)
+        close = ODEProblem(model, (0.0, 0.1); refresh_every=0.002)
+        coarse = ODEProblem(model, (0.0, 0.1); refresh_every=0.02)
+        ends = [pos(solve(one, Rodas5P(); abstol=1e-7, reltol=1e-7).u[end])
+                for one in (solved, close, coarse)]
+        gap(a, b) = maximum(abs, a - b)
+        @test gap(ends[1], ends[2]) < 0.3 * gap(ends[1], ends[3])
     end
 
     @testset "live polars come from the network the package carries" begin

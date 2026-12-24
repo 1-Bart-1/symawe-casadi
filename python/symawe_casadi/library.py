@@ -50,6 +50,12 @@ class Equilibrium(ctypes.Structure):
                 ("steering_moment", c_double), ("sideslip", c_double)]
 
 
+class Property(ctypes.Structure):
+    TYPES = (float, bool, int)
+    _fields_ = [("numbers", POINTER(c_double)), ("size", c_int), ("count", c_int),
+                ("kind", c_int), ("refusal", c_char_p)]
+
+
 class RunSettings(ctypes.Structure):
     """How a model is flown, from the settings until it is changed: the bounds `abs_tol` and
     `rel_tol` of the local error of every state, the steps per second `sample_freq` [Hz] and the
@@ -87,11 +93,13 @@ def taken(text):
 
 
 def array_of(number, name):
-    """The type of an argument that takes a contiguous array of `number`s."""
+    """The type of an argument that takes a contiguous array of `number`s, or None."""
 
     class Array:
         @staticmethod
         def from_param(array):
+            if array is None:
+                return None
             if array.dtype != number or not (array.flags.c_contiguous
                                              or array.flags.f_contiguous):
                 raise TypeError(f"the library takes a contiguous array of {name}")
@@ -122,14 +130,19 @@ def load():
         "place": (c_int, handle, c_char_p),
         "count": (c_int, handle, c_char_p),
         "name": (c_char_p, handle, c_char_p, c_int),
+        "n_properties": (c_int, c_char_p),
+        "property_name": (c_void_p, c_char_p, c_int),
+        "find_property": (c_int, handle, c_char_p, c_int, c_char_p, POINTER(Property)),
         "default_vortex_settings": (VortexSettings,),
         "build_model": (handle, handle, settings),
         "copy_model": (handle, handle),
         "free_model": (None, handle),
+        "model_system": (handle, handle),
         "n_states": (c_int, handle),
         "n_parameters": (c_int, handle),
         "initial_state": (c_int, handle, doubles),
-        "initial_parameters": (c_int, handle, doubles),
+        "present_state": (c_int, handle, doubles),
+        "parameters": (c_int, handle, doubles),
         "n_fields": (c_int, handle),
         "field_name": (c_char_p, handle, c_int),
         "field_shape": (c_int, handle, c_char_p, *[POINTER(c_int)] * 3),
@@ -139,6 +152,11 @@ def load():
         "read_field": (c_int, handle, c_char_p, doubles),
         "linearize": (c_int, handle, doubles, doubles, POINTER(c_char_p), c_int,
                       *[POINTER(SparseMatrix)] * 2),
+        "rate": (c_int, handle, doubles, c_int, doubles),
+        "refresh": (c_int, handle, doubles),
+        "holds_anything": (c_int, handle),
+        "jacobian_pattern": (c_int, handle, c_int, POINTER(SparseMatrix)),
+        "jacobian": (c_int, handle, doubles, c_int, doubles),
         "find_equilibrium": (c_int, handle, doubles, doubles, POINTER(EquilibriumSettings),
                              doubles, POINTER(Equilibrium)),
         "steer": (c_int, handle, doubles, c_char_p, c_double, doubles),
@@ -153,6 +171,12 @@ def load():
         "run": (POINTER(RunSettings), handle),
         "start": (c_int, handle, doubles, c_double, c_double, c_int),
         "fly": (c_int, handle, c_int, c_double, doubles, doubles),
+        "set_aero_solve": (c_int, handle, c_int),
+        "aero_solve_of": (c_int, handle),
+        "n_solved": (c_int, handle),
+        "snapshot_aero": (c_int, handle),
+        "solve_aero": (c_int, handle, doubles),
+        "use_aero": (c_int, handle, doubles),
         "set_timed": (None, handle, c_int),
         "flight_statistics": (Statistics, handle),
     }

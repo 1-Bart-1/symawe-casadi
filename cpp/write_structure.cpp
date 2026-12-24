@@ -324,8 +324,10 @@ private:
 
 } // namespace
 
-std::string write_system(const KiteSystem &system, const std::string &name) {
-    if (!system.document) throw std::invalid_argument("only a system that was read is written");
+std::string write_system(const KiteSystem &given, const std::string &name) {
+    if (!given.document) throw std::invalid_argument("only a system that was read is written");
+    KiteSystem system = given;
+    settle_rest_lengths(system);
     return Writer(system).write(name);
 }
 
