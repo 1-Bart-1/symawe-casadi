@@ -25,6 +25,10 @@ namespace symawe {
 KiteSystem read_system(std::string_view structure, std::string_view settings,
                        std::string_view conditions, bool strict = true);
 
+/// The coefficients of the flat plates of a wing whose `plate_polar` is the YAML or JSON map
+/// `text`, as that wing has them.
+PlatePolar plate_polar(std::string_view text);
+
 /// The structure document of a system as it is placed, under `name`.
 ///
 /// It is the document that the system was read from, columns and blocks of others included, with

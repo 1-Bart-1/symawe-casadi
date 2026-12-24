@@ -113,6 +113,44 @@ class LivePanel(ctypes.Structure):
     _fields_ += [("n_nodes", c_int), ("n_samples", c_int)]
 
 
+class TubeLaw(ctypes.Structure):
+    """How one mode of an inflated tube, its torsion or its bending, resists its strain [1/m]:
+    with the `rigidity` [N m²] as it begins to deform, softening up to a moment of the `limit`
+    [N m] as its `softening` says: `none`, `arctangent`, which passes the limit by pi/2,
+    `exponential`, or `power`, linear up to the moment `knee`, from where its lack to the limit
+    decays with the `exponent`, at first at `knee_slope` over the curvature of the knee.
+
+    Called with strains it gives the rigidity there, the moment over the strain. `as_map` is
+    the law as the `torsion_law` or `bending_law` of a tube in a structure document takes it."""
+
+    SOFTENINGS = ("none", "arctangent", "exponential", "power")
+    _fields_ = [("rigidity", c_double), ("kind", c_int), ("limit", c_double),
+                ("knee", c_double), ("exponent", c_double), ("knee_slope", c_double)]
+
+    @property
+    def softening(self):
+        return self.SOFTENINGS[self.kind]
+
+    def as_map(self):
+        return {"softening": self.softening,
+                **{name: getattr(self, name) for name, _ in self._fields_[2:]}}
+
+    def moment(self, strain):
+        """The moment [N m] at each `strain` [1/m]."""
+        strains = np.ascontiguousarray(strain, float)
+        moments = np.empty(strains.size)
+        library.symawe_tube_law_moment(self, strains.size, strains.ravel(), moments)
+        return moments.reshape(strains.shape)[()]
+
+    def __call__(self, strain):
+        strains = np.asarray(strain, float)
+        with np.errstate(invalid="ignore"):
+            return np.where(strains == 0, self.rigidity, self.moment(strains) / strains)[()]
+
+    def __repr__(self):
+        return f"TubeLaw(rigidity={self.rigidity}, {self.as_map()})"
+
+
 class SparseMatrix(ctypes.Structure):
     _fields_ = [("n_rows", c_int), ("n_columns", c_int), ("column_start", POINTER(c_int)),
                 ("row", POINTER(c_int)), ("value", POINTER(c_double))]
@@ -225,6 +263,14 @@ def load():
         "read_state": (c_int, handle, c_char_p, doubles, doubles),
         "project_file": (c_void_p, c_char_p, c_char_p),
         "tube_mass": (c_double, c_double, c_double, c_double),
+        "tube_stiffness": (c_int, c_double, c_double, doubles, c_double, doubles),
+        "tube_law": (c_int, c_char_p, c_int, c_double, c_double, doubles, c_double,
+                     POINTER(TubeLaw)),
+        "tube_law_moment": (c_int, POINTER(TubeLaw), c_int, doubles, doubles),
+        "breukels_tip_force": (c_int, c_double, c_double, doubles, c_int, doubles, doubles),
+        "breukels_collapse": (c_double, c_double, c_double, doubles),
+        "plate_polar": (c_int, c_char_p, c_int, doubles, doubles, doubles),
+        "frame_quaternion": (c_int, doubles, doubles, c_int, doubles),
         "run": (POINTER(RunSettings), handle),
         "start": (c_int, handle, doubles, c_double, c_double, c_int),
         "fly": (c_int, handle, c_int, c_double, doubles, doubles),

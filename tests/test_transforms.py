@@ -3,8 +3,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from scipy.spatial.transform import Rotation
+
 from conftest import system_of
-from symawe_casadi import LibraryError, Model
+from symawe_casadi import LibraryError, Model, frame_quaternion, frame_quaternion_xy
 from test_wing_outputs import wing_on_a_body
 from v3_run import logged_parameters, logged_state, read_flight, read_run
 
@@ -113,10 +115,41 @@ def test_a_body_is_turned_by_its_centre_of_mass_and_heads_with_its_nose():
     (dict(azimuth=0, base_point="ground", rot_point="low"), "elevation is missing"),
     (dict(elevation=0, azimuth=0, rot_point="low"), "base_point"),
     (dict(elevation=0, azimuth=0, base_point="ground"), "rot_point or the body"),
-    (dict(elevation=0, azimuth=0, base_point="ground", rot_point="ground"), "at its base"),
-    (dict(elevation=0, azimuth=0, base_point="ground", rot_point="low", points=["ground"]),
-     "fixed in the model")])
+    (dict(elevation=0, azimuth=0, base_point="ground", rot_point="ground"), "at its base")])
 def test_a_transform_that_cannot_be_is_refused(transform, message):
     model = Model(chain())
     with pytest.raises(LibraryError, match=message):
         model.reposition(model.state(), transform)
+
+
+def test_a_fixed_point_that_a_transform_names_is_moved_where_the_model_holds_it():
+    """As `reposition!` of SymbolicAWEModels.jl moves every point a transform has."""
+    model = Model(chain())
+    turned = model.reposition(model.state(), dict(elevation=0, azimuth=90, base_point="low",
+                                                  rot_point="ground", points=["ground", "high"]))
+    out = model.evaluate(turned, model.parameters(), "pos")["pos"]
+    np.testing.assert_allclose(out, [[0, 5, 5], [0, 0, 5], [0, -3, 5]], atol=1e-12)
+    np.testing.assert_allclose(model.system.points["ground"].pos, [0, 5, 5], atol=1e-12)
+    model.start(turned)
+    model.step(0.1)
+    np.testing.assert_allclose(model.system.points["ground"].pos, [0, 5, 5], atol=1e-12)
+    left = Model(chain())
+    left.reposition(left.state(), dict(elevation=0, azimuth=90, base_point="ground",
+                                       rot_point="low"))
+    np.testing.assert_array_equal(left.system.points["ground"].pos, [0, 0, 0])
+
+
+@pytest.mark.parametrize("frame_of, columns", [(frame_quaternion, (0, 2)),
+                                               (frame_quaternion_xy, (0, 1))])
+def test_the_frame_along_a_line_has_its_other_axis_toward_the_reference(frame_of, columns):
+    x_dir, ref = np.array([1.0, 2.0, -0.5]), np.array([0.3, -0.2, 4.0])
+    axes = Rotation.from_quat(np.roll(frame_of(3 * x_dir, ref), -1)).as_matrix()
+    along = x_dir / np.linalg.norm(x_dir)
+    square = ref - ref @ along * along
+    np.testing.assert_allclose(axes[:, columns[0]], along, atol=1e-14)
+    np.testing.assert_allclose(axes[:, columns[1]], square / np.linalg.norm(square), atol=1e-14)
+    assert np.linalg.det(axes) == pytest.approx(1)
+    np.testing.assert_allclose(frame_quaternion([1, 0, 0], [0, 0, 2]), [1, 0, 0, 0], atol=1e-15)
+    with pytest.raises(LibraryError, match="not along it"):
+        frame_of(x_dir, -2 * x_dir)
+
