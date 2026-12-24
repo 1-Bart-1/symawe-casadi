@@ -3,7 +3,6 @@ Test cache cleanup functionality for AirfoilAerodynamics.
 """
 
 import pytest
-from pathlib import Path
 from datetime import datetime, timedelta
 from VSM.core.AirfoilAerodynamics import AirfoilAerodynamics
 
@@ -12,22 +11,8 @@ class TestCacheCleanup:
     """Test cases for cache cleanup functionality."""
 
     @pytest.fixture
-    def config_path(self):
-        """Get config path for masure_regression tests."""
-        test_dir = Path(__file__).parent.parent.parent
-        return str(
-            test_dir
-            / "data"
-            / "TUDELFT_V3_KITE"
-            / "aero_geometry_CAD_masure_regression.yaml"
-        )
-
-    @pytest.fixture
-    def cache_dir(self, config_path):
-        """Get cache directory and ensure it exists."""
-        cache_dir = AirfoilAerodynamics._get_cache_dir(config_path)
-        cache_dir.mkdir(parents=True, exist_ok=True)
-        return cache_dir
+    def cache_dir(self, tmp_path):
+        return AirfoilAerodynamics._get_cache_dir(tmp_path)
 
     def test_cache_cleanup_removes_old_files(self, cache_dir):
         """Test that old cache files are properly cleaned up."""
@@ -103,12 +88,5 @@ class TestCacheCleanup:
         # Clean up the test file
         non_cache_file.unlink()
 
-    def test_get_cache_dir_creates_directory(self, config_path):
-        """Test that _get_cache_dir creates the cache directory if it doesn't exist."""
-        cache_dir = AirfoilAerodynamics._get_cache_dir(config_path)
-
-        # The cache directory should exist after calling _get_cache_dir
-        assert (
-            cache_dir.exists()
-        ), "Cache directory should be created if it doesn't exist"
-        assert cache_dir.is_dir(), "Cache path should be a directory"
+    def test_get_cache_dir_creates_directory(self, tmp_path):
+        assert AirfoilAerodynamics._get_cache_dir(tmp_path / "models").is_dir()

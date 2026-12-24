@@ -15,8 +15,8 @@ dependencies = ["numpy", "scipy", "PyYAML", "pandas", "matplotlib>=3.7.1", "plot
 casadi = ["casadi>=3.6"]
 masure = ["scikit-learn"]
 surfplan = ["SurfplanAdapter"]
-examples = ["neuralfoil", "odfpy", "scikit-learn"]
-test = ["pytest", "pytest-xdist", "seaborn", "casadi>=3.6"]
+examples = ["neuralfoil", "odfpy"]
+test = ["pytest", "pytest-xdist", "seaborn", "casadi>=3.6", "neuralfoil"]
 
 [tool.scikit-build]
 minimum-version = "build-system.requires"
@@ -26,12 +26,25 @@ install.components = ["python"]
 wheel.packages = ["python/VSM"]
 wheel.py-api = "py3"
 build-dir = "build/python"
-sdist.exclude = ["data/*/", "examples", "tests", "test", "src", "ext", "reference"]
+sdist.exclude = ["data/*/", "!data/neuralfoil/", "examples", "tests", "test", "src", "ext", "reference"]
+
+[tool.scikit-build.cmake.define]
+VSM_ARCH = { env = "VSM_ARCH", default = "native" }
 
 [tool.scikit-build.metadata.version]
 provider = "scikit_build_core.metadata.regex"
 input = "CMakeLists.txt"
 regex = 'project\(vortex_step_method VERSION (?P<value>[0-9.]+)'
+
+[tool.cibuildwheel]
+build = "cp313-manylinux*"
+build-frontend = "build[uv]"
+manylinux-x86_64-image = "manylinux_2_28"
+manylinux-aarch64-image = "manylinux_2_28"
+test-command = 'python -c "import VSM.core.Solver"'
+
+[tool.cibuildwheel.linux]
+environment-pass = ["VSM_ARCH"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

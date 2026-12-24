@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(vortex_step_method VERSION 1.0.0 LANGUAGES C CXX)
+project(vortex_step_method VERSION 6.3.1 LANGUAGES C CXX)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release)
@@ -15,7 +15,10 @@ include(cmake/kernels.cmake)
 
 add_library(vsm_core STATIC
   engine/compiled_network.cpp engine/elimination.cpp engine/network.cpp cpp/circulation.cpp
-  cpp/instances.cpp cpp/loads.cpp cpp/panels.cpp cpp/sections.cpp cpp/vortex_wing.cpp)
+  cpp/instances.cpp cpp/loads.cpp cpp/panels.cpp cpp/sections.cpp cpp/vortex_wing.cpp
+  cpp/airfoil/interface.cpp cpp/airfoil/kulfan.cpp cpp/airfoil/live_polars.cpp
+  cpp/airfoil/neuralfoil.cpp cpp/airfoil/npz.cpp cpp/airfoil/section_aero.cpp
+  cpp/airfoil/shrink_wrap.cpp cpp/airfoil/surface_pressure.cpp)
 target_include_directories(vsm_core PUBLIC engine cpp include)
 target_compile_definitions(vsm_core PRIVATE VSM_VERSION="${vortex_step_method_VERSION}")
 target_compile_features(vsm_core PUBLIC cxx_std_20 c_std_11)
@@ -27,12 +30,15 @@ add_compiled_kernels(vsm_core kernels/vortices.cpp)
 add_library(vortex_step_method SHARED $<TARGET_OBJECTS:vsm_core>)
 target_link_libraries(vortex_step_method PRIVATE Eigen3::Eigen m)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  target_link_options(vortex_step_method PRIVATE -static-libstdc++ -static-libgcc)
+  target_link_options(vortex_step_method PRIVATE
+    -static-libstdc++ -static-libgcc LINKER:--exclude-libs,ALL LINKER:--no-undefined)
 endif()
 
 install(TARGETS vortex_step_method LIBRARY DESTINATION VSM COMPONENT python)
+install(DIRECTORY data/neuralfoil DESTINATION VSM COMPONENT python)
 install(TARGETS vortex_step_method LIBRARY DESTINATION lib COMPONENT library)
-install(FILES include/vortex_step_method.h DESTINATION include COMPONENT library)
+install(DIRECTORY data/neuralfoil DESTINATION share/vortex_step_method COMPONENT library)
+install(FILES include/vortex_step_method.h include/vsm_airfoil.h DESTINATION include COMPONENT library)
 
 option(VSM_TESTS "Build the tests" OFF)
 if(VSM_TESTS)
@@ -40,4 +46,8 @@ if(VSM_TESTS)
   add_executable(test_derivatives tests/cpp/test_derivatives.cpp)
   target_link_libraries(test_derivatives PRIVATE vsm_core)
   add_test(NAME derivatives COMMAND test_derivatives)
+  add_executable(test_airfoil tests/cpp/test_airfoil.cpp)
+  target_link_libraries(test_airfoil PRIVATE vsm_core)
+  add_test(NAME airfoil COMMAND test_airfoil ${CMAKE_CURRENT_SOURCE_DIR}/data/neuralfoil
+                                ${CMAKE_CURRENT_SOURCE_DIR}/reference)
 endif()

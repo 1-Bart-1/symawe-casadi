@@ -11,7 +11,7 @@ requires-python = ">=3.11"
 dependencies = ["numpy", "scipy"]
 
 [project.optional-dependencies]
-test = ["pytest", "pyyaml"]
+test = ["pytest", "pytest-xdist", "pyyaml"]
 figures = ["matplotlib"]
 
 [tool.scikit-build]
@@ -22,6 +22,22 @@ install.components = ["python"]
 wheel.packages = ["python/symawe_casadi"]
 wheel.py-api = "py3"
 build-dir = "build/python"
+
+[tool.scikit-build.cmake.define]
+VSM_ARCH = { env = "VSM_ARCH", default = "native" }
+
+[tool.uv.workspace]
+members = ["vsm"]
+
+[tool.cibuildwheel]
+build = "cp313-manylinux*"
+build-frontend = "build[uv]"
+manylinux-x86_64-image = "manylinux_2_28"
+manylinux-aarch64-image = "manylinux_2_28"
+test-command = 'python -c "import symawe_casadi"'
+
+[tool.cibuildwheel.linux]
+environment-pass = ["VSM_ARCH"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

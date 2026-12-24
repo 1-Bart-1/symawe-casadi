@@ -4,6 +4,8 @@ import time
 from pathlib import Path
 from VSM.core.AirfoilAerodynamics import AirfoilAerodynamics
 
+V3_FOLDER = Path(__file__).parents[2] / "data/TUDELFT_V3_KITE/CAD_derived_geometry"
+
 
 @pytest.fixture
 def breukels_params():
@@ -131,31 +133,22 @@ def test_invalid_type_raises(alpha_range):
         AirfoilAerodynamics.from_yaml_entry("not_a_type", {}, alpha_range=alpha_range)
 
 
-# NeuralFoil test is optional, as it requires the neuralfoil package and .dat files.
-# Here is a placeholder for completeness.
-@pytest.mark.skip(reason="Requires neuralfoil package and .dat file")
-def test_neuralfoil(alpha_range, reynolds):
-    params = {
-        "dat_file_path": "airfoil.dat",  # Should exist in the test directory
-        "model_size": "xxxlarge",
-        "xtr_lower": 0.01,
-        "xtr_upper": 0.01,
-        "n_crit": 9,
-    }
-    # This will fail unless a valid .dat file is present
+@pytest.mark.parametrize("name", ["1", "10"])
+def test_neuralfoil(name):
+    """The library's networks against the package `neuralfoil`, on a contour as it was drawn."""
+    neuralfoil = pytest.importorskip("neuralfoil")
+    folder = V3_FOLDER / "airfoils_sliced_from_CAD"
+    contour = folder / f"{name}.dat"
     aero = AirfoilAerodynamics.from_yaml_entry(
-        "neuralfoil",
-        params,
-        alpha_range=alpha_range,
-        reynolds=reynolds,
-        file_path=Path("."),
-    )
-    assert aero.CL is not None
-    assert aero.CD is not None
-    assert aero.CM is not None
+        "neuralfoil", {"dat_file_path": contour.name, "model_size": "xlarge"},
+        alpha_range=[-5, 20, 5], reynolds=1e6, file_path=folder / "any.yaml")
+    expected = neuralfoil.get_aero_from_dat_file(
+        contour, np.rad2deg(aero.alpha), 1e6, xtr_lower=0.01, xtr_upper=0.01,
+        model_size="xlarge")
+    for ours, theirs in ((aero.CL, "CL"), (aero.CD, "CD"), (aero.CM, "CM")):
+        np.testing.assert_allclose(ours, expected[theirs], atol=2e-5)
 
 
-# Test masure_regression if model files are available
 @pytest.mark.skip(reason="Requires masure_regression model files in data/models/")
 def test_masure_regression(masure_test_config, small_alpha_range):
     """Test masure_regression airfoil type."""

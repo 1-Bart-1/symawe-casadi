@@ -1,0 +1,72 @@
+# Vortex-Step-Method
+
+Aerodynamics of wings and kites from the polars of their sections: one compiled solver, with a Python package `VSM` and a Julia package `VortexStepMethod`.
+
+The Python package takes the place of [awegroup/Vortex-Step-Method](https://github.com/awegroup/Vortex-Step-Method) and the Julia package that of [OpenSourceAWE/VortexStepMethod.jl](https://github.com/OpenSourceAWE/VortexStepMethod.jl). Both keep their predecessor's modules, names and defaults, so existing scripts run unchanged apart from the numbers under [What differs](#what-differs). The method is described by [Cayon, Gaunaa and Schmehl (2023)](https://doi.org/10.3390/en16073061).
+
+## Install
+
+Installing from source builds the library, which needs a C++20 compiler and takes a few minutes.
+
+```bash
+pip install "VSM @ git+https://github.com/1-Bart-1/symawe-casadi#subdirectory=vsm"
+```
+
+```julia
+using Pkg; Pkg.add(url="https://github.com/1-Bart-1/symawe-casadi", subdir="vsm")
+```
+
+The library is built for the processor it is built on. For another one, set the environment variable `VSM_ARCH` to what GCC's `-march` should be, such as `x86-64-v3`.
+
+## Use
+
+```python
+from VSM.core.BodyAerodynamics import BodyAerodynamics
+from VSM.core.Solver import Solver
+
+body = BodyAerodynamics.instantiate(n_panels=36, file_path="aero_geometry.yaml")
+body.va_initialize(Umag=10.0, angle_of_attack=8.0)
+results = Solver().solve(body)
+print(results["cl"], results["cd"])
+```
+
+`examples/` holds the examples of both packages.
+
+## What it is made of
+
+```mermaid
+flowchart LR
+    subgraph library ["compiled library"]
+        kernels["filament velocities, in CasADi: kernels/"] --> solver["panels, circulation, loads: cpp/"]
+        polars["polars, NeuralFoil, airfoil shapes: cpp/"] --> solver
+    end
+    solver --> python["Python: python/VSM"]
+    solver --> julia["Julia: src/"]
+    solver --> c["C: include/"]
+```
+
+`include/vortex_step_method.h` and `include/vsm_airfoil.h` describe the C functions. They keep no state between calls, and those of the solver return directional derivatives with their results. The two packages hold what a compiled library is no help with: reading files, sections and wings as objects, tables and plots.
+
+## What differs
+
+### From the Python package 2.3.0
+
+Numbers that change:
+
+- `lift`, `drag` and `side` are the components of the total force. They were sums of components each panel took along its own inflow, which is not the same where the inflow varies along the span or the wing rotates: 4e-5 of the force in the V3 kite's yaw test.
+- `compute_panel_center_of_pressures` honours a `reference_point` other than the origin.
+- `gamma_initial_distribution_type="previous"` starts from the last circulation.
+- The stalled part of a polar is found from all its peaks, and polars on different angles are blended on all the angles of both.
+- `gamma_loop_type="non_linear"` is Newton's method, no longer Broyden's.
+- NeuralFoil's coefficients agree with the package `neuralfoil` 0.3.3 to 2e-5.
+
+New: `Wing.twist`, `Wing.billowing_percentage`, a pitch rate along the span, and all outputs for bodies of several wings. The inflow is kept when a body is turned or its points are moved.
+
+Gone: `assemble_curved_bound_correction_AIC` and `thin_airfoil_strips` of `VSM.core.utils`, the dependencies on `numba`, `screeninfo` and `neuralfoil`, and the examples that no longer ran or that need the 2.3 GB of regression models. Airfoils of type `masure_regression` still work, with the models from [Zenodo](https://doi.org/10.5281/zenodo.16925758) in the folder given as `ml_models_dir`.
+
+## Develop
+
+```bash
+cmake -S vsm -B build/vsm -G Ninja -DVSM_TESTS=ON && cmake --build build/vsm && ctest --test-dir build/vsm
+VORTEX_STEP_METHOD_LIBRARY=$PWD/build/vsm/libvortex_step_method.so PYTHONPATH=vsm/python pytest -c vsm/pyproject.toml vsm/tests -n auto
+```

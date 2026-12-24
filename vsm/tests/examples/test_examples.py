@@ -1,8 +1,7 @@
 """
 Test suite to verify that all example scripts run without errors.
 
-This test module runs all Python example files in the examples/ directory,
-excluding those in the machine_learning_for_lei_airfoils subdirectory.
+This test module runs all Python example files in the examples/ directory.
 """
 
 import os
@@ -21,8 +20,7 @@ EXAMPLES_DIR = PROJECT_ROOT / "examples" / "python"
 
 def find_example_files():
     """
-    Find all .py files in the examples directory, excluding the
-    machine_learning_for_lei_airfoils subdirectory.
+    Find all .py files in the examples directory.
 
     Returns:
         list: List of Path objects for each example file
@@ -30,10 +28,6 @@ def find_example_files():
     example_files = []
 
     for py_file in EXAMPLES_DIR.rglob("*.py"):
-        # Skip files in machine_learning_for_lei_airfoils directory
-        if "machine_learning_for_lei_airfoils" in str(py_file):
-            continue
-
         # Skip __pycache__ directories
         if "__pycache__" in str(py_file):
             continue
@@ -93,7 +87,7 @@ RUNNER_CODE = textwrap.dedent(
     suppress_matplotlib_show()
     suppress_plotly_show()
 
-    script_path = Path(sys.argv[1]).resolve()
+    script_path = Path(sys.argv.pop(1)).resolve()
     runpy.run_path(str(script_path), run_name="__main__")
     """
 )
