@@ -178,6 +178,10 @@ symawe_sparse_matrix view(SparseMatrix &matrix) {
 
 const char *symawe_last_error(void) { return last_error.c_str(); }
 
+const char *symawe_definition(const char *name) {
+    return guarded([&] { return definition_text(name); }, nullptr);
+}
+
 int symawe_add_laws(const symawe_law *laws) {
     return succeeds([&] {
         for (const symawe_law *one = laws; one->kind; one++)

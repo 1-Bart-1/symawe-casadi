@@ -25,8 +25,8 @@ import time
 from pathlib import Path
 
 import numpy as np
-from documents import load, rows, table, with_metadata
 from symawe_casadi import Model, System
+from symawe_casadi.documents import load, rows, table, with_metadata
 
 DT = 0.05
 LINE_DAMPING = 0.01

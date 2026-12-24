@@ -13,7 +13,11 @@ requires-python = ">=3.11"
 dependencies = ["numpy", "scipy"]
 
 [project.optional-dependencies]
+convert = ["pyyaml"]
 test = ["pytest", "pytest-xdist", "pyyaml", "awesio"]
+
+[project.scripts]
+symawe-convert-settings = "symawe_casadi.convert_settings:run"
 figures = ["matplotlib"]
 
 [tool.scikit-build]

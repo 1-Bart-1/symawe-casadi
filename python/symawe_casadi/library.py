@@ -204,6 +204,7 @@ def load():
     handle, settings = c_void_p, POINTER(VortexSettings)
     signatures = {
         "last_error": (c_char_p,),
+        "definition": (c_char_p, c_char_p),
         "add_laws": (c_int, c_void_p),
         "read_system": (handle, c_char_p, c_char_p, c_char_p, c_int),
         "free_system": (None, handle),

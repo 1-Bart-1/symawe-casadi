@@ -1,5 +1,10 @@
 import copy
+import importlib
 import json
+import os
+import subprocess
+import sys
+import tomllib
 import warnings
 from pathlib import Path
 
@@ -9,10 +14,11 @@ import yaml
 from awesio import schemas, validator
 
 from conftest import SETTINGS, hanging_line, structure_of, system_of
-from convert_settings import convert
-from documents import definition, load, rows, with_metadata
 from symawe_casadi import LibraryError, Model, System
+from symawe_casadi.convert_settings import convert
+from symawe_casadi.documents import definition, load, rows, with_metadata
 
+REPOSITORY = Path(__file__).parents[1]
 LINE = dict(density=724.0, youngs_modulus=1e9)
 BREUKELS = {f"C{k}": 1.0 for k in range(1, 20)}
 LEVEL = [1.0, 0.0, 0.0, 0.0]
@@ -216,7 +222,7 @@ def test_a_document_that_contradicts_itself_or_the_library_is_refused(case):
 
 
 def test_the_schema_is_awesios_own_of_the_version_it_is_said_to_be():
-    ours = Path(__file__).parents[1] / "schema" / "structure_schema.yml"
+    ours = REPOSITORY / "schema" / "structure_schema.yml"
     assert ours.read_bytes() == (schemas.schemaPath / ours.name).read_bytes()
 
 
@@ -433,6 +439,43 @@ def test_settings_of_kiteutils_are_converted_without_a_loss_untold():
     _, structure, told = convert(old, document, ("left", 0.2, 5.2))
     assert "dropped" in told["kite", "mass"]
     assert {row["extra_mass"] for row in rows(structure, "points")} == {None}
+
+
+def test_the_command_of_the_package_converts_files_as_the_function_does(tmp_path, monkeypatch,
+                                                                        capsys):
+    document = kite()
+    cell("segments", "drag_coeff", None, 0)(document)
+    (tmp_path / "old.yaml").write_text(OLD_SETTINGS)
+    (tmp_path / "old.yml").write_text(json.dumps(document))
+    paths = [str(tmp_path / name) for name in ("old.yaml", "old.yml", "new.yaml", "new.yml")]
+    settings, structure, told = convert(load(OLD_SETTINGS), document, ("left", "0.2", "5.2"))
+    entry = tomllib.loads((REPOSITORY / "pyproject.toml").read_text())["project"]["scripts"]
+    module, function = entry["symawe-convert-settings"].split(":")
+    monkeypatch.setattr(sys, "argv", ["symawe-convert-settings", *paths, "left", "0.2", "5.2"])
+    getattr(importlib.import_module(module), function)()
+    assert capsys.readouterr().out.splitlines() == [f"{section} {key}: {what}"
+                                                    for (section, key), what in told.items()]
+    assert load(Path(paths[2]).read_text()) == settings
+    assert load(Path(paths[3]).read_text()) == structure
+    System(Path(paths[3]).read_text(), Path(paths[2]).read_text())
+    for name in ("new.yaml", "new.yml"):
+        (tmp_path / name).rename(tmp_path / f"first_{name}")
+    as_module = subprocess.run([sys.executable, "-m", module, *paths, "left", "0.2", "5.2"],
+                               env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
+                               capture_output=True, text=True, check=True)
+    assert len(as_module.stdout.splitlines()) == len(told)
+    for name in ("new.yaml", "new.yml"):
+        assert (tmp_path / name).read_text() == (tmp_path / f"first_{name}").read_text()
+    monkeypatch.setattr(sys, "argv", ["symawe-convert-settings", *paths[:3]])
+    with pytest.raises(SystemExit, match="symawe-convert-settings <settings.yaml>"):
+        getattr(importlib.import_module(module), function)()
+
+
+@pytest.mark.parametrize("name", ["structure_schema", "structure_columns", "settings_schema"])
+def test_the_library_gives_the_definitions_of_its_documents(name):
+    assert definition(name) == load((REPOSITORY / "schema" / f"{name}.yml").read_text())
+    with pytest.raises(LibraryError, match="no definition structure"):
+        definition.__wrapped__("structure")
 
 
 def test_a_cell_of_an_optional_column_may_be_empty_which_awesio_refuses():

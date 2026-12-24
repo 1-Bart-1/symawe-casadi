@@ -497,6 +497,10 @@ SYMAWE_API int symawe_plate_polar(const char *polar, int n, const double *alpha,
 SYMAWE_API int symawe_frame_quaternion(const double *x_dir, const double *ref, int ref_is_y,
                                        double *quat);
 
+/* The text of a definition of the documents, as the library is built with it:
+ * "structure_schema", "structure_columns" or "settings_schema" of schema/. */
+SYMAWE_API const char *symawe_definition(const char *name);
+
 /* The file that the text of a project document names under `system` `entry`, such as
  * `structural_geometry`. */
 SYMAWE_API char *symawe_project_file(const char *text, const char *entry);
