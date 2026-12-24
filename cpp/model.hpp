@@ -239,7 +239,7 @@ private:
     Integrator flight;
     std::vector<VortexWing> vortex_wings; ///< of the wings that fly by panels, where solved
     std::optional<LiveSections> live;
-    std::vector<char> becalmed; ///< each wing that holds forces, in too little wind to have any
+    std::vector<char> becalmed; ///< each wing in too little wind to have a wake
     VectorXd state, flown_circulation;
     AeroSolve when_solved = AeroSolve::NOW;
     std::optional<Snapshot> awaited; ///< what the solve that the next step goes by starts from

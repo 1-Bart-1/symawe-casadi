@@ -5,7 +5,8 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from conftest import SETTINGS, ribbed_kite, ribbed_mesh, structure_of
+from conftest import (RIBS, SETTINGS, ribbed_kite, ribbed_mesh, section_coefficients,
+                      structure_of)
 from documents import definition, load, rows
 from symawe_casadi import LibraryError, Model, System, VortexSettings
 from symawe_casadi.system import read_text
@@ -317,3 +318,70 @@ def test_a_kite_on_a_fixed_tether_end_is_raised_and_held_about_that_end():
     assert found[0][1].converged and found[1][1].converged
     np.testing.assert_allclose(fixed.part(found[1][0], "x.pos"),
                                winched.part(found[0][0], "x.pos"), atol=1e-6)
+
+
+def v3_in(wind, aero_mode):
+    """The V3 kite in a `wind` [m/s] at the ground, its aerodynamics in the mode `aero_mode`."""
+    blocks, _ = v3_kites()
+    conditions = json.loads(read_text(run_file(RUN, "v3_conditions.json")))
+    conditions = {**conditions, "wind_ground": list(wind), "aero_mode": aero_mode}
+    system = System(json.dumps(structure_of(**blocks)),
+                    read_text(run_file(RUN, "v3_settings.yml")), json.dumps(conditions))
+    return Model(system, V3_VSM)
+
+
+@pytest.mark.parametrize("aero_mode", ["continuous", "direct"])
+def test_in_no_flow_a_wing_has_no_load_and_its_derivatives_are_none(aero_mode):
+    model = v3_in((0.0, 0.0, 0.0), aero_mode)
+    x, p = model.state(), model.parameters()
+    assert not model.evaluate(x, p, "aero_force_b")["aero_force_b"].any()
+    by_state, by_parameters = model.linearize(x, p, "aero_force_b")
+    assert np.isfinite(by_state.toarray()).all() and np.isfinite(by_parameters.toarray()).all()
+    assert all(np.isfinite(matrix.toarray()).all() for matrix in model.linearize(x, p))
+    dx = np.zeros_like(x)
+    model.part(dx, "x.vel")[:] = np.random.default_rng(2).standard_normal(model.shape("x.vel"))
+    ahead, behind = (model.evaluate(x + sign * 1e-4 * dx, p, "aero_force_b")["aero_force_b"]
+                     for sign in (1, -1))
+    np.testing.assert_allclose(by_state @ dx, (ahead - behind).ravel() / 2e-4, atol=1e-2)
+
+
+def test_in_a_light_wind_a_wing_is_loaded_by_its_polars_alone():
+    turned = Rotation.from_euler("zyx", [20, -10, 5], degrees=True)
+    alpha, speed, chord = np.radians(5.0), 0.3, 1.2  # between two angles of the polars
+    wind = speed * np.array([np.cos(alpha), 0.0, np.sin(alpha)])
+    kite = ribbed_kite(turned, chord=chord)
+    settings = json.dumps({**SETTINGS, "environment": {**SETTINGS["environment"],
+                                                       "wind_vec": turned.apply(wind).tolist()}})
+    model = Model(system_of_kites([kite], [ribbed_mesh()], settings), CIRCULATION)
+    x, p = model.state(), model.parameters()
+    out = model.evaluate(x, p, "aero_force_b", "rho", "p.induced_vel")
+    lift, drag, _ = np.mean([section_coefficients(np.radians(knot)) for knot in (4.0, 6.0)], 0)
+    rho = out["rho"][model.names("rho").index("rib1_0"), 0]
+    load = 0.5 * rho * speed**2 * chord * (RIBS[0] - RIBS[-1])
+    expected = load * (lift * np.array([-np.sin(alpha), 0, np.cos(alpha)]) + drag * wind / speed)
+    assert not out["p.induced_vel"].any()
+    np.testing.assert_allclose(out["aero_force_b"][0], expected, rtol=1e-4, atol=1e-12)
+    by_state = model.linearize(x, p, "aero_force_b")[0]
+    dx = np.zeros_like(x)
+    model.part(dx, "x.vel")[:] = np.random.default_rng(4).standard_normal(model.shape("x.vel"))
+    ahead, behind = (model.evaluate(x + sign * 1e-6 * dx, p, "aero_force_b")["aero_force_b"]
+                     for sign in (1, -1))
+    expected = (ahead - behind).ravel() / 2e-6
+    assert np.abs(by_state @ dx - expected).max() < 1e-5 * np.abs(expected).max()
+
+
+@pytest.mark.parametrize("aero_mode", ["continuous", "direct"])
+def test_a_kite_hanging_in_still_air_carries_its_weight(aero_mode):
+    model = v3_in((0.0, 0.0, 0.0), aero_mode)
+    p = model.parameters()
+    hanging = model.reposition(model.state(), dict(elevation=-88.0, azimuth=0.0, heading=0.0))
+    x, found = model.find_equilibrium(hanging, p, hold_pose=False, rtol=1e-9)
+    assert found.converged
+    out = model.evaluate(x, p, "tension", "mass", "elevation", "aero_force_b", "pos")
+    blocks, _ = v3_kites()
+    top, = (row["name"] for row in blocks["segments"]
+            if blocks["winches"][0]["winch_point"] in row["points"])
+    weight = 9.81 * out["mass"][model.free_points].sum()
+    assert out["tension"][model.names("tension").index(top), 0] == pytest.approx(weight, rel=1e-6)
+    assert out["elevation"].item() == pytest.approx(-np.pi / 2, abs=1e-6)
+    assert not out["aero_force_b"].any()

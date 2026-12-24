@@ -263,9 +263,16 @@ struct PanelAxes {
     }
 };
 
+/// Angle [rad] of a flow with the components `across` and `along` a line, zero in no flow at
+/// all, where it has finite derivatives.
+inline SX flow_angle(const SX &across, const SX &along) {
+    SX still = across * across + along * along < SMOOTH_FLOOR * SMOOTH_FLOOR;
+    return atan2(across, along + still);
+}
+
 /// Angle of attack [rad] of a wing panel in the `inflow` it sees, body frame.
 inline SX panel_angle_of_attack(const PanelAxes &panel, const SX &inflow) {
-    return atan2(dot(inflow, panel.z), dot(inflow, cross(panel.y, panel.z)));
+    return flow_angle(dot(inflow, panel.z), dot(inflow, cross(panel.y, panel.z)));
 }
 
 /// Aerodynamic forces [N] on the leading and trailing edge of a wing panel, body frame.

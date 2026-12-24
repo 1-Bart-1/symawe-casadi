@@ -4,6 +4,7 @@
 
 ### Added
 
+- No wind: in no flow at all a wing's loads and their derivatives are zero, not NaN, and below 0.5 m/s a wing of any mode has no wake, as in SymbolicAWEModels.jl. `find_equilibrium` balances a kite hanging in still air.
 - Several wings in one system, each with its own frame, aerodynamics, circulation, outputs and damping frame: `system.wings`, a `mesh` for each in the conditions, the columns `wing_idx` of points and `wing` of bodies. A wing needs no winch: its outputs are taken about the winch its lines lead to, else a fixed point, else the origin.
 - A C++ library with a C interface, `include/symawe_casadi.h`, and a Python (`symawe_casadi`) and a Julia (`SymAWECasADi`) package on it. The component equations are written in CasADi and compiled with their Jacobians when the library is built; opening a structure document then needs neither CasADi nor a compiler.
 - `Model`: segment, line and point drag, pulley, winch, wing frame, frame damping, panel aerodynamics, rigid body and inflated Timoshenko tube as one model x' = f(x, p). `evaluate` gives any of its quantities by name, `fly` steps it with the Rosenbrock method Rodas5P on its sparse Jacobian, `find_equilibrium` solves for the state at rest or flying crosswind, and `copy` gives every thread its own.

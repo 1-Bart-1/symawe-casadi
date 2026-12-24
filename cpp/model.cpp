@@ -10,7 +10,8 @@
 
 namespace symawe {
 
-constexpr double MIN_WIND = 0.5; ///< [m/s] below which a wing that holds its forces has none
+/// [m/s] below which a wing has no wake: no induced velocity, and no forces where it holds them
+constexpr double MIN_WIND = 0.5;
 
 const Derivative &Model::Derivatives::get(const Network &network,
                                           const std::vector<std::string> &from,
@@ -195,8 +196,7 @@ void Model::set(const VectorXd &x, const double *p) {
     becalmed.assign(system().wings.size(), 0);
     for (int wing : plan->paneled)
         becalmed[wing] =
-            system().wings[wing].aero_mode != AeroMode::CONTINUOUS
-            && inflow(Eigen::all, network().wings[wing].panels).rowwise().mean().norm() < MIN_WIND;
+            inflow(Eigen::all, network().wings[wing].panels).rowwise().mean().norm() < MIN_WIND;
     if (solves()) solve_circulation();
     if (holds) hold(x.data());
     flight.add_time(Part::CIRCULATION, since);
