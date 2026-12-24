@@ -213,7 +213,7 @@ Agreement not shown:
 - A station of a rigid wing has its span along the line through its points unless `y_airf` gives it, and its chord likewise; SAM takes both from the nearest section of its refined aerodynamic mesh. The recordings name them.
 - The stations' aerodynamic moments of a rigid wing differ from SAM's by up to 16 %, the slopes of all coefficients to a twist by 8 to 11 %, and so the twist accelerates 16 % otherwise at rest. SAM sums each panel's moment about the place `moment_frac` along its chord and turns every section of its refined mesh about its own span; the library takes the moment of the struts' forces and lays its sections between the struts as they are. Not traced further.
 - The coefficients a `linearized` wing holds are solved with its sections moving as the stations turn, though the twist rate is none of its inputs: 0.9 to 2.2 % of the force at 0.1 to 0.25 rad/s, where SAM solves them with the stations still.
-- In pressure mode the wing's moment differs from SAM's by its force on 0.33 to 0.75 mm, of which only a part is traced.
+- In pressure mode the wing's moment differs from SAM's by its force on 0.33 to 0.75 mm. All of it but 0.04 mm is the same force placed that much further along the wing's x axis, so it lies in how the pattern spreads a panel's force along the chord; of that only a part is traced, the mesh the pattern is laid on.
 - Live polars are not recorded from SAM, so they are tested against their equations only: on the kite of two plates SAM's circulation does not converge with them.
 
 Plots:
