@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import yaml
+from awesio import schemas, validator
 
 from conftest import SETTINGS, hanging_line, structure_of, system_of
 from convert_settings import convert
@@ -180,7 +181,6 @@ def changed(change):
 
 
 def is_valid_to_awesio(document):
-    validator = pytest.importorskip("awesio.validator")
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         validator.validate(document)
@@ -213,7 +213,6 @@ def test_a_document_that_contradicts_itself_or_the_library_is_refused(case):
 
 
 def test_the_schema_is_awesios_own_of_the_version_it_is_said_to_be():
-    schemas = pytest.importorskip("awesio.schemas")
     ours = Path(__file__).parents[1] / "schema" / "structure_schema.yml"
     assert ours.read_bytes() == (schemas.schemaPath / ours.name).read_bytes()
 
