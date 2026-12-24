@@ -554,6 +554,11 @@ int find(const std::map<std::string, int> &index, const Value &name) {
 Document read_structure_document(std::string_view text, bool strict) {
     Document document(text, "the structure");
     Checker checker;
+    Value root = document.root();
+    if (root.is_map() && !root["metadata"].given() && !root["points"]["units"].given())
+        checker.add("the structure", "is not a placed document: KiteGeometry.jl places a kite "
+                                     "from a file of its own and writes the document that is "
+                                     "read here, with to_yaml");
     checker.check(document.root(), structure_schema().root().raw());
     for (const Block &block : structure_blocks()) {
         Value table(entry(document.root().raw(), block.name), block.name);
