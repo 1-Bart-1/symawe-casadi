@@ -78,3 +78,29 @@ def test_v3_kite_on_its_own_circulation_differs_by_the_sections_its_forces_act_o
     _, position_gap, tension_gap = flight_gap(v3, flown(model, v3, *RAMP), RAMP[0])
     assert position_gap.max() < 0.05
     assert tension_gap.max() < 15
+
+
+def test_a_linearization_follows_the_sections_as_they_are_laid(v3):
+    recording = {**v3, "vortex": {**v3["vortex"], "rtol": 1e-12}}
+    model, entry = recorded_model(recording), entries(v3)[200]
+    x, p = recorded_state(model, v3, entry), recorded_parameters(model, v3, 200)
+    moving = np.zeros(model.n_states)
+    places = model.part(moving, "x.pos")
+    places[:] = np.random.default_rng(0).standard_normal(places.shape)
+    loads = ("aero_force_b", "aero_moment_b")
+
+    def change(model):
+        ends = [np.concatenate([load.ravel() for load in model.evaluate(x + step, p, *loads).values()])
+                for step in (1e-5 * moving, -1e-5 * moving)]
+        return (ends[0] - ends[1]) / 2e-5
+
+    by_state, by_parameters = model.linearize(x, p, *loads)
+    error = np.abs(by_state @ moving - change(model)).max()
+    assert error < 1e-7 * np.abs(change(model)).max()
+    mesh = {key: value for key, value in v3["conditions"]["mesh"].items()
+            if key not in ("spanwise_panel_distribution", "billowing_percentage")}
+    as_built = recorded_model({**recording, "conditions": {**v3["conditions"], "mesh": mesh}})
+    assert np.abs(change(as_built) - change(model)).max() > 1e5 * error
+    found = np.concatenate([model.part(np.arange(model.n_parameters), f"p.{name}").ravel()
+                            for name in ("le_offset", "te_offset", "induced_vel", "chord_weight")])
+    assert by_parameters[:, found].nnz == 0
