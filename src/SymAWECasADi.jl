@@ -7,6 +7,7 @@ Arrays hold one column per point, segment, panel or other component.
 module SymAWECasADi
 
 using SparseArrays
+using symawe_casadi_jll: libsymawe_casadi
 
 export System, read_system, read_project, project_file, write_system, component_names,
     split_lines!, split_tubes!, remove_wing!, use_live_polars!, place!
@@ -15,7 +16,7 @@ export evaluate, rate, linearize, find_trim, find_equilibrium, find_steady_state
     Equilibrium, reposition, start!, step!, fly!, set_timed!, statistics
 export check_run, simulate!, save_state, load_state
 
-const library = joinpath(dirname(@__DIR__), "deps", "usr", "lib", "libsymawe_casadi.so")
+const library = libsymawe_casadi
 
 last_error() = unsafe_string(@ccall library.symawe_last_error()::Cstring)
 

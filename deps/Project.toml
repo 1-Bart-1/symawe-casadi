@@ -1,5 +1,0 @@
-[deps]
-CMake_jll = "3f4e10e2-61f2-5801-8945-23b9d642d0e6"
-Ninja_jll = "76642167-d241-5cee-8c94-7a494e8cb7b7"
-Pkg = "44cfe95a-1eb2-52ea-b672-e2afdf69b78f"
-SHA = "ea8e919c-243c-51af-8825-aaa63cd721ce"

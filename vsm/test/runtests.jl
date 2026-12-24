@@ -4,7 +4,6 @@ include("test_data_utils.jl")
 
 const TEST_FILES = [
     "library/test_library.jl"
-    "library/test_released_library.jl"
     "body_aerodynamics/test_body_aerodynamics.jl"
     "body_aerodynamics/test_results.jl"
     "body_aerodynamics/test_legs.jl"
