@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
-# Records from SymbolicAWEModels.jl the rates and forces at one state and a short flight of a
-# small kite with every aerodynamic mode and every component, for `tests/test_agreement.py`.
+# Records from SymbolicAWEModels.jl the rates and forces at one state and a short flight of
+# a small kite with every aerodynamic mode and every component, for
+# `tests/test_agreement.py`.
 #
 #   julia --project=reference/julia/agreement reference/julia/agreement/record_modes.jl \
 #       [out_dir] [case ...]
@@ -18,8 +19,8 @@ const VSM_TOLERANCE = 1e-13 # of the circulation, relative
 const WIND = [15.0, 2.0, 1.0]
 const WARM_UP = 10          # steps from rest to the state that is compared
 
-"""The two-plate kite of SymbolicAWEModels.jl as `aero` flies it: a kite of points, or a `rigid`
-one with twisting stations."""
+"""The two-plate kite of SymbolicAWEModels.jl as `aero` flies it: a kite of points, or a
+`rigid` one with twisting stations."""
 function two_plate_kite(aero; rigid=false, billowing=true, curvature=false, more...)
     data = joinpath(mktempdir(), "2plate_kite")
     cp(joinpath(pkgdir(SymbolicAWEModels), "data", "2plate_kite"), data)
@@ -30,7 +31,8 @@ function two_plate_kite(aero; rigid=false, billowing=true, curvature=false, more
     set = Settings("system.yaml")
     set.use_wind_vec = true
     set.wind_vec = WIND
-    vsm_set = VortexStepMethod.VSMSettings(joinpath(data, "vsm_settings.yaml"); data_prefix=false)
+    vsm_set = VortexStepMethod.VSMSettings(joinpath(data, "vsm_settings.yaml");
+                                           data_prefix=false)
     vsm_set.solver_settings.rtol = VSM_TOLERANCE
     vsm_set.solver_settings.max_iterations = 20_000
     vsm_set.solver_settings.flow_curvature = curvature
@@ -39,8 +41,9 @@ function two_plate_kite(aero; rigid=false, billowing=true, curvature=false, more
         only(vsm_set.wings).billowing_percentage = 8.0
     end
     layout = rigid ? "rigid" : "particle"
-    system, transforms = load_authoring(joinpath(data, "$(layout)_structural_geometry.yaml");
-                                        name="agreement_$layout", set)
+    system, transforms =
+        load_authoring(joinpath(data, "$(layout)_structural_geometry.yaml");
+                       name="agreement_$layout", set)
     return SymbolicAWEModel(set, system; transforms, vsm_set, aero=Dict(:main_wing => aero),
                             more...)
 end
@@ -70,8 +73,8 @@ end
 small_run(name, set; parts...) =
     SymbolicAWEModel(set, system_definition("agreement_$name", set; parts...))
 
-"""A mass on two lines in series, the upper one of a linear and the lower one of the nonlinear law
-`force` of `strain`, swinging and stretching in the wind."""
+"""A mass on two lines in series, the upper one of a linear and the lower one of the
+nonlinear law `force` of `strain`, swinging and stretching in the wind."""
 function hung_mass()
     set = small_settings([8.0, 3.0, 0.0])
     strain = [-0.05, 0.0, 0.01, 0.02, 0.05, 0.2]
@@ -79,8 +82,9 @@ function hung_mass()
     points = [Point(; name=:top, pos_ENU=[0.0, 0.0, 0.0], fixed=true),
               Point(; name=:knot, pos_ENU=[0.3, 0.0, -2.05], extra_mass=0.2),
               Point(; name=:mass, pos_ENU=[0.1, 0.4, -4.12], extra_mass=5.0)]
-    line(name, ends, unit_stiffness) = KiteGeometry.line_segment(name, ends, set; diameter=0.004,
-        rest_length=2.0, density=724.0, unit_stiffness, model=SegmentSpring(; unit_damping=40.0))
+    line(name, ends, unit_stiffness) = KiteGeometry.line_segment(name, ends, set;
+        diameter=0.004, rest_length=2.0, density=724.0, unit_stiffness,
+        model=SegmentSpring(; unit_damping=40.0))
     segments = [line(:linear, (:top, :knot), 4000.0), line(:nonlinear, (:knot, :mass), law)]
     return small_run("nonlinear_segment", set; points, segments)
 end
@@ -105,8 +109,8 @@ function loaded_tube(name, model)
     inertia = Matrix(Diagonal([0.01, 0.02, 0.03]))
     held = Body(; name=:held, pos_ENU=zeros(3), extra_mass=1.0, extra_inertia_KA=inertia,
                 fixed=true)
-    tip = Body(; name=:tip, pos_ENU=[1.0, 0.0, 0.0], extra_mass=1.0, extra_inertia_KA=inertia,
-               model=BodyModel(; angular_damping=0.05))
+    tip = Body(; name=:tip, pos_ENU=[1.0, 0.0, 0.0], extra_mass=1.0,
+               extra_inertia_KA=inertia, model=BodyModel(; angular_damping=0.05))
     materials = [Material(; name=:breukels2011, law="breukels2011",
                           parameters=KiteGeometry.tube_law_parameters(:breukels2011))]
     tubes = [Tube(; name=:tube, bodies=(:held, :tip), diameter=0.15, pressure=3e4,
@@ -127,7 +131,8 @@ const SPRINGS = (; stiffness_axial=1e4, stiffness_shear=3e3, stiffness_torsion=5
 
 tube_radius_and_pressure() = (0.075, 0.3)   # [m], [bar]
 
-"Rigidities of a tube that softens as Breukels' curves do, its bending by the law of `bending`."
+"""Rigidities of a tube that softens as Breukels' curves do, its bending by the law of
+`bending`."""
 function softening(bending)
     radius, pressure = tube_radius_and_pressure()
     law = bending(radius, pressure)
@@ -146,27 +151,31 @@ const TUBES = Dict(
 "Every kite: its aerodynamics in SymbolicAWEModels.jl and the conditions of this library."
 const KITES = Dict(
     "none" => () -> (two_plate_kite(AeroNone()), Dict("aero_mode" => "none")),
-    "continuous" => () -> (two_plate_kite(ContinuousAero()), Dict("aero_mode" => "continuous")),
+    "continuous" => () -> (two_plate_kite(ContinuousAero()),
+                           Dict("aero_mode" => "continuous")),
     "direct" => () -> (two_plate_kite(AeroDirect()), Dict("aero_mode" => "direct")),
     "direct_split" => () -> (two_plate_kite(AeroDirect(); billowing=false),
                              Dict("aero_mode" => "direct")),
     "pressure" => () -> (two_plate_kite(AeroPressure(); billowing=false),
                          Dict("aero_mode" => "pressure")),
-    "live_polars" => () -> (two_plate_kite(AeroPressure(; live_polars=true); billowing=false),
-                            Dict("aero_mode" => "pressure")),
+    "live_polars" => () -> (two_plate_kite(AeroPressure(; live_polars=true);
+        billowing=false), Dict("aero_mode" => "pressure")),
     "wagner" => () -> unsteady_kite(; wagner=true),
     "apparent_mass" => () -> unsteady_kite(; apparent_mass=0.7),
     "flow_curvature" => () -> (two_plate_kite(ContinuousAero(); curvature=true),
         Dict("aero_mode" => "continuous", "unsteady" => Dict("flow_curvature" => true))),
-    "rigid_none" => () -> (two_plate_kite(AeroNone(); rigid=true), Dict("aero_mode" => "none")),
+    "rigid_none" => () -> (two_plate_kite(AeroNone(); rigid=true),
+                           Dict("aero_mode" => "none")),
     "rigid_direct" => () -> (two_plate_kite(AeroDirect(); rigid=true, billowing=false),
                              Dict("aero_mode" => "direct")),
-    "rigid_linearized" => () -> (two_plate_kite(AeroLinearized(); rigid=true, billowing=false),
-                                 Dict("aero_mode" => "linearized")),
+    "rigid_linearized" => () -> (two_plate_kite(AeroLinearized(); rigid=true,
+        billowing=false), Dict("aero_mode" => "linearized")),
     "plate" => () -> (plate_kite(), Dict("aero_mode" => "plate")))
 
-unsteady_kite(; terms...) = (two_plate_kite(ContinuousAero(; unsteady=UnsteadyAero(; terms...))),
-    Dict("aero_mode" => "continuous", "unsteady" => Dict(string(k) => v for (k, v) in terms)))
+unsteady_kite(; terms...) = (
+    two_plate_kite(ContinuousAero(; unsteady=UnsteadyAero(; terms...))),
+    Dict("aero_mode" => "continuous",
+         "unsteady" => Dict(string(k) => v for (k, v) in terms)))
 
 "The four-point kite of SymbolicAWEModels.jl's tests, its aerodynamics that of plates."
 function plate_kite()
@@ -176,12 +185,14 @@ end
 
 "What this library needs to make the system of `sam` and what `log` it is compared with."
 recording_of(sam, log, conditions; more...) = Dict(
-    "structure" => KiteGeometry.structure_document(sam.definition), "settings" => settings(sam),
+    "structure" => KiteGeometry.structure_document(sam.definition),
+    "settings" => settings(sam),
     "conditions" => merge(Dict("wind_ground" => collect(sam.set.wind_vec),
         "profile_law" => Int(sam.set.profile_law), "g" => sam.set.g_earth,
         "winch_brake" => [run_value(sam, :winches, i, :brake)
                           for i in eachindex(sam.definition.winches)]), conditions),
-    "dt" => DT, "tolerance" => TOLERANCE, "names" => Dict(string(kind) => names_of(sam, kind)
+    "dt" => DT, "tolerance" => TOLERANCE,
+    "names" => Dict(string(kind) => names_of(sam, kind)
         for kind in (:points, :segments, :bodies, :spanwise_stations, :winches)),
     "log" => log, (string(k) => v for (k, v) in pairs(more))...)
 
@@ -191,9 +202,11 @@ function record_kite(case)
     more = Dict{Symbol, Any}()
     if sam.aero[1] isa SAM.AbstractVSMAero
         conditions["mesh"] = aero_mesh(sam)
-        sam.aero[1] isa AeroPressure && (conditions["mesh"]["surface"] = strut_surfaces(sam))
+        sam.aero[1] isa AeroPressure &&
+            (conditions["mesh"]["surface"] = strut_surfaces(sam))
         solver = sam.aero[1].vsm_solver
-        more[:vortex] = Dict("rtol" => solver.rtol, "relaxation" => solver.relaxation_factor,
+        more[:vortex] = Dict("rtol" => solver.rtol,
+            "relaxation" => solver.relaxation_factor,
             "core_fraction" => solver.core_radius_fraction,
             "max_iterations" => solver.max_iterations)
     end
@@ -229,8 +242,8 @@ function record_winch(case)
     sam.set.abs_tol = sam.set.rel_tol = TOLERANCE
     init!(sam; prn=false)
     foreach(_ -> next_step!(sam; set_values=control, dt=DT, vsm_interval=0), 1:2)
-    return recording_of(sam, recorded_flight(sam, N_STEPS, DT, control), Dict{String, Any}();
-                        control)
+    return recording_of(sam, recorded_flight(sam, N_STEPS, DT, control),
+                        Dict{String, Any}(); control)
 end
 
 function record_segment()

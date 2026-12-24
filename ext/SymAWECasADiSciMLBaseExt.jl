@@ -7,8 +7,8 @@ using SciMLBase, SymAWECasADi
     ODEProblem(model, tspan; x=present_state(model), refresh_every=0.05, more...)
 
 The flight x' = f(x) of a [`Model`](@ref) with its own parameters from the state `x`, with
-its sparse Jacobian. The model is the problem's `p`, whose numbers callbacks may change as in
-`integrator.p.system.winches[1].torque = 20.0`.
+its sparse Jacobian. The model is the problem's `p`, whose numbers callbacks may change as
+in `integrator.p.system.winches[1].torque = 20.0`.
 
 What the model holds over a step, the wing's circulation above all, is found anew every
 `refresh_every` seconds, or at every call where that is 0. `more` goes to the problem; a
@@ -42,7 +42,8 @@ function refreshing(interval)
         derivative_discontinuity!(integrator, true)
     end
     is_due(x, t, integrator) = insorted(t, times)
-    return DiscreteCallback(is_due, again!; initialize=start!, save_positions=(false, false))
+    return DiscreteCallback(is_due, again!; initialize=start!,
+                            save_positions=(false, false))
 end
 
 end

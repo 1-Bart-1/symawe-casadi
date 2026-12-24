@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
-# Reads out of a run of SymbolicAWEModels.jl what this library's model of the same system needs
-# to be put in the same state, and what it is then compared by, under this library's names.
+# Reads out of a run of SymbolicAWEModels.jl what this library's model of the same system
+# needs to be put in the same state, and what it is then compared by, under this library's
+# names.
 
 using JSON, KiteGeometry, KiteUtils, LinearAlgebra, ModelingToolkit, SymbolicAWEModels
 using VortexStepMethod
@@ -16,14 +17,16 @@ values_of(sam, collection, quantity) =
      for i in eachindex(getproperty(sam.definition, collection))]
 
 "The names of the items of `collection`."
-names_of(sam, collection) = [string(item.name) for item in getproperty(sam.definition, collection)]
+names_of(sam, collection) =
+    [string(item.name) for item in getproperty(sam.definition, collection)]
 
-"What the compiled system of `sam` gives for its array `name`, at the state of its integrator."
+"""What the compiled system of `sam` gives for its array `name`, at the state of its
+integrator."""
 observed(sam, name) =
     getu(sam.prob.sys, collect(getproperty(sam.prob.sys, name)))(sam.integrator)
 
-"""The rates of the unknowns whose name starts with `prefix`, by index, as the right-hand side
-of `sam` gives them."""
+"""The rates of the unknowns whose name starts with `prefix`, by index, as the right-hand
+side of `sam` gives them."""
 function rates_of(sam, prefix)
     integrator, found = sam.integrator, Dict{Int, Float64}()
     du = similar(integrator.u)
@@ -57,7 +60,8 @@ function state(sam)
     return now
 end
 
-observed_lag(sam) = getu(sam.prob.sys, collect(sam.prob.sys.aero_1.wagner_state))(sam.integrator)
+observed_lag(sam) =
+    getu(sam.prob.sys, collect(sam.prob.sys.aero_1.wagner_state))(sam.integrator)
 
 "The wake `sam` flies its next step on, where its first wing holds one."
 function wake(sam)
@@ -68,8 +72,8 @@ function wake(sam)
                              "chord_weight" => copy(sam.aero[1].chord_weight))
 end
 
-"""What `sam` makes of its state now, on the wake it flies its next step on: the rates of it,
-forces, and that wake."""
+"""What `sam` makes of its state now, on the wake it flies its next step on: the rates of
+it, forces, and that wake."""
 function response(sam)
     SAM.update_run_state!(sam.prob, sam.integrator, sam)
     rows(matrix) = collect.(eachcol(matrix))
@@ -89,9 +93,11 @@ function response(sam)
     isempty(sam.definition.segments) ||
         (outputs["tension"] = values_of(sam, :segments, :force))
     isempty(sam.definition.tethers) || (outputs["winch_force"] =
-        [norm(run_value(sam, :winches, i, :force)) for i in eachindex(sam.definition.winches)])
+        [norm(run_value(sam, :winches, i, :force))
+         for i in eachindex(sam.definition.winches)])
     if !isempty(sam.definition.wings)
-        for quantity in (:aero_force_b, :aero_moment_b, :heading, :course, :elevation, :azimuth)
+        for quantity in (:aero_force_b, :aero_moment_b, :heading, :course, :elevation,
+                         :azimuth)
             outputs[string(quantity)] = values_of(sam, :wings, quantity)
         end
         rates["station_twist_vel"] = rates_of(sam, "twist_ω")
@@ -126,8 +132,8 @@ function solve!(sam)
     return sam
 end
 
-"""Step `sam` `n_steps` times by `dt` [s] under the winch set values `control`; return the state
-at the start and after every step, with the response at both ends."""
+"""Step `sam` `n_steps` times by `dt` [s] under the winch set values `control`; return the
+state at the start and after every step, with the response at both ends."""
 function recorded_flight(sam, n_steps, dt, control=nothing)
     log = [merge(state(sam), response(sam))]
     for step in 1:n_steps
@@ -144,11 +150,12 @@ function settings(sam)
         "system" => Dict("g_earth" => set.g_earth),
         "tether" => Dict("cd_tether" => set.cd_tether, "rel_damping" => 0.0),
         "environment" => Dict("wind_vec" => collect(set.wind_vec),
-            "profile_law" => Int(set.profile_law), "h_ref" => set.h_ref, "alpha" => set.alpha,
-            "z0" => set.z0, "rho_0" => set.rho_0, "temp_ref" => set.temp_ref,
-            "height_gnd" => set.height_gnd),
-        "kite" => Dict("mass" => set.mass, "alpha_cl" => set.alpha_cl, "cl_list" => set.cl_list,
-                       "alpha_cd" => set.alpha_cd, "cd_list" => set.cd_list),
+            "profile_law" => Int(set.profile_law), "h_ref" => set.h_ref,
+            "alpha" => set.alpha, "z0" => set.z0, "rho_0" => set.rho_0,
+            "temp_ref" => set.temp_ref, "height_gnd" => set.height_gnd),
+        "kite" => Dict("mass" => set.mass, "alpha_cl" => set.alpha_cl,
+                       "cl_list" => set.cl_list, "alpha_cd" => set.alpha_cd,
+                       "cd_list" => set.cd_list),
         "winch" => Dict("drum_radius" => set.drum_radius, "gear_ratio" => set.gear_ratio,
             "inertia_total" => set.inertia_total, "f_coulomb" => set.f_coulomb,
             "c_vf" => set.c_vf))

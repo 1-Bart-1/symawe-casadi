@@ -27,7 +27,8 @@ struct Wakes {
                 throw std::invalid_argument("a panel without inflow has no wake");
         add_kernel({kernel_wake, kernel_wake_tangent}, n, directions,
                    {{"inflow", {inflow, 3, n, {}}}}, {},
-                   {{"wake_dir", {direction.data(), 3, n, {}}}, {"speed", {speed.data(), 1, n, {}}}});
+                   {{"wake_dir", {direction.data(), 3, n, {}}},
+                    {"speed", {speed.data(), 1, n, {}}}});
     }
 };
 
@@ -156,7 +157,8 @@ int vsm_make_panels(int n, vsm_directions directions, const double *le, const do
         add_kernel({kernel_vortex_panel, kernel_vortex_panel_tangent}, n, directions, edges,
                    {{"centre_at", aero_centre}, {"control_at", control_point}},
                    {{"x", {out->x, 3, n, {}}}, {"y", {out->y, 3, n, {}}}, {"z", {out->z, 3, n, {}}},
-                    {"chord", {out->chord, 1, n, {}}}, {"aero_centre", {out->aero_centre, 3, n, {}}},
+                    {"chord", {out->chord, 1, n, {}}},
+                    {"aero_centre", {out->aero_centre, 3, n, {}}},
                     {"control_point", {out->control_point, 3, n, {}}},
                     {"bound_1", {out->bound_1, 3, n, {}}}, {"bound_2", {out->bound_2, 3, n, {}}}});
         for (size_t slab = 0; slab < slabs_of; slab++) {

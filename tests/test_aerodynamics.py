@@ -143,7 +143,8 @@ def test_a_wing_carries_along_the_air_of_a_flat_plate(flight):
     widths = np.linalg.norm(np.diff(quarter, axis=0), axis=1)
     along = np.diff(quarter, axis=0) / widths[:, None]
     chords = sum(np.linalg.norm(chord - np.sum(chord * along, axis=1)[:, None] * along, axis=1)
-                 for chord in ((out["te_b"] - out["le_b"])[side] for side in (np.s_[1:], np.s_[:-1])))
+                 for chord in ((out["te_b"] - out["le_b"])[side]
+                               for side in (np.s_[1:], np.s_[:-1])))
     air = np.sum(out["panel_rho"].ravel() * np.pi * (chords / 4)**2 * widths)
     added = (model.part(model.parameters(), "p.apparent_mass")
              - plain.part(plain.parameters(), "p.apparent_mass")).ravel()

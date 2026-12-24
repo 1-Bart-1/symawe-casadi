@@ -43,8 +43,8 @@ struct StrutPlace {
 };
 StrutPlace place_among_struts(const AeroMesh &mesh, int panel);
 
-/// The points along the chord of every strut of the mesh of the wing `index`: those of the station that has
-/// both its edges, one where several are placed alike, or else the two edges.
+/// The points along the chord of every strut of the mesh of the wing `index`: those of the station
+/// that has both its edges, one where several are placed alike, or else the two edges.
 std::vector<std::vector<int>> ribs_of(const KiteSystem &system, int index);
 
 /// The flap of the wing `index` nearest to each of its panels along the span.
