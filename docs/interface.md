@@ -276,7 +276,7 @@ A free point with `body_frame_damping` is damped against the frame of its own wi
 
 A wing's `elevation`, `azimuth` and the other outputs are taken about the point of the winch that its lines lead to, else about the fixed point they lead to, else about the origin. So a kite on a fixed tether end needs no winch. A transform of `place` and `reposition` turns the first wing unless its `body` names another, and `write` gives every wing back where it stands.
 
-Each wing has its own `aero_mode`, and `use_live_polars` gives live polars to every wing that flies by the pressure on its surface. `find_equilibrium` with a pose held is refused with several wings. A plate's angle of attack is the field `plate_alpha`.
+Each wing has its own `aero_mode`, and `use_live_polars` gives live polars to every wing that flies by the pressure on its surface. `find_equilibrium` holds the pose of every wing's kite about the point that wing flies about, or about the `base_point` named, and a flying kite turns about its own: what moves belongs to the kite of the wing nearest to it along segments, bodies and tubes, not through a point that is held. It returns an `Equilibrium` for each wing, and `steer` takes the `wing` it turns. A plate's angle of attack is the field `plate_alpha`.
 
 ## The mesh of a wing from its files
 

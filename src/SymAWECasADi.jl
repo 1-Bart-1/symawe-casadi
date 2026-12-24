@@ -699,7 +699,7 @@ end
 
 """
 How [`find_equilibrium`](@ref) went: whether it `converged`, its Newton `iterations` and the
-largest load left unbalanced, `residual` [N], [N m].
+largest load left unbalanced, `residual` [N], [N m]; and what holds one kite there.
 
 The pose is held against the `moment` [N m] about the base point, of which steering has to
 supply the `steering_moment` about the tether. The kite's centre of mass has the `velocity`
@@ -730,10 +730,12 @@ end
     find_equilibrium(model, x_guess, p; base_point=nothing, hold_pose=true, flying=false,
                      turn_rate=0, branch=nothing, rtol=1e-4, max_iterations=200)
 
-The quasi-steady state near `x_guess` and an [`Equilibrium`](@ref) that says how it went.
+The quasi-steady state near `x_guess` and an [`Equilibrium`](@ref) that says how it went, or
+with several wings a vector of one for each wing's kite.
 
-The kite's pose, its elevation, azimuth and heading, is held about the `base_point`, by
-default the one the wing flies about; without `hold_pose` everything is in balance. The kite
+The pose of every kite, its elevation, azimuth and heading, is held about the `base_point`,
+by default the one its wing flies about; without `hold_pose` everything is in balance. What
+moves belongs to the kite of the wing nearest to it along segments, bodies and tubes. A kite
 is at rest or, `flying`, moves as one piece at the velocity that keeps it from speeding up,
 starting from that in `x_guess`, while it turns about its tether at `turn_rate` [rad/s], 0 on
 a great circle. The tethers keep their lengths, so a held pose needs the winches' brakes on;
@@ -748,7 +750,8 @@ times the kite's weight, the air's load and the external loads.
 function find_equilibrium(model::Model, x_guess, p; base_point=nothing, hold_pose=true,
                           flying=false, turn_rate=0, branch=nothing, rtol=1e-4,
                           max_iterations=200)
-    x, found = zeros(model.n_states), Ref{Equilibrium}()
+    x = zeros(model.n_states)
+    found = Vector{Equilibrium}(undef, max(length(model.system.wings), 1))
     names = map(name -> isnothing(name) ? nothing : String(name), (base_point, branch))
     x_guess, p = given_state(model, x_guess), given_parameters(model, p)
     GC.@preserve names begin
@@ -760,27 +763,27 @@ function find_equilibrium(model::Model, x_guess, p; base_point=nothing, hold_pos
         checked(@ccall library.symawe_find_equilibrium(
             model::Ptr{Cvoid}, x_guess::Ptr{Cdouble}, p::Ptr{Cdouble},
             settings::Ref{EquilibriumSettings}, x::Ptr{Cdouble},
-            found::Ref{Equilibrium})::Cint)
+            found::Ptr{Equilibrium})::Cint)
     end
-    return x, found[]
+    return x, length(found) == 1 ? only(found) : found
 end
 
 """
-    steer(model, x, p, moment; base_point=nothing)
+    steer(model, x, p, moment; base_point=nothing, wing=1)
 
-The parameters `p` with external loads added that turn the kite with the `moment` [N m]
-about the line from the `base_point`, by default the one the wing flies about, to its centre
-of mass in the state `x`, shared by inertia.
+The parameters `p` with external loads added that turn the kite of the wing number `wing`
+with the `moment` [N m] about the line from the `base_point`, by default the one the wing
+flies about, to its centre of mass in the state `x`, shared by inertia.
 
 The `steering_moment` of an [`Equilibrium`](@ref), applied anew at every step, flies the kite
 along its path.
 """
-function steer(model::Model, x, p, moment; base_point=nothing)
+function steer(model::Model, x, p, moment; base_point=nothing, wing=1)
     steered = copy(given_parameters(model, p))
     name = isnothing(base_point) ? C_NULL : String(base_point)
     checked(@ccall library.symawe_steer(
         model::Ptr{Cvoid}, given_state(model, x)::Ptr{Cdouble}, name::Cstring,
-        moment::Cdouble, steered::Ptr{Cdouble})::Cint)
+        (wing - 1)::Cint, moment::Cdouble, steered::Ptr{Cdouble})::Cint)
     return steered
 end
 

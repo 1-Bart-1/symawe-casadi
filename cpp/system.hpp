@@ -439,6 +439,10 @@ std::vector<int> damping_wings(const KiteSystem &system);
 /// is the body of, else the only one.
 std::vector<int> damping_wings_of_bodies(const KiteSystem &system);
 
+/// The wing whose kite each point, and after the points each body, flies with: the one nearest
+/// along segments, bodies and tubes, not through what is held, else the first.
+std::vector<int> kites_of(const KiteSystem &system);
+
 /// The point a wing of the points `members` flies about: that of the first winch joined to them
 /// by segments, bodies and tubes, else the first fixed point that is, else -1 for the world's
 /// origin.

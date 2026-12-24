@@ -156,14 +156,17 @@ class Model:
 
     def find_equilibrium(self, x_guess, p, base_point=None, hold_pose=True, flying=False,
                          turn_rate=0.0, branch=None, rtol=1e-4, max_iterations=200):
-        """The quasi-steady state near `x_guess` and an `Equilibrium` that says how it went.
+        """The quasi-steady state near `x_guess` and an `Equilibrium` that says how it went, or
+        with several wings a list of one for each wing's kite.
 
-        The kite's pose, its elevation, azimuth and heading, is held about the `base_point`, by
-        default the one the wing flies about; without `hold_pose` everything is in balance. The
-        kite is at rest or, `flying`, moves as one piece at the velocity that keeps it from
-        speeding up, starting from that in `x_guess`, while it turns about its tether at
-        `turn_rate` [rad/s], 0 on a great circle. The tethers keep their lengths, so a held pose
-        needs the winches' brakes on; damping against the ground and the wing's lag take no part.
+        The pose of every kite, its elevation, azimuth and heading, is held about the
+        `base_point`, by default the one its wing flies about; without `hold_pose` everything is
+        in balance. What moves belongs to the kite of the wing nearest to it along segments,
+        bodies and tubes. A kite is at rest or, `flying`, moves as one piece at the velocity that
+        keeps it from speeding up, starting from that in `x_guess`, while it turns about its
+        tether at `turn_rate` [rad/s], 0 on a great circle. The tethers keep their lengths, so a
+        held pose needs the winches' brakes on; damping against the ground and the wing's lag
+        take no part.
 
         Where the wing's circulation has several solutions, `branch` `attached` or `stalled`
         starts the search from that of the wing as given at 5 or 20 degrees angle of attack, and
@@ -173,22 +176,22 @@ class Model:
         settings = EquilibriumSettings(hold_pose, base_point and base_point.encode(), flying,
                                        turn_rate, branch and branch.encode(), rtol,
                                        max_iterations)
-        x, found = np.zeros(self.n_states), Equilibrium()
+        n_kites = max(len(self.system.wings), 1)
+        x, found = np.zeros(self.n_states), (Equilibrium * n_kites)()
         library.symawe_find_equilibrium(self.handle, self.checked_state(x_guess),
-                                        self.checked_parameters(p), byref(settings), x,
-                                        byref(found))
-        return x, found
+                                        self.checked_parameters(p), byref(settings), x, found)
+        return x, found[0] if n_kites == 1 else list(found)
 
-    def steer(self, x, p, moment, base_point=None):
-        """The parameters `p` with external loads added that turn the kite with the `moment`
-        [N m] about the line from the `base_point`, by default the one the wing flies about, to
-        its centre of mass in the state `x`, shared by inertia.
+    def steer(self, x, p, moment, base_point=None, wing=0):
+        """The parameters `p` with external loads added that turn the kite of the wing number
+        `wing` with the `moment` [N m] about the line from the `base_point`, by default the one
+        the wing flies about, to its centre of mass in the state `x`, shared by inertia.
 
         The `steering_moment` of an `Equilibrium`, applied anew at every step, flies the kite
         along its path."""
         steered = np.array(self.checked_parameters(p))
         library.symawe_steer(self.handle, self.checked_state(x),
-                             base_point and base_point.encode(), moment, steered)
+                             base_point and base_point.encode(), wing, moment, steered)
         return steered
 
     def find_steady_state(self, x, p, duration=2.0, dt=None):

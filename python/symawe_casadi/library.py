@@ -38,7 +38,7 @@ class EquilibriumSettings(ctypes.Structure):
 
 class Equilibrium(ctypes.Structure):
     """How `Model.find_equilibrium` went: whether it `converged`, its Newton `iterations` and the
-    largest load left unbalanced, `residual` [N], [N m].
+    largest load left unbalanced, `residual` [N], [N m]; and what holds one kite there.
 
     The pose is held against the `moment` [N m] about the base point, of which steering has to
     supply the `steering_moment` about the tether. The kite's centre of mass has the `velocity`
@@ -160,7 +160,7 @@ def load():
         "jacobian": (c_int, handle, doubles, c_int, doubles),
         "find_equilibrium": (c_int, handle, doubles, doubles, POINTER(EquilibriumSettings),
                              doubles, POINTER(Equilibrium)),
-        "steer": (c_int, handle, doubles, c_char_p, c_double, doubles),
+        "steer": (c_int, handle, doubles, c_char_p, c_int, c_double, doubles),
         "find_steady_state": (c_int, handle, doubles, doubles, c_double, c_double, doubles),
         "reposition": (c_int, handle, c_char_p, c_int, doubles),
         "simulate": (c_int, handle, doubles, doubles, c_int, c_double, doubles, c_double, c_int,

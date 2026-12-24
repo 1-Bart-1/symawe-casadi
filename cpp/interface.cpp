@@ -116,15 +116,20 @@ const KiteSystem &document_of(const symawe_system &system) {
     return system.own;
 }
 
-/// The point named `base_point`, else the one the wing flies about.
-int base_of(const KiteSystem &system, const char *base_point) {
-    if (!base_point && (system.wings.empty() || system.wings[0].base_point < 0))
+/// For each wing, or once without one, the point named `base_point`, else the one the wing
+/// flies about.
+Indices bases_of(const KiteSystem &system, const char *base_point) {
+    Indices bases = column(system.wings, &Wing::base_point);
+    if (base_point) {
+        auto named = std::ranges::find(system.points, base_point, &Point::name);
+        if (named == system.points.end())
+            throw std::invalid_argument(std::string("no point named ") + base_point);
+        bases.assign(std::max<size_t>(bases.size(), 1), named - system.points.begin());
+    }
+    if (bases.empty() || std::ranges::count(bases, -1))
         throw std::invalid_argument("a system without a wing that hangs from a point needs the "
                                     "base point named that its pose is held about");
-    if (!base_point) return system.wings[0].base_point;
-    for (size_t k = 0; k < system.points.size(); k++)
-        if (system.points[k].name == base_point) return k;
-    throw std::invalid_argument(std::string("no point named ") + base_point);
+    return bases;
 }
 
 Branch branch_named(const std::string &name) {
@@ -374,27 +379,30 @@ int symawe_find_equilibrium(symawe_model *model, const double *x_guess, const do
                                   .turn_rate = settings->turn_rate,
                                   .rtol = settings->rtol,
                                   .max_iterations = settings->max_iterations};
-        if (settings->hold_pose) given.base = base_of(of.system(), settings->base_point);
+        if (settings->hold_pose) given.bases = bases_of(of.system(), settings->base_point);
         if (settings->branch) given.branch = branch_named(settings->branch);
         Equilibrium state =
             find_equilibrium(of, state_of(of, x_guess), parameters_of(of, p), given);
         store(state.x, x);
-        *found = {.converged = state.converged,
-                  .iterations = state.iterations,
-                  .residual = state.residual,
-                  .steering_moment = state.steering_moment,
-                  .sideslip = state.sideslip};
-        store(state.moment, found->moment);
-        store(state.velocity, found->velocity);
+        for (const KiteBalance &kite : state.kites) {
+            *found = {.converged = state.converged,
+                      .iterations = state.iterations,
+                      .residual = state.residual,
+                      .steering_moment = kite.steering_moment,
+                      .sideslip = kite.sideslip};
+            store(kite.moment, found->moment);
+            store(kite.velocity, found++->velocity);
+        }
     });
 }
 
-int symawe_steer(symawe_model *model, const double *x, const char *base_point, double moment,
-                 double *p) {
+int symawe_steer(symawe_model *model, const double *x, const char *base_point, int wing,
+                 double moment, double *p) {
     return succeeds([&] {
         Model &of = model->model;
-        store(steer(of, state_of(of, x), vector(p, of.n_parameters()),
-                    base_of(of.system(), base_point), moment), p);
+        Indices bases = bases_of(of.system(), base_point);
+        if (wing < 0 || wing >= int(bases.size())) require_component(of.system(), "wing", wing);
+        store(steer(of, state_of(of, x), vector(p, of.n_parameters()), bases, wing, moment), p);
     });
 }
 

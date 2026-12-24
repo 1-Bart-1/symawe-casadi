@@ -3,6 +3,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from scipy.spatial.distance import pdist
 from scipy.spatial.transform import Rotation
 
 import test_live_polars as live_polars
@@ -158,8 +159,6 @@ def test_two_kites_far_apart_fly_as_each_does_alone(v3_pair):
                  fields, rtol=1e-6, atol=1e-6)
     forces = whole.evaluate(x, p, "aero_force_b")["aero_force_b"]
     assert forces.shape == (2, 3) and np.linalg.norm(forces[0]) > 100
-    with pytest.raises(LibraryError, match="pose of one kite is held, and the system has 2"):
-        whole.find_equilibrium(x, p)
 
 
 def bob(damping):
@@ -493,3 +492,83 @@ def test_kites_of_live_polars_each_bend_their_own_sections(second):
                 alone.part(state, "x.pos")[row] += pressure.TURNED.apply([0, 0, height])
         states.append(state)
     assert_flown_alike(whole, alones, states, RIB_LOADS)
+
+
+POSES = (dict(elevation=50.0, azimuth=0.0, heading=0.0),
+         dict(elevation=55.0, azimuth=8.0, heading=0.0))
+"Where each of the two kites of `v3_pair` is put"
+
+
+def found_in_balance(v3_pair, wind, poses, rtol=1e-9, **options):
+    """The two kites of `v3_pair` in a `wind` [m/s] at the ground, each put in its pose and
+    found in balance alone and together: the model of both, the state of each alone and of
+    both, and the equilibria of each alone and of both."""
+    whole, alones = v3_pair
+    parameters = [model.parameters(wind_ground=[wind]) for model in (*alones, whole)]
+    starts = [alone.reposition(alone.state(), pose, update_vel="azimuth_vel" in pose)
+              for alone, pose in zip(alones, poses)]
+    states, equilibria = zip(*(alone.find_equilibrium(start, p, rtol=rtol, **options)
+                               for alone, start, p in zip(alones, starts, parameters)))
+    x, found = whole.find_equilibrium(put_together(whole, alones, starts, "x."), parameters[-1],
+                                      rtol=rtol, **options)
+    assert all(one.converged for one in (*equilibria, *found))
+    return whole, states, x, equilibria, found
+
+
+def shapes_of(whole, alones, x, states):
+    """The distances between the points of each kite in the state `x` of both, and alone."""
+    return [(pdist(whole.part(x, "x.pos")[own_rows(whole, alone, "x.pos")]),
+             pdist(alone.part(state, "x.pos"))) for alone, state in zip(alones, states)]
+
+
+def test_two_kites_held_in_their_poses_come_to_rest_as_each_does_alone(v3_pair):
+    wind = [15.51, 0, 0]
+    whole, states, x, equilibria, found = found_in_balance(v3_pair, wind, POSES,
+                                                           branch="attached")
+    assert not whole.part(x, "x.vel").any()
+    assert_alike(whole, v3_pair[1], x, states, state_fields(whole), rtol=1e-6, atol=1e-5)
+    out = whole.evaluate(x, whole.parameters(wind_ground=[wind]), "elevation", "azimuth")
+    np.testing.assert_allclose(np.degrees(out["elevation"].ravel()), [50.0, 55.0], atol=1.0)
+    np.testing.assert_allclose(np.degrees(out["azimuth"].ravel()), [0.0, 8.0], atol=1.0)
+    for alone, together in zip(equilibria, found):
+        scale = np.linalg.norm(alone.moment)
+        assert scale > 1e4
+        np.testing.assert_allclose(together.moment, alone.moment, atol=1e-5 * scale)
+        assert together.steering_moment == pytest.approx(alone.steering_moment, abs=1e-5 * scale)
+    assert abs(found[0].steering_moment - found[1].steering_moment) > 100
+
+
+def test_two_kites_hang_in_balance_in_still_air_as_each_does_alone(v3_pair):
+    poses = (dict(elevation=-88.0, azimuth=0.0, heading=0.0),
+             dict(elevation=-85.0, azimuth=30.0, heading=0.0))
+    whole, states, x, equilibria, found = found_in_balance(v3_pair, [0.0, 0, 0], poses,
+                                                           hold_pose=False)
+    out = whole.evaluate(x, whole.parameters(wind_ground=[[0.0, 0, 0]]), "elevation")
+    np.testing.assert_allclose(out["elevation"].ravel(), -np.pi / 2, atol=1e-6)
+    for together, alone in shapes_of(whole, v3_pair[1], x, states):
+        np.testing.assert_allclose(together, alone, atol=1e-8)
+    assert len(found) == 2 and all(np.linalg.norm(one.moment) < 1e-3 for one in found)
+
+
+def test_two_kites_are_found_flying_crosswind_each_about_its_own_base(v3_pair):
+    circles = (dict(elevation=33.0, azimuth=0.0, heading=90.0, azimuth_vel=-4.0),
+               dict(elevation=40.0, azimuth=10.0, heading=90.0, azimuth_vel=-4.0))
+    whole, states, x, equilibria, found = found_in_balance(
+        v3_pair, [8.0, 0, 0], circles, rtol=1e-6, flying=True, turn_rate=0.144)
+    alones = v3_pair[1]
+    assert_alike(whole, alones, x, states, state_fields(whole), rtol=1e-6, atol=1e-4)
+    p = whole.parameters(wind_ground=[[8.0, 0, 0]])
+    for k, (alone, together) in enumerate(zip(equilibria, found)):
+        speed = np.linalg.norm(alone.velocity)
+        assert speed > 10
+        np.testing.assert_allclose(together.velocity, alone.velocity, atol=1e-4 * speed)
+        assert together.steering_moment == pytest.approx(alone.steering_moment, rel=1e-3)
+        assert together.sideslip == pytest.approx(alone.sideslip, abs=1e-5)
+        steered = [model.part(model.steer(state, q, 7.0, **wing), "p.external_force")
+                   for model, state, q, wing in
+                   ((whole, x, p, dict(wing=k)),
+                    (alones[k], states[k], alones[k].parameters(wind_ground=[[8.0, 0, 0]]), {}))]
+        mine = own_rows(whole, alones[k], "p.external_force")
+        np.testing.assert_allclose(steered[0][mine], steered[1], rtol=1e-4, atol=1e-6)
+        others = np.delete(steered[0], mine, axis=0)
+        assert not others.any() and steered[1].any()
