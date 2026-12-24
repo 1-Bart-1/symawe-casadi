@@ -40,4 +40,7 @@ Program differentiate(const Network &network, const std::vector<std::string> &fr
 /// The stages of `network` that the values of the fields `to` depend on.
 Indices stages_leading_to(const Network &network, const std::vector<std::string> &to);
 
+/// Whether a stage of `network` reads each number of its value vector.
+std::vector<char> numbers_read(const Network &network);
+
 } // namespace vsm

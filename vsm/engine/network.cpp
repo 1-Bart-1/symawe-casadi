@@ -97,19 +97,23 @@ void Network::apply(const compiled_kernel &kernel, int count,
                     const std::map<std::string, std::vector<Target>> &outputs) {
     if (!count) return;
     Apply stage{&kernel, count, {}, {}, {}};
-    auto sources = in_order(kernel, kernel.inputs, kernel.n_inputs, inputs);
-    for (int k = 0; k < kernel.n_inputs; k++) {
-        Source source = *sources[k];
+    auto fitted = [&](Source source, const kernel_quantity &quantity) {
         const Field &from = field(source.field);
         if (source.columns.empty()) source.columns = range(count);
-        require(from.size == kernel.inputs[k].size, from.name + " does not fit the input "
-                                                        + kernel.inputs[k].name + " of "
-                                                        + kernel.name);
+        require(from.size == quantity.size, from.name + " does not fit the input "
+                                                + quantity.name + " of " + kernel.name);
         check_columns(from, source.columns, count);
-        stage.inputs.push_back(std::move(source));
-    }
+        return source;
+    };
+    auto sources = in_order(kernel, kernel.inputs, kernel.n_inputs, inputs);
+    for (int k = 0; k < kernel.n_inputs; k++)
+        stage.inputs.push_back(fitted(*sources[k], kernel.inputs[k]));
     auto given = in_order(kernel, kernel.constants, kernel.n_constants, constants);
     for (int k = 0; k < kernel.n_constants; k++) {
+        if (given[k]->source) {
+            stage.constants.push_back(fitted(*given[k]->source, kernel.constants[k]));
+            continue;
+        }
         const MatrixXd &columns = given[k]->columns;
         int size = kernel.constants[k].size;
         require(columns.rows() == size && (columns.cols() == 1 || columns.cols() == count),

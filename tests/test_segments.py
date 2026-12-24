@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 import yaml
 
-from conftest import SETTINGS, system_of
+from conftest import SETTINGS, at_rest, system_of
 from symawe_casadi import LibraryError, Model, System
 
 G, MASS, REST_LENGTH, DAMPING = 9.81, 3.0, 2.0, 500.0
@@ -36,7 +36,7 @@ def test_a_line_pulls_by_its_law_of_strain_and_damps_per_rest_length(strain):
 
 def test_a_mass_hangs_where_the_law_gives_its_weight():
     model = Model(hung(stretch=1.02))
-    x = model.find_trim(model.state(), model.parameters())
+    x = at_rest(model, model.parameters())
     strain = np.interp(MASS * G, FORCE, STRAIN)
     assert model.part(x, "x.pos")[0, 2] == pytest.approx(-REST_LENGTH * (1 + strain))
 

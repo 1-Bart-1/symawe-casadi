@@ -45,19 +45,20 @@ MatrixXd rows_of(const MatrixXd &stacked, const compiled_kernel &kernel, const c
     return stacked.middleRows(first, size);
 }
 
-/// What the tubes' kernels take for constant, a column per tube: how their ends sit on the
-/// bodies, how they are at rest in the bodies' initial pose, and their laws.
+/// What the tubes' kernels take for constant, a column per tube: how they are at rest in the
+/// bodies' initial pose, and their laws.
 class TubeConstants {
 public:
     explicit TubeConstants(const KiteSystem &system) {
         const std::vector<Tube> &tubes = system.tubes;
         int n = tubes.size();
-        MatrixXd ends[2], quats[2];
+        MatrixXd ends[2], origins[2], quats[2];
         for (int end : {0, 1}) {
             Vector3d Tube::*anchor = end ? &Tube::anchor_b : &Tube::anchor_a;
-            ends[end].resize(3, n), quats[end].resize(4, n);
+            ends[end].resize(3, n), origins[end].resize(3, n), quats[end].resize(4, n);
             for (int k = 0; k < n; k++) {
                 const Body &body = system.bodies[end ? tubes[k].body_b : tubes[k].body_a];
+                origins[end].col(k) = body.pos;
                 ends[end].col(k) = body.pos + rotated(body.quat, tubes[k].*anchor);
                 quats[end].col(k) = body.quat;
             }
@@ -66,11 +67,14 @@ public:
         MatrixXd placed =
             evaluate(kernel_placed_tube, {ends[0], ends[1], quats[0], quats[1]});
         for (const char *name : {"axes", "rest_length", "rest_rot_a", "rest_rot_b",
-                                 "rest_offset", "rest_rotation"})
+                                 "rest_rotation"})
             by_name[name] = rows_of(placed, kernel_placed_tube, name);
-        by_name["anchor_a"] = columns(tubes, &Tube::anchor_a);
-        by_name["anchor_b"] = columns(tubes, &Tube::anchor_b);
-        by_name["shear_coeff"] = Constant(column(tubes, &Tube::shear_coeff)).columns;
+        by_name["rest_origin_offset"] = rows_of(
+            evaluate(kernel_placed_tube, {origins[0], origins[1], quats[0], quats[1]}),
+            kernel_placed_tube, "rest_offset");
+        for (int k = 0; k < n; k++)
+            if (!std::isnan(tubes[k].rest_length))
+                by_name["rest_length"](0, k) = tubes[k].rest_length;
         MatrixXd &torsion = by_name["torsion_law"], &bending = by_name["bending_law"];
         torsion.resize(5, n), bending.resize(5, n);
         for (int k = 0; k < n; k++) {
@@ -87,7 +91,8 @@ public:
                                        const Indices &tubes) const {
         std::map<std::string, Constant> taken;
         for (int k = 0; k < kernel.n_constants; k++)
-            if (std::string name = kernel.constants[k].name; by_name.contains(name))
+            if (std::string name = kernel.constants[k].name;
+                by_name.contains(name) && name != "rest_length")
                 taken.insert({name, of(name, tubes)});
         return taken;
     }
@@ -103,7 +108,7 @@ private:
 struct Riders {
     Indices on_body, on_section, on_tube;
     TubeConstants tubes;
-    MatrixXd anchor, section_anchor, frac, offset;
+    MatrixXd anchor, frac, offset; ///< a column per point
 
     explicit Riders(const KiteSystem &system)
         : on_body(indices_where(system.points,
@@ -122,14 +127,19 @@ struct Riders {
                              columns_at(columns(system.bodies, &Body::pos), body),
                              columns_at(columns(system.bodies, &Body::quat), body)});
         };
-        anchor = on_bodies(on_body);
-        section_anchor = on_bodies(on_section);
+        auto spread = [&](const MatrixXd &found, const Indices &riding) {
+            MatrixXd all = MatrixXd::Zero(found.rows(), points.cols());
+            all(Eigen::all, riding) = found;
+            return all;
+        };
+        anchor = spread(on_bodies(on_body), on_body)
+                 + spread(on_bodies(on_section), on_section);
         Indices tube = pick(column(system.points, &Point::tube), on_tube);
         MatrixXd on = evaluate(kernel_placed_on_tube,
                                {columns_at(points, on_tube), columns_at(tubes.starts, tube),
                                 tubes.of("axes", tube), tubes.of("rest_length", tube)});
-        frac = rows_of(on, kernel_placed_on_tube, "frac");
-        offset = rows_of(on, kernel_placed_on_tube, "offset");
+        frac = spread(rows_of(on, kernel_placed_on_tube, "frac"), on_tube);
+        offset = spread(rows_of(on, kernel_placed_on_tube, "offset"), on_tube);
     }
 };
 
@@ -146,23 +156,23 @@ public:
     }
 
     KiteNetwork run() {
+        require_profile_law(environment.profile_law.number);
+        std::optional<Riders> riders;
+        if (!system.bodies.empty()) riders.emplace(system);
         add_state_fields("x.");
         add_parameter_fields();
+        add_constant_fields(riders);
         add_state_fields("d.");
 
         add_points();
         add_stations();
-        std::optional<Riders> riders;
-        if (!system.bodies.empty()) {
-            riders.emplace(system);
-            add_riding_points(*riders);
-        }
+        if (riders) add_riding_points(*riders);
         add_air();
         add_segments();
         add_pulleys();
         add_winches();
         apply<Point>(kernel_point_load, range(n_points),
-                     {{"vel", "vel"}, {"wind", wind_at(range(n_points))}, {"rho", "rho"},
+                     {{"vel", "vel"}, {"wind", "wind"}, {"rho", "rho"},
                       {"mass", "mass"}}, {},
                      {{"load", {"force"}}});
         if (system.wing) add_wing_frame();
@@ -176,7 +186,8 @@ public:
                      {}, {{"vel", {"d.pos"}}, {"acc", {"d.vel"}}});
         if (riders) add_bodies(*riders);
         add_line_outputs();
-        if (system.wing) add_wing_outputs(riders);
+        add_accelerations(riders);
+        if (system.wing) add_wing_outputs();
         return std::move(net);
     }
 
@@ -221,8 +232,8 @@ private:
     }
 
     void add_parameter_fields() {
-        for_each_parameter(system, [&](const std::string &name, const MatrixXd &values,
-                                       const std::vector<std::string> &names) {
+        for_each_held(system, false, [&](const std::string &name, const MatrixXd &values,
+                                         const std::vector<std::string> &names) {
             add_fields(names, {{name, values.rows()}}, Order::COLUMNS);
         });
         add_fields(names_of(system.winches), {{"p.torque", 1}, {"p.winch_set_length", 1}},
@@ -245,22 +256,51 @@ private:
         net.add_field("p.chord_weight", 1, n_panels, {}, Order::COLUMNS);
     }
 
+    /// The numbers that kernels take for constant and that yet may change between steps.
+    void add_constant_fields(const std::optional<Riders> &riders) {
+        auto add = [&](const std::string &name, const MatrixXd &values,
+                       const std::vector<std::string> &names) {
+            net.add_field(name, values.rows(), values.cols(), values, Order::COLUMNS);
+            net.names[name] = names;
+        };
+        for_each_held(system, true, add);
+        std::vector<std::string> names = names_of(system.points);
+        add("c.fixed_pos", columns(system.points, &Point::pos), names);
+        if (riders) {
+            add("c.anchor", riders->anchor, names);
+            add("c.tube_frac", riders->frac, names);
+            add("c.tube_offset", riders->offset, names);
+            add("c.tube_rest_length", riders->tubes.of("rest_length", range(system.tubes.size())),
+                names_of(system.tubes));
+        }
+        if (!mesh()) return;
+        add("c.wing_force_scale", Constant(mesh()->force_scale).columns, {system.wing->name});
+        add("c.wing_inflow_le_frac", Constant(mesh()->inflow_le_frac).columns,
+            {system.wing->name});
+    }
+
     /// Evaluate `kernel` for the components `which`. An input that is given no source is the
-    /// parameter of that name, the environment's where it has one and else their own.
+    /// parameter of that name, the environment's where it has one and else their own; a constant
+    /// likewise.
     template <typename Component>
     void apply(const compiled_kernel &kernel, const Indices &which,
-               std::map<std::string, Source> inputs,
-               const std::map<std::string, Constant> &constants,
+               std::map<std::string, Source> inputs, std::map<std::string, Constant> constants,
                const std::map<std::string, std::vector<Target>> &outputs) {
-        for (int k = 0; k < kernel.n_inputs; k++) {
-            std::string name = kernel.inputs[k].name;
-            if (inputs.contains(name)) continue;
-            bool shared = std::ranges::any_of(
-                Parameters<Environment>::LIST, [&](const auto &held) { return held.name == name; });
-            inputs.insert({name, shared ? of_environment("p." + name, which.size())
-                                        : Source("p." + (Parameters<Component>::PREFIX + name),
-                                                 which)});
-        }
+        auto held = [&](const char *kind, const HeldList<Environment> &shared,
+                        const std::string &name) {
+            bool is_shared = std::ranges::any_of(
+                shared, [&](const auto &held) { return held.name == name; });
+            return is_shared
+                       ? of_environment(kind + name, which.size())
+                       : Source(kind + (Parameters<Component>::PREFIX + name), which);
+        };
+        using Shared = Parameters<Environment>;
+        for (int k = 0; k < kernel.n_inputs; k++)
+            if (std::string name = kernel.inputs[k].name; !inputs.contains(name))
+                inputs.insert({name, held("p.", Shared::LIST, name)});
+        for (int k = 0; k < kernel.n_constants; k++)
+            if (std::string name = kernel.constants[k].name; !constants.contains(name))
+                constants.insert({name, held("c.", Shared::CONSTANTS, name)});
         net.apply(kernel, which.size(), inputs, constants, outputs);
     }
 
@@ -275,12 +315,15 @@ private:
                 add_fields(names, {{prefix + name, size}}, Order::COLUMNS);
         };
         add(pick(names_of(system.points), free), {{"pos", 3}, {"vel", 3}});
+        for (const char *name : {"pos", "vel"}) net.owners[prefix + name] = free;
         add(names_of(system.pulleys), {{"pulley_len", 1}, {"pulley_vel", 1}});
         add(names_of(system.tethers), {{"tether_len", 1}});
         add(names_of(system.winches), {{"winch_vel", 1}});
         if (lags()) add({system.wing->name}, {{"wake_lag", 2}});
         add(pick(names_of(system.stations), turning),
             {{"station_twist", 1}, {"station_twist_vel", 1}});
+        for (const char *name : {"station_twist", "station_twist_vel"})
+            net.owners[prefix + name] = turning;
         add(names_of(system.bodies),
             {{"body_pos", 3}, {"body_vel", 3}, {"body_quat", 4}, {"body_omega", 3}});
     }
@@ -299,30 +342,19 @@ private:
         net.combine("station_angle", "p.station_twist", given);
     }
 
-    /// Where the `stations` are in the body frame, as the kernels of sections take it.
-    std::map<std::string, Constant> sections(const Indices &stations) const {
-        std::map<std::string, Constant> constants;
-        for (auto [name, member] : {std::pair("leading_edge", &Station::leading_edge),
-                                    std::pair("chord", &Station::chord),
-                                    std::pair("spanwise", &Station::spanwise)})
-            constants.insert({name, columns_at(columns(system.stations, member), stations)});
-        return constants;
-    }
 
     /// The rate of the turning stations, by the loads on their points.
     void add_station_rates(const Riders &riders) {
         Indices station = pick(column(system.points, &Point::station), riders.on_section);
-        std::map<std::string, Constant> constants = sections(station);
-        constants.insert({"anchor", riders.section_anchor});
         int count = station.size();
-        net.apply(kernel_section_moment, count,
-                  {{"force", {"force", riders.on_section}}, {"mass", {"mass", riders.on_section}},
-                   {"g", of_environment("p.g", count)},
-                   {"quat", {"x.body_quat", pick(column(system.points, &Point::body),
-                                                 riders.on_section)}},
-                   {"angle", {"station_angle", station}},
-                   {"moment_frac", {"p.station_moment_frac", station}}},
-                  constants, {{"moment", {{"station_moment", station}}}});
+        apply<Station>(kernel_section_moment, station,
+                       {{"force", {"force", riders.on_section}},
+                        {"mass", {"mass", riders.on_section}},
+                        {"quat", {"x.body_quat", pick(column(system.points, &Point::body),
+                                                      riders.on_section)}},
+                        {"angle", {"station_angle", station}}},
+                       {{"anchor", Source("c.anchor", riders.on_section)}},
+                       {{"moment", {{"station_moment", station}}}});
         Combination masses;
         for (int k = 0; k < count; k++)
             masses.push_back({riders.on_section[k], station[k], 1});
@@ -331,8 +363,7 @@ private:
                        {{"angle", {"station_angle", turning}},
                         {"turn_rate", {"station_rate", turning}},
                         {"moment", {"station_moment", turning}},
-                        {"carried_mass", {"station_mass", turning}}},
-                       {{"chord", columns_at(columns(system.stations, &Station::chord), turning)}},
+                        {"carried_mass", {"station_mass", turning}}}, {},
                        {{"acc", {{"d.station_twist_vel"}, {"station_acc", turning}}}});
         net.copy("d.station_twist", range(turning.size()), "x.station_twist_vel");
     }
@@ -349,19 +380,14 @@ private:
             hinge.push_back(flaps[k].points[1]);
             behind.push_back(flaps[k].points[2]);
         }
-        MatrixXd axis = columns(flaps, &Flap::axis);
-        net.apply(kernel_flap_of_points, of_points.size(),
-                  {{"pos_ahead", {"pos", ahead}}, {"pos_hinge", {"pos", hinge}},
-                   {"pos_behind", {"pos", behind}}, {"axes", {"axes", the_wing}}},
-                  {{"axis", columns_at(axis, of_points)}},
-                  {{"angle", {{"flap_deflection", of_points}}}});
-        net.apply(kernel_flap_of_bodies, of_bodies.size(),
-                  {{"quat_a", {"x.body_quat", pick(column(flaps, &Flap::body_a), of_bodies)}},
-                   {"quat_b", {"x.body_quat", pick(column(flaps, &Flap::body_b), of_bodies)}}},
-                  {{"axis", columns_at(axis, of_bodies)},
-                   {"chord_a", columns_at(columns(flaps, &Flap::chord_a), of_bodies)},
-                   {"chord_b", columns_at(columns(flaps, &Flap::chord_b), of_bodies)}},
-                  {{"angle", {{"flap_deflection", of_bodies}}}});
+        apply<Flap>(kernel_flap_of_points, of_points,
+                    {{"pos_ahead", {"pos", ahead}}, {"pos_hinge", {"pos", hinge}},
+                     {"pos_behind", {"pos", behind}}, {"axes", {"axes", the_wing}}},
+                    {}, {{"angle", {{"flap_deflection", of_points}}}});
+        apply<Flap>(kernel_flap_of_bodies, of_bodies,
+                    {{"quat_a", {"x.body_quat", pick(column(flaps, &Flap::body_a), of_bodies)}},
+                     {"quat_b", {"x.body_quat", pick(column(flaps, &Flap::body_b), of_bodies)}}},
+                    {}, {{"angle", {{"flap_deflection", of_bodies}}}});
         net.copy("flap_deflection", range(flaps.size()), "p.flap_rest_angle", -1);
     }
 
@@ -374,13 +400,12 @@ private:
         for (const Station &station : stations) point.push_back(station.points.front());
         add_fields(names_of(stations), {{"plate_inflow", 3}, {"plate_chordwise", 3}, {"alpha", 1},
                                         {"polar_lines", 4}});
-        MatrixXd spanwise = columns(stations, &Station::spanwise);
-        net.apply(kernel_plate_wind, n,
-                  {{"vel", {"vel", point}}, {"wind", wind_at(point)}, {"axes", {"axes", the_wing}},
-                   {"twist", "station_angle"}},
-                  {{"chord", columns(stations, &Station::chord)}, {"spanwise", spanwise}},
-                  {{"inflow", {"plate_inflow"}}, {"chordwise", {"plate_chordwise"}},
-                   {"alpha", {"alpha"}}});
+        apply<Station>(kernel_plate_wind, all,
+                       {{"vel", {"vel", point}}, {"wind", {"wind", point}},
+                        {"axes", {"axes", the_wing}}, {"twist", "station_angle"}},
+                       {},
+                       {{"inflow", {"plate_inflow"}}, {"chordwise", {"plate_chordwise"}},
+                        {"alpha", {"alpha"}}});
         auto same = [&](const std::vector<double> &values) -> MatrixXd {
             return Eigen::Map<const Eigen::RowVectorXd>(values.data(), values.size())
                 .replicate(n, 1);
@@ -391,17 +416,16 @@ private:
                         {"alpha", "alpha"}, {"rho", {"rho", point}},
                         {"polar_lines", "polar_lines"}, {"axes", {"axes", the_wing}},
                         {"drag_corr", {"p.wing_drag_corr", the_wing}}},
-                       {{"spanwise", spanwise}}, {{"force", {{"force", point}}}});
+                       {}, {{"force", {{"force", point}}}});
     }
 
     void add_points() {
-        MatrixXd held = columns(system.points, &Point::pos);
+        add_fields(names_of(system.points), {{"pos", 3}, {"vel", 3}, {"wind", 3}, {"rho", 1},
+                                             {"mass", 1}, {"force", 3}, {"deceleration", 3}});
+        Combination held;
         for (int k = 0; k < n_points; k++)
-            if (!system.points[k].fixed) held.col(k).setZero();
-        net.add_field("pos", 3, n_points, held);
-        net.names["pos"] = names_of(system.points);
-        add_fields(names_of(system.points), {{"vel", 3}, {"wind", 3}, {"rho", 1}, {"mass", 1},
-                                             {"force", 3}, {"deceleration", 3}});
+            if (system.points[k].fixed) held.push_back({k, k, 1});
+        net.combine("pos", "c.fixed_pos", held);
         net.copy("pos", free, "x.pos");
         net.copy("vel", free, "x.vel");
         net.copy("mass", range(n_points), "p.extra_mass");
@@ -413,10 +437,8 @@ private:
 
     /// Add the density of the air at `pos` to `rho`.
     void add_density(const char *rho, int count, const char *pos) {
-        net.apply(kernel_air_density, count, {{"pos", pos}},
-                  {{"rho_0", environment.rho_0}, {"temp_ref", environment.temp_ref},
-                   {"height_ground", environment.height_ground}},
-                  {{"rho", {rho}}});
+        apply<Environment>(kernel_air_density, Indices(count, 0), {{"pos", pos}}, {},
+                           {{"rho", {rho}}});
     }
 
     void add_air() {
@@ -425,16 +447,6 @@ private:
             net.copy("wind", range(n_points), "p.wind");
         else
             blow("wind", n_points, "pos");
-    }
-
-    bool uniform_wind() const {
-        return environment.wind_field == WindField::PROFILE && environment.profile_law == 0;
-    }
-
-    /// The wind at `points`, straight from the parameters where it is the same everywhere.
-    Source wind_at(const Indices &points) const {
-        return uniform_wind() ? of_environment("p.wind_ground", points.size())
-                              : Source("wind", points);
     }
 
     /// The wind of each segment: the mean of its ends' own, or the profile's at its midpoint.
@@ -452,17 +464,8 @@ private:
 
     /// Add the wind of the height profile at `pos` to `wind`.
     void blow(const std::string &wind, int count, const std::string &pos) {
-        static const compiled_kernel *const BY_PROFILE_LAW[] = {
-            &kernel_wind_constant, &kernel_wind_exponential, &kernel_wind_logarithmic,
-            &kernel_wind_exponential_logarithmic};
-        int law = environment.profile_law;
-        if (law < 0 || law >= int(std::size(BY_PROFILE_LAW)))
-            throw std::invalid_argument("the wind has no profile law " + std::to_string(law));
-        net.apply(*BY_PROFILE_LAW[law], count,
-                  {{"pos", pos.c_str()}, {"wind_ground", of_environment("p.wind_ground", count)}},
-                  {{"h_ref", environment.h_ref}, {"alpha", environment.alpha},
-                   {"z0", environment.z0}},
-                  {{"wind", {wind.c_str()}}});
+        apply<Environment>(kernel_profile_wind, Indices(count, 0), {{"pos", pos.c_str()}}, {},
+                           {{"wind", {wind.c_str()}}});
     }
 
     /// The speeds of pulley ropes and drums, stopped by the brakes.
@@ -557,19 +560,14 @@ private:
         const std::vector<Segment> &segments = system.segments;
         Indices src = pick(column(segments, &Segment::src), which);
         Indices dst = pick(column(segments, &Segment::dst), which);
-        std::vector<double> has_drag;
-        for (int k : which) has_drag.push_back(segments[k].has_drag);
         inputs.insert({{"pos_src", {"pos", src}},
                        {"pos_dst", {"pos", dst}},
                        {"vel_src", {"vel", src}},
                        {"vel_dst", {"vel", dst}},
-                       {"wind", uniform_wind() ? wind_at(src) : Source("segment_wind", which)},
+                       {"wind", {"segment_wind", which}},
                        {"rest_length", {"rest_length", which}},
                        {"rest_rate", {"rest_rate", which}}});
-        apply<Segment>(kernel, which, inputs,
-                       {{"has_drag", has_drag}, {"rho_0", environment.rho_0},
-                        {"temp_ref", environment.temp_ref},
-                        {"height_ground", environment.height_ground}},
+        apply<Segment>(kernel, which, inputs, {},
                        {{"tension", {{"tension", which}}},
                         {"spring", {{"force", src}, {"force", dst, -1.0}, {"spring", which}}},
                         {"end_drag", {{"force", src}, {"force", dst}}},
@@ -715,9 +713,8 @@ private:
     }
 
     /// Where the wing is, how it points and moves and what the air does to it.
-    void add_wing_outputs(const std::optional<Riders> &riders) {
+    void add_wing_outputs() {
         const Wing &wing = *system.wing;
-        add_accelerations(riders);
         std::initializer_list<std::pair<std::string, int>> outputs = {
             {"elevation", 1}, {"azimuth", 1}, {"distance", 1}, {"elevation_vel", 1},
             {"azimuth_vel", 1}, {"distance_vel", 1}, {"elevation_acc", 1}, {"azimuth_acc", 1},
@@ -798,7 +795,7 @@ private:
         net.add_field("strut_inflow_gap", 3, n_struts);
         net.apply(kernel_strut_inflow_gap, n_struts,
                   {{"vel_le", {"vel", mesh.strut_le}}, {"vel_te", {"vel", mesh.strut_te}},
-                   {"wind_le", wind_at(mesh.strut_le)}, {"wind_te", wind_at(mesh.strut_te)},
+                   {"wind_le", {"wind", mesh.strut_le}}, {"wind_te", {"wind", mesh.strut_te}},
                    {"axes", {"axes", Indices(n_struts, 0)}}},
                   {}, {{"inflow_gap", {"strut_inflow_gap"}}});
         net.combine("inflow_gap", "strut_inflow_gap", to_panels);
@@ -843,10 +840,10 @@ private:
         net.apply(kernel_strut, n_struts,
                   {{"pos_le", {"pos", mesh.strut_le}}, {"pos_te", {"pos", mesh.strut_te}},
                    {"vel_le", {"vel", mesh.strut_le}}, {"vel_te", {"vel", mesh.strut_te}},
-                   {"wind_le", wind_at(mesh.strut_le)}, {"wind_te", wind_at(mesh.strut_te)},
+                   {"wind_le", {"wind", mesh.strut_le}}, {"wind_te", {"wind", mesh.strut_te}},
                    {"rho_le", {"rho", mesh.strut_le}}, {"rho_te", {"rho", mesh.strut_te}},
                    {"axes", {"axes", the_wing}}, {"origin", {"wing_pos", the_wing}}},
-                  {{"inflow_le_frac", mesh.inflow_le_frac}},
+                  {{"inflow_le_frac", Source("c.wing_inflow_le_frac", the_wing)}},
                   {{"le", {"strut_le"}}, {"te", {"strut_te"}}, {"inflow", {"strut_inflow"}},
                    {"rho", {"strut_rho"}}});
         net.combine("le_b", "strut_le", spread.blend);
@@ -907,7 +904,8 @@ private:
             panel.insert({"inflow_gap", "inflow_gap"});
         }
         net.apply(unsteady ? kernel_unsteady_panel_load : kernel_panel_load, n_panels, panel,
-                  {{"spanwise", mesh.spanwise_b}, {"force_scale", mesh.force_scale}},
+                  {{"spanwise", mesh.spanwise_b},
+                   {"force_scale", Source("c.wing_force_scale", Indices(n_panels, 0))}},
                   {{"force_le", {"panel_force_le"}}, {"force_te", {"panel_force_te"}}});
         net.eliminate_first = {"panel_rho", "inflow_b", "le_b", "te_b", "panel_force_le",
                                "panel_force_te"};
@@ -953,14 +951,12 @@ private:
                 if (found == riders.on_section.end()) continue;
                 struts.push_back(strut);
                 station.push_back(system.points[*found].station);
-                rider.push_back(found - riders.on_section.begin());
+                rider.push_back(*found);
             }
-            std::map<std::string, Constant> constants = sections(station);
-            constants.insert({"anchor", columns_at(riders.section_anchor, rider)});
-            net.apply(kernel_section_air_moment, struts.size(),
-                      {{"force_b", {field, struts}}, {"angle", {"station_angle", station}},
-                       {"moment_frac", {"p.station_moment_frac", station}}},
-                      constants, {{"moment", {{"station_air_moment", station}}}});
+            apply<Station>(kernel_section_air_moment, station,
+                           {{"force_b", {field, struts}}, {"angle", {"station_angle", station}}},
+                           {{"anchor", Source("c.anchor", rider)}},
+                           {{"moment", {{"station_air_moment", station}}}});
         }
     }
 
@@ -1162,20 +1158,20 @@ private:
             return targets;
         };
         net.apply(on_body, body.size(), body_states(body, "body_", "", rates),
-                  {{"anchor", riders.anchor}}, of(riders.on_body));
+                  {{"anchor", Source("c.anchor", riders.on_body)}}, of(riders.on_body));
         std::map<std::string, Source> turned = body_states(section_body, "body_", "", rates);
         turned.insert({{"angle", {"station_angle", station}},
                        {"turn_rate", {"station_rate", station}}});
         if (rates)
             turned.insert({{"angle_rate", {"station_rate", station}},
                            {"turn_rate_rate", {"station_acc", station}}});
-        std::map<std::string, Constant> section = sections(station);
-        section.insert({"anchor", riders.section_anchor});
-        net.apply(on_section, station.size(), turned, section, of(riders.on_section));
+        apply<Station>(on_section, station, turned,
+                       {{"anchor", Source("c.anchor", riders.on_section)}},
+                       of(riders.on_section));
         std::map<std::string, Constant> constants = riders.tubes.of(on_tube, tube);
-        constants.insert({"frac", riders.frac});
-        constants.insert({"offset", riders.offset});
-        net.apply(on_tube, tube.size(), tube_ends(tube, rates), constants, of(riders.on_tube));
+        constants.insert({"frac", Source("c.tube_frac", riders.on_tube)});
+        constants.insert({"offset", Source("c.tube_offset", riders.on_tube)});
+        apply<Tube>(on_tube, tube, tube_ends(tube, rates), constants, of(riders.on_tube));
     }
 
     static const compiled_kernel &tube_kernel(const Tube &tube) {
@@ -1216,32 +1212,38 @@ private:
         Indices carried = riders.on_body, carrier;
         carried.insert(carried.end(), riders.on_section.begin(), riders.on_section.end());
         int n_rigid = carried.size();
-        std::vector<double> share(n_rigid, 1.0);
         for (int k : carried) carrier.push_back(system.points[k].body);
-        for (size_t j = 0; j < riders.on_tube.size(); j++) {
-            int k = riders.on_tube[j];
+        std::vector<double> on_station(n_rigid, 0.0);
+        std::fill_n(on_station.begin() + riders.on_body.size(), riders.on_section.size(), 1.0);
+        Indices on_tubes, end_body;
+        std::vector<double> tube_end;
+        for (int k : riders.on_tube) {
             const Tube &tube = tubes[system.points[k].tube];
-            for (auto [body, part] : {std::pair(tube.body_a, 1 - riders.frac(0, j)),
-                                      std::pair(tube.body_b, riders.frac(0, j))}) {
-                carried.push_back(k), carrier.push_back(body), share.push_back(part);
-            }
+            for (auto [body, end] : {std::pair(tube.body_a, 0.0), std::pair(tube.body_b, 1.0)})
+                on_tubes.push_back(k), end_body.push_back(body), tube_end.push_back(end);
         }
-        std::vector<double> on_tube(carried.size(), 1.0);
-        std::fill_n(on_tube.begin(), n_rigid, 0.0);
-        std::vector<double> turns_body(carried.size(), 1.0);
-        if (system.wing && !system.wing->turned_by_stations)
-            std::fill_n(turns_body.begin() + riders.on_body.size(), riders.on_section.size(), 0.0);
-        net.apply(kernel_rider_load, carried.size(),
-                  {{"pos", {"pos", carried}}, {"body_pos", {"x.body_pos", carrier}},
-                   {"force", {"force", carried}}, {"mass", {"mass", carried}},
-                   {"apparent_mass", {"p.apparent_mass", carried}}},
-                  {{"share", share}, {"on_tube", on_tube}, {"turns_body", turns_body}},
-                  {{"force", {{"body_force", carrier}}}, {"moment", {{"body_moment", carrier}}},
-                   {"apparent_mass", {{"carried_apparent_mass", carrier}}}});
-        carrier.resize(n_rigid), carried.resize(n_rigid);
-        MatrixXd anchor(3, n_rigid);
-        anchor << riders.anchor, riders.section_anchor;
-        net.apply(kernel_rider_mass, n_rigid, {{"mass", {"mass", carried}}}, {{"anchor", anchor}},
+        auto load = [&](const Indices &points, const Indices &bodies,
+                        std::map<std::string, Constant> constants) {
+            constants.insert(
+                {"turned_by_stations",
+                 system.wing ? Constant(Source("c.wing_turned_by_stations",
+                                               Indices(points.size(), 0)))
+                             : Constant(1.0)});
+            net.apply(kernel_rider_load, points.size(),
+                      {{"pos", {"pos", points}}, {"body_pos", {"x.body_pos", bodies}},
+                       {"force", {"force", points}}, {"mass", {"mass", points}},
+                       {"apparent_mass", {"p.apparent_mass", points}}},
+                      constants,
+                      {{"force", {{"body_force", bodies}}}, {"moment", {{"body_moment", bodies}}},
+                       {"apparent_mass", {{"carried_apparent_mass", bodies}}}});
+        };
+        load(carried, carrier, {{"on_tube", 0.0}, {"tube_end", 0.0}, {"tube_frac", 0.0},
+                                {"on_station", on_station}});
+        load(on_tubes, end_body, {{"on_tube", 1.0}, {"tube_end", tube_end},
+                                  {"tube_frac", Source("c.tube_frac", on_tubes)},
+                                  {"on_station", 0.0}});
+        net.apply(kernel_rider_mass, n_rigid, {{"mass", {"mass", carried}}},
+                  {{"anchor", Source("c.anchor", carried)}},
                   {{"mass", {{"carried_mass", carrier}}}, {"first", {{"carried_first", carrier}}},
                    {"second", {{"carried_second", carrier}}}});
         apply<Body>(kernel_body_mass, range(n),
@@ -1373,7 +1375,10 @@ Initial initial_values(const KiteSystem &system, const Network &network) {
     auto set = [&](const std::string &field, const MatrixXd &columns) {
         network.field(field).write(columns, values.data());
     };
-    set("x.pos", columns_at(columns(system.points, &Point::pos), free_points(system)));
+    Indices free = free_points(system);
+    set("x.pos", columns_at(columns(system.points, &Point::pos), free));
+    set("x.vel", columns_at(columns(system.points, &Point::vel), free));
+    set("x.pulley_vel", Constant(column(system.pulleys, &Pulley::vel)).columns);
     std::vector<double> pulley_len;
     for (const Pulley &pulley : system.pulleys)
         pulley_len.push_back(system.segments[pulley.first].rest_length);
@@ -1382,20 +1387,32 @@ Initial initial_values(const KiteSystem &system, const Network &network) {
     set("x.winch_vel", Constant(column(system.winches, &Winch::initial_vel)).columns);
     set("x.body_pos", columns(system.bodies, &Body::pos));
     set("x.body_quat", columns(system.bodies, &Body::quat));
-    std::vector<double> twist;
+    set("x.body_vel", columns(system.bodies, &Body::vel));
+    set("x.body_omega", columns(system.bodies, &Body::omega_b));
+    std::vector<double> twist, twist_vel;
     for (const Station &station : system.stations)
-        if (station.turns) twist.push_back(station.twist);
+        if (station.turns)
+            twist.push_back(station.twist), twist_vel.push_back(station.twist_vel);
     set("x.station_twist", Constant(twist).columns);
-    for_each_parameter(system, [&](const std::string &field, const MatrixXd &columns,
+    set("x.station_twist_vel", Constant(twist_vel).columns);
+    for_each_held(system, false, [&](const std::string &field, const MatrixXd &columns,
                                    const auto &) { set(field, columns); });
-    MatrixXd set_length = MatrixXd::Zero(1, system.winches.size());
-    for (size_t w = 0; w < system.winches.size(); w++)
+    set("p.torque", Constant(column(system.winches, &Winch::torque)).columns);
+    MatrixXd set_length = Constant(column(system.winches, &Winch::set_length)).columns;
+    for (size_t w = 0; w < system.winches.size(); w++) {
+        if (!std::isnan(set_length(0, w))) continue;
+        set_length(0, w) = 0;
         for (int tether : system.winches[w].tethers)
             set_length(0, w) += system.tethers[tether].length / system.winches[w].tethers.size();
+    }
     set("p.winch_set_length", set_length);
     if (!system.flaps.empty()) {
+        const Field &rest = network.field("p.flap_rest_angle");
+        MatrixXd given = rest.read(values.data());
+        rest.write(MatrixXd::Zero(1, rest.count), values.data());
         std::vector<double> placed = evaluated(network, values, {"flap_deflection"});
-        set("p.flap_rest_angle", network.field("flap_deflection").read(placed.data()));
+        MatrixXd as_placed = network.field("flap_deflection").read(placed.data());
+        rest.write(given.array().isNaN().select(as_placed, given), values.data());
     }
     const AeroMesh *panels = system.wing ? system.wing->panels() : nullptr;
     if (panels) {
@@ -1408,7 +1425,7 @@ Initial initial_values(const KiteSystem &system, const Network &network) {
     }
     auto parameters = values.begin() + network.fields_of("p.").front()->offset;
     return {{values.begin(), parameters},
-            {parameters, values.begin() + network.fields_of("d.").front()->offset}};
+            {parameters, values.begin() + network.fields_of("c.").front()->offset}};
 }
 
 } // namespace symawe

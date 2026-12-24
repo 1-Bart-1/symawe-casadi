@@ -6,6 +6,7 @@
 
 - A C++ library with a C interface, `include/symawe_casadi.h`, and a Python (`symawe_casadi`) and a Julia (`SymAWECasADi`) package on it. The component equations are written in CasADi and compiled with their Jacobians when the library is built; opening a structure document then needs neither CasADi nor a compiler.
 - `read_system`, `System`: the awesIO structure document KiteGeometry.jl writes and SymbolicAWEModels.jl reads, rigid bodies, tubes and the points riding them included, with a run's wind, brakes and aerodynamic mesh; `split_lines` and `split_tubes` refine it, `remove_wing` and `write` give it back as a document.
+- `Model`: segment, line and point drag, pulley, winch, wing frame, frame damping, panel aerodynamics, rigid body and inflated Timoshenko tube as one model x' = f(x, p). `evaluate` gives any of its quantities by name, `fly` steps it with the Rosenbrock method Rodas5P on its sparse Jacobian, `find_equilibrium` solves for the state at rest or flying crosswind, and `copy` gives every thread its own.
 - `add_mesh`, `read_system` and `read_project`: the aerodynamic mesh of a wing from its aerodynamic geometry, polars and VortexStepMethod settings, or from an `.obj` file, so that no kite needs another package for it. A mesh in the conditions still wins.
 - A rigid wing's `com`, `unit_inertia`, reference points, `aero_z_offset` and `aero_scale_chord`, and its inertia from an `.obj` file or its points' masses where none is given.
 - `read_system`, `System`: the awesIO structure document KiteGeometry.jl writes and SymbolicAWEModels.jl reads, rigid bodies, tubes and the points riding them included, with a run's wind, brakes and aerodynamic mesh; `split_lines` and `split_tubes` refine it, `write` gives it back as a document, its wing and the columns of other packages included, and `remove_wing` takes the wing off.
@@ -28,8 +29,12 @@
 - `use_live_polars`: polars and pressure from NeuralFoil for the sections as the ribs bend them.
 - `aero_mode: linearized`: a rigid wing by coefficients linear over each step.
 - Segments that follow a table of force over strain.
-- `find_equilibrium`, with the kite's pose held, and `find_steady_state`.
+- `find_equilibrium` with the kite's pose held, at rest or flying crosswind on a great circle or in a turn, its speed, course, sideslip and steering moment found with the shape; `steer`, which applies that moment; `start(warm=True)`; and `find_steady_state`.
 - `check_run`, `simulate`, `save_state`, `load_state`, `read_project`, `project_file`.
+- Numbers in place: `model.system.segments[1].unit_stiffness = 5e4` changes the number that the next step reads, for every state, parameter and constant of every component, and reads what the model works out; on a system it is the number the next model is built from. `step(dt)` and `fly(n, dt)` go by the model's own numbers.
+- `ODEProblem(model, tspan)`, a package extension for the solvers of OrdinaryDiffEq, and `Model.right_hand_side` for those of scipy: the rate and its Jacobian on a fixed sparse pattern, the circulation held between refreshes or solved at every call.
+- `aero_solve`: a model solves what a step holds of the aerodynamics at the start of the step before it (`lagged`) and on a thread of its own while that step is flown (`threaded`), with the same flight to the last bit either way; `snapshot_aero`, `solve_aero` and `use_aero` do the same by a worker of the caller.
+- Julia: `step!` is the one of CommonSolve.jl, so that the package is used together with the solvers of SciML.
 - A wing without a `dynamics_type` is a rigid body, as in SymbolicAWEModels.jl. Without an `aero_mode` it flies `continuous`, the better model, and not `direct` or `linearized` as there.
 - `scripts/profile_v3.py`, `reference/julia/profile_v3.jl`, `scripts/plot_profile.py`: where the CPU time of a V3 step goes on each side.
 
@@ -42,6 +47,7 @@
 ### Changed
 
 - Both packages are under LGPL-3.0-only; the solver package keeps the MIT notices of the packages it carries over.
+- `parameters` returns the parameters as the model now has them; `symawe_parameters` takes the place of `symawe_initial_parameters`.
 - The settings hold the simulation and its start only. Mass, line drag, winch data and plate polars stand in the structure document, and `p.cd_tether` has a column per segment.
 - The columns `init_stretched_length`, `init_tether_force` and `init_stretch_frac` of tethers place them.
 - A document that names a body, point, segment or material it does not define is refused, as is an unknown name of a model, law or mode.

@@ -1,4 +1,4 @@
-/// What a run may change in flight: the members of a system that are parameters of its model.
+/// What may change in a model: the members of a system that it holds as numbers of its own.
 #pragma once
 
 #include <variant>
@@ -12,28 +12,41 @@ namespace symawe {
 template <typename Component>
 struct Held {
     const char *name;
-    std::variant<double Component::*, bool Component::*, Vector2d Component::*,
-                 Vector3d Component::*, Symmetric Component::*>
+    std::variant<double Component::*, Flag Component::*, Choice Component::*,
+                 Vector2d Component::*, Vector3d Component::*, Vector4d Component::*,
+                 Symmetric Component::*>
         member;
 };
 
-/// The parameters of a kind of component: each is the field `p.<PREFIX><name>`, a column per
-/// component, that starts at what the system gives.
+template <typename Component>
+using HeldList = std::vector<Held<Component>>;
+
+/// The numbers of a kind of component that a model starts with as the system gives them, a column
+/// per component. Each parameter is the field `p.<PREFIX><name>`; each constant, to which no
+/// derivative is taken, the field `c.<PREFIX><name>`.
 template <typename Component>
 struct Parameters;
 
 template <>
 struct Parameters<Environment> {
     static constexpr const char *PREFIX = "";
-    static inline const std::vector<Held<Environment>> LIST = {
+    static inline const HeldList<Environment> LIST = {
         {"wind_ground", &Environment::wind_ground},
         {"g", &Environment::g}};
+    static inline const HeldList<Environment> CONSTANTS = {
+        {"profile_law", &Environment::profile_law},
+        {"h_ref", &Environment::h_ref},
+        {"alpha", &Environment::alpha},
+        {"z0", &Environment::z0},
+        {"rho_0", &Environment::rho_0},
+        {"temp_ref", &Environment::temp_ref},
+        {"height_ground", &Environment::height_ground}};
 };
 
 template <>
 struct Parameters<Point> {
     static constexpr const char *PREFIX = "";
-    static inline const std::vector<Held<Point>> LIST = {
+    static inline const HeldList<Point> LIST = {
         {"extra_mass", &Point::extra_mass},
         {"apparent_mass", &Point::apparent_mass},
         {"area", &Point::area},
@@ -43,12 +56,13 @@ struct Parameters<Point> {
         {"external_force", &Point::external_force},
         {"fix_static", &Point::fix_static},
         {"fix_sphere", &Point::fix_sphere}};
+    static inline const HeldList<Point> CONSTANTS = {};
 };
 
 template <>
 struct Parameters<Segment> {
     static constexpr const char *PREFIX = "";
-    static inline const std::vector<Held<Segment>> LIST = {
+    static inline const HeldList<Segment> LIST = {
         {"rest_length", &Segment::rest_length},
         {"diameter", &Segment::diameter},
         {"density", &Segment::density},
@@ -57,23 +71,25 @@ struct Parameters<Segment> {
         {"unit_damping", &Segment::unit_damping},
         {"compression_frac", &Segment::compression_frac},
         {"compression_damping_frac", &Segment::compression_damping_frac}};
+    static inline const HeldList<Segment> CONSTANTS = {{"has_drag", &Segment::has_drag}};
 };
 
 template <>
 struct Parameters<Pulley> {
     static constexpr const char *PREFIX = "pulley_";
-    static inline const std::vector<Held<Pulley>> LIST = {
+    static inline const HeldList<Pulley> LIST = {
         {"length", &Pulley::length},
         {"efficiency", &Pulley::efficiency},
         {"damping", &Pulley::damping},
         {"friction_epsilon", &Pulley::friction_epsilon},
         {"brake", &Pulley::brake}};
+    static inline const HeldList<Pulley> CONSTANTS = {};
 };
 
 template <>
 struct Parameters<Winch> {
     static constexpr const char *PREFIX = "winch_";
-    static inline const std::vector<Held<Winch>> LIST = {
+    static inline const HeldList<Winch> LIST = {
         {"drum_radius", &Winch::drum_radius},
         {"gear_ratio", &Winch::gear_ratio},
         {"inertia", &Winch::inertia},
@@ -85,12 +101,13 @@ struct Parameters<Winch> {
         {"max_vel", &Winch::max_vel},
         {"position_gain", &Winch::position_gain},
         {"velocity_gain", &Winch::velocity_gain}};
+    static inline const HeldList<Winch> CONSTANTS = {};
 };
 
 template <>
 struct Parameters<Body> {
     static constexpr const char *PREFIX = "body_";
-    static inline const std::vector<Held<Body>> LIST = {
+    static inline const HeldList<Body> LIST = {
         {"mass", &Body::mass},
         {"inertia", &Body::inertia},
         {"com_offset", &Body::com_offset},
@@ -103,47 +120,59 @@ struct Parameters<Body> {
         {"damping_w", &Body::damping_w},
         {"fix_static", &Body::fix_static},
         {"fix_sphere", &Body::fix_sphere}};
+    static inline const HeldList<Body> CONSTANTS = {};
 };
 
 template <>
 struct Parameters<Tube> {
     static constexpr const char *PREFIX = "tube_";
-    static inline const std::vector<Held<Tube>> LIST = {
+    static inline const HeldList<Tube> LIST = {
         {"axial_stiffness", &Tube::axial_stiffness},
         {"shear_stiffness", &Tube::shear_stiffness},
         {"torsion_stiffness", &Tube::torsion_stiffness},
         {"bending_stiffness_y", &Tube::bending_stiffness_y},
         {"bending_stiffness_z", &Tube::bending_stiffness_z},
         {"damping", &Tube::damping}};
+    static inline const HeldList<Tube> CONSTANTS = {{"shear_coeff", &Tube::shear_coeff},
+                                                    {"anchor_a", &Tube::anchor_a},
+                                                    {"anchor_b", &Tube::anchor_b}};
 };
 
 template <>
 struct Parameters<Wing> {
     static constexpr const char *PREFIX = "wing_";
-    static inline const std::vector<Held<Wing>> LIST = {
+    static inline const HeldList<Wing> LIST = {
         {"wind_disturbance", &Wing::wind_disturbance},
         {"wagner_gains", &Wing::wagner_gains},
         {"wagner_rates", &Wing::wagner_rates},
         {"drag_corr", &Wing::drag_corr},
         {"drag_frac", &Wing::drag_frac}};
+    static inline const HeldList<Wing> CONSTANTS = {
+        {"turned_by_stations", &Wing::turned_by_stations}};
 };
 
 template <>
 struct Parameters<Station> {
     static constexpr const char *PREFIX = "station_";
-    static inline const std::vector<Held<Station>> LIST = {
+    static inline const HeldList<Station> LIST = {
         {"twist", &Station::twist},
         {"moment_frac", &Station::moment_frac},
         {"damping", &Station::damping},
         {"stiffness", &Station::stiffness},
         {"mass", &Station::mass},
         {"area", &Station::area}};
+    static inline const HeldList<Station> CONSTANTS = {{"leading_edge", &Station::leading_edge},
+                                                       {"chord", &Station::chord},
+                                                       {"spanwise", &Station::spanwise}};
 };
 
 template <>
 struct Parameters<Flap> {
     static constexpr const char *PREFIX = "flap_";
-    static inline const std::vector<Held<Flap>> LIST = {{"rest_angle", &Flap::rest_angle}};
+    static inline const HeldList<Flap> LIST = {{"rest_angle", &Flap::rest_angle}};
+    static inline const HeldList<Flap> CONSTANTS = {{"axis", &Flap::axis},
+                                                    {"chord_a", &Flap::chord_a},
+                                                    {"chord_b", &Flap::chord_b}};
 };
 
 /// The member `held` of every one of `list`, a column each.
@@ -153,7 +182,7 @@ Eigen::MatrixXd values_of(const std::vector<Component> &list, const Held<Compone
         [&](auto member) {
             using Value = std::remove_cvref_t<decltype(list[0].*member)>;
             Eigen::MatrixXd values;
-            if constexpr (std::is_arithmetic_v<Value>) {
+            if constexpr (std::is_convertible_v<Value, double>) {
                 values.resize(1, list.size());
                 for (size_t k = 0; k < list.size(); k++) values(0, k) = list[k].*member;
             } else {
@@ -173,14 +202,16 @@ std::vector<std::string> names_of(const std::vector<Component> &list) {
     return names;
 }
 
-/// Call `with(field, values, names)` for every parameter `p.*` of the components of `system`,
-/// the names being those of the components its columns belong to.
+/// Call `with(field, values, names)` for every parameter `p.*` of the components of `system`, or
+/// every constant `c.*` where `constant`, the names being those of the components its columns
+/// belong to.
 template <typename With>
-void for_each_parameter(const KiteSystem &system, With with) {
+void for_each_held(const KiteSystem &system, bool constant, With with) {
     auto of_kind = [&]<typename Component>(const std::vector<Component> &list,
                                            const std::vector<std::string> &names) {
-        for (const Held<Component> &held : Parameters<Component>::LIST)
-            with(std::string("p.") + Parameters<Component>::PREFIX + held.name,
+        using Of = Parameters<Component>;
+        for (const Held<Component> &held : constant ? Of::CONSTANTS : Of::LIST)
+            with(std::string(constant ? "c." : "p.") + Of::PREFIX + held.name,
                  values_of(list, held), names);
     };
     of_kind(std::vector{system.environment}, {"environment"});
@@ -195,7 +226,7 @@ void for_each_parameter(const KiteSystem &system, With with) {
     std::vector<Wing> wings;
     if (system.wing) wings.push_back(*system.wing);
     of_kind(wings, names_of(wings));
-    if (system.environment.wind_field == WindField::PER_POINT) {
+    if (!constant && system.environment.wind_field == WindField::PER_POINT) {
         with("p.wind", values_of(system.points, {"wind", &Point::wind}), names_of(system.points));
         with("p.wing_wind", values_of(wings, {"wind", &Wing::wind}), names_of(wings));
     }

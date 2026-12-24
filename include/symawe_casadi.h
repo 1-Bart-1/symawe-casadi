@@ -1,4 +1,4 @@
-/* Kite systems from awesIO structure documents, flown, linearized and trimmed.
+/* Kite systems from awesIO structure documents, flown, linearized and put in balance.
  *
  * The handles are opaque; every other quantity is an int, a double or text. Arrays hold
  * vectors one after the other, matrices column by column. Indices count from 0.
@@ -74,10 +74,34 @@ SYMAWE_API int symawe_use_live_polars(symawe_system *system, const char *directo
 SYMAWE_API int symawe_place(symawe_system *system, const char *transforms);
 
 /* How many components of a `kind` the system has: "points", "segments", "pulleys", "tethers",
- * "winches", "bodies", "tubes" or "stations", those of a wing that turn or carry a plate. */
+ * "winches", "bodies", "tubes", "stations", those of a wing that turn or carry a plate, "flaps"
+ * or "wing", of which there is one at most. */
 SYMAWE_API int symawe_count(const symawe_system *system, const char *kind);
 /* The name of component `index` of a `kind`, valid until the system is changed. */
 SYMAWE_API const char *symawe_name(const symawe_system *system, const char *kind, int index);
+
+/* What the numbers of a property stand for. */
+typedef enum { SYMAWE_NUMBER, SYMAWE_FLAG, SYMAWE_CHOICE } symawe_property_kind;
+
+/* A property of a component, `count` columns of `size` numbers, where they are held: what is
+ * written to `numbers` is what a model is built from or, of a model's system, what its next step
+ * goes by. Where `refusal` is not NULL they are not to be changed, for the reason it gives.
+ *
+ * Numbers without a refusal stay where they are until the system is changed as a whole or freed;
+ * others, and the refusal, hold until the system is asked for another property. */
+typedef struct {
+    double *numbers;
+    int size, count;
+    symawe_property_kind kind;
+    const char *refusal;
+} symawe_property;
+
+/* The names of the properties of a `kind` of component: those of `symawe_count` or
+ * "environment", whose index is 0. A name is to be freed by `symawe_free_text`. */
+SYMAWE_API int symawe_n_properties(const char *kind);
+SYMAWE_API char *symawe_property_name(const char *kind, int index);
+SYMAWE_API int symawe_find_property(symawe_system *system, const char *kind, int index,
+                                    const char *name, symawe_property *property);
 
 /* ---- models: x' = f(x, p) ---- */
 
@@ -101,12 +125,20 @@ SYMAWE_API symawe_model *symawe_build_model(const symawe_system *system,
 /* Another model of the same system, sharing what does not change. */
 SYMAWE_API symawe_model *symawe_copy_model(const symawe_model *model);
 SYMAWE_API void symawe_free_model(symawe_model *model);
+/* The system of a model, whose properties are the model's own numbers: the state its flight is at,
+ * its parameters, and what it works out from them there. It is not to be freed, and is the
+ * model's: a copy has its own. */
+SYMAWE_API symawe_system *symawe_model_system(symawe_model *model);
 
 SYMAWE_API int symawe_n_states(const symawe_model *model);
 SYMAWE_API int symawe_n_parameters(const symawe_model *model);
-/* The state of the system as given, at rest, and its parameters. */
+/* The state of the system as given, and the state and parameters the model now has.
+ *
+ * Wherever a state or parameters are taken below, NULL stands for those the model now has. Others
+ * that are given leave the model's own alone. */
 SYMAWE_API int symawe_initial_state(const symawe_model *model, double *x);
-SYMAWE_API int symawe_initial_parameters(const symawe_model *model, double *p);
+SYMAWE_API int symawe_present_state(const symawe_model *model, double *x);
+SYMAWE_API int symawe_parameters(const symawe_model *model, double *p);
 
 /* The model's quantities are fields by name, of `count` columns of `size` numbers. Those named
  * `x.*` make up the state and those named `p.*` the parameters, column by column from number
@@ -143,26 +175,66 @@ SYMAWE_API int symawe_linearize(symawe_model *model, const double *x, const doub
                                 symawe_sparse_matrix *by_state,
                                 symawe_sparse_matrix *by_parameters);
 
-/* The state `x` at rest near `x_guess` where every free point, pulley rope and body is in
- * equilibrium to within an acceleration of `tolerance` [m/s^2], the tethers' lengths kept. */
-SYMAWE_API int symawe_find_trim(symawe_model *model, const double *x_guess, const double *p,
-                                double tolerance, double *x);
+/* x' = f(x) with the model's own parameters, for a solver of others to integrate. Where it is not
+ * `solved`, what the model holds over a step, the wing's circulation above all, stays as
+ * `symawe_refresh` last found it, and the calls allocate nothing and look nothing up; where it is,
+ * it is found anew at every `x`. `symawe_holds_anything` says whether there is any difference. */
+SYMAWE_API int symawe_rate(symawe_model *model, const double *x, int solved, double *rate);
+SYMAWE_API int symawe_refresh(symawe_model *model, const double *x);
+SYMAWE_API int symawe_holds_anything(const symawe_model *model);
+/* The Jacobian of that rate to the state: where its entries lie, always the same, the `value` of
+ * the pattern being NULL; and their `values` at `x`, in that order. */
+SYMAWE_API int symawe_jacobian_pattern(symawe_model *model, int solved,
+                                       symawe_sparse_matrix *pattern);
+SYMAWE_API int symawe_jacobian(symawe_model *model, const double *x, int solved, double *values);
+
+/* What state `symawe_find_equilibrium` finds and how. */
+typedef struct {
+    /* Hold the kite's pose, its elevation, azimuth and heading, about the point named `base_point`,
+     * or the one the wing flies about where that is NULL. Without, everything is in balance. */
+    int hold_pose;
+    const char *base_point;
+    /* Fly at the velocity that keeps the kite from speeding up, instead of resting, while it turns
+     * about its tether at `turn_rate` [rad/s], 0 on a great circle. */
+    int flying;
+    double turn_rate;
+    /* Where the wing's circulation has several solutions: "attached" or "stalled" to solve every
+     * state from that of the wing as given at 5 or 20 degrees angle of attack, NULL to solve each
+     * from the last. */
+    const char *branch;
+    double rtol;        /* load to be left over the kite's weight, the air's and external loads */
+    int max_iterations; /* Newton steps */
+} symawe_equilibrium_settings;
+
+/* Those of a kite at rest, its pose held. */
+SYMAWE_API symawe_equilibrium_settings symawe_default_equilibrium_settings(void);
 
 /* How `symawe_find_equilibrium` went. */
 typedef struct {
     int converged, iterations;
-    double residual;  /* the largest load left unbalanced [N], [N m] */
-    double moment[3]; /* about the base point [N m], world frame, that the pose is held against */
+    double residual;        /* the largest load left unbalanced [N], [N m] */
+    double moment[3];       /* about the base [N m], world frame, that the pose is held against */
+    double velocity[3];     /* of the kite's centre of mass [m/s] */
+    double steering_moment; /* about the tether [N m] that steering has to supply */
+    double sideslip;        /* from where a flying wing's nose points to its course [rad], or NaN */
 } symawe_equilibrium;
 
-/* The state `x` at rest near `x_guess` where the kite is out of balance by nothing but a turn as
- * one piece about the point named `base_point`, or the one the wing flies about where that is
- * NULL: to within `rtol` times its weight and the air's load on it, in `max_iterations` Newton
- * steps at most. Where these do not suffice `x` is the last of them. */
+/* The quasi-steady state `x` near `x_guess`: at rest, or moving as one piece about the base with the
+ * centripetal load of that on every part. The tethers keep their lengths, so winches need their
+ * brakes on for a pose to be held; damping against the ground and the wing's lag take no part. A
+ * flying kite starts from its velocity in `x_guess`. Where the steps do not suffice `x` is the
+ * last of them. */
 SYMAWE_API int symawe_find_equilibrium(symawe_model *model, const double *x_guess,
-                                       const double *p, const char *base_point, double rtol,
-                                       int max_iterations, double *x,
+                                       const double *p,
+                                       const symawe_equilibrium_settings *settings, double *x,
                                        symawe_equilibrium *found);
+
+/* Add external loads to the parameters `p` that turn the kite about the line from `base_point`, or
+ * from the point the wing flies about where that is NULL, to its centre of mass in the state `x`
+ * with the `moment` [N m], shared by inertia. The `steering_moment` of an equilibrium, applied
+ * anew at every step, flies the kite along its path. */
+SYMAWE_API int symawe_steer(symawe_model *model, const double *x, const char *base_point,
+                            double moment, double *p);
 
 /* The state `x` after flying `duration` [s] in steps of `dt` from `x_start`, every winch braked
  * and a rigid wing held on its sphere about the world's origin. */
@@ -185,10 +257,14 @@ typedef struct {
 /* The model's own, which last as long as it. */
 SYMAWE_API symawe_run_settings *symawe_run(symawe_model *model);
 
-/* Begin a flight at the state `x`; the tolerances bound the local error of every state. */
-SYMAWE_API int symawe_start(symawe_model *model, const double *x, double abstol, double reltol);
+/* Begin a flight at the state `x`; the tolerances bound the local error of every state. A `warm`
+ * one takes the wing's circulation from where the model was last evaluated, as at the state that
+ * `symawe_find_equilibrium` found; others solve it from none. */
+SYMAWE_API int symawe_start(symawe_model *model, const double *x, double abstol, double reltol,
+                            int warm);
 /* Fly on for `n_steps` steps of `duration` [s], step k with column k of `parameters` held over
- * it, and store the state after each in the columns of `states`. */
+ * it, or with the model's own where that is NULL, and store the state after each in the columns
+ * of `states`. */
 SYMAWE_API int symawe_fly(symawe_model *model, int n_steps, double duration,
                           const double *parameters, double *states);
 
@@ -223,6 +299,25 @@ typedef struct {
     double right_hand_side_seconds, jacobian_seconds, factorization_seconds, solve_seconds,
         circulation_seconds, total_seconds;
 } symawe_statistics;
+
+/* When a step solves what it holds of the wing's aerodynamics, the circulation above all: at its
+ * start; at the start of the step before it, so that a step goes by the solve from the state
+ * and the numbers that the step before began with; or the latter on a thread of the model's own,
+ * which solves while that step is flown. The last two fly alike to the last bit. A step that has
+ * none before it, the first after `symawe_start`, `symawe_refresh` or a change of this, goes by
+ * a solve of its own, and so does the step after it. An error of a solve is that of the step
+ * that would go by it. */
+typedef enum { SYMAWE_AERO_NOW, SYMAWE_AERO_LAGGED, SYMAWE_AERO_THREADED } symawe_aero_solve;
+SYMAWE_API int symawe_set_aero_solve(symawe_model *model, int when);
+SYMAWE_API int symawe_aero_solve_of(const symawe_model *model);
+/* The same by a worker of the caller: `symawe_snapshot_aero` takes the state the flight is at and
+ * the model's own numbers; `symawe_solve_aero` solves there into the `symawe_n_solved` numbers
+ * of `solved`, in memory of its own, so that another thread may call it while the model flies
+ * on; `symawe_use_aero` lets the next step go by such numbers in place of a solve of its own. */
+SYMAWE_API int symawe_n_solved(const symawe_model *model);
+SYMAWE_API int symawe_snapshot_aero(symawe_model *model);
+SYMAWE_API int symawe_solve_aero(symawe_model *model, double *solved);
+SYMAWE_API int symawe_use_aero(symawe_model *model, const double *solved);
 
 SYMAWE_API void symawe_set_timed(symawe_model *model, int timed);
 SYMAWE_API symawe_statistics symawe_flight_statistics(const symawe_model *model);

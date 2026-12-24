@@ -8,6 +8,7 @@
 
 #include <Eigen/Core>
 #include <map>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
@@ -82,14 +83,17 @@ struct Target {
     std::vector<double> weights = {1}; ///< one for all or one per instance
 };
 
-/// A constant of a kernel: a column for all instances, or one each.
+/// A constant of a kernel: a column for all instances, or one each, or the columns of a given
+/// field, that no derivative is taken to.
 struct Constant {
     Constant(double value) : columns(MatrixXd::Constant(1, 1, value)) {}
     Constant(const std::vector<double> &per_instance)
         : columns(Eigen::Map<const Eigen::RowVectorXd>(per_instance.data(), per_instance.size())) {}
     template <typename Derived>
     Constant(const Eigen::MatrixBase<Derived> &columns) : columns(columns) {}
+    Constant(const Source &source) : source(source) {}
     MatrixXd columns;
+    std::optional<Source> source;
 };
 
 /// A sparse matrix that combines columns: column `target` gets `weight` times column `source`.
@@ -113,7 +117,7 @@ struct Apply {
     const compiled_kernel *kernel;
     int count;
     std::vector<Source> inputs; ///< in the order of the kernel's
-    std::vector<MatrixXd> constants;
+    std::vector<Constant> constants; ///< likewise, a column per instance
     std::vector<std::vector<Target>> outputs;
 };
 
