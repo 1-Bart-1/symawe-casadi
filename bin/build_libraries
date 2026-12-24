@@ -4,15 +4,16 @@ set -euo pipefail
 usage="Usage: ./bin/build_libraries [platform ...]
 Build the shared libraries of both packages from this checkout with BinaryBuilder.jl, for the
 platforms (x86_64-linux-gnu, aarch64-linux-gnu; this computer's by default): archives in
-binaries/products, and the packages jll/<library>_jll that the Julia packages load them
-through. The same sources give the same bytes. Needs Julia 1.12 (juliaup) and Linux with user
-namespaces, or Docker."
+binaries/products, and the packages jll/symawe_casadi_jll and vsm/jll/vortex_step_method_jll
+that the Julia packages load them through. The same sources give the same bytes. Needs
+Julia 1.12 and Linux with user namespaces, or Docker."
 
 [[ ${1:-} == -* ]] && { echo "$usage"; exit 0; }
 root=$(cd "$(dirname "$0")/.." && pwd)
 platforms=$(IFS=,; echo "${*:-$(uname -m)-linux-gnu}")
-export JULIA_PKG_DEVDIR=$root/jll BINARYBUILDER_AUTOMATIC_APPLE=false
-julia=(julia +1.12 --startup-file=no "--project=$root/vsm/deps")
+julia=(julia)
+[[ $(julia --startup-file=no -e 'print(VERSION.minor)') == 12 ]] || julia+=(+1.12)
+julia+=(--startup-file=no "--project=$root/vsm/deps")
 
 "${julia[@]}" -e 'using Pkg; Pkg.instantiate()'
 mkdir -p "$root/binaries"

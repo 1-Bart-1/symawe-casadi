@@ -1,0 +1,9 @@
+[[vortex_step_method]]
+arch = "x86_64"
+git-tree-sha1 = "308c3c4a940687cd40b10d1fa0da37a4c2575357"
+libc = "glibc"
+os = "linux"
+
+    [[vortex_step_method.download]]
+    sha256 = "f40801d30e72a4cdef5b8c96acefaa9693cf717c82166606de6fcd5fa5db328f"
+    url = "file:///home/agent/worktrees/symawe-casadi-15/.agent/scratch/ws/binaries_tools/run/vsm/products/vortex_step_method.v6.3.1.x86_64-linux-gnu.tar.gz"
