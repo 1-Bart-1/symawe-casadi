@@ -2,6 +2,7 @@ using JSON, LinearAlgebra, OrdinaryDiffEqRosenbrock, SparseArrays, SymAWECasADi,
 
 const V3 = joinpath(@__DIR__, "..", "tests", "data", "v3")
 const TWO_KITES = joinpath(@__DIR__, "..", "tests", "data", "two_kites")
+const EXAMPLES = joinpath(@__DIR__, "..", "examples")
 unzipped(name) = read(`gzip -dc $(joinpath(V3, name))`, String)
 document(name) = read(joinpath(V3, name), String)
 

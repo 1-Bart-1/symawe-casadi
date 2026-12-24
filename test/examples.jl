@@ -1,6 +1,5 @@
 # Every script of examples/ runs, and what it finds is what its system must give.
 using CairoMakie, MakieControlPlots
-using Statistics: mean
 CairoMakie.activate!()
 
 """The names of the scripts of the examples."""
@@ -46,7 +45,8 @@ const EXAMPLE_CHECKS = Dict(
         joined = ends(example.model.system, "segments")
         neighbours(point) = [sum(pair) - point for pair in eachcol(joined) if point in pair]
         for point in free_points(example.model)
-            @test pos[:, point] ≈ mean(pos[:, neighbours(point)]; dims=2) atol = 0.02
+            around = pos[:, neighbours(point)]
+            @test pos[:, point] ≈ sum(around; dims=2) / size(around, 2) atol = 0.02
         end
         @test maximum(example.displacement) > 0.5
     end,

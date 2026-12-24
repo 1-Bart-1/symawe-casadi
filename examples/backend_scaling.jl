@@ -3,7 +3,7 @@
 # a step of 0.05 s. The library has one backend, so there is one column where
 # SymbolicAWEModels.jl compares two.
 
-using Printf, SymAWECasADi
+using SymAWECasADi
 
 project = joinpath(@__DIR__, "..", "tests", "data", "v3", "system.yaml")
 
@@ -25,6 +25,6 @@ rows = map(measured, sizes)
 println("| segments a line | states | build [s] | rate [µs] | step [ms] |")
 println("| --- | --- | --- | --- | --- |")
 for (n_parts, row) in zip(sizes, rows)
-    @printf("| %d | %d | %.3f | %.1f | %.1f |\n", n_parts, row.states, row.build,
-            1e6 * row.rate, 1e3 * row.step)
+    println("| $n_parts | $(row.states) | $(round(row.build; digits=3)) | ",
+            "$(round(1e6 * row.rate; digits=1)) | $(round(1e3 * row.step; digits=1)) |")
 end

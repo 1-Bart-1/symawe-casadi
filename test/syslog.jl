@@ -3,8 +3,6 @@
 import KiteUtils
 using KiteUtils: SysLog
 
-const EXAMPLES = joinpath(@__DIR__, "..", "examples")
-
 """The columns `names` of a `SysState`, a row each, at the `slots`."""
 columns_of(logged, names, slots) =
     reduce(vcat, (getfield(logged, name)[slots]' for name in names))
