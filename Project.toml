@@ -14,10 +14,12 @@ symawe_casadi_jll = {path = "jll/symawe_casadi_jll"}
 [weakdeps]
 MakieControlPlots = "6d616b69-6563-4f6e-8472-6f6c706c6f74"
 SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
+Xfoil = "19641d66-a62d-11e8-2441-8f57a969a9c4"
 
 [extensions]
 SymAWECasADiMakieExt = "MakieControlPlots"
 SymAWECasADiSciMLBaseExt = "SciMLBase"
+SymAWECasADiXfoilExt = "Xfoil"
 
 [compat]
 CairoMakie = "0.14, 0.15"
@@ -29,6 +31,7 @@ OrdinaryDiffEqRosenbrock = "1, 2"
 SciMLBase = "3.49"
 SparseArrays = "1"
 Test = "1"
+Xfoil = "1.1"
 julia = "1.10"
 symawe_casadi_jll = "0.1.0"
 
@@ -38,6 +41,7 @@ JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
 MakieControlPlots = "6d616b69-6563-4f6e-8472-6f6c706c6f74"
 OrdinaryDiffEqRosenbrock = "43230ef6-c299-4910-a778-202eb28ce4ce"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+Xfoil = "19641d66-a62d-11e8-2441-8f57a969a9c4"
 
 [targets]
-test = ["CairoMakie", "JSON", "MakieControlPlots", "OrdinaryDiffEqRosenbrock", "Test"]
+test = ["CairoMakie", "JSON", "MakieControlPlots", "OrdinaryDiffEqRosenbrock", "Test", "Xfoil"]

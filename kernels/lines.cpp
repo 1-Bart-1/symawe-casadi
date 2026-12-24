@@ -106,7 +106,8 @@ const Define point_load{{
     {},
     [](const Symbols &q) -> std::vector<Output> {
         SX drag = point_drag(q["wind"] - q["vel"], q["rho"], q["drag_coeff"], q["area"]);
-        return {{"load", drag + q["external_force"] - vertcat(0, 0, q["mass"] * q["g"])}};
+        return {{"load", drag + q["external_force"] - vertcat(0, 0, q["mass"] * q["g"])},
+                {"drag", drag}};
     }}};
 
 const Define point_rates{{

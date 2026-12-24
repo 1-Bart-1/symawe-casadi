@@ -20,9 +20,10 @@ struct SampledPolars {
 class LivePolars {
 public:
     /// `offsets` [rad] are the angles sampled about a panel's reference angle, ascending and on
-    /// both sides of zero.
+    /// both sides of zero; the flow is tripped at the chord fractions `xtr_upper` and `xtr_lower`.
     LivePolars(std::shared_ptr<const NeuralFoil> network, std::vector<KulfanParameters> base,
-               VectorXd offsets = default_offsets(), double n_crit = 9, int n_stations = 60);
+               VectorXd offsets = default_offsets(), double n_crit = 9, int n_stations = 60,
+               double xtr_upper = 1, double xtr_lower = 1);
 
     /// Every 3 degrees from -12 to 12 [rad].
     static VectorXd default_offsets();
@@ -48,7 +49,7 @@ public:
     const KulfanBasis basis;
     const std::vector<KulfanParameters> base;
     const VectorXd offsets;
-    const double n_crit;
+    const double n_crit, xtr_upper, xtr_lower;
     std::vector<KulfanParameters> deformed;
 
 private:

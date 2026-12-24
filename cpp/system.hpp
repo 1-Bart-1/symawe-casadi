@@ -14,7 +14,9 @@
 #include <utility>
 #include <vector>
 
+#include "airfoil/live_polars.hpp"
 #include "airfoil/section_aero.hpp"
+#include "vortex_wing.hpp"
 
 namespace symawe {
 
@@ -60,6 +62,12 @@ struct RunSettings {
     double abs_tol, rel_tol; ///< bounds of the local error of every state
     double sample_freq;      ///< steps per second [Hz]
     double sim_time;         ///< time of a simulation [s]
+    /// Steps from one solve of what a step holds of the wing's aerodynamics to the next; 0 for
+    /// none after the first.
+    double aero_interval = 1;
+    /// Whether a step whose solve fails goes by the last that did not, with a warning.
+    double aero_keep_last = 0;
+    double min_wind = 0.5; ///< [m/s] below which a wing has no wake
 };
 
 /// Refuse the number of a wind profile that there is none of.
@@ -195,6 +203,27 @@ struct AeroMesh {
     std::vector<std::shared_ptr<const vsm::SectionAero>> surfaces;
     /// that gives the polars as the wing flies, in place of tables, where they are live
     std::shared_ptr<const vsm::NeuralFoil> network;
+    /// how live polars are sampled, as the `airfoil` block of its VortexStepMethod settings says:
+    /// the angles [rad] about each panel's own, at most `LiveSampling::MOST` of them, and the
+    /// transition
+    struct LiveSampling {
+        static constexpr int MOST = 9;
+        Eigen::VectorXd offsets = vsm::LivePolars::default_offsets();
+        double n_crit = 9, xtr_upper = 1, xtr_lower = 1;
+
+        /// The offsets with as many more beyond the last as make `MOST`, where the polar stays
+        /// as it is at the last.
+        Eigen::VectorXd all_offsets() const {
+            int given = offsets.size();
+            Eigen::VectorXd all = Eigen::VectorXd::LinSpaced(MOST, 1 - given, MOST - given);
+            all = offsets[given - 1] + all.array() * (offsets[given - 1] - offsets[given - 2]);
+            all.head(given) = offsets;
+            return all;
+        }
+    } live;
+    /// how its circulation is solved, as the `solver_settings` of its VortexStepMethod settings
+    /// say
+    vsm::VortexSettings solver = {};
 
     int n_panels() const { return chord_weight.size(); }
 };

@@ -455,11 +455,14 @@ private:
 
     void check_riders() {
         Table points(document, "points");
-        for (int row = 0; row < points.size(); row++)
-            if (points.at(row, "tube").given()
-                && (points.at(row, "body").given() || points.at(row, "fixed").truth()))
+        for (int row = 0; row < points.size(); row++) {
+            bool on_body = points.at(row, "body").given(), fixed = points.at(row, "fixed").truth();
+            if (fixed && on_body)
+                checker.add(points.row_name(row), "is fixed, so it is on no body");
+            if (points.at(row, "tube").given() && (on_body || fixed))
                 checker.add(points.row_name(row),
                             "rides a tube, so it is on no body and not fixed");
+        }
     }
 
     void check_metadata() {

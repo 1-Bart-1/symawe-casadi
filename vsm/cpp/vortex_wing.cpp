@@ -15,6 +15,8 @@ constexpr double AERO_CENTRE = 0.25, CONTROL_POINT = 0.75; ///< shares of the ch
 
 const std::vector<std::string> SOLVED = {"solved.induced_vel", "solved.chord_weight",
                                          "balance"};
+/// What the weights of the artificial viscosity follow.
+const std::vector<std::string> WEIGHED = {"alpha", "width", "chord"};
 
 std::vector<std::string> given(const LiftTable &lift) {
     if (lift.deflections.empty()) return {"le", "te", "inflow", "circulation"};
@@ -130,21 +132,26 @@ Network wire(int n, const LiftTable &lift, const VortexSettings &settings) {
               {{"chord_weight", {"chord_weight"}}});
     edges.insert({"chord_weight", "chord_weight"});
     net.apply(kernel_vortex_panel, n, edges,
-              {{"centre_at", AERO_CENTRE}, {"control_at", CONTROL_POINT}},
+              {{"centre_at", AERO_CENTRE},
+               {"control_at", settings.lifting_line ? AERO_CENTRE : CONTROL_POINT}},
               {{"x", {"x"}}, {"y", {"y"}}, {"z", {"z"}}, {"chord", {"chord"}},
                {"aero_centre", {"aero_centre"}}, {"control_point", {"control_point"}},
                {"bound_1", {"bound_1"}}, {"bound_2", {"bound_2"}}});
     net.apply(kernel_wake, n, {{"inflow", "inflow"}}, {},
               {{"wake_dir", {"wake_dir"}}, {"speed", {"wake_speed"}}});
 
-    add_induced(net, "induced", kernel_ring_velocity, "control_point", n, n,
-                {{"core_fraction", settings.core_fraction}});
-    // a control point does not see its own 2-D section's vortex
-    Indices own;
-    for (int i = 0; i < n; i++) own.push_back(Pairs::index(i, i, n));
-    net.apply(kernel_self_induction, n,
-              {{"point", "control_point"}, {"bound_1", "bound_1"}, {"bound_2", "bound_2"}}, {},
-              {{"velocity", {{"induced.per_ring", own, -1.0}}}});
+    if (settings.lifting_line) {
+        add_induced(net, "induced", kernel_trailed_velocity, "control_point", n, n, {});
+    } else {
+        add_induced(net, "induced", kernel_ring_velocity, "control_point", n, n,
+                    {{"core_fraction", settings.core_fraction}});
+        // a control point does not see its own 2-D section's vortex
+        Indices own;
+        for (int i = 0; i < n; i++) own.push_back(Pairs::index(i, i, n));
+        net.apply(kernel_self_induction, n,
+                  {{"point", "control_point"}, {"bound_1", "bound_1"}, {"bound_2", "bound_2"}},
+                  {}, {{"velocity", {{"induced.per_ring", own, -1.0}}}});
+    }
 
     // the parts of the flow that the fixed-point iteration sums
     Pairs pairs(n, n);
@@ -193,6 +200,27 @@ Indices all_but(const Indices &stages, const Indices &without) {
 const std::vector<std::string> LOOP_READS = {"per_ring.chordwise", "per_ring.normal",
                                              "far.chordwise", "far.normal", "chord"};
 
+/// The second difference along the span of the artificial viscosity, as a matrix.
+MatrixXd span_difference(int n) {
+    MatrixXd difference = MatrixXd::Zero(n, n);
+    for (int i = 0; i < n; i++) {
+        double factors[3];
+        Smoothing::stencil(n, i, factors);
+        for (int k = std::max(i - 1, 0); k <= std::min(i + 1, n - 1); k++)
+            difference(i, k) = factors[k - i + 1];
+    }
+    return difference;
+}
+
+/// An elliptic circulation of 1 m^2/s at most at the `points` of the panels, (3, panels), over
+/// the span from the first section to the last.
+VectorXd elliptic(const Matrix3Xd &le, const Matrix3Xd &points) {
+    Eigen::Vector3d first = le.col(0), last = le.col(le.cols() - 1), span = last - first;
+    VectorXd place = (points.colwise() - 0.5 * (first + last)).transpose() * span
+                     / span.squaredNorm();
+    return (1 - (2 * place.array()).square()).max(0).sqrt().matrix();
+}
+
 } // namespace
 
 VortexPlan::VortexPlan(LiftTable table, VortexSettings settings)
@@ -200,7 +228,17 @@ VortexPlan::VortexPlan(LiftTable table, VortexSettings settings)
       compiled(network, network.field("circulation").offset + n_panels()),
       geometry(stages_leading_to(network, LOOP_READS)),
       response(all_but(stages_leading_to(network, SOLVED), geometry)),
-      derivative(network, given(lift), SOLVED) {}
+      derivative(network, given(lift), SOLVED) {
+    if (settings.viscosity > 0)
+        for (const std::string &field : WEIGHED)
+            of_weights.push_back(
+                std::make_unique<const Derivative>(network, given(lift), std::vector{field}));
+    if (settings.viscosity > 0 && !lift.deflections.empty())
+        throw std::invalid_argument(
+            "the artificial viscosity is not for a wing whose lift is over deflections");
+    if (settings.loop < VSM_RELAXED || settings.loop > VSM_NEWTON)
+        throw std::invalid_argument("there is no such loop of the circulation");
+}
 
 VortexWing::VortexWing(std::shared_ptr<const VortexPlan> plan)
     : plan(std::move(plan)), circulation(VectorXd::Zero(this->plan->n_panels())),
@@ -242,8 +280,10 @@ void VortexWing::solve(const WingFlow &flow, const LiftSampler &sample) {
 
     auto at = [&](const char *field) { return values.data() + net.field(field).offset; };
     WingInFlow wing{n, at("per_ring.chordwise"), at("per_ring.normal"), at("far.chordwise"),
-                    at("far.normal"), at("chord"), at("width"), {}};
+                    at("far.normal"), at("chord"), at("width"), {}, settings.viscosity};
     PanelFlow panels(n);
+    if (settings.elliptic_start && circulation.isZero(0))
+        circulation = elliptic(flow.le, read("control_point"));
     Numbers gamma(circulation.begin(), circulation.end());
     gamma.resize(panels.target.size());
     MatrixXd deflected;
@@ -266,6 +306,7 @@ void VortexWing::solve(const WingFlow &flow, const LiftSampler &sample) {
     }
     CirculationSettings loop;
     vsm_default_circulation_settings(&loop);
+    loop.loop = settings.loop;
     loop.max_iterations = settings.max_iterations;
     loop.tolerance = settings.rtol;
     loop.smallest_circulation = 1e-3;
@@ -290,6 +331,19 @@ void VortexWing::solve(const WingFlow &flow, const LiftSampler &sample) {
         net.field("lift_line").write(lines, values.data());
     }
     plan->compiled.run(plan->response, values.data());
+
+    weight.resize(0);
+    Smoothing smoothing(wing);
+    VectorXd alpha = angle_of_attack();
+    if (!(settings.viscosity > 0) || !smoothing.weigh(alpha.data())) return;
+    auto as_vector = [n](const std::vector<double> &numbers, int first = 0) -> VectorXd {
+        return Eigen::Map<const VectorXd>(numbers.data() + first, n);
+    };
+    std::vector<double> by_size = smoothing.weight_slopes_to_size(alpha.data());
+    weight = as_vector(smoothing.weight);
+    weight_by_alpha = as_vector(smoothing.weight_slopes(alpha.data()));
+    weight_by_width = as_vector(by_size);
+    weight_by_area = as_vector(by_size, n);
 }
 
 MatrixXd VortexWing::sensitivity() {
@@ -297,12 +351,31 @@ MatrixXd VortexWing::sensitivity() {
     plan->derivative.evaluate(plan->compiled, values.data(), pool.data());
     MatrixXd all = plan->derivative.matrix(pool.data());
     int n = plan->n_panels();
-    long n_solved = all.rows() - n, n_given = all.cols() - n;
+    long n_solved = 4 * n, n_given = all.cols() - n;
+    MatrixXd balance = all.middleRows(n_solved, n);
+    if (weight.size()) {
+        // past stall, what stays in balance is the lift's circulation less
+        // (1 - weight difference) circulation
+        auto slopes_of = [&](int field) -> MatrixXd {
+            const Derivative &slopes = *plan->of_weights[field];
+            Numbers own = slopes.pool();
+            slopes.evaluate(plan->compiled, values.data(), own.data());
+            return slopes.matrix(own.data());
+        };
+        MatrixXd by_alpha = slopes_of(0), by_width = slopes_of(1), by_chord = slopes_of(2);
+        MatrixXd difference = span_difference(n);
+        MatrixXd area = read("chord") * by_width + read("width") * by_chord;
+        MatrixXd weight_change = weight_by_alpha.asDiagonal() * by_alpha
+                                 + weight_by_width.asDiagonal() * by_width
+                                 + weight_by_area * area;
+        balance += (difference * circulation).asDiagonal() * weight_change;
+        balance.rightCols(n) += weight.asDiagonal() * difference;
+    }
     // the circulation keeps its balance: its derivative follows by the implicit function theorem
     MatrixXd circulation_response =
-        -all.bottomRightCorner(n, n).partialPivLu().solve(all.bottomLeftCorner(n, n_given));
+        -balance.rightCols(n).partialPivLu().solve(balance.leftCols(n_given));
     return all.topLeftCorner(n_solved, n_given)
-           + all.topRightCorner(n_solved, n) * circulation_response;
+           + all.block(0, n_given, n_solved, n) * circulation_response;
 }
 
 } // namespace vsm

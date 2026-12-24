@@ -73,6 +73,8 @@ struct Settings {
     int n_sections = 0, n_bins = 60; ///< of an .obj file; 0 for one at every edge of a panel
     double wingtip_distance = 0;     ///< [m]
     Matrix3d rotation = Matrix3d::Identity(); ///< of an .obj file into x aft, y left and z up
+    VortexSettings solver; ///< of the wing's circulation
+    VectorXd live_offsets = LivePolars::default_offsets(); ///< [rad]
 
     Settings() : alpha(angles(-5, 20, 1)), delta(alpha) { sweep.deflection.crease_frac = 0.75; }
 };
@@ -85,6 +87,15 @@ void read_network(const Value &airfoil, const Value &solver, Settings &settings)
     settings.sweep.n_crit = airfoil["n_crit"].number(settings.sweep.n_crit);
     settings.sweep.xtr_upper = airfoil["xtr_upper"].number(settings.sweep.xtr_upper);
     settings.sweep.xtr_lower = airfoil["xtr_lower"].number(settings.sweep.xtr_lower);
+    if (Value given = airfoil["live_offsets"]; given.given()) {
+        settings.live_offsets = DEGREE * vector_of(given.numbers());
+        const VectorXd &offsets = settings.live_offsets;
+        int n = offsets.size();
+        if (n < 2 || n > AeroMesh::LiveSampling::MOST || offsets[0] >= 0 || offsets[n - 1] <= 0
+            || !std::ranges::is_sorted(offsets, std::ranges::less_equal{}))
+            given.refuse("must be 2 to " + std::to_string(AeroMesh::LiveSampling::MOST)
+                         + " angles that ascend from below to above zero");
+    }
     if (airfoil["va"].given())
         settings.reynolds = solver["density"].number(1.225) * airfoil["va"].number()
                             * airfoil["chord_ref"].number(1) / solver["mu"].number(1.81e-5);
@@ -95,6 +106,36 @@ void read_network(const Value &airfoil, const Value &solver, Settings &settings)
             if (parts.size() != 3) given.refuse("must be [first, step, last]");
             *range = angles(parts[0], parts[2], parts[1]);
         }
+}
+
+/// One of the `choices` that a value names, the first where it is not given.
+int choice_of(const Value &name, std::initializer_list<const char *> choices) {
+    if (!name.given()) return 0;
+    auto found = std::ranges::find(choices, name.text());
+    if (found != choices.end()) return found - choices.begin();
+    std::string all;
+    for (const char *choice : choices) all += (all.empty() ? "" : ", ") + std::string(choice);
+    name.refuse("is " + name.text() + ", none of " + all);
+}
+
+/// What the block `solver_settings` says of how the wing's circulation is solved in a kite.
+VortexSettings read_solver(const Value &solver) {
+    VortexSettings settings;
+    settings.relaxation = solver["relaxation_factor"].number(settings.relaxation);
+    settings.rtol = solver["rtol"].number(settings.rtol);
+    if (solver["max_iterations"].given())
+        settings.max_iterations = solver["max_iterations"].integer();
+    settings.core_fraction = solver["core_radius_fraction"].number(settings.core_fraction);
+    settings.loop = choice_of(solver["solver_type"], {"LOOP", "ANDERSON", "NONLIN"});
+    if (solver["is_with_artificial_viscosity"].truth(false))
+        settings.viscosity = solver["artificial_viscosity_factor"].number(0.035);
+    settings.elliptic_start =
+        choice_of(solver["type_initial_gamma_distribution"], {"ZEROS", "ELLIPTIC"});
+    settings.lifting_line = choice_of(solver["aerodynamic_model_type"], {"VSM", "LLT"});
+    if (solver["correct_aoa"].truth(false))
+        solver["correct_aoa"].refuse("is true, but a kite's forces turn by the angle of attack "
+                                     "at the control points");
+    return settings;
 }
 
 /// What the block `mesh` of the settings says of slicing an .obj file.
@@ -121,6 +162,8 @@ Settings read_settings(const std::string &path, size_t index) {
     Document document = read_document(path);
     std::vector<Value> wings = document["wings"].given() ? document["wings"].items()
                                                          : std::vector<Value>();
+    if (document["solver_settings"].given())
+        settings.solver = read_solver(document["solver_settings"]);
     if (wings.empty()) return settings;
     const Value &wing = wings[index < wings.size() ? index : 0];
     auto text = [&](const char *key) { return wing[key].given() ? wing[key].text() : ""; };
@@ -615,6 +658,9 @@ void add_mesh(KiteSystem &system, const std::string &geometry, const std::string
                                     : read_sections(path, networks, settings);
         order(sections);
         AeroMesh mesh = lay_mesh(system, index, std::move(sections), settings);
+        mesh.solver = settings.solver;
+        mesh.live = {settings.live_offsets, settings.sweep.n_crit, settings.sweep.xtr_upper,
+                     settings.sweep.xtr_lower};
         system.wings[index].mesh = std::move(mesh);
         check_mesh(system.wings[index]);
     }

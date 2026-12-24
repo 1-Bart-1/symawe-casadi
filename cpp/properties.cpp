@@ -133,7 +133,7 @@ const std::map<std::string, Rows> &table() {
               {"anchor", {}, {"c.anchor"}, "the point rides no body"},
               {"tube_frac", {}, {"c.tube_frac"}, "the point rides no tube"},
               {"tube_offset", {}, {"c.tube_offset"}, "the point rides no tube"}},
-             worked_out("", {"acc", "force", "mass", "rho"})))},
+             worked_out("", {"acc", "force", "aero_force", "drag_force", "mass", "rho"})))},
         {"segments",
          with_held<Segment>(joined(
              {{"rest_length", {}, {"rest_length"}, "it follows the length of its tether or pulley"},
@@ -184,6 +184,8 @@ const std::map<std::string, Rows> &table() {
               {"angle", {}, {"station_angle"}},
               {"acc", {}, {"station_acc"}},
               {"moment", {}, {"station_moment"}},
+              {"aero_moment", {}, {"station_aero_moment"}},
+              {"tether_moment", {}, {"station_tether_moment"}},
               {"total_mass", {}, {"station_mass"}}})},
         {"flaps", with_held<Flap>({{"deflection", {}, {"flap_deflection"}}})},
         {"wing",
@@ -353,6 +355,20 @@ std::vector<std::string> own_property_names(const KiteSystem &system, const std:
         for (const auto *held : law->all())
             for (const auto &[name, values] : *held) names.push_back(name);
     return names;
+}
+
+std::vector<std::string> worked_out_fields(const KiteNetwork &network) {
+    std::vector<std::string> fields;
+    for (const auto &[kind, rows] : table())
+        for (const Row &row : rows)
+            for (const std::string &name : row.fields) {
+                bool is_given = name.starts_with("x.") || name.starts_with("p.")
+                                || name.starts_with("c.");
+                if (!is_given && std::ranges::count(network.fields, name, &Field::name)
+                    && !std::ranges::count(fields, name))
+                    fields.push_back(name);
+            }
+    return fields;
 }
 
 Property system_property(KiteSystem &system, const KiteNetwork &network, const std::string &kind,
