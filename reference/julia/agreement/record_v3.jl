@@ -73,10 +73,6 @@ function put_state!(sam, entry, solver)
     SAM.update_run_state!(sam.prob, sam.integrator, sam)
 end
 
-"The wake `sam` flies its next step on."
-wake(sam) = Dict{String, Any}("induced_vel" => collect.(eachcol(sam.aero[1].v_ind)),
-                              "chord_weight" => copy(sam.aero[1].chord_weight))
-
 """What is kept of `sam` after `step`: the positions, the rest lengths and tensions of the
 segments and the wake, and where the step is one of `FRAME` the whole state and its response."""
 function entry(sam, step)

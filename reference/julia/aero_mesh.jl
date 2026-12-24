@@ -21,7 +21,7 @@ function aero_mesh(sam, alpha=nothing)
     maps = hasproperty(mode, :section_left_strut) ?
         (mode.section_left_strut, mode.section_left_weight, mode.section_le_offset,
          mode.section_te_offset) : SymbolicAWEModels.build_section_interp(mode.vsm_wing)
-    alpha = something(alpha, VortexStepMethod.polar_arrays(panels[1]).alpha)
+    alpha = something(alpha, VortexStepMethod.polar_arrays!(VortexStepMethod.PolarArrays(), panels[1]).alpha)
     polar(coefficient) = [[coefficient(panel, a) for a in alpha] for panel in panels]
     strut_le, strut_te = strut_points(sam, mode)
     wing = mode.vsm_wing

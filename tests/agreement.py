@@ -23,7 +23,12 @@ def read_recording(name):
 
 def recorded_system(recording, **conditions):
     """The system of a `recording`, in its conditions but for those given."""
-    settings, structure, _ = convert(recording["settings"], recording["structure"])
+    given = recording["settings"]
+    # a wind that is the same at every height has no reference height or roughness
+    environment = {key: value for key, value in given["environment"].items()
+                   if value or key not in ("h_ref", "z0")}
+    settings, structure, _ = convert({**given, "environment": environment},
+                                     recording["structure"])
     return System(json.dumps(structure), json.dumps(settings),
                   json.dumps({**recording["conditions"], **conditions}))
 
@@ -114,3 +119,28 @@ def flight_gap(recording, flight, first):
     tension = [np.abs(flight["tension"][step - first] - log[step]["tension"]).max()
                for step in steps]
     return np.array(steps), np.array(place), np.array(tension)
+
+
+def given_parameters(model, recording, entry=None):
+    """The parameters of `model` with the winch control and the loads that a recording was made
+    under and, with an `entry` of its log that holds one, the wake logged there."""
+    p = model.parameters()
+    if "control" in recording:
+        cascaded = "cascaded" in recording["structure"]["metadata"]["name"]
+        model.part(p, "p.winch_set_length" if cascaded else "p.torque")[:] = recording["control"]
+    if "tip_force" in recording:
+        model.row(p, "p.body_external_force", "tip")[:] = recording["tip_force"]
+        model.row(p, "p.body_external_moment_b", "tip")[:] = recording["tip_moment"]
+    if entry and "induced_vel" in entry:
+        model.part(p, "p.induced_vel")[:] = entry["induced_vel"]
+        model.part(p, "p.chord_weight")[:, 0] = entry["chord_weight"]
+    return p
+
+
+def flown_states(model, recording):
+    """The states of `model` after each step of a recording's log, from its first entry."""
+    log = recording["log"]
+    model.start(recorded_state(model, recording, log[0]), recording["tolerance"],
+                recording["tolerance"])
+    p = given_parameters(model, recording)
+    return model.fly([p] * (len(log) - 1), recording["dt"])

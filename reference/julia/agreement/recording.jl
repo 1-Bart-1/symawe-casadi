@@ -59,12 +59,22 @@ end
 
 observed_lag(sam) = getu(sam.prob.sys, collect(sam.prob.sys.aero_1.wagner_state))(sam.integrator)
 
+"The wake `sam` flies its next step on, where its first wing holds one."
+function wake(sam)
+    holds = !isempty(sam.aero) && hasproperty(sam.aero[1], :v_ind) &&
+        hasproperty(sam.aero[1], :chord_weight)
+    holds || return Dict{String, Any}()
+    return Dict{String, Any}("induced_vel" => collect.(eachcol(sam.aero[1].v_ind)),
+                             "chord_weight" => copy(sam.aero[1].chord_weight))
+end
+
 """What `sam` makes of its state now, on the wake it flies its next step on: the rates of it,
-and forces."""
+forces, and that wake."""
 function response(sam)
     SAM.update_run_state!(sam.prob, sam.integrator, sam)
     rows(matrix) = collect.(eachcol(matrix))
-    found = Dict{String, Any}("rates" => Dict{String, Any}(), "outputs" => Dict{String, Any}())
+    found = merge(wake(sam), Dict{String, Any}("rates" => Dict{String, Any}(),
+                                               "outputs" => Dict{String, Any}()))
     rates, outputs = found["rates"], found["outputs"]
     if !isempty(sam.definition.points)
         rates["vel"] = rows(observed(sam, :acc))

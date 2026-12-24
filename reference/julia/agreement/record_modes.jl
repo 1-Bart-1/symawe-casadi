@@ -20,7 +20,7 @@ const WARM_UP = 10          # steps from rest to the state that is compared
 
 """The two-plate kite of SymbolicAWEModels.jl as `aero` flies it: a kite of points, or a `rigid`
 one with twisting stations."""
-function two_plate_kite(aero; rigid=false, billowing=true, curvature=false)
+function two_plate_kite(aero; rigid=false, billowing=true, curvature=false, more...)
     data = joinpath(mktempdir(), "2plate_kite")
     cp(joinpath(pkgdir(SymbolicAWEModels), "data", "2plate_kite"), data)
     chmod(data, 0o755; recursive=true)
@@ -40,7 +40,8 @@ function two_plate_kite(aero; rigid=false, billowing=true, curvature=false)
     layout = rigid ? "rigid" : "particle"
     system, transforms = load_authoring(joinpath(data, "$(layout)_structural_geometry.yaml");
                                         name="agreement_$layout", set)
-    return SymbolicAWEModel(set, system; transforms, vsm_set, aero=Dict(:main_wing => aero))
+    return SymbolicAWEModel(set, system; transforms, vsm_set, aero=Dict(:main_wing => aero),
+                            more...)
 end
 
 "Bring `sam` to a state in motion, at the tolerance of the recording."
@@ -67,8 +68,8 @@ small_run(name, set; parts...) =
 `force` of `strain`, swinging and stretching in the wind."""
 function hung_mass()
     set = small_settings([8.0, 3.0, 0.0])
-    strain = [-0.05, 0.0, 0.01, 0.02, 0.05]
-    law = SAM.LinearInterpolation([-5.0, 0.0, 60.0, 90.0, 150.0], strain)
+    strain = [-0.05, 0.0, 0.01, 0.02, 0.05, 0.2]
+    law = SAM.LinearInterpolation([-5.0, 0.0, 60.0, 90.0, 150.0, 300.0], strain)
     points = [Point(; name=:top, pos_ENU=[0.0, 0.0, 0.0], fixed=true),
               Point(; name=:knot, pos_ENU=[0.3, 0.0, -2.05], extra_mass=0.2),
               Point(; name=:mass, pos_ENU=[0.1, 0.4, -4.12], extra_mass=5.0)]
@@ -104,7 +105,9 @@ function loaded_tube(name, model)
                           parameters=KiteGeometry.tube_law_parameters(:breukels2011))]
     tubes = [Tube(; name=:tube, bodies=(:held, :tip), diameter=0.15, pressure=3e4,
                   material=:breukels2011, model)]
-    sam = small_run(name, set; bodies=[held, tip], tubes, materials)
+    # a structure document has a point
+    points = [Point(; name=:ground, pos_ENU=zeros(3), fixed=true)]
+    sam = small_run(name, set; points, bodies=[held, tip], tubes, materials)
     return sam
 end
 
@@ -175,13 +178,19 @@ recording_of(sam, log, conditions; more...) = Dict(
     "log" => log, (string(k) => v for (k, v) in pairs(more))...)
 
 function record_kite(case)
-    sam, conditions = KITES[case]()
+    sam, given = KITES[case]()
+    conditions = Dict{String, Any}(given)
     started(sam)
+    more = Dict{Symbol, Any}()
     if sam.aero[1] isa SAM.AbstractVSMAero
         conditions["mesh"] = aero_mesh(sam)
         sam.aero[1] isa AeroPressure && (conditions["mesh"]["surface"] = strut_surfaces(sam))
+        solver = sam.aero[1].vsm_solver
+        more[:vortex] = Dict("rtol" => solver.rtol, "relaxation" => solver.relaxation_factor,
+            "core_fraction" => solver.core_radius_fraction,
+            "max_iterations" => solver.max_iterations)
     end
-    return recording_of(sam, recorded_flight(sam, N_STEPS, DT), conditions)
+    return recording_of(sam, recorded_flight(sam, N_STEPS, DT), conditions; more...)
 end
 
 function record_tube(case)
@@ -221,8 +230,7 @@ end
 
 "The two-plate kite at rest under its own wind, its pose held."
 function record_equilibrium()
-    sam = two_plate_kite(ContinuousAero())
-    sam.set.backend = KernelBackend()
+    sam = two_plate_kite(ContinuousAero(); backend=KernelBackend())
     sam.set.abs_tol = sam.set.rel_tol = TOLERANCE
     init!(sam; prn=false)
     start = state(sam)
