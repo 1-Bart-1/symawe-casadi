@@ -1,0 +1,10 @@
+// The files of schema/, put here as the library is built.
+#include "schema.hpp"
+
+namespace symawe {
+
+const char *const STRUCTURE_SCHEMA = R"yaml(@structure_schema@)yaml";
+const char *const STRUCTURE_COLUMNS = R"yaml(@structure_columns@)yaml";
+const char *const SETTINGS_SCHEMA = R"yaml(@settings_schema@)yaml";
+
+} // namespace symawe

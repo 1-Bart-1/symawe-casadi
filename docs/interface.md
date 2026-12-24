@@ -10,9 +10,10 @@ The C header `include/symawe_casadi.h` is the reference; the Python and Julia pa
 | refine it | `symawe_split_lines`, `symawe_split_tubes` | `System.split_lines`, `split_tubes` | `split_lines!`, `split_tubes!` |
 | fly its wing by live polars | `symawe_use_live_polars` | `System.use_live_polars` | `use_live_polars!` |
 | turn it to an elevation, azimuth and heading | `symawe_place` | `System.place` | `place!` |
-| write it, without its wing | `symawe_remove_wing`, `symawe_write_system` | `System.remove_wing`, `document`, `write` | `remove_wing!`, `write_system` |
+| write it, with its wing or without | `symawe_write_system`, `symawe_remove_wing` | `System.document`, `write`, `remove_wing` | `write_system`, `remove_wing!` |
 | names of its components | `symawe_count`, `symawe_name` | `System.names` | `component_names` |
 | assemble a model, copy it | `symawe_build_model`, `symawe_copy_model` | `Model`, `Model.copy` | `Model`, `copy` |
+| how a model is flown | `symawe_run` | `Model.run` | `model.run` |
 | settings of the circulation | `symawe_vortex_settings` | `VortexSettings` | `VortexSettings` |
 | state and parameters as given | `symawe_initial_state`, `symawe_initial_parameters` | `Model.state`, `parameters` | `state`, `parameters` |
 | a part of either by name | `symawe_field_shape` | `Model.part`, `shape` | `part` |
@@ -49,7 +50,7 @@ The parameters `p`, held over each step, are the model's inputs. They start at w
 
 | fields | per | meaning |
 |---|---|---|
-| `p.wind_ground`, `p.g`, `p.cd_tether` | system | wind [m/s] at the reference height, gravity [m/s²], drag coefficient of the lines |
+| `p.wind_ground`, `p.g` | system | wind [m/s] at the reference height, gravity [m/s²] |
 | `p.wind`, `p.wing_wind` | point, wing | wind [m/s] of its own, with `wind_field: per_point` only |
 | `p.extra_mass`, `p.apparent_mass` | point | mass [kg] besides its segments', and mass that resists acceleration but has no weight |
 | `p.area`, `p.drag_coeff` | point | drag area [m²] and its coefficient |
@@ -57,6 +58,7 @@ The parameters `p`, held over each step, are the model's inputs. They start at w
 | `p.external_force` | point | force [N], world frame |
 | `p.fix_static`, `p.fix_sphere` | point | 1 holds it where it is, or on the sphere about the origin that it is on |
 | `p.rest_length`, `p.diameter`, `p.density` | segment | rest length [m], without effect on a pulley's or tether's segment, diameter [m] and density [kg/m³] |
+| `p.cd_tether` | segment | drag coefficient, on its diameter times its length |
 | `p.unit_stiffness`, `p.unit_damping` | segment | stiffness [N] and damping [N s] of a metre |
 | `p.compression_frac`, `p.compression_damping_frac` | segment | the share of each that a slack segment keeps |
 | `p.pulley_length`, `p.pulley_efficiency`, `p.pulley_damping`, `p.pulley_friction_epsilon`, `p.pulley_brake` | pulley | rope length [m], losses, and 1 to hold the rope |
@@ -83,13 +85,56 @@ The parameters `p`, held over each step, are the model's inputs. They start at w
 
 Other fields to `evaluate` include, per point, `pos`, `vel`, `wind`, `rho`, `mass`, `force` and `acc`; per segment, `tension`, `length` and `rest_length`; per tether, `stretched_length` and `tether_force`; per winch, `winch_force`, `winch_friction` and `holding_torque`; per panel, `alpha`, `le_b`, `te_b` and `inflow_b`; per station, `station_angle`, `station_moment`, `station_mass` and `station_acc`; per flap, `flap_deflection`; and of the wing, `wing_pos`, `wing_vel`, `wing_acc`, `axes`, `omega_b`, `elevation`, `azimuth` and `distance` with their `_vel` and `_acc`, `heading`, `course`, `turn_rate`, `turn_acc`, `apparent_wind_b`, `angle_of_attack`, `side_slip`, `aero_force_b` and `aero_moment_b`. `Model.fields` lists all.
 
+## Structure file
+
+The structure is a YAML or JSON document as awesIO's `structure_schema.yml` defines it: tables of `headers`, `units` and rows of `data`. `schema/structure_schema.yml` is that file, and `schema/structure_columns.yml` declares the columns that this library reads besides, each with its unit, values and default. The library is built with both and holds every document to them. It refuses one with all that is wrong with it, such as `segments row 1 (tether_1) points names kcu2, which is not there in points`.
+
+Beyond the schema it also refuses a name that is taken twice, a reference to a row that is not there, an `n_points` or `connectivity_sha` of another structure, and a filled column that neither file declares. With `strict` false such a column is let be. An empty cell (`null`) of an optional column takes the default.
+
+The length a tether is placed at, `init_stretched_length`, and its `init_tether_force` or `init_stretch_frac` there are applied as the document is read: what hangs from the tether's free end moves with it.
+
+`write_system` gives the document back as the system is placed and split, with the columns and blocks of others as they were.
+
+## Settings file
+
+The settings say what is simulated and from where. `schema/settings_schema.yml` declares every key; only `wind_vec` has no default.
+
+```yaml
+system:
+  sim_time: 60.0 # [s]
+  sample_freq: 20 # [Hz]
+  g_earth: 9.81 # [m/s^2]
+solver:
+  abs_tol: 1.0e-6
+  rel_tol: 1.0e-6
+initial: # what is left out stays as the structure has it
+  l_tethers: [250.0] # length the tethers of each winch are placed at [m]
+  elevations: [70.0] # of the kite, seen from its winch [deg]
+  v_reel_outs: [0.0] # of each winch [m/s]
+  depowers: [25.0] # [%], for segments with depower_lengths
+environment:
+  wind_vec: [7.6, 0.0, 0.0] # at the reference height, east, north and up [m/s]
+  wind_field: profile # or per_point
+  profile_law: 3 # 0 constant, 1 exponential, 2 logarithmic, 3 exponential-logarithmic
+  h_ref: 6.0 # reference height [m]
+  alpha: 0.08163 # exponent of the exponential profile
+  z0: 0.0002 # surface roughness [m]
+  rho_0: 1.225 # density of the air at sea level [kg/m^3]
+  temp_ref: 15.0 # [degC]
+  height_gnd: 0.0 # height of the ground station above sea level [m]
+```
+
+A model starts with these values. Wind, gravity and rest lengths are parameters, and `run` holds `abs_tol`, `rel_tol`, `sample_freq` and `sim_time`, which `start`, `step`, `fly` and `simulate` take where a call gives none.
+
+A key of a KiteUtils.jl settings file that is not among these is refused with where it belongs now. `python scripts/convert_settings.py` makes both files of such a settings file and its structure, and tells what it moved and dropped.
+
 ## Lines
 
 A segment's `material` gives its `density` and either a `youngs_modulus` or a law of its own: `force` [N] at each of two or more rising `strain`s, linear between them and beyond. `p.unit_stiffness` and the compression fractions have no effect on a segment with such a law; its damping is `unit_damping` over the rest length.
 
 ## Rigid wings, stations and plates
 
-A wing is a rigid body unless its `dynamics_type` is `PARTICLE_DYNAMICS`, as in SymbolicAWEModels.jl. It is the `body` it names, and its points ride on that body. `angular_damping` [1/s] damps the body per axis, `[0, 150, 0]` unless given.
+A wing is a rigid body unless its `dynamics_type` is `PARTICLE_DYNAMICS`, as in SymbolicAWEModels.jl. It is the `body` it names, and its points ride on that body. `angular_damping` [1/s] damps the body per axis, by default its spin about the span.
 
 The wing's row may say more of that body, in the frame of its `pos_ENU` and `Q_KA2ENU`, by default the body's, which the wing's aerodynamic geometry is drawn in too:
 
@@ -104,7 +149,7 @@ The wing's row may say more of that body, in the frame of its `pos_ENU` and `Q_K
 
 A row of the table `spanwise_stations` is a section of such a wing: its `points` turn about its leading edge as one, `STATIC` at its `twist` or `DYNAMIC` by the loads on them, with the `moment_frac`, `damping` and `stiffness` it gives. `chord` and `y_airf` give its chord and span, else the line through its points does. With `group_points_moment: false` the points' twist does not add to the moment on the body.
 
-With `aero_mode: plate` every station is a flat plate at its one point, with a `chord` and an `area` [m²]. Its coefficients come from the settings' `alpha_cl`, `cl_list`, `alpha_cd` and `cd_list`, and the wing's `drag_corr` (0.93) scales its drag.
+With `aero_mode: plate` every station is a flat plate at its one point, with a `chord` and an `area` [m²]. Its coefficients come from the wing's `plate_polar`, a map of the lists `cl` over `alpha_cl` [deg] and `cd` over `alpha_cd`, and the wing's `drag_corr` scales its drag.
 
 With `aero_mode: linearized` a rigid wing is loaded as a whole. Its lift, drag, side force and moment coefficients, and the moment coefficient of every station, are linear in the angle of attack, the side slip, the turn rates and the stations' twists about the state each step starts at. The loads follow these and the dynamic pressure within the step.
 
@@ -176,6 +221,6 @@ Where a wing lags, a state starts in the steady flow of the system's own wind. F
 
 `find_trim` balances everything. `find_equilibrium` holds the kite's pose about the point it flies about and settles its shape under the loads of that shape, which leaves the `moment` that holding takes; the wind must load the kite, since a slack one has no shape to settle to.
 
-`simulate` puts every winch under the torque that holds it plus the one given. `check_run` refuses numbers that are not finite and masses, inertias, lengths and radii that are not positive, all in one message, and returns what is only suspicious: a negative extra mass or damping, a very small inertia, a drag-carrying line of an odd diameter, no stiffness.
+`simulate` puts every winch under the torque that holds it plus the one given, for the `sim_time` of `run` where none is. `check_run` refuses numbers that are not finite and masses, inertias, lengths and radii that are not positive, all in one message, and returns what is only suspicious: a negative extra mass or damping, a very small inertia, a drag-carrying line of an odd diameter, no stiffness.
 
 A project file names a system's files relative to itself: `sim_settings` and `structural_geometry`, and `aero_geometry` and `vsm_settings` for its aerodynamic mesh, all of which `read_project` reads. `project_file` finds these and any others.

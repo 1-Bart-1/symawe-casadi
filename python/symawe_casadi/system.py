@@ -26,8 +26,10 @@ def networks():
 
 
 class System:
-    """The kite system of the YAML text `structure`, with defaults from the YAML text
-    `settings`.
+    """The kite system of the YAML text `structure`, as the YAML text `settings` starts it.
+
+    A text that is not as `schema/` defines it is refused with all that is wrong. Unless `strict`,
+    a column of the structure that is not defined there changes nothing and is written back.
 
     `conditions`, a JSON or YAML text, may give the wind (`wind_ground`, `wind_field`,
     `profile_law`, `h_ref`, `alpha`, `z0`, `rho_0`, `g`), the brakes of the winches
@@ -39,10 +41,10 @@ class System:
     KINDS = ("points", "segments", "pulleys", "tethers", "winches", "bodies", "tubes",
              "stations")
 
-    def __init__(self, structure, settings, conditions=None):
+    def __init__(self, structure, settings, conditions=None, strict=True):
         texts = (text.encode() if isinstance(text, str) else text
                  for text in (structure, settings, conditions))
-        self.handle = library.symawe_read_system(*texts)
+        self.handle = library.symawe_read_system(*texts, strict)
         weakref.finalize(self, library.symawe_free_system, self.handle)
 
     def names(self, kind):
@@ -97,21 +99,22 @@ class System:
         library.symawe_place(self.handle, transform_text(transforms))
 
     def document(self, name):
-        """The system, which must have no wing, as the text of the structure document
-        `name`."""
+        """The system as it is placed, as the text of the structure document `name`, with all that
+        others put in the one it was read from."""
         return taken(library.symawe_write_system(self.handle, name.encode()))
 
     def write(self, path, name):
-        """Write the system, which must have no wing, as the structure document `name`."""
+        """Write the `document` `name` of the system."""
         Path(path).write_text(self.document(name))
 
 
-def read_system(structure, settings, conditions=None, aero_geometry=None, vsm_settings=None):
+def read_system(structure, settings, conditions=None, strict=True, aero_geometry=None,
+                vsm_settings=None):
     """The `System` of the files at these paths, the first three decompressed where they end in
     .gz, with the aerodynamic mesh of the last two (`System.add_mesh`) if the conditions give
     none."""
     system = System(read_text(structure), read_text(settings),
-                    None if conditions is None else read_text(conditions))
+                    None if conditions is None else read_text(conditions), strict)
     if aero_geometry or vsm_settings:
         system.add_mesh(aero_geometry, vsm_settings)
     return system

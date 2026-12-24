@@ -10,14 +10,30 @@ set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
 set(VSM_ARCH native CACHE STRING "Processor to compile for, as the compiler's -march takes it")
 
+set(SYMAWE_CASADI_LIBRARY "" CACHE FILEPATH "The library compiled before, to package as it is")
+if(SYMAWE_CASADI_LIBRARY)
+  add_custom_target(symawe_casadi)
+  install(FILES ${SYMAWE_CASADI_LIBRARY} DESTINATION symawe_casadi COMPONENT python)
+  install(DIRECTORY vsm/data/neuralfoil DESTINATION symawe_casadi COMPONENT python)
+  return()
+endif()
+
 include(cmake/dependencies.cmake)
 add_subdirectory(vsm)
 
-add_library(symawe_core STATIC
+# the library carries the definitions of its documents
+foreach(definition structure_schema structure_columns settings_schema)
+  set(file ${CMAKE_CURRENT_SOURCE_DIR}/schema/${definition}.yml)
+  file(READ ${file} ${definition})
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${file})
+endforeach()
+configure_file(cpp/definitions.cpp.in definitions.cpp @ONLY)
+
+add_library(symawe_core STATIC ${CMAKE_CURRENT_BINARY_DIR}/definitions.cpp
   cpp/document.cpp cpp/equilibrium.cpp cpp/factorization.cpp cpp/integrator.cpp
-  cpp/live_sections.cpp cpp/mesh.cpp cpp/model.cpp cpp/panels.cpp cpp/read_structure.cpp
-  cpp/run.cpp cpp/sha256.cpp cpp/system.cpp cpp/transforms.cpp cpp/tube_laws.cpp
-  cpp/wiring.cpp cpp/write_structure.cpp)
+  cpp/live_sections.cpp cpp/mesh.cpp cpp/model.cpp cpp/panels.cpp cpp/place_tethers.cpp
+  cpp/read_settings.cpp cpp/read_structure.cpp cpp/run.cpp cpp/schema.cpp cpp/sha256.cpp
+  cpp/system.cpp cpp/transforms.cpp cpp/tube_laws.cpp cpp/wiring.cpp cpp/write_structure.cpp)
 target_include_directories(symawe_core PUBLIC cpp)
 target_link_libraries(symawe_core PUBLIC vsm_core PRIVATE ryml::ryml)
 add_compiled_kernels(symawe_core kernels/lines.cpp kernels/wing.cpp kernels/bodies.cpp)
@@ -25,7 +41,8 @@ add_compiled_kernels(symawe_core kernels/lines.cpp kernels/wing.cpp kernels/bodi
 add_library(symawe_casadi SHARED cpp/interface.cpp)
 target_include_directories(symawe_casadi PUBLIC include)
 target_link_libraries(symawe_casadi PRIVATE symawe_core)
-target_link_options(symawe_casadi PRIVATE LINKER:--exclude-libs,ALL LINKER:--no-undefined)
+target_link_options(symawe_casadi PRIVATE
+  -static-libstdc++ -static-libgcc LINKER:--exclude-libs,ALL LINKER:--no-undefined)
 
 install(TARGETS symawe_casadi LIBRARY DESTINATION symawe_casadi COMPONENT python)
 install(TARGETS symawe_casadi LIBRARY DESTINATION lib COMPONENT library)

@@ -53,7 +53,9 @@ void split_lines(KiteSystem &system, int n_parts) {
             became[k].push_back(kept.size() + parts.size());
             Segment part = line;
             part.name = line.name + "_" + std::to_string(i);
+            if (part.part_of.empty()) part.part_of = line.name;
             part.rest_length = line.rest_length / n_parts;
+            if (part.depower_lengths) *part.depower_lengths /= n_parts;
             if (i > 1) part.src = system.points.size() - 1;
             if (i < n_parts) {
                 part.dst = system.points.size();
@@ -94,6 +96,7 @@ void split_tubes(KiteSystem &system, int n_parts) {
         for (int i = 1; i <= n_parts; i++) {
             Tube element = tube;
             element.name = tube.name + "_" + std::to_string(i);
+            if (element.part_of.empty()) element.part_of = tube.name;
             element.damping = tube.damping / (n_parts * n_parts);
             if (i > 1) {
                 element.body_a = system.bodies.size() - 1;

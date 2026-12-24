@@ -25,19 +25,27 @@ using Symmetric = Eigen::Vector<double, 6>;
 /// its own at every point.
 enum class WindField { PROFILE, PER_POINT };
 
+class Document;
+
 /// Gravity, atmosphere and wind.
 struct Environment {
-    double g = 9.81;
-    Vector3d wind_ground = Vector3d::Zero(); ///< wind vector [m/s] at the reference height
-    WindField wind_field = WindField::PROFILE;
-    int profile_law = 0; ///< 0 constant, 1 exponential, 2 logarithmic, 3 exponential-logarithmic
-    double h_ref = 6.0;         ///< reference height [m] of the wind profile
-    double alpha = 0.08163;     ///< exponent of the exponential wind profile
-    double z0 = 0.0002;         ///< surface roughness [m]
-    double rho_0 = 1.225;       ///< air density [kg/m^3] at ground level and 15 degC
-    double temp_ref = 15.0;     ///< temperature [degC] at the reference height
-    double height_ground = 0.0; ///< height [m] of the ground station above sea level
-    double cd_tether = 1.1;     ///< drag coefficient of every line
+    double g;
+    Vector3d wind_ground; ///< wind vector [m/s] at the reference height
+    WindField wind_field;
+    int profile_law; ///< 0 constant, 1 exponential, 2 logarithmic, 3 exponential-logarithmic
+    double h_ref;         ///< reference height [m] of the wind profile
+    double alpha;         ///< exponent of the exponential wind profile
+    double z0;            ///< surface roughness [m]
+    double rho_0;         ///< air density [kg/m^3] at ground level and 15 degC
+    double temp_ref;      ///< temperature [degC] at the reference height
+    double height_ground; ///< height [m] of the ground station above sea level
+};
+
+/// How a system is flown, unless a call says otherwise.
+struct RunSettings {
+    double abs_tol, rel_tol; ///< bounds of the local error of every state
+    double sample_freq;      ///< steps per second [Hz]
+    double sim_time;         ///< time of a simulation [s]
 };
 
 struct Point {
@@ -75,6 +83,7 @@ struct ForceLaw {
 /// A straight spring-damper line between two points.
 struct Segment {
     std::string name;
+    std::string part_of; ///< the line it was split from, if any
     int src, dst;
     double rest_length; ///< [m]; replaced by the pulley or tether the segment belongs to
     double diameter;    ///< [m]
@@ -82,6 +91,8 @@ struct Segment {
     double unit_stiffness; ///< EA [N]
     double unit_damping;   ///< [N s]
     double compression_frac, compression_damping_frac; ///< of both, where it is slack
+    double cd_tether;    ///< drag coefficient, on the diameter times the length
+    std::optional<Vector2d> depower_lengths; ///< rest lengths [m] at 0 and 100 % depower
     bool has_drag = true;
     std::optional<ForceLaw> law; ///< instead of the stiffness and what is left of it in slack
 
@@ -102,6 +113,7 @@ struct Pulley {
 /// A chain of equal segments whose total rest length is a state.
 struct Tether {
     std::string name;
+    int start, end; ///< points
     std::vector<int> segments;
     double length; ///< initial rest length [m]
 };
@@ -182,7 +194,7 @@ struct Station {
     Vector3d spanwise;     ///< unit vector
     double twist = 0;       ///< [rad], nose up; where it turns, at the start
     double moment_frac = 0; ///< place along the chord that its loads' moment is taken about
-    double damping = 50;    ///< [1/s] of its turning
+    double damping;         ///< [1/s] of its turning
     double stiffness = 0;   ///< [N m/rad] against its turning
     double mass = 0;        ///< [kg] that turns with it besides its points'
     double area = 0;        ///< [m^2] of its plate
@@ -286,11 +298,12 @@ enum class TubeModel { TIMOSHENKO, TIMOSHENKO_ENERGY, ELASTIC, ELASTIC_ENERGY };
 /// [N/m] and [N m/rad].
 struct Tube {
     std::string name;
+    std::string part_of; ///< the tube it was split from, if any
     int body_a, body_b;
     TubeModel model = TubeModel::TIMOSHENKO;
     double axial_stiffness, shear_stiffness, torsion_stiffness;
     double bending_stiffness_y, bending_stiffness_z;
-    double shear_coeff = 1;
+    double shear_coeff;
     double damping = 0; ///< Rayleigh stiffness-proportional damping [s]
     Vector3d anchor_a = Vector3d::Zero(), anchor_b = Vector3d::Zero(); ///< of its ends from the
                                                                        ///< bodies' origins [m],
@@ -311,6 +324,9 @@ struct KiteSystem {
     std::optional<Wing> wing;
     std::vector<Station> stations; ///< of the wing, those that turn or carry a plate
     std::vector<Flap> flaps;       ///< of the wing
+    RunSettings run;
+    /// The structure document it was read from, for what of it is not here.
+    std::shared_ptr<const Document> document;
 };
 
 /// The member `member` of every one of `list`.
