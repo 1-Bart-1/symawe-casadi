@@ -15,8 +15,8 @@ using namespace vsm;
 
 /// Pivot k eliminates the unknowns from `start[k]`, `width[k]` of them. Its blocks below the
 /// diagonal are numbers `below_pointer[k]` to `below_pointer[k + 1]` of the `below_*` arrays,
-/// and those to its right the same of the `right_*` arrays. Blocks are stored row by row, rows
-/// of three padded to four so that a row is one register.
+/// and those to its right the same of the `right_*` arrays. Blocks are stored column by column,
+/// columns of three padded to four so that a column is one register.
 class BlockLU {
 public:
     /// The plan for a matrix with entries at `rows`, `columns` and on its diagonal, its
