@@ -17,6 +17,10 @@
 - Tubes: two bending stiffnesses, anchors, spring tubes, strain-energy forms, and the Breukels, Comer-Levy and saturating laws.
 - Rigid wings with stations of static or dynamic twist, and flat-plate aerodynamics.
 - `aero_mode: direct` holds the panels' forces over a step; `unsteady` adds Wagner's lag, entrained air and flow curvature.
+- Flaps: stations of type KINEMATIC, and polars over the angle of attack and their deflection.
+- `aero_mode: pressure` spreads the panels' forces over the chord as the pressure on the sections is.
+- `use_live_polars`: polars and pressure from NeuralFoil for the sections as the ribs bend them.
+- `aero_mode: linearized`: a rigid wing by coefficients linear over each step.
 - Segments that follow a table of force over strain.
 - `find_equilibrium`, with the kite's pose held, and `find_steady_state`.
 - `check_run`, `simulate`, `save_state`, `load_state`, `read_project`, `project_file`.

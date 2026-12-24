@@ -6,6 +6,7 @@
 #include <optional>
 
 #include "integrator.hpp"
+#include "live_sections.hpp"
 #include "transforms.hpp"
 #include "vortex_wing.hpp"
 #include "wiring.hpp"
@@ -27,7 +28,11 @@ struct Linearization {
 /// model is evaluated or linearized, and at the start of every step, over which the induced
 /// velocity is held. The parameters `induced_vel` and `chord_weight` then have no effect. The
 /// forces a wing of `AeroMode::DIRECT` holds are likewise those of the state wherever the model is
-/// evaluated or linearized, and of the start of every step.
+/// evaluated or linearized, and of the start of every step; so are the coefficients of a wing of
+/// `AeroMode::LINEARIZED` and their derivatives.
+///
+/// Live polars are sampled with the circulation: about the angles of attack of the step before,
+/// or anew wherever the model is evaluated. A linearization leaves them as they are.
 class Model {
 public:
     explicit Model(const KiteSystem &system, std::optional<VortexSettings> vortex = {});
@@ -101,9 +106,11 @@ private:
         KiteNetwork network;
         std::shared_ptr<const SteppingPlan> stepping;
         std::shared_ptr<const VortexPlan> vortex;
-        bool holds_forces;
+        std::optional<const LiveSections> live;
+        std::vector<std::string> held_fields, holding_parameters;
+        std::vector<std::string> section_fields;
         Indices section_stages; ///< those the wing's flow depends on
-        Indices force_stages;   ///< those the forces on its struts depend on
+        Indices held_stages;    ///< those that what it holds depends on
         Initial initial;
         Indices free_points, moving_bodies;
         Derivatives derivatives;
@@ -115,7 +122,9 @@ private:
     void set(const VectorXd &x, const VectorXd &p);
     void run(const Indices &stages, const double *x);
     void solve_circulation();
-    void hold_forces(const double *x);
+    void solve_live(const WingFlow &flow);
+    void hold(const double *x);
+    MatrixXd coefficient_slopes();
     SparseMatrix derivative(const std::vector<std::string> &from,
                             const std::vector<std::string> &to);
     /// The derivatives of all parameters that follow the state and the others.
@@ -124,7 +133,8 @@ private:
     std::shared_ptr<const Plan> plan;
     Integrator flight;
     std::optional<VortexWing> vortex_wing;
-    bool becalmed = false; ///< a wing that holds its forces, in too little wind to have any
+    std::optional<LiveSections> live;
+    bool becalmed = false; ///< a wing that holds forces, in too little wind to have any
     VectorXd state, flown_circulation;
 };
 

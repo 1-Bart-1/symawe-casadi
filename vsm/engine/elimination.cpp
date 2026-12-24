@@ -368,11 +368,13 @@ Indices stages_leading_to(const Network &network, const std::vector<std::string>
                     writes |= needed[network.index_of(target.field)];
             for (const Source &source : apply->inputs)
                 reads.push_back(network.index_of(source.field));
+        } else if (const auto *combine = std::get_if<Combine>(&network.stages[k])) {
+            writes = needed[combine->target];
+            reads = {combine->source};
         } else {
-            const auto *combine = std::get_if<Combine>(&network.stages[k]);
-            const auto *lookup = std::get_if<Lookup>(&network.stages[k]);
-            writes = needed[combine ? combine->target : lookup->target];
-            reads = {combine ? combine->source : lookup->source};
+            const auto &lookup = std::get<Lookup>(network.stages[k]);
+            writes = needed[lookup.target];
+            reads = lookup.sources;
         }
         if (!writes) continue;
         leading.push_back(k);

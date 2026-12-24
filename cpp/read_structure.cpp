@@ -103,10 +103,12 @@ const std::map<std::string, Softening> SOFTENINGS = {{"none", Softening::NONE},
                                                      {"power", Softening::POWER}};
 const std::map<std::string, AeroMode> AERO_MODES = {
     {"none", AeroMode::NONE}, {"continuous", AeroMode::CONTINUOUS}, {"direct", AeroMode::DIRECT},
+    {"pressure", AeroMode::PRESSURE}, {"linearized", AeroMode::LINEARIZED},
     {"plate", AeroMode::PLATE}};
 const std::map<std::string, bool> WING_DYNAMICS = {{"PARTICLE_DYNAMICS", false},
                                                    {"RIGID_DYNAMICS", true}};
 const std::map<std::string, bool> TWISTS = {{"STATIC", false}, {"DYNAMIC", true}};
+const char *const FLAP_TYPE = "KINEMATIC"; ///< of a station that is a flap
 const Vector3d RIGID_WING_DAMPING(0, 150, 0); ///< [1/s] per body axis, where none is given
 const std::map<std::string, WindField> WIND_FIELDS = {{"profile", WindField::PROFILE},
                                                       {"per_point", WindField::PER_POINT}};
@@ -476,12 +478,13 @@ private:
     }
 
     /// The first wing: the reference points of its frame.
-    /// The stations of a rigid wing, whose points ride its body, or of a wing of plates.
+    /// The stations of a rigid wing, whose points ride its body, or of a wing of plates; of
+    /// another wing of points only the chords and flaps.
     void read_stations() {
         Wing &wing = *system.wing;
         bool plates = wing.aero_mode == AeroMode::PLATE;
         if (plates) wing.plate = read_plate_polar(settings);
-        if (wing.body < 0 && !plates) return;
+        if (wing.body < 0 && !plates) return read_chords();
         for (int row = 0; row < stations.size(); row++) {
             auto at = [&](const char *header) { return stations.at(row, header); };
             Station station{.name = at("name").text(),
@@ -500,6 +503,31 @@ private:
                 at("name").refuse("is a plate, which has one point, a chord and an area");
             place_station(station, at("chord"), at("y_airf"));
             system.stations.push_back(station);
+        }
+    }
+
+    void read_chords() {
+        for (int row = 0; row < stations.size(); row++) {
+            auto at = [&](const char *header) { return stations.at(row, header); };
+            system.wing->chords.push_back(find_all(point_index, at("points")));
+            bool is_flap = at("type").given() && at("type").text() == FLAP_TYPE;
+            Value points = at("flap_points"), bodies = at("flap_bodies");
+            if (!is_flap || !(points.given() || bodies.given())) continue;
+            Flap flap{.name = at("name").text()};
+            if (points.given()) {
+                flap.points = find_all(point_index, points);
+                if (flap.points.size() != 3) points.refuse("must name three");
+            } else {
+                std::tie(flap.body_a, flap.body_b) = find_pair(body_index, bodies);
+            }
+            if (Value axis = at("flap_axis"); axis.given())
+                flap.axis = vector_of<3>(axis).normalized();
+            if (Value chords = at("flap_chord_refs"); chords.given()) {
+                Eigen::MatrixXd rows = rows_of(chords, 3);
+                if (rows.rows() != 2) chords.refuse("must be two directions");
+                flap.chord_a = rows.row(0), flap.chord_b = rows.row(1);
+            }
+            system.flaps.push_back(flap);
         }
     }
 
@@ -583,6 +611,52 @@ private:
     KiteSystem system;
 };
 
+/// A table with a row of `n_angles` per panel; with `n_deflections`, every angle has a list over
+/// them, and the table all angles for each in turn.
+Eigen::MatrixXd read_polar(const Value &value, int n_angles, int n_deflections) {
+    if (!n_deflections) return rows_of(value, n_angles);
+    std::vector<Value> panels = value.items();
+    Eigen::MatrixXd table(panels.size(), n_angles * n_deflections);
+    for (size_t k = 0; k < panels.size(); k++) {
+        Eigen::MatrixXd of_panel = rows_of(panels[k], n_deflections);
+        if (of_panel.rows() != n_angles)
+            panels[k].refuse("must have " + std::to_string(n_angles) + " angles of attack");
+        table.row(k) = of_panel.reshaped().transpose();
+    }
+    return table;
+}
+
+/// The contour of every strut's section with its pressure and friction: `x` and `y` of each node
+/// and `cp` and `cf`, a row of the angles `alpha` per node; with `delta`, every number a list
+/// over the deflections.
+std::vector<std::shared_ptr<const vsm::SectionAero>> read_surfaces(const Value &surface) {
+    auto grid = [&](const char *name) -> Eigen::VectorXd {
+        std::vector<double> numbers = surface[name].numbers();
+        return Eigen::Map<Eigen::VectorXd>(numbers.data(), numbers.size());
+    };
+    Eigen::VectorXd alpha = grid("alpha"), delta = Eigen::VectorXd::Zero(1);
+    int n_deflections = 0;
+    if (surface["delta"].given()) delta = grid("delta"), n_deflections = delta.size();
+    auto contour = [&](const Value &nodes) -> Eigen::MatrixXd {
+        if (n_deflections) return rows_of(nodes, n_deflections);
+        std::vector<double> numbers = nodes.numbers();
+        return Eigen::Map<Eigen::VectorXd>(numbers.data(), numbers.size());
+    };
+    std::map<std::string, std::vector<Value>> tables;
+    for (const char *name : {"x", "y", "cp", "cf"}) tables[name] = surface[name].items();
+    std::vector<std::shared_ptr<const vsm::SectionAero>> surfaces;
+    for (size_t k = 0; k < tables["x"].size(); k++) {
+        for (const auto &[name, of_struts] : tables)
+            if (of_struts.size() != tables["x"].size())
+                surface[name].refuse("must have a table per strut");
+        surfaces.push_back(std::make_shared<vsm::SectionAero>(
+            alpha, delta, contour(tables["x"][k]), contour(tables["y"][k]),
+            read_polar(tables["cp"][k], alpha.size(), n_deflections),
+            read_polar(tables["cf"][k], alpha.size(), n_deflections)));
+    }
+    return surfaces;
+}
+
 AeroMesh read_mesh(const Value &mesh, const std::vector<Point> &points) {
     Index index;
     for (const Point &point : points) index.emplace(point.name, index.size());
@@ -595,23 +669,27 @@ AeroMesh read_mesh(const Value &mesh, const std::vector<Point> &points) {
                   .inflow_le_frac = mesh["inflow_le_frac"].number(),
                   .chord_weight = mesh["chord_weight"].numbers(),
                   .alpha_grid = mesh["alpha"].numbers(),
+                  .deflections = {},
                   .cl = {}, .cd = {}, .cm = {},
                   .spanwise_b = vector_of<3>(mesh["spanwise_b"]),
                   .force_scale = mesh["force_scale"].number()};
     for (const Value &strut : mesh["strut_left"].items())
         read.strut_left.push_back(strut.integer());
-    read.cl = rows_of(mesh["cl"], read.alpha_grid.size());
-    read.cd = rows_of(mesh["cd"], read.alpha_grid.size());
-    read.cm = rows_of(mesh["cm"], read.alpha_grid.size());
-    size_t n_sections = read.n_panels() + 1;
-    bool fits = read.strut_le.size() == read.strut_te.size()
+    if (Value delta = mesh["delta"]; delta.given()) read.deflections = delta.numbers();
+    for (auto [name, table] : {std::pair("cl", &read.cl), std::pair("cd", &read.cd),
+                               std::pair("cm", &read.cm)})
+        *table = read_polar(mesh[name], read.alpha_grid.size(), read.deflections.size());
+    if (Value surface = mesh["surface"]; surface.given()) read.surfaces = read_surfaces(surface);
+    size_t n_struts = read.strut_le.size(), n_sections = read.n_panels() + 1;
+    bool fits = n_struts == read.strut_te.size()
+                && (read.surfaces.empty() || read.surfaces.size() == n_struts)
                 && read.strut_left.size() == n_sections && read.strut_weight.size() == n_sections
                 && size_t(read.le_offset_b.cols()) == n_sections
                 && size_t(read.te_offset_b.cols()) == n_sections
                 && read.cl.rows() == read.n_panels() && read.cd.rows() == read.n_panels()
                 && read.cm.rows() == read.n_panels()
                 && std::ranges::all_of(read.strut_left, [&](int strut) {
-                       return strut >= 0 && strut + 1 < static_cast<int>(read.strut_le.size());
+                       return strut >= 0 && strut + 1 < static_cast<int>(n_struts);
                    });
     if (!fits) mesh.refuse("has lists that do not fit each other");
     return read;
@@ -657,6 +735,8 @@ void apply_conditions(KiteSystem &system, const Document &conditions) {
         if (system.wing->aero_mode == AeroMode::PLATE && !system.wing->plate)
             mode.refuse("is plate, which the wing's row must say for its stations to be read so");
     }
+    if (system.wing && system.wing->aero_mode == AeroMode::LINEARIZED && system.wing->body < 0)
+        throw std::invalid_argument("the aero mode linearized needs a rigid wing");
     if (Value unsteady = conditions["unsteady"]; unsteady.given()) {
         if (!system.wing) unsteady.refuse("is given for a structure without a wing");
         read_unsteady(unsteady, *system.wing);
@@ -665,6 +745,10 @@ void apply_conditions(KiteSystem &system, const Document &conditions) {
         if (!system.wing) mesh.refuse("is given for a structure without a wing");
         system.wing->mesh = read_mesh(mesh, system.points);
     }
+    if (system.wing && system.wing->aero_mode == AeroMode::PRESSURE && system.wing->mesh
+        && (system.wing->body >= 0 || system.wing->mesh->surfaces.empty()))
+        conditions["mesh"].refuse("needs a wing of points and the surface of its struts' sections "
+                                  "for the aero mode pressure");
 }
 
 } // namespace

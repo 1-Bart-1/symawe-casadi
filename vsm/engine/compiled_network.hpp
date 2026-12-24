@@ -11,19 +11,31 @@ namespace vsm {
 
 using SparseMatrix = Eigen::SparseMatrix<double>;
 
-/// The lines `Tables` follow, found without a search.
-class LineTable {
+/// The cells between the values of a grid, found without a search.
+class Cells {
 public:
-    explicit LineTable(const Tables &tables);
-    /// Intercept and slope of each table of `column` at `at`.
-    const double *lines_at(int column, double at) const;
+    explicit Cells(const std::vector<double> &grid);
+    /// The cell that holds `at`, the first or the last where it lies beyond.
+    int holding(double at) const;
+    int count() const { return grid.size() - 1; }
+
+private:
+    std::vector<double> grid;
+    std::vector<int> buckets; ///< cell each evenly spaced bucket starts in
+    double buckets_per_unit;
+};
+
+/// What `Tables` follow in each of their cells, as a `Lookup` gives it.
+class CellTable {
+public:
+    explicit CellTable(const Tables &tables);
+    /// The numbers of every table of `column` in the cell of the variables `at`.
+    const double *numbers_at(int column, const double *at) const;
     int count, size;
 
 private:
-    int n_cells;
-    std::vector<double> grid, lines; ///< `lines` is [column][cell][size]
-    std::vector<int> buckets;        ///< cell each evenly spaced bucket starts in
-    double buckets_per_unit;
+    std::vector<Cells> cells;    ///< per variable
+    std::vector<double> numbers; ///< [column][cell of the second][cell of the first][size]
 };
 
 class CompiledNetwork {
@@ -57,8 +69,9 @@ private:
         std::vector<double> weights;
     };
     struct LookupStage {
-        std::vector<int> sources, targets;
-        LineTable table;
+        int n_variables;
+        std::vector<int> sources, targets; ///< sources [column][variable]
+        CellTable table;
     };
 
     KernelStage lay_out(const Network &network, const Apply &stage) const;

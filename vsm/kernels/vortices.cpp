@@ -121,6 +121,14 @@ const Define section_flow_kernel{{
         return {{"alpha", alpha}, {"speed", speed}};
     }}};
 
+const Define deflected_lift{{
+    "deflected_lift",
+    {{"lift_cell", 4}, {"deflection"}},
+    {},
+    [](const Symbols &q) -> std::vector<Output> {
+        return {{"lift_line", lines_at(q["lift_cell"], q["deflection"])}};
+    }}};
+
 const Define section_circulation_kernel{{
     "section_circulation",
     {{"speed"}, {"chord"}, {"alpha"}, {"lift_line", 2}},

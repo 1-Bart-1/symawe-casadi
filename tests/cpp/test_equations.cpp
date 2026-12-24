@@ -2,6 +2,7 @@
 /// CasADi itself, and the tangents carried through by its forward mode, stage by stage.
 ///
 ///     test_equations <directory of the V3 kite> <its conditions, unzipped>
+///                    <directory of NeuralFoil's networks>
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -11,6 +12,7 @@
 #include "chain.hpp"
 #include "integrator.hpp"
 #include "kernel.hpp"
+#include "live_sections.hpp"
 #include "structure.hpp"
 #include "wiring.hpp"
 
@@ -105,20 +107,33 @@ void run(const Network &, const Combine &stage, Dual &fields) {
     }
 }
 
+/// The first grid value of the cell that holds `at`.
+size_t cell_of(const std::vector<double> &grid, double at) {
+    size_t cell = 0;
+    while (cell + 2 < grid.size() && at >= grid[cell + 1]) cell++;
+    return cell;
+}
+
+/// The coefficients of 1, u, v and u v solved for from the corners of each table's cell.
 void run(const Network &, const Lookup &stage, Dual &fields) {
-    const std::vector<double> &grid = stage.tables.grid;
-    MatrixXd &lines = fields.value[stage.target];
-    for (int column = 0; column < lines.cols(); column++) {
-        double at = fields.value[stage.source](0, column);
-        size_t cell = 0;
-        while (cell + 2 < grid.size() && at >= grid[cell + 1]) cell++;
-        for (size_t k = 0; k < stage.tables.values.size(); k++) {
-            const MatrixXd &table = stage.tables.values[k];
-            double slope = (table(column, cell + 1) - table(column, cell))
-                           / (grid[cell + 1] - grid[cell]);
-            lines(2 * k, column) += table(column, cell) - slope * grid[cell];
-            lines(2 * k + 1, column) += slope;
+    const auto &[grid, tables, second] = stage.tables;
+    MatrixXd &numbers = fields.value[stage.target];
+    int n_corners = second.empty() ? 2 : 4;
+    for (int column = 0; column < numbers.cols(); column++) {
+        size_t u = cell_of(grid, fields.value[stage.sources[0]](0, column)), v = 0;
+        if (!second.empty()) v = cell_of(second, fields.value[stage.sources[1]](0, column));
+        MatrixXd corners(n_corners, n_corners), values(n_corners, tables.size());
+        for (int corner = 0; corner < n_corners; corner++) {
+            size_t i = u + corner % 2, j = v + corner / 2;
+            Eigen::RowVector2d line(1, grid[i]);
+            if (second.empty())
+                corners.row(corner) = line;
+            else
+                corners.row(corner) << line, second[j] * line;
+            for (size_t k = 0; k < tables.size(); k++)
+                values(corner, k) = tables[k](column, j * grid.size() + i);
         }
+        numbers.col(column) += corners.fullPivLu().solve(values).reshaped();
     }
 }
 
@@ -205,10 +220,18 @@ void check_system(const std::string &name, const KiteSystem &system) {
     x.segment(vel.offset, vel.extent()) += noise(vel.extent(), 3);
     std::vector<std::vector<std::string>> others;
     if (system.wing && system.wing->panels()) {
-        const Field &induced = net.field("p.induced_vel");
-        p.segment(induced.offset - x.size(), induced.extent()) += noise(induced.extent(), 2);
-        others.push_back(SECTION_FIELDS);
-        others.push_back(STRUT_FORCES);
+        std::vector<std::string> solved = net.names_of("p.live_");
+        solved.push_back("p.induced_vel");
+        for (const std::string &name : net.names_of("p.aero_")) solved.push_back(name);
+        for (const std::string &name : solved) {
+            const Field &field = net.field(name);
+            p.segment(field.offset - x.size(), field.extent()) += noise(field.extent(), 2);
+        }
+        others.push_back(section_fields(*system.wing->mesh));
+        others.push_back({"aero_force_b"});
+        std::vector<std::string> held;
+        for (const auto &[field, parameter] : held_fields(system)) held.push_back(field);
+        if (!held.empty()) others.push_back(held);
     }
     if (system.wing) {
         others.push_back({"acc"});
@@ -250,6 +273,38 @@ void check_aerodynamics(const KiteSystem &v3) {
     check_system("V3 in unsteady flow", unsteady);
 }
 
+/// The V3 with polars over the deflection of flaps, some of points and some of bodies.
+void check_flaps(const KiteSystem &v3, const std::string &networks) {
+    KiteSystem system = v3;
+    AeroMesh &mesh = *system.wing->mesh;
+    mesh.deflections = {-0.3, 0, 0.2};
+    for (MatrixXd *table : {&mesh.cl, &mesh.cd, &mesh.cm}) {
+        MatrixXd plain = *table;
+        table->resize(plain.rows(), 3 * plain.cols());
+        *table << 0.8 * plain, plain, 1.1 * plain;
+    }
+    for (int k = 0; k < 2; k++)
+        system.bodies.push_back({.name = std::to_string(k), .pos = system.points[k + 1].pos,
+                                 .quat = Vector4d(1, 0.1 * k, 0.2, 0).normalized(), .mass = 1,
+                                 .inertia = {1, 1, 1, 0, 0, 0}});
+    int hinge = mesh.strut_te[2];
+    system.flaps = {{.name = "points", .points = {mesh.strut_le[2], hinge, mesh.strut_te[3]}},
+                    {.name = "bodies", .points = {}, .body_a = 0, .body_b = 1}};
+    check_system("V3 with flaps", system);
+    system.wing->aero_mode = AeroMode::PRESSURE;
+    system.wing->chords = {{mesh.strut_le[1], hinge, mesh.strut_te[1]}};
+    VectorXd alpha{{-1, 0, 0.3, 1}}, delta{{-0.2, 0.1}};
+    MatrixXd x(6, 2), y(6, 2);
+    x << 1, 1, 0.6, 0.6, 0.2, 0.2, 0, 0, 0.3, 0.3, 0.7, 0.7;
+    y << 0, 0.01, 0.05, 0.05, 0.08, 0.08, 0, 0, -0.03, -0.03, -0.02, -0.01;
+    for (size_t strut = 0; strut < mesh.strut_le.size(); strut++)
+        mesh.surfaces.push_back(std::make_shared<SectionAero>(
+            alpha, delta, x, y, noise(48, strut).reshaped(6, 8), 0.01 * MatrixXd::Ones(6, 8)));
+    check_system("V3 flown by the pressure on its surface", system);
+    use_live_polars(system, networks, "xxsmall");
+    check_system("V3 with live polars", system);
+}
+
 /// The V3's struts as stations: of a rigid wing, every second one turning, or a plate each.
 void check_stations(const KiteSystem &v3) {
     const AeroMesh &mesh = *v3.wing->mesh;
@@ -271,6 +326,8 @@ void check_stations(const KiteSystem &v3) {
         plates.stations.push_back(station);
     }
     check_system("V3 as a rigid wing", rigid);
+    rigid.wing->aero_mode = AeroMode::LINEARIZED;
+    check_system("V3 as a linearized wing", rigid);
     plates.wing->aero_mode = AeroMode::PLATE;
     plates.wing->plate = {{-4, -0.2, 0.3, 4}, {0, -0.5, 1.2, 0}, {1, 0.1, 0.2, 1}};
     check_system("V3 of plates", plates);
@@ -352,6 +409,7 @@ int main(int, char **arguments) {
     check_system("V3", v3);
     check_choices(v3);
     check_aerodynamics(v3);
+    check_flaps(v3, arguments[3]);
     check_stations(v3);
     check_system("V3 reeling, without a mesh", read_system(points, settings, ""));
     check_tubes(read_system(read_text(directory + "/v3_beam_structure.yml"), settings, ""));

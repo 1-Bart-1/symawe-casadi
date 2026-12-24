@@ -3,6 +3,7 @@
 import gzip
 import json
 import weakref
+from importlib import resources
 from pathlib import Path
 
 from .library import LibraryError, library, taken
@@ -59,6 +60,14 @@ class System:
     def remove_wing(self):
         """Take the wing's frame and aerodynamics off, leaving its points and lines."""
         library.symawe_remove_wing(self.handle)
+
+    def use_live_polars(self, model_size="xlarge"):
+        """Fly the wing, one of `aero_mode` pressure, by polars and pressures that NeuralFoil's
+        network of `model_size`, "xxsmall" to "xxxlarge", gives as its ribs bend, in place of the
+        mesh's tables."""
+        with resources.as_file(resources.files(__package__) / "neuralfoil") as directory:
+            library.symawe_use_live_polars(self.handle, str(directory).encode(),
+                                           model_size.encode())
 
     def place(self, *transforms):
         """Turn the system about its base to where the `transforms` put it.

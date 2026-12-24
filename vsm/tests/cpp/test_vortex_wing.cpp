@@ -1,5 +1,6 @@
-/// The wing a model flies: its circulation against that of the C functions, and its derivatives
-/// against differences of its values.
+/// The wing a model flies, by a table, by one over the deflection too and by samples of its own:
+/// its circulation against that of the C functions, and its derivatives against differences of its
+/// values.
 #include <cmath>
 #include <iostream>
 
@@ -70,8 +71,8 @@ VectorXd by_the_c_functions(const WingFlow &flow, const Tabulated &polar) {
     return circulation;
 }
 
-VectorXd solved(VortexWing &wing, const WingFlow &flow) {
-    wing.solve(flow);
+VectorXd solved(VortexWing &wing, const WingFlow &flow, const LiftSampler &sample = {}) {
+    wing.solve(flow, sample);
     MatrixXd velocity = wing.induced_velocity(), weights = wing.chord_weights();
     VectorXd all(4 * N);
     all << velocity.reshaped(), weights.reshaped();
@@ -86,38 +87,73 @@ void expect_below(const std::string &what, double found, double limit) {
     failures++;
 }
 
+void check_derivatives(const std::string &name, VortexWing &wing, WingFlow flow,
+                       const LiftSampler &sample = {}) {
+    solved(wing, flow, sample);
+    MatrixXd sensitivity = wing.sensitivity();
+    const double step = 1e-5;
+    int column = 0;
+    auto check = [&](double &number) {
+        double before = number;
+        number = before + step;
+        VectorXd up = solved(wing, flow, sample);
+        number = before - step;
+        VectorXd difference = (up - solved(wing, flow, sample)) / (2 * step);
+        number = before;
+        expect_below(name + ", derivative to number " + std::to_string(column),
+                     (sensitivity.col(column) - difference).cwiseAbs().maxCoeff(),
+                     1e-6 * std::max(1.0, difference.cwiseAbs().maxCoeff()));
+        column++;
+    };
+    for (Matrix3Xd *part : {&flow.le, &flow.te, &flow.inflow})
+        for (double &number : part->reshaped()) check(number);
+    for (double &number : flow.deflection) check(number);
+    expect_below(name + ", columns left", sensitivity.cols() - column, 1);
+}
+
 } // namespace
 
 int main() {
     Tabulated polar;
     VortexSettings settings{.relaxation = 0.1, .rtol = 1e-14, .max_iterations = 100000};
     auto plan = std::make_shared<const VortexPlan>(
-        Polars{polar.alpha, in_every_panel(polar.cl), in_every_panel(polar.cd),
-               in_every_panel(polar.cm)}, settings);
+        LiftTable{polar.alpha, in_every_panel(polar.cl)}, settings);
     VortexWing wing(plan);
     WingFlow flow = curved_wing_in(0.12);
     solved(wing, flow);
     VectorXd expected = by_the_c_functions(flow, polar);
     expect_below("circulation", (wing.circulation - expected).cwiseAbs().maxCoeff(), 1e-10);
 
-    MatrixXd sensitivity = wing.sensitivity();
-    const double step = 1e-5;
-    int column = 0;
-    for (Matrix3Xd *part : {&flow.le, &flow.te, &flow.inflow})
-        for (double &number : part->reshaped()) {
-            double before = number;
-            number = before + step;
-            VectorXd up = solved(wing, flow);
-            number = before - step;
-            VectorXd difference = (up - solved(wing, flow)) / (2 * step);
-            number = before;
-            expect_below("derivative to number " + std::to_string(column),
-                         (sensitivity.col(column) - difference).cwiseAbs().maxCoeff(),
-                         1e-6 * std::max(1.0, difference.cwiseAbs().maxCoeff()));
-            column++;
-        }
+    check_derivatives("a table", wing, flow);
 
-    VortexWing hurried(std::make_shared<const VortexPlan>(plan->polars,
+    MatrixXd table = in_every_panel(polar.cl), over_deflections(N, 3 * table.cols());
+    std::vector<double> deflections = {-0.2, 0.1, 0.4};
+    for (int k = 0; k < 3; k++)
+        over_deflections.middleCols(k * table.cols(), table.cols()) =
+            table.array() * (1 + 0.2 * deflections[k]) + 2.5 * deflections[k];
+    VortexWing flapped(std::make_shared<const VortexPlan>(
+        LiftTable{polar.alpha, over_deflections, deflections}, settings));
+    WingFlow deflected = flow;
+    deflected.deflection = VectorXd::Zero(N);
+    solved(flapped, deflected);
+    expect_below("circulation at no deflection",
+                 (flapped.circulation - expected).cwiseAbs().maxCoeff(), 1e-10);
+    deflected.deflection = VectorXd::LinSpaced(N, -0.15, 0.33);
+    check_derivatives("a table over the deflection", flapped, deflected);
+
+    LiftSampler sample = [&](const VectorXd &) -> SampledLift {
+        return {Eigen::Map<const VectorXd>(polar.alpha.data(), polar.alpha.size())
+                    .replicate(1, N),
+                table.transpose()};
+    };
+    VortexWing sampling(
+        std::make_shared<const VortexPlan>(LiftTable{{}, MatrixXd(N, 0)}, settings));
+    solved(sampling, flow, sample);
+    expect_below("circulation by samples",
+                 (sampling.circulation - expected).cwiseAbs().maxCoeff(), 1e-10);
+    check_derivatives("samples", sampling, flow, sample);
+
+    VortexWing hurried(std::make_shared<const VortexPlan>(plan->lift,
                                                           VortexSettings{.max_iterations = 2}));
     try {
         hurried.solve(flow);

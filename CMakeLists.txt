@@ -15,8 +15,9 @@ add_subdirectory(vsm)
 
 add_library(symawe_core STATIC
   cpp/document.cpp cpp/equilibrium.cpp cpp/factorization.cpp cpp/integrator.cpp
-  cpp/model.cpp cpp/read_structure.cpp cpp/run.cpp cpp/sha256.cpp cpp/system.cpp
-  cpp/transforms.cpp cpp/tube_laws.cpp cpp/wiring.cpp cpp/write_structure.cpp)
+  cpp/live_sections.cpp cpp/model.cpp cpp/panels.cpp cpp/read_structure.cpp cpp/run.cpp
+  cpp/sha256.cpp cpp/system.cpp cpp/transforms.cpp cpp/tube_laws.cpp cpp/wiring.cpp
+  cpp/write_structure.cpp)
 target_include_directories(symawe_core PUBLIC cpp)
 target_link_libraries(symawe_core PUBLIC vsm_core PRIVATE ryml::ryml)
 add_compiled_kernels(symawe_core kernels/lines.cpp kernels/wing.cpp kernels/bodies.cpp)
@@ -28,6 +29,8 @@ target_link_options(symawe_casadi PRIVATE LINKER:--exclude-libs,ALL LINKER:--no-
 
 install(TARGETS symawe_casadi LIBRARY DESTINATION symawe_casadi COMPONENT python)
 install(TARGETS symawe_casadi LIBRARY DESTINATION lib COMPONENT library)
+install(DIRECTORY vsm/data/neuralfoil DESTINATION symawe_casadi COMPONENT python)
+install(DIRECTORY vsm/data/neuralfoil DESTINATION share/symawe_casadi COMPONENT library)
 install(FILES include/symawe_casadi.h DESTINATION include COMPONENT library)
 
 if(PROJECT_IS_TOP_LEVEL)

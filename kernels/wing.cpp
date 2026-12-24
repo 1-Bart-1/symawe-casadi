@@ -184,6 +184,65 @@ const Define panel_alpha{{
         return {{"alpha", panel_angle_of_attack(axes_of(q), q["inflow"] + q["induced_vel"])}};
     }}};
 
+const Define deflected_polars{{
+    "deflected_polars",
+    {{"polar_cells", 12}, {"deflection"}},
+    {},
+    [](const Symbols &q) -> std::vector<Output> {
+        return {{"polar_lines", lines_at(q["polar_cells"], q["deflection"])}};
+    }}};
+
+constexpr double MIN_COEFFICIENT_WIND = 0.5; ///< [m/s]
+constexpr int N_SAMPLES = 9; ///< of a live polar
+
+/// The lines of polars sampled at the `offsets` [rad] from a `reference` angle of attack, level
+/// beyond them.
+const Define sampled_polars{{
+    "sampled_polars",
+    {{"alpha"}, {"reference"}, {"samples", 3 * N_SAMPLES}},
+    {{"offsets", N_SAMPLES}},
+    [](const Symbols &q) -> std::vector<Output> {
+        SX offsets = q["offsets"], beyond = q["alpha"] - q["reference"] > offsets;
+        SX samples = reshape(q["samples"], N_SAMPLES, 3);
+        std::vector<SX> lines;
+        for (int table = 0; table < 3; table++) {
+            SX slope = 0, at = samples(0, table) * (1 - beyond(0))
+                               + samples(N_SAMPLES - 1, table) * beyond(N_SAMPLES - 1);
+            for (int k = 0; k + 1 < N_SAMPLES; k++) {
+                SX within = beyond(k) - beyond(k + 1);
+                SX rise = (samples(k + 1, table) - samples(k, table))
+                          / (offsets(k + 1) - offsets(k));
+                slope += within * rise;
+                at += within * (samples(k, table) - rise * offsets(k));
+            }
+            lines.push_back(at - slope * q["reference"]);
+            lines.push_back(slope);
+        }
+        return {{"polar_lines", vertcat(lines)}};
+    }}};
+
+/// The angle of a flap at the middle one of three points.
+const Define flap_of_points{{
+    "flap_of_points",
+    {{"pos_ahead", 3}, {"pos_hinge", 3}, {"pos_behind", 3}, {"axes", 9}},
+    {{"axis", 3}},
+    [](const Symbols &q) -> std::vector<Output> {
+        return {{"angle", hinge_angle(q["pos_hinge"] - q["pos_ahead"],
+                                      q["pos_behind"] - q["pos_hinge"],
+                                      mtimes(q.square("axes"), q["axis"]))}};
+    }}};
+
+/// The angle of a flap between two bodies.
+const Define flap_of_bodies{{
+    "flap_of_bodies",
+    {{"quat_a", 4}, {"quat_b", 4}},
+    {{"axis", 3}, {"chord_a", 3}, {"chord_b", 3}},
+    [](const Symbols &q) -> std::vector<Output> {
+        SX axes_a = quat_rotation(q["quat_a"]), axes_b = quat_rotation(q["quat_b"]);
+        return {{"angle", hinge_angle(mtimes(axes_a, q["chord_a"]), mtimes(axes_b, q["chord_b"]),
+                                      mtimes(axes_a, q["axis"]))}};
+    }}};
+
 const std::vector<Quantity> PANEL_WIND = [] {
     std::vector<Quantity> inputs = PANEL_FLOW;
     inputs.push_back({"rho"});
@@ -227,6 +286,134 @@ const Define unsteady_panel_load{{
             return flow_curvature_moment(panel, q["inflow"] + q["induced_vel"],
                                          panel_pitch_rate(panel, q["inflow_gap"]));
         });
+    }}};
+
+/// The numbers of tables over the angle of attack `alpha` and the `deflection` [rad], from the
+/// `cells` a `Lookup` gives of them.
+SX values_at(const Symbols &q) {
+    SX lines = lines_at(q["cells"], q["deflection"]);
+    lines = reshape(lines, 2, lines.numel() / 2);
+    return (lines(0, Slice()) + lines(1, Slice()) * q["alpha"]).T();
+}
+
+const std::vector<Quantity> PANEL_EDGES(PANEL_FLOW.begin(), PANEL_FLOW.begin() + 5);
+
+std::vector<Quantity> of_panel(std::vector<Quantity> more) {
+    more.insert(more.begin(), PANEL_EDGES.begin(), PANEL_EDGES.end());
+    return more;
+}
+
+/// What the pressure and friction on a panel do as one, about the middle of its leading edge, and
+/// the axes they load it along times the dynamic pressure `inflow` has on its area [N].
+const Define surface_pattern{{
+    "surface_pattern",
+    of_panel({{"rho"}, {"inflow", 3}, {"alpha"}, {"deflection"}, {"cells", 12}}), {},
+    [](const Symbols &q) -> std::vector<Output> {
+        PanelAxes panel = axes_of(q);
+        SX load = 0.5 * q["rho"] * sumsqr(q["inflow"]) * panel.width * panel.chord;
+        SX pattern = values_at(q);
+        return {{"chordwise", load * panel.x}, {"normal", load * panel.z},
+                {"moment", load * panel.chord * pattern(0) * cross(panel.z, panel.x)},
+                {"arm", panel.chord * (pattern(1) * panel.x + pattern(2) * panel.z)}};
+    }}};
+
+const Define surface_traction{{
+    "surface_traction",
+    {{"chordwise", 3}, {"normal", 3}, {"alpha"}, {"deflection"}, {"cells", 8}}, {},
+    [](const Symbols &q) -> std::vector<Output> {
+        SX traction = values_at(q);
+        return {{"traction", traction(0) * q["chordwise"] + traction(1) * q["normal"]}};
+    }}};
+
+/// What a panel's force has on top of its surface's `net` traction, and the couple, as a force
+/// along its normal over its chord, that gives it the panel's moment about its span.
+const Define surface_balance{{
+    "surface_balance",
+    of_panel({{"force_le", 3}, {"force_te", 3}, {"net", 3}, {"moment", 3}, {"arm", 3}}), {},
+    [](const Symbols &q) -> std::vector<Output> {
+        PanelAxes panel = axes_of(q);
+        SX force = q["force_le"] + q["force_te"], residual = force - q["net"];
+        SX moment = panel.chord * cross(panel.x, q["force_te"]);
+        SX lacking = moment - q["moment"] - cross(q["arm"], residual);
+        SX gain = panel.chord * dot(cross(panel.z, panel.x), panel.y);
+        return {{"residual", residual}, {"couple", dot(lacking, panel.y) / gain * panel.z}};
+    }}};
+
+/// Where a point is in the frame of the wing.
+const Define wing_point{{
+    "wing_point", {{"pos", 3}, {"origin", 3}, {"axes", 9}}, {},
+    [](const Symbols &q) -> std::vector<Output> {
+        return {{"pos_b", mtimes(q.square("axes").T(), q["pos"] - q["origin"])}};
+    }}};
+
+// ---- a wing by its coefficients ----
+
+/// The inflow of a wing in its frame, and what its coefficients follow: the angle of attack and
+/// the side slip [rad] and the turn rates [rad/s].
+const Define wing_flow{{
+    "wing_flow", {{"inflow", 3}, {"axes", 9}, {"omega_b", 3}}, {},
+    [](const Symbols &q) -> std::vector<Output> {
+        SX inflow = mtimes(q.square("axes").T(), q["inflow"]), omega = q["omega_b"];
+        SX forward = smooth_norm(vertcat(inflow(0), inflow(2)));
+        return {{"inflow_b", inflow}, {"alpha", atan2(inflow(2), inflow(0))},
+                {"beta", atan2(inflow(1), forward)},
+                {"omega_x", omega(0)}, {"omega_y", omega(1)}, {"omega_z", omega(2)}};
+    }}};
+
+/// The directions of lift, drag and side force in an inflow, in columns.
+SX wind_axes(const SX &inflow) {
+    SX drag = unit(inflow), lift = unit(cross(drag, SX(std::vector<double>{0, 1, 0})));
+    return horzcat(lift, drag, cross(lift, drag));
+}
+
+/// The force [N] that a coefficient of 1 stands for in an inflow.
+SX unit_load(const Symbols &q) { return 0.5 * q["rho"] * sumsqr(q["inflow_b"]) * q["area"]; }
+
+/// As `unit_load`, but never less than in `MIN_COEFFICIENT_WIND`.
+SX divisor(const Symbols &q) {
+    SX speed_sq = fmax(sumsqr(q["inflow_b"]), MIN_COEFFICIENT_WIND * MIN_COEFFICIENT_WIND);
+    return 0.5 * q["rho"] * speed_sq * q["area"];
+}
+
+const std::vector<Quantity> REFERENCE = {{"area"}, {"chord"}};
+
+const Define wing_coefficients{{
+    "wing_coefficients", {{"force", 3}, {"moment", 3}, {"inflow_b", 3}, {"rho"}}, REFERENCE,
+    [](const Symbols &q) -> std::vector<Output> {
+        SX force = mtimes(wind_axes(q["inflow_b"]).T(), q["force"]) / divisor(q);
+        SX moment = q["moment"] / (divisor(q) * q["chord"]);
+        return {{"cl", force(0)}, {"cd", force(1)}, {"cs", force(2)},
+                {"cm_x", moment(0)}, {"cm_y", moment(1)}, {"cm_z", moment(2)}};
+    }}};
+
+const Define station_coefficient{{
+    "station_coefficient", {{"moment"}, {"inflow_b", 3}, {"rho"}}, REFERENCE,
+    [](const Symbols &q) -> std::vector<Output> {
+        return {{"cm", q["moment"] / (divisor(q) * q["chord"])}};
+    }}};
+
+/// What a coefficient changes by with one of its inputs.
+const Define taylor_term{{
+    "taylor_term", {{"slope"}, {"input"}, {"about"}}, {},
+    [](const Symbols &q) -> std::vector<Output> {
+        return {{"change", q["slope"] * (q["input"] - q["about"])}};
+    }}};
+
+const Define coefficient_load{{
+    "coefficient_load",
+    {{"cl"}, {"cd"}, {"cs"}, {"cm_x"}, {"cm_y"}, {"cm_z"}, {"inflow_b", 3}, {"rho"},
+     {"drag_frac"}},
+    REFERENCE, [](const Symbols &q) -> std::vector<Output> {
+        SX along = vertcat(q["cl"], q["cd"] * q["drag_frac"], q["cs"]);
+        SX about = vertcat(q["cm_x"], q["cm_y"], q["cm_z"]);
+        return {{"force", unit_load(q) * mtimes(wind_axes(q["inflow_b"]), along)},
+                {"moment", unit_load(q) * q["chord"] * about}};
+    }}};
+
+const Define station_load{{
+    "station_load", {{"cm"}, {"inflow_b", 3}, {"rho"}}, REFERENCE,
+    [](const Symbols &q) -> std::vector<Output> {
+        return {{"moment", unit_load(q) * q["chord"] * q["cm"]}};
     }}};
 
 const Define strut_inflow_gap{{

@@ -169,20 +169,30 @@ void Network::copy(const std::string &target, const Indices &columns, const std:
     combine(target, source, entries);
 }
 
-void Network::look_up(const std::string &target, const std::string &source, Tables tables) {
-    const Field &to = field(target), &from = field(source);
-    require(from.size == 1 && from.count == to.count
-                && to.size == 2 * static_cast<int>(tables.values.size()),
+void Network::look_up(const std::string &target, const std::vector<std::string> &sources,
+                      Tables tables) {
+    const Field &to = field(target);
+    Indices from;
+    for (const std::string &source : sources) {
+        from.push_back(index_of(source));
+        require(field(source).size == 1 && field(source).count == to.count,
+                "the tables of " + target + " do not fit " + source);
+    }
+    require(sources.size() == (tables.second_grid.empty() ? 1 : 2)
+                && to.size == static_cast<int>((2 * sources.size()) * tables.values.size()),
             "the tables of " + target + " do not fit it");
-    require(tables.grid.size() > 1
-                && std::adjacent_find(tables.grid.begin(), tables.grid.end(),
-                                      std::greater_equal<>()) == tables.grid.end(),
-            "the grid of " + target + " must increase");
+    long n_values = 1;
+    for (const std::vector<double> *grid : {&tables.grid, &tables.second_grid}) {
+        if (grid == &tables.second_grid && grid->empty()) continue;
+        require(grid->size() > 1 && std::ranges::adjacent_find(*grid, std::greater_equal<>())
+                                        == grid->end(),
+                "the grid of " + target + " must increase");
+        n_values *= grid->size();
+    }
     for (const MatrixXd &values : tables.values)
-        require(values.rows() == to.count
-                    && values.cols() == static_cast<int>(tables.grid.size()),
+        require(values.rows() == to.count && values.cols() == n_values,
                 "a table of " + target + " has another shape");
-    stages.push_back(Lookup{index_of(target), index_of(source), std::move(tables)});
+    stages.push_back(Lookup{index_of(target), from, std::move(tables)});
 }
 
 MatrixXd evaluate(const compiled_kernel &kernel, const std::vector<MatrixXd> &inputs) {

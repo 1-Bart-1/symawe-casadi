@@ -133,6 +133,7 @@ double ForceLaw::at(double x) const {
 void remove_wing(KiteSystem &system) {
     system.wing.reset();
     system.stations.clear();
+    system.flaps.clear();
     for (Point &point : system.points) point.station = -1;
     for (Segment &segment : system.segments) segment.has_drag = true;
 }

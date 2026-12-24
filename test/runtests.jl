@@ -61,6 +61,26 @@ end
         @test all(==(alone), together)
     end
 
+    @testset "live polars come from the network the package carries" begin
+        @test_throws "flies by the pressure" use_live_polars!(v3_system())
+        conditions = JSON.parse(unzipped("v3_conditions.json.gz"))
+        around = range(0, 2pi, 41)[1:end-1]
+        x, y = (1 .+ cos.(around)) ./ 2, 0.06 .* sin.(around)
+        per_strut(value) = fill(value, length(conditions["mesh"]["strut_le"]))
+        conditions["aero_mode"] = "pressure"
+        conditions["mesh"]["surface"] = Dict(
+            "alpha" => [-1, 1], "x" => per_strut(x), "y" => per_strut(y),
+            "cp" => per_strut(fill([0, 0], 40)), "cf" => per_strut(fill([0, 0], 40)))
+        system = System(document("v3_structure.yml"), document("v3_settings.yml");
+                        conditions=JSON.json(conditions))
+        model = Model(use_live_polars!(system; model_size="xxsmall");
+                      vortex=VortexSettings())
+        out = evaluate(model, state(model), parameters(model), "p.live_polars")
+        polars = out["p.live_polars"]
+        @test size(polars, 1) == 27
+        @test all(polars[9, :] .> polars[1, :])
+    end
+
     @testset "a beam kite is refined and written" begin
         system = read_system(joinpath(V3, "v3_beam_structure.yml"),
                              joinpath(V3, "v3_settings.yml"))

@@ -9,4 +9,5 @@ set(v3 ${PROJECT_SOURCE_DIR}/tests/data/v3)
 set(conditions ${CMAKE_CURRENT_BINARY_DIR}/v3_conditions.json)
 execute_process(COMMAND gzip -dc ${v3}/v3_conditions.json.gz OUTPUT_FILE ${conditions}
   COMMAND_ERROR_IS_FATAL ANY)
-add_test(NAME equations COMMAND test_equations ${v3} ${conditions})
+add_test(NAME equations COMMAND test_equations ${v3} ${conditions}
+                          ${PROJECT_SOURCE_DIR}/vsm/data/neuralfoil)

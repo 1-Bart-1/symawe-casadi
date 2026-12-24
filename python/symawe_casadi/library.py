@@ -97,6 +97,7 @@ def load():
         "split_lines": (c_int, handle, c_int),
         "split_tubes": (c_int, handle, c_int),
         "remove_wing": (c_int, handle),
+        "use_live_polars": (c_int, handle, c_char_p, c_char_p),
         "place": (c_int, handle, c_char_p),
         "count": (c_int, handle, c_char_p),
         "name": (c_char_p, handle, c_char_p, c_int),

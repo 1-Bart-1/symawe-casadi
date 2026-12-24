@@ -37,6 +37,10 @@ struct Output {
 
 enum class Derivatives { NEEDED, NEVER_TAKEN };
 
+/// The lines over u, intercept and slope each, that tables over u and v follow at `v`, from the
+/// `cells` a `Lookup` gives of them.
+SX lines_at(const SX &cells, const SX &v);
+
 /// `inputs` may depend on the state, `constants` do not; `equations` returns the outputs. A
 /// kernel whose derivatives are never taken is compiled without its Jacobian.
 struct Kernel {

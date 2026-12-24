@@ -5,10 +5,13 @@
 #pragma once
 
 #include <Eigen/Geometry>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
+
+#include "airfoil/section_aero.hpp"
 
 namespace symawe {
 
@@ -140,16 +143,23 @@ struct AeroMesh {
     double inflow_le_frac; ///< share of the leading edge in a strut's apparent wind
     std::vector<double> chord_weight; ///< per panel
     std::vector<double> alpha_grid;   ///< angles of attack [rad] the polars are tabulated at
-    Eigen::MatrixXd cl, cd, cm;       ///< (panels, angles)
+    std::vector<double> deflections;  ///< of the trailing edge [rad], likewise, if any
+    Eigen::MatrixXd cl, cd, cm;       ///< (panels, angles), all angles per deflection in turn
     Vector3d spanwise_b;
     double force_scale;
+    /// of the section of each strut, where the wing flies by the pressure on them
+    std::vector<std::shared_ptr<const vsm::SectionAero>> surfaces;
+    /// that gives the polars as the wing flies, in place of tables, where they are live
+    std::shared_ptr<const vsm::NeuralFoil> network;
 
     int n_panels() const { return chord_weight.size(); }
 };
 
 /// How the air loads a wing: not at all; by its panels, their forces following the motion or
-/// held in the wing's frame over each step; or by a flat plate at each of its stations.
-enum class AeroMode { NONE, CONTINUOUS, DIRECT, PLATE };
+/// held in the wing's frame over each step; by its panels likewise, each force spread over the
+/// chord as the pressure on its surface is; as a whole, by coefficients that follow the flow
+/// linearly over each step; or by a flat plate at each of its stations.
+enum class AeroMode { NONE, CONTINUOUS, DIRECT, PRESSURE, LINEARIZED, PLATE };
 
 /// The mean of some points, each with its weight.
 using WeightedPoints = std::vector<std::pair<int, double>>;
@@ -177,6 +187,17 @@ struct Station {
     double area = 0;        ///< [m^2] of its plate
 };
 
+/// A hinged trailing edge of a wing of points. It deflects by the angle between two bodies, or
+/// at the middle one of three points along the chord, less that angle at rest.
+struct Flap {
+    std::string name;
+    std::vector<int> points; ///< ahead of, at and behind the hinge; or none, and
+    int body_a = -1, body_b = -1; ///< the bodies ahead of and behind it
+    Vector3d axis = Vector3d::UnitY(); ///< in the frame of the wing, or of the first body
+    Vector3d chord_a = Vector3d::UnitX(), chord_b = Vector3d::UnitX(); ///< in each body's frame
+    double rest_angle = 0; ///< [rad]; the model takes that of the system as it is placed
+};
+
 /// A wing whose body frame is that of a rigid body or fitted from weighted groups of points.
 struct Wing {
     std::string name;
@@ -187,8 +208,10 @@ struct Wing {
     int base_point; ///< point the frame following the wing turns about
     AeroMode aero_mode = AeroMode::CONTINUOUS;
     std::optional<AeroMesh> mesh;
+    std::vector<std::vector<int>> chords; ///< the points of each station of a wing of points
     std::optional<PlatePolar> plate;
     double drag_corr = 1; ///< factor on the drag of its plates
+    double drag_frac = 1; ///< factor on its drag where that is linearized
     bool turned_by_stations = true; ///< whether the loads on its stations' points turn it
     bool wagner = false; ///< whether its circulation lags its angle of attack, by Wagner's law
     Vector2d wagner_gains{0.165, 0.335}, wagner_rates{0.0455, 0.3};
@@ -198,7 +221,7 @@ struct Wing {
 
     /// The mesh where the wing flies by its panels, else null.
     const AeroMesh *panels() const {
-        bool by_panels = aero_mode == AeroMode::CONTINUOUS || aero_mode == AeroMode::DIRECT;
+        bool by_panels = aero_mode != AeroMode::NONE && aero_mode != AeroMode::PLATE;
         return mesh && by_panels ? &*mesh : nullptr;
     }
 };
@@ -277,6 +300,7 @@ struct KiteSystem {
     std::vector<Tube> tubes;
     std::optional<Wing> wing;
     std::vector<Station> stations; ///< of the wing, those that turn or carry a plate
+    std::vector<Flap> flaps;       ///< of the wing
 };
 
 /// The member `member` of every one of `list`.

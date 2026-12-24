@@ -29,6 +29,12 @@ Define::Define(Kernel kernel) {
     registry().push_back(std::move(kernel));
 }
 
+SX lines_at(const SX &cells, const SX &v) {
+    casadi::Slice all, first(0, 2), second(2, 4);
+    SX tables = reshape(cells, 4, cells.numel() / 4);
+    return vec(tables(first, all) + v * tables(second, all));
+}
+
 KernelFunctions::KernelFunctions(const Kernel &kernel) {
     std::vector<Quantity> quantities = kernel.inputs;
     quantities.insert(quantities.end(), kernel.constants.begin(), kernel.constants.end());

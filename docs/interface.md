@@ -7,6 +7,7 @@ The C header `include/symawe_casadi.h` is the reference; the Python and Julia pa
 | read a kite system | `symawe_read_system` | `read_system`, `System` | `read_system`, `System` |
 | read the one a project file names, or another of its files | `symawe_project_file` | `read_project`, `project_file` | `read_project`, `project_file` |
 | refine it | `symawe_split_lines`, `symawe_split_tubes` | `System.split_lines`, `split_tubes` | `split_lines!`, `split_tubes!` |
+| fly its wing by live polars | `symawe_use_live_polars` | `System.use_live_polars` | `use_live_polars!` |
 | turn it to an elevation, azimuth and heading | `symawe_place` | `System.place` | `place!` |
 | write it, without its wing | `symawe_remove_wing`, `symawe_write_system` | `System.remove_wing`, `document`, `write` | `remove_wing!`, `write_system` |
 | names of its components | `symawe_count`, `symawe_name` | `System.names` | `component_names` |
@@ -68,13 +69,18 @@ The parameters `p`, held over each step, are the model's inputs. They start at w
 | `p.body_fix_static`, `p.body_fix_sphere` | body | as of a point |
 | `p.tube_axial_stiffness`, `p.tube_shear_stiffness`, `p.tube_torsion_stiffness`, `p.tube_bending_stiffness_y`, `p.tube_bending_stiffness_z`, `p.tube_damping` | tube | rigidities (EA, GA, GJ, EIy, EIz) or spring stiffnesses, and damping [s] over stiffness |
 | `p.station_twist`, `p.station_moment_frac`, `p.station_damping`, `p.station_stiffness`, `p.station_mass`, `p.station_area` | station | twist [rad] of one that does not turn, place along the chord its moment is taken about, damping [1/s] and stiffness [N m/rad] of its turning, mass [kg] that turns besides its points', and area [m²] of its plate |
-| `p.wing_drag_corr` | wing | factor on the drag of its plates |
+| `p.wing_drag_corr`, `p.wing_drag_frac` | wing | factors on the drag of its plates and on that of a linearized wing |
+| `p.flap_rest_angle` | flap | angle [rad] its deflection is counted from, at first the one the system is placed at |
 | `p.wing_wind_disturbance` | wing | wind [m/s] on top of that at its origin, in its outputs |
 | `p.wing_wagner_gains`, `p.wing_wagner_rates`, `p.mean_chordwise`, `p.mean_normal`, `p.mean_chord` | wing, with Wagner's lag | A and b of the indicial function, and the mean axes and chord [m] its angle of attack is taken with |
-| `p.held_force_le`, `p.held_force_te` | strut, with held forces | force [N] at its edges, wing body frame; the model sets these itself |
+| `p.held_force_le`, `p.held_force_te` | strut, with held forces | force [N] at its edges, wing body frame; the model sets these itself, as all below |
+| `p.held_traction`, `p.held_traction_moment`, `p.held_residual_arm` | point of a panel, panel, panel, with `aero_mode: pressure` | force [N] of the pressure and friction, its moment [N m] and the arm [m] of what it lacks to the panel's force, wing body frame |
+| `p.aero_inputs`, `p.aero_coefficients`, `p.aero_jacobian` | of a linearized wing | angle of attack, side slip, turn rates and station twists; lift, drag, side force, moments and station moments there; and the derivatives of these to each input in turn |
+| `p.live_alpha`, `p.live_polars`, `p.live_confidence` | panel, with live polars | angle of attack [rad] the polar was sampled about, its lift, drag and moment coefficients from 12 degrees below to 12 above in steps of 3, and the network's confidence in them, from 0 to 1 |
+| `p.live_traction`, `p.live_pattern` | point of a panel, panel, with live polars | what the pressure on the bent sections adds up to |
 | `p.induced_vel`, `p.chord_weight` | panel | the wake's velocity [m/s] at the panel, wing body frame, and the share of the panel's first section in its chord line; without effect where the model solves the circulation itself |
 
-Other fields to `evaluate` include, per point, `pos`, `vel`, `wind`, `rho`, `mass`, `force` and `acc`; per segment, `tension`, `length` and `rest_length`; per tether, `stretched_length` and `tether_force`; per winch, `winch_force`, `winch_friction` and `holding_torque`; per panel, `alpha`, `le_b`, `te_b` and `inflow_b`; per station, `station_angle`, `station_moment`, `station_mass` and `station_acc`; and of the wing, `wing_pos`, `wing_vel`, `wing_acc`, `axes`, `omega_b`, `elevation`, `azimuth` and `distance` with their `_vel` and `_acc`, `heading`, `course`, `turn_rate`, `turn_acc`, `apparent_wind_b`, `angle_of_attack`, `side_slip`, `aero_force_b` and `aero_moment_b`. `Model.fields` lists all.
+Other fields to `evaluate` include, per point, `pos`, `vel`, `wind`, `rho`, `mass`, `force` and `acc`; per segment, `tension`, `length` and `rest_length`; per tether, `stretched_length` and `tether_force`; per winch, `winch_force`, `winch_friction` and `holding_torque`; per panel, `alpha`, `le_b`, `te_b` and `inflow_b`; per station, `station_angle`, `station_moment`, `station_mass` and `station_acc`; per flap, `flap_deflection`; and of the wing, `wing_pos`, `wing_vel`, `wing_acc`, `axes`, `omega_b`, `elevation`, `azimuth` and `distance` with their `_vel` and `_acc`, `heading`, `course`, `turn_rate`, `turn_acc`, `apparent_wind_b`, `angle_of_attack`, `side_slip`, `aero_force_b` and `aero_moment_b`. `Model.fields` lists all.
 
 ## Lines
 
@@ -87,6 +93,20 @@ A wing of `dynamics_type: RIGID_DYNAMICS` is the `body` it names, and its points
 A row of the table `spanwise_stations` is a section of such a wing: its `points` turn about its leading edge as one, `STATIC` at its `twist` or `DYNAMIC` by the loads on them, with the `moment_frac`, `damping` and `stiffness` it gives. `chord` and `y_airf` give its chord and span, else the line through its points does. With `group_points_moment: false` the points' twist does not add to the moment on the body.
 
 With `aero_mode: plate` every station is a flat plate at its one point, with a `chord` and an `area` [m²]. Its coefficients come from the settings' `alpha_cl`, `cl_list`, `alpha_cd` and `cd_list`, and the wing's `drag_corr` (0.93) scales its drag.
+
+With `aero_mode: linearized` a rigid wing is loaded as a whole. Its lift, drag, side force and moment coefficients, and the moment coefficient of every station, are linear in the angle of attack, the side slip, the turn rates and the stations' twists about the state each step starts at. The loads follow these and the dynamic pressure within the step.
+
+## Flaps
+
+A row of `spanwise_stations` of `type: KINEMATIC` on a wing of points is a flap. Its angle is that at the middle one of the three points `flap_points`, about the `flap_axis` in the wing's frame, or that between the two bodies `flap_bodies`, about the `flap_axis` in the first one's frame and between the `flap_chord_refs` in each one's own. The deflection is this angle less the one at rest, positive where the trailing edge turns right-handed about the axis: down, for an axis along +y.
+
+A mesh with a list `delta` [rad] has polars over the angle of attack and the deflection: `cl`, `cd` and `cm` then hold, for every panel and angle of attack, a list over `delta`. Each panel reads them at the deflection of the flap nearest to it along the span.
+
+## Pressure on a wing's surface
+
+With `aero_mode: pressure` the force of every panel is spread over the chord. The mesh gives the `surface` of each strut's section: angles `alpha` [rad], the contour nodes `x` and `y` in chords, and the pressure and friction coefficients `cp` and `cf` of each node at each angle. With a list `delta` every number is a list over it. A node loads the point nearest along the chord on each of the two ribs beside its panel, a rib being the points of the station that has the strut's edges. The rest of the panel's force and moment is added so that both are kept. The pattern is held over each step and the forces follow the flow.
+
+`use_live_polars` replaces the tables of such a wing by a NeuralFoil network, whose files both packages carry. At the start of every step, as wherever the model is evaluated, the points of each rib bend its section by how far they have moved off the line between its edges, and polars and pressure are sampled anew for the bent sections. It needs `VortexSettings`. `linearize` leaves the sampled polars and pressure as they are, so it lacks the stiffness that a change of camber gives. A low `p.live_confidence`, or an `alpha` more than 12 degrees from `p.live_alpha`, says that the polars are not to be trusted.
 
 ## Tubes
 
@@ -111,8 +131,8 @@ The third document of `read_system` holds what belongs to a run instead of the s
 | `wind_field` | `profile`, or `per_point` for a wind of each point's own |
 | `g` | gravity [m/s²] |
 | `winch_brake` | whether each winch is held |
-| `mesh` | the wing's aerodynamic mesh |
-| `aero_mode` | `continuous`: the panels' forces follow the motion; `direct`: they are held in the wing's frame over each step; `plate`: a plate at every station; `none`. A wing may give its own in a column of this name |
+| `mesh` | the wing's aerodynamic mesh, with `delta` its polars over the flaps' deflection, with `surface` the pressure on its struts' sections |
+| `aero_mode` | `continuous`: the panels' forces follow the motion; `direct`: they are held in the wing's frame over each step; `pressure`: each is spread over the chord as the pressure is; `linearized`: a rigid wing's coefficients are linear over each step; `plate`: a plate at every station; `none`. A wing may give its own in a column of this name |
 | `unsteady` | a map of what the wing's motion adds: `wagner`, whether its circulation lags its angle of attack, with `wagner_gains` and `wagner_rates`; `apparent_mass`, the share of the air its panels carry along as flat plates that is added to its points; `flow_curvature`, whether a pitching section has the moment of a curved flow |
 
 Where a wing lags, a state starts in the steady flow of the system's own wind. For another wind or motion, evaluate `steady_lag` there and put it in `x.wake_lag`.

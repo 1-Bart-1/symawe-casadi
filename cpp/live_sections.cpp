@@ -1,0 +1,127 @@
+#include "live_sections.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+
+#include "airfoil/surface_pressure.hpp"
+
+namespace symawe {
+namespace {
+
+constexpr double VISCOSITY = 1.81e-5; ///< [kg/(m s)] of the air
+
+std::vector<Contour> contours_of(const std::vector<SectionAero> &sections) {
+    std::vector<Contour> contours;
+    for (const SectionAero &section : sections) contours.push_back(section.at(0, 0).contour);
+    return contours;
+}
+
+std::vector<KulfanParameters> fitted(const std::vector<Contour> &contours) {
+    std::vector<KulfanParameters> airfoils;
+    for (const Contour &contour : contours)
+        airfoils.push_back(fit_kulfan(shrink_wrap(contour), NeuralFoil::N_WEIGHTS).parameters);
+    return airfoils;
+}
+
+/// `values`, a row per number, as the cells that a `Lookup` over two variables gives where its
+/// tables hold them everywhere.
+MatrixXd constant_cells(const MatrixXd &values) {
+    MatrixXd cells = MatrixXd::Zero(4 * values.rows(), values.cols());
+    for (int row = 0; row < values.rows(); row++) cells.row(4 * row) = values.row(row);
+    return cells;
+}
+
+} // namespace
+
+void use_live_polars(KiteSystem &system, const std::string &directory,
+                     const std::string &model_size) {
+    if (!system.wing || !system.wing->panels() || system.wing->aero_mode != AeroMode::PRESSURE)
+        throw std::invalid_argument(
+            "live polars need a wing that flies by the pressure on its surface");
+    AeroMesh &mesh = *system.wing->mesh;
+    mesh.network = std::make_shared<NeuralFoil>(directory, model_size);
+    mesh.alpha_grid.clear(), mesh.deflections.clear();
+    mesh.cl = mesh.cd = mesh.cm = MatrixXd(mesh.n_panels(), 0);
+}
+
+LiveSections::LiveSections(const KiteSystem &system)
+    : map(std::make_shared<SurfaceMap>(system, PlacedPanels(system))), ribs(ribs_of(system)),
+      rest(contours_of(map->sections)), polars(system.wing->mesh->network, fitted(rest)) {
+    const AeroMesh &mesh = *system.wing->mesh;
+    for (int k = 0; k < mesh.n_panels(); k++) places.push_back(place_among_struts(mesh, k));
+    for (int rib = 0; rib < int(ribs.size()); rib++) {
+        auto distance = [&](const StrutPlace &place) {
+            return std::fabs(place.near + place.far_share - rib);
+        };
+        panel_of.push_back(std::ranges::min_element(places, {}, distance) - places.begin());
+    }
+    PlacedPanels placed(system);
+    Eigen::Matrix3Xd pos_b(3, system.points.size());
+    for (size_t k = 0; k < system.points.size(); k++)
+        pos_b.col(k) = placed.seen(system.points[k].pos);
+    rest_offsets = offsets_of(placed, pos_b);
+}
+
+/// How far the points of each rib lie above its chord, and how far behind its leading edge, in
+/// chords.
+std::vector<VectorXd> LiveSections::offsets_of(const PanelRow &row, const Eigen::Matrix3Xd &pos_b,
+                                               std::vector<VectorXd> *fractions) const {
+    std::vector<VectorXd> offsets;
+    for (size_t rib = 0; rib < ribs.size(); rib++) {
+        VectorXd behind(ribs[rib].size()), above = behind;
+        for (size_t k = 0; k < ribs[rib].size(); k++) {
+            Vector2d at = row.in_chords(panel_of[rib], pos_b.col(ribs[rib][k]));
+            behind[k] = at.x(), above[k] = at.y();
+        }
+        offsets.push_back(above);
+        if (fractions) fractions->push_back(behind);
+    }
+    return offsets;
+}
+
+void LiveSections::bend(const PanelRow &row, const Eigen::Matrix3Xd &pos_b,
+                        const Eigen::Matrix3Xd &inflow, const Eigen::RowVectorXd &rho) {
+    std::vector<VectorXd> fractions, offsets = offsets_of(row, pos_b, &fractions);
+    const VectorXd &x = polars.basis.x;
+    MatrixXd of_ribs(x.size(), ribs.size()), of_panels(x.size(), places.size());
+    for (size_t rib = 0; rib < ribs.size(); rib++)
+        of_ribs.col(rib) =
+            resampled_deflection(fractions[rib], offsets[rib] - rest_offsets[rib], x);
+    reynolds.resize(places.size());
+    for (size_t k = 0; k < places.size(); k++) {
+        auto [near, far_share] = places[k];
+        of_panels.col(k) = (1 - far_share) * of_ribs.col(near);
+        if (far_share > 0) of_panels.col(k) += far_share * of_ribs.col(near + 1);
+        reynolds[k] = rho[k] * inflow.col(k).norm() * row.chord[k] / VISCOSITY;
+    }
+    polars.deform(of_panels);
+}
+
+SampledLift LiveSections::lift_about(const VectorXd &alpha) {
+    reference = alpha;
+    sampled = polars.sample(alpha, reynolds);
+    return {sampled.alpha, sampled.cl};
+}
+
+std::vector<std::pair<std::string, MatrixXd>>
+LiveSections::parameters(const VectorXd &alpha) const {
+    int n_panels = places.size();
+    MatrixXd samples(3 * sampled.cl.rows(), n_panels);
+    samples << sampled.cl, sampled.cd, sampled.cm;
+    std::vector<Contour> bent = rest;
+    for (int k = 0; k < n_panels; k++) bent[k].y += polars.shape_offset(k, rest[k].x);
+    std::vector<VectorXd> pressure = polars.pressure(bent, alpha, reynolds);
+    Eigen::Matrix2Xd traction = Eigen::Matrix2Xd::Zero(2, map->panel.size());
+    Eigen::Matrix3Xd pattern(3, n_panels);
+    for (int k = 0; k < n_panels; k++)
+        pattern.col(k) = map->load(
+            k, {bent[k], pressure[k], flat_plate_friction(rest[k].x, reynolds[k])}, traction);
+    return {{"p.live_alpha", reference.transpose()},
+            {"p.live_polars", samples},
+            {"p.live_confidence", sampled.confidence.transpose()},
+            {"p.live_traction", constant_cells(traction)},
+            {"p.live_pattern", constant_cells(pattern)}};
+}
+
+} // namespace symawe

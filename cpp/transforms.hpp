@@ -21,6 +21,9 @@ struct Pose {
     explicit Pose(const KiteSystem &system);
 };
 
+/// The axes [x y z] of a `wing` of points where its points are at `pos` [m].
+Eigen::Matrix3d fitted_axes(const Wing &wing, const std::vector<Vector3d> &pos);
+
 /// A rigid turn of `points` and `bodies` about a base, that puts an object, a weighted mean of
 /// points or a body's centre of mass, in a direction from the base.
 struct Transform {

@@ -24,15 +24,24 @@ Model::Plan::Plan(const KiteSystem &system, std::optional<VortexSettings> settin
     for (size_t k = 0; k < system.bodies.size(); k++)
         if (!system.bodies[k].fixed) moving_bodies.push_back(k);
     const AeroMesh *mesh = system.wing ? system.wing->panels() : nullptr;
-    holds_forces = mesh && system.wing->aero_mode == AeroMode::DIRECT;
+    for (const auto &[field, parameter] : symawe::held_fields(system)) {
+        held_fields.push_back(field);
+        holding_parameters.push_back(parameter);
+    }
     if (settings && !mesh)
         throw std::invalid_argument("a system without an aerodynamic mesh has no circulation");
     if (!mesh) return;
-    section_stages = stages_leading_to(network, SECTION_FIELDS);
-    force_stages = stages_leading_to(network, STRUT_FORCES);
+    section_fields = symawe::section_fields(*mesh);
+    std::vector<std::string> flow_fields = section_fields;
+    if (mesh->network) flow_fields.push_back("panel_rho");
+    section_stages = stages_leading_to(network, flow_fields);
+    held_stages = stages_leading_to(network, held_fields);
+    if (mesh->network && !settings)
+        throw std::invalid_argument("live polars need the wing's circulation to be solved");
     if (!settings) return;
+    if (mesh->network) live.emplace(system);
     vortex = std::make_shared<VortexPlan>(
-        Polars{mesh->alpha_grid, mesh->cl, mesh->cd, mesh->cm}, *settings);
+        LiftTable{mesh->alpha_grid, mesh->cl, mesh->deflections}, *settings);
 }
 
 Model::Model(const KiteSystem &system, std::optional<VortexSettings> vortex)
@@ -41,6 +50,7 @@ Model::Model(const KiteSystem &system, std::optional<VortexSettings> vortex)
         vortex_wing.emplace(plan->vortex);
         flown_circulation = vortex_wing->circulation;
     }
+    if (plan->live) live.emplace(*plan->live);
     start(Eigen::Map<const VectorXd>(initial_state().data(), n_states()), {});
 }
 
@@ -62,12 +72,13 @@ void Model::check(const VectorXd &x, const VectorXd &p) const {
 void Model::set(const VectorXd &x, const VectorXd &p) {
     check(x, p);
     flight.set_parameters(p.data());
-    if (!vortex_wing && !plan->holds_forces) return;
+    bool holds = !plan->held_fields.empty();
+    if (!vortex_wing && !holds) return;
     double since = flight.now();
     run(plan->section_stages, x.data());
-    becalmed = plan->holds_forces && read("inflow_b").rowwise().mean().norm() < MIN_WIND;
-    if (vortex_wing && !becalmed) solve_circulation();
-    if (plan->holds_forces) hold_forces(x.data());
+    becalmed = holds && read("inflow_b").rowwise().mean().norm() < MIN_WIND;
+    if (vortex_wing) solve_circulation();
+    if (holds) hold(x.data());
     flight.add_time(Part::CIRCULATION, since);
 }
 
@@ -78,24 +89,89 @@ void Model::run(const Indices &stages, const double *x) {
     plan->stepping->network.run(stages, values);
 }
 
-/// Put the induced velocity and chord weights of the wing's flow in the parameters.
+/// Put the induced velocity, none in a calm, and chord weights of the wing's flow in the
+/// parameters.
 void Model::solve_circulation() {
-    vortex_wing->solve({read("le_b"), read("te_b"), read("inflow_b")});
+    if (becalmed) {
+        const Field &induced = network().field("p.induced_vel");
+        induced.write(MatrixXd::Zero(induced.size, induced.count), flight.values());
+        return;
+    }
+    WingFlow flow{read("le_b"), read("te_b"), read("inflow_b")};
+    if (!plan->vortex->lift.deflections.empty())
+        flow.deflection = read("panel_deflection").transpose();
+    if (live) solve_live(flow);
+    else vortex_wing->solve(flow);
     double *values = flight.values();
     network().field("p.induced_vel").write(vortex_wing->induced_velocity(), values);
     network().field("p.chord_weight").write(vortex_wing->chord_weights(), values);
 }
 
-/// Put the panels' forces at the state `x`, none in a calm, in the parameters that hold them.
-void Model::hold_forces(const double *x) {
-    run(plan->force_stages, x);
-    for (size_t edge = 0; edge < HELD_FORCES.size(); edge++)
-        network().field(HELD_FORCES[edge]).write(becalmed ? 0.0 * read(STRUT_FORCES[edge])
-                                                          : read(STRUT_FORCES[edge]),
-                                                 flight.values());
+/// Solve the circulation with the polars of the sections as they are bent, sampled about its
+/// angles of attack: those at the circulation as it was, or where there was none, once more about
+/// those found.
+void Model::solve_live(const WingFlow &flow) {
+    Eigen::Matrix3d axes = read("axes").reshaped(3, 3);
+    Vector3d origin = read("wing_pos");
+    live->bend({flow.le, flow.te, plan->system.wing->mesh->chord_weight},
+               axes.transpose() * (read("pos").colwise() - origin), flow.inflow,
+               read("panel_rho"));
+    auto sample = [&](const VectorXd &alpha) { return live->lift_about(alpha); };
+    bool from_rest = vortex_wing->circulation.isZero(0);
+    vortex_wing->solve(flow, sample);
+    if (from_rest) vortex_wing->solve(flow, sample);
+    for (const auto &[parameter, columns] : live->parameters(vortex_wing->angle_of_attack()))
+        network().field(parameter).write(columns, flight.values());
+}
+
+/// Put what the wing holds at the state `x`, nothing in a calm, in the parameters that hold it.
+void Model::hold(const double *x) {
+    run(plan->held_stages, x);
+    for (size_t k = 0; k < plan->held_fields.size(); k++) {
+        MatrixXd held = read(plan->held_fields[k]);
+        if (becalmed) held.setZero();
+        network().field(plan->holding_parameters[k]).write(held, flight.values());
+    }
+    if (plan->system.wing->aero_mode != AeroMode::LINEARIZED) return;
+    const Field &jacobian = network().field("p.aero_jacobian");
+    MatrixXd slopes = MatrixXd::Zero(1, jacobian.count);
+    if (!becalmed) slopes = coefficient_slopes().reshaped().transpose();
+    jacobian.write(slopes, flight.values());
+}
+
+/// The derivatives of the coefficients the wing holds to their inputs, (coefficients, inputs), the
+/// circulation following.
+MatrixXd Model::coefficient_slopes() {
+    const std::vector<std::string> causes = {"x.body_vel", "x.body_omega", "x.station_twist",
+                                             "p.station_twist"};
+    const std::vector<std::string> coefficients = {"solved_coefficients"};
+    MatrixXd by_cause = derivative(causes, coefficients);
+    if (vortex_wing)
+        by_cause += derivative({"p.induced_vel", "p.chord_weight"}, coefficients)
+                    * (vortex_wing->sensitivity() * derivative(causes, plan->section_fields));
+    const KiteSystem &system = plan->system;
+    int n_bodies = system.bodies.size(), n_stations = system.stations.size(), n_turning = 0;
+    int body = 3 * system.wing->body, twists = 6 * n_bodies;
+    int given_twists = twists + network().field("x.station_twist").count;
+
+    Eigen::Matrix3d axes = read("axes").reshaped(3, 3);
+    MatrixXd angles = read("aero_inputs");
+    double speed = read("wing_inflow_b").norm(), alpha = angles(0), beta = angles(1);
+    Eigen::Matrix<double, 3, 2> inflow_by_angles;
+    inflow_by_angles << -sin(alpha) * cos(beta), -cos(alpha) * sin(beta), //
+        0, cos(beta),                                                    //
+        cos(alpha) * cos(beta), -sin(alpha) * sin(beta);
+    MatrixXd slopes(by_cause.rows(), N_FLOW_INPUTS + n_stations);
+    slopes.leftCols(2) = -speed * by_cause.middleCols(body, 3) * axes * inflow_by_angles;
+    slopes.middleCols(2, 3) = by_cause.middleCols(3 * n_bodies + body, 3);
+    for (int k = 0; k < n_stations; k++)
+        slopes.col(N_FLOW_INPUTS + k) =
+            by_cause.col(system.stations[k].turns ? twists + n_turning++ : given_twists + k);
+    return slopes;
 }
 
 void Model::evaluate(const VectorXd &x, const VectorXd &p) {
+    if (live) vortex_wing->circulation.setZero();
     set(x, p);
     run(range(network().stages.size()), x.data());
 }
@@ -151,13 +227,13 @@ Linearization Model::response() {
         SparseMatrix found(n, from == parameters ? n : n_states());
         if (becalmed) return found;
         if (vortex_wing) {
-            MatrixXd solved = vortex_wing->sensitivity() * derivative(from, SECTION_FIELDS);
+            MatrixXd solved = vortex_wing->sensitivity() * derivative(from, plan->section_fields);
             found = parameter_rows(solved.sparseView(), first("p.induced_vel"), n);
         }
-        if (plan->holds_forces) {
-            SparseMatrix forces = derivative(from, STRUT_FORCES);
-            forces += derivative(parameters, STRUT_FORCES) * found;
-            found += parameter_rows(forces, first(HELD_FORCES[0]), n);
+        if (const std::vector<std::string> &fields = plan->held_fields; !fields.empty()) {
+            SparseMatrix held = derivative(from, fields);
+            held += derivative(parameters, fields) * found;
+            found += parameter_rows(held, first(plan->holding_parameters[0]), n);
         }
         return found;
     };
@@ -175,13 +251,14 @@ Linearization Model::linearize(const VectorXd &x, const VectorXd &p,
         return stacked(blocks);
     };
     Linearization linear{to_all(network().names_of("x.")), to_all(network().names_of("p."))};
-    if (!vortex_wing && !plan->holds_forces) return linear;
+    const std::vector<std::string> &holding = plan->holding_parameters;
+    if (!vortex_wing && holding.empty()) return linear;
     Linearization followed = response();
     linear.by_state += linear.by_parameters * followed.by_state;
     linear.by_parameters += SparseMatrix(linear.by_parameters * followed.by_parameters);
     // the parameters that follow lie at the end of them, the circulation's last
     int solved = network().field("p.induced_vel").offset - n_states();
-    int held = plan->holds_forces ? network().field(HELD_FORCES[0]).offset - n_states() : solved;
+    int held = holding.empty() ? solved : network().field(holding[0]).offset - n_states();
     linear.by_parameters.prune([&](int, int parameter, double) {
         return parameter < held || (parameter >= solved && !vortex_wing);
     });

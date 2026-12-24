@@ -8,12 +8,18 @@ namespace symawe {
 
 using namespace vsm;
 
-/// Fields that give the wing's flow to the Vortex-Step-Method, wing body frame.
-inline const std::vector<std::string> SECTION_FIELDS = {"le_b", "te_b", "inflow_b"};
-/// The panels' forces [N] at the edges of the wing's struts, wing body frame, and the parameters
-/// that hold them over a step with `AeroMode::DIRECT`.
-inline const std::vector<std::string> STRUT_FORCES = {"strut_force_le", "strut_force_te"};
-inline const std::vector<std::string> HELD_FORCES = {"p.held_force_le", "p.held_force_te"};
+/// Fields that give the flow of a wing of the `mesh` to the Vortex-Step-Method, wing body frame.
+std::vector<std::string> section_fields(const AeroMesh &mesh);
+/// What the wing of the `system` holds over a step in its body frame: each field, and the
+/// parameter that holds it. With `AeroMode::DIRECT` the panels' forces [N] at the edges of its
+/// struts; with `AeroMode::PRESSURE` the traction [N] of their surfaces on the ribs' points and
+/// its moment [N m] and arm [m]; with `AeroMode::LINEARIZED` the coefficients of the wing and its
+/// stations and what they are linear in, whose derivatives `p.aero_jacobian` holds.
+std::vector<std::pair<std::string, std::string>> held_fields(const KiteSystem &system);
+/// Coefficients of a linearized wing before those of its stations, lift, drag, side force and
+/// the moment about each axis, and their inputs before the stations' twists, the angle of attack,
+/// the side slip and the turn rate about each axis.
+constexpr int N_WING_COEFFICIENTS = 6, N_FLOW_INPUTS = 5;
 
 /// A network whose fields know the components their columns belong to.
 struct KiteNetwork : Network {

@@ -6,6 +6,7 @@
 /// panel's inflow. All vectors are in one frame, the caller's.
 #pragma once
 
+#include <functional>
 #include <memory>
 
 #include "compiled_network.hpp"
@@ -22,32 +23,47 @@ struct VortexSettings {
     double core_fraction = 0.05; ///< bound filament core radius over its length [-]
 };
 
-/// Polar tables of every panel, (panels, angles), on angles of attack [rad]; flat beyond them.
-struct Polars {
+/// Lift coefficient of every panel, (panels, angles), on angles of attack [rad]; level beyond
+/// them. With `deflections` [rad] of the trailing edge the table holds all angles for each of
+/// these in turn, and goes on linearly beyond them. Without angles every solve samples its own.
+struct LiftTable {
     std::vector<double> alpha_grid;
-    MatrixXd cl, cd, cm;
+    MatrixXd cl;
+    std::vector<double> deflections = {};
+
+    bool is_sampled() const { return alpha_grid.empty(); }
 };
 
-/// Section edges (3, panels + 1) [m] and the inflow of each panel (3, panels) [m/s].
+/// Lift coefficients of every panel at angles of attack of its own [rad], ascending, (samples,
+/// panels); level beyond them.
+struct SampledLift {
+    MatrixXd alpha, cl;
+};
+/// The lift about the angle of attack [rad] of every panel.
+using LiftSampler = std::function<SampledLift(const VectorXd &)>;
+
+/// Section edges (3, panels + 1) [m], the inflow of each panel (3, panels) [m/s] and, where the
+/// lift is over one, its deflection [rad].
 struct WingFlow {
     Matrix3Xd le, te, inflow;
+    VectorXd deflection = {};
 };
 
 /// The wing's equations laid out for the driver; one plan serves any number of solvers.
 class VortexPlan {
 public:
-    VortexPlan(Polars polars, VortexSettings settings);
+    VortexPlan(LiftTable lift, VortexSettings settings);
 
-    int n_panels() const { return polars.cl.rows(); }
+    int n_panels() const { return lift.cl.rows(); }
 
-    const Polars polars;
+    const LiftTable lift;
     const VortexSettings settings;
     const Network network;
     const CompiledNetwork compiled;
     const Indices geometry; ///< the stages the circulation does not enter
     const Indices response; ///< the stages it does
     /// of the induced velocity, the chord weights and the circulation's balance to the
-    /// section edges, the inflow and the circulation
+    /// section edges, the inflow, the deflection and the circulation
     const Derivative derivative;
 };
 
@@ -56,14 +72,17 @@ class VortexWing {
 public:
     explicit VortexWing(std::shared_ptr<const VortexPlan> plan);
 
-    /// Find the circulation in `flow`; throws where the iterations run out.
-    void solve(const WingFlow &flow);
+    /// Find the circulation in `flow`; throws where the iterations run out. Where the plan has no
+    /// table, `sample` gives the lift about the angles of attack at the circulation as it was.
+    void solve(const WingFlow &flow, const LiftSampler &sample = {});
     /// The derivative of the `induced_velocity` and, below it, the `chord_weights` last solved
-    /// to the section edges and the inflow, each column by column.
+    /// to the section edges, the inflow and any deflection, each column by column.
     MatrixXd sensitivity();
 
     /// The velocity [m/s] the wake induces at each panel's control point, (3, panels).
     MatrixXd induced_velocity() const { return read("solved.induced_vel"); }
+    /// The angle of attack [rad] of each panel in the wake.
+    VectorXd angle_of_attack() const { return read("alpha").transpose(); }
     /// Share of each panel's first section in its chord line.
     MatrixXd chord_weights() const { return read("solved.chord_weight"); }
 
@@ -72,6 +91,8 @@ public:
 
 private:
     MatrixXd read(const std::string &field) const;
+    /// The lift of every panel at its deflection, (panels, angles).
+    MatrixXd lift_at(const VectorXd &deflection) const;
 
     Numbers values, pool;
 };

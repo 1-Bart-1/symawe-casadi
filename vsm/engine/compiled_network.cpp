@@ -71,35 +71,63 @@ std::vector<int> numbering(const Network &network, const std::vector<std::string
 
 } // namespace
 
-LineTable::LineTable(const Tables &tables)
-    : count(tables.values.at(0).rows()), size(2 * tables.values.size()),
-      n_cells(tables.grid.size() - 1), grid(tables.grid) {
+Cells::Cells(const std::vector<double> &grid) : grid(grid) {
     double finest = grid[1] - grid[0];
-    for (int cell = 0; cell < n_cells; cell++)
+    for (int cell = 0; cell < count(); cell++)
         finest = std::min(finest, grid[cell + 1] - grid[cell]);
     buckets_per_unit = 1 / finest;
     int n_buckets = std::ceil((grid.back() - grid[0]) * buckets_per_unit);
     for (int bucket = 0; bucket < n_buckets; bucket++) {
         double at = grid[0] + bucket / buckets_per_unit;
         int cell = std::ranges::upper_bound(grid, at) - grid.begin() - 1;
-        buckets.push_back(std::clamp(cell, 0, n_cells - 1));
+        buckets.push_back(std::clamp(cell, 0, count() - 1));
     }
-    for (int column = 0; column < count; column++)
-        for (int cell = 0; cell < n_cells; cell++)
-            for (const MatrixXd &values : tables.values) {
-                double slope = (values(column, cell + 1) - values(column, cell))
-                               / (grid[cell + 1] - grid[cell]);
-                lines.push_back(values(column, cell) - slope * grid[cell]);
-                lines.push_back(slope);
-            }
 }
 
-const double *LineTable::lines_at(int column, double at) const {
+int Cells::holding(double at) const {
     double bucket = (at - grid[0]) * buckets_per_unit;
     int last = buckets.size() - 1;
     int cell = buckets[bucket > 0 ? bucket < last ? static_cast<int>(bucket) : last : 0];
-    while (cell < n_cells - 1 && at >= grid[cell + 1]) cell++;
-    return lines.data() + (long(column) * n_cells + cell) * size;
+    while (cell < count() - 1 && at >= grid[cell + 1]) cell++;
+    return cell;
+}
+
+CellTable::CellTable(const Tables &tables)
+    : count(tables.values.at(0).rows()),
+      size((tables.second_grid.empty() ? 2 : 4) * tables.values.size()) {
+    const std::vector<double> &grid = tables.grid, &second = tables.second_grid;
+    cells.emplace_back(grid);
+    if (!second.empty()) cells.emplace_back(second);
+    // the line of a table in a cell of the grid, at one value of the second
+    auto line = [&](const MatrixXd &values, int column, int cell, int row) {
+        int at = row * grid.size() + cell;
+        double rise = values(column, at + 1) - values(column, at);
+        double slope = rise / (grid[cell + 1] - grid[cell]);
+        return Eigen::Vector2d(values(column, at) - slope * grid[cell], slope);
+    };
+    auto append = [&](const Eigen::Vector2d &pair) {
+        numbers.insert(numbers.end(), pair.begin(), pair.end());
+    };
+    for (int column = 0; column < count; column++)
+        for (int row = 0; row < (second.empty() ? 1 : cells[1].count()); row++)
+            for (int cell = 0; cell < cells[0].count(); cell++)
+                for (const MatrixXd &values : tables.values) {
+                    Eigen::Vector2d here = line(values, column, cell, row);
+                    if (second.empty()) {
+                        append(here);
+                        continue;
+                    }
+                    Eigen::Vector2d slope = (line(values, column, cell, row + 1) - here)
+                                            / (second[row + 1] - second[row]);
+                    append(here - slope * second[row]);
+                    append(slope);
+                }
+}
+
+const double *CellTable::numbers_at(int column, const double *at) const {
+    long cell = column;
+    if (cells.size() > 1) cell = cell * cells[1].count() + cells[1].holding(at[1]);
+    return numbers.data() + (cell * cells[0].count() + cells[0].holding(at[0])) * size;
 }
 
 CompiledNetwork::CompiledNetwork(const Network &network, int n_given) : n_given(n_given) {
@@ -168,10 +196,11 @@ CompiledNetwork::CombineStage CompiledNetwork::lay_out(const Network &network,
 
 CompiledNetwork::LookupStage CompiledNetwork::lay_out(const Network &network,
                                                       const Lookup &stage) {
-    LookupStage laid_out{{}, {}, LineTable(stage.tables)};
-    const Field &from = network.fields[stage.source], &to = network.fields[stage.target];
+    LookupStage laid_out{int(stage.sources.size()), {}, {}, CellTable(stage.tables)};
+    const Field &to = network.fields[stage.target];
     for (int j = 0; j < to.count; j++) {
-        laid_out.sources.push_back(from.at(0, j));
+        for (int source : stage.sources)
+            laid_out.sources.push_back(network.fields[source].at(0, j));
         for (int i = 0; i < to.size; i++) laid_out.targets.push_back(to.at(i, j));
     }
     return laid_out;
@@ -223,10 +252,13 @@ void CompiledNetwork::run(const CombineStage &stage, double *values) {
 }
 
 void CompiledNetwork::run(const LookupStage &stage, double *values) {
-    const int *to = stage.targets.data();
+    const int *to = stage.targets.data(), *from = stage.sources.data();
     for (int column = 0; column < stage.table.count; column++) {
-        const double *lines = stage.table.lines_at(column, values[stage.sources[column]]);
-        for (int k = 0; k < stage.table.size; k++) values[*to++] += lines[k];
+        double at[2];
+        for (int variable = 0; variable < stage.n_variables; variable++)
+            at[variable] = values[*from++];
+        const double *numbers = stage.table.numbers_at(column, at);
+        for (int k = 0; k < stage.table.size; k++) values[*to++] += numbers[k];
     }
 }
 

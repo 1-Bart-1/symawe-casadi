@@ -207,6 +207,13 @@ const Define section_moment{{
         return {{"moment", section_of(q).moment(q["anchor"], load_b, q["moment_frac"])}};
     }}};
 
+/// The moment on a section of a force on one of its points in the body frame.
+const Define section_air_moment{{
+    "section_air_moment", {{"force_b", 3}, {"angle"}, {"moment_frac"}}, with_anchor(SECTION),
+    [](const Symbols &q) -> std::vector<Output> {
+        return {{"moment", section_of(q).moment(q["anchor"], q["force_b"], q["moment_frac"])}};
+    }}};
+
 const Define section_twist{{
     "section_twist",
     {{"angle"}, {"turn_rate"}, {"moment"}, {"carried_mass"}, {"mass"}, {"damping"},

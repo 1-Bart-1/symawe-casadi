@@ -105,6 +105,11 @@ int symawe_remove_wing(symawe_system *system) {
     return succeeds([&] { remove_wing(system->system); });
 }
 
+int symawe_use_live_polars(symawe_system *system, const char *directory,
+                           const char *model_size) {
+    return succeeds([&] { use_live_polars(system->system, directory, model_size); });
+}
+
 int symawe_place(symawe_system *system, const char *transforms) {
     return succeeds([&] { place(system->system, read_transforms(transforms, system->system)); });
 }

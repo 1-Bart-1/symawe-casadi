@@ -9,13 +9,14 @@ module SymAWECasADi
 using SparseArrays
 
 export System, read_system, read_project, project_file, write_system, component_names,
-    split_lines!, split_tubes!, remove_wing!, place!
+    split_lines!, split_tubes!, remove_wing!, use_live_polars!, place!
 export Model, VortexSettings, fields, free_points, state, parameters, part, column_names
 export evaluate, rate, linearize, find_trim, find_equilibrium, find_steady_state,
     Equilibrium, reposition, start!, step!, fly!, set_timed!, statistics
 export check_run, simulate!, save_state, load_state
 
-const library = joinpath(dirname(@__DIR__), "deps", "usr", "lib", "libsymawe_casadi.so")
+const installed = joinpath(dirname(@__DIR__), "deps", "usr")
+const library = joinpath(installed, "lib", "libsymawe_casadi.so")
 
 last_error() = unsafe_string(@ccall library.symawe_last_error()::Cstring)
 
@@ -158,6 +159,20 @@ Take the wing's frame and aerodynamics off, leaving its points and lines.
 """
 function remove_wing!(system::System)
     checked(@ccall library.symawe_remove_wing(system::Ptr{Cvoid})::Cint)
+    return system
+end
+
+"""
+    use_live_polars!(system; model_size="xlarge")
+
+Fly the wing, one of `aero_mode` pressure, by polars and pressures that NeuralFoil's network
+of `model_size`, "xxsmall" to "xxxlarge", gives as its ribs bend, in place of the mesh's
+tables.
+"""
+function use_live_polars!(system::System; model_size="xlarge")
+    directory = joinpath(installed, "share", "symawe_casadi", "neuralfoil")
+    checked(@ccall library.symawe_use_live_polars(system::Ptr{Cvoid}, directory::Cstring,
+                                                  model_size::Cstring)::Cint)
     return system
 end
 

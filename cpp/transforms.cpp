@@ -104,12 +104,7 @@ private:
 
     Vector3d nose() const {
         if (transform.body >= 0) return pose.body_quat[transform.body] * Vector3d::UnitX();
-        const Wing &wing = *system.wing;
-        std::vector<MatrixXd> references;
-        for (const WeightedPoints *group :
-             {&wing.z_from, &wing.z_to, &wing.y_from, &wing.y_to})
-            references.push_back(mean(*group, pose.pos));
-        return evaluate(kernel_placed_wing, references).topRows<3>();
+        return fitted_axes(*system.wing, pose.pos).col(0);
     }
 
     Pose &pose;
@@ -211,6 +206,13 @@ private:
 };
 
 } // namespace
+
+Eigen::Matrix3d fitted_axes(const Wing &wing, const std::vector<Vector3d> &pos) {
+    std::vector<MatrixXd> references;
+    for (const WeightedPoints *group : {&wing.z_from, &wing.z_to, &wing.y_from, &wing.y_to})
+        references.push_back(mean(*group, pos));
+    return evaluate(kernel_placed_wing, references).reshaped(3, 3);
+}
 
 Pose::Pose(const KiteSystem &system)
     : pos(column(system.points, &Point::pos)), vel(pos.size(), Vector3d::Zero()),

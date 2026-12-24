@@ -124,7 +124,8 @@ struct Parameters<Wing> {
         {"wind_disturbance", &Wing::wind_disturbance},
         {"wagner_gains", &Wing::wagner_gains},
         {"wagner_rates", &Wing::wagner_rates},
-        {"drag_corr", &Wing::drag_corr}};
+        {"drag_corr", &Wing::drag_corr},
+        {"drag_frac", &Wing::drag_frac}};
 };
 
 template <>
@@ -137,6 +138,12 @@ struct Parameters<Station> {
         {"stiffness", &Station::stiffness},
         {"mass", &Station::mass},
         {"area", &Station::area}};
+};
+
+template <>
+struct Parameters<Flap> {
+    static constexpr const char *PREFIX = "flap_";
+    static inline const std::vector<Held<Flap>> LIST = {{"rest_angle", &Flap::rest_angle}};
 };
 
 /// The member `held` of every one of `list`, a column each.
@@ -184,6 +191,7 @@ void for_each_parameter(const KiteSystem &system, With with) {
     of_kind(system.bodies, names_of(system.bodies));
     of_kind(system.tubes, names_of(system.tubes));
     of_kind(system.stations, names_of(system.stations));
+    of_kind(system.flaps, names_of(system.flaps));
     std::vector<Wing> wings;
     if (system.wing) wings.push_back(*system.wing);
     of_kind(wings, names_of(wings));

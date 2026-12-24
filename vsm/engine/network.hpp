@@ -100,10 +100,12 @@ struct Entry {
 using Combination = std::vector<Entry>;
 
 /// Tables over one variable, linear between the values of `grid` and beyond its ends:
-/// `values[k]` holds table k of every column, (columns, grid values).
+/// `values[k]` holds table k of every column, (columns, grid values). With a `second_grid` they
+/// are over two variables, and hold the values of the whole `grid` for each of its own in turn.
 struct Tables {
     std::vector<double> grid;
     std::vector<MatrixXd> values;
+    std::vector<double> second_grid = {};
 };
 
 /// A kernel over `count` instances.
@@ -121,10 +123,12 @@ struct Combine {
 };
 
 /// Each column of `target` += the intercept and slope, table by table, of the lines its
-/// tables follow at its number in `source`. What reads the lines evaluates them, so between
-/// grid values they are constant.
+/// tables follow at its number in the first of `sources`. What reads the lines evaluates them,
+/// so between grid values they are constant. Tables over two variables, u and v, give four
+/// numbers each, those of 1, u, v and u v.
 struct Lookup {
-    int target, source; ///< fields
+    int target;      ///< field
+    Indices sources; ///< fields, one per variable
     Tables tables;
 };
 
@@ -154,7 +158,8 @@ public:
     void copy(const std::string &target, const Indices &columns, const std::string &source,
               double weight = 1);
 
-    void look_up(const std::string &target, const std::string &source, Tables tables);
+    void look_up(const std::string &target, const std::vector<std::string> &sources,
+                 Tables tables);
 
     const Field &field(const std::string &name) const { return fields[index_of(name)]; }
     int index_of(const std::string &name) const;

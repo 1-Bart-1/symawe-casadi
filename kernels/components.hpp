@@ -319,6 +319,12 @@ struct WagnerLag {
     SX deficiency() const { return dot(gains, approach); }
 };
 
+/// Signed angle [rad] from `ahead` to `behind` about the unit `axis`.
+inline SX hinge_angle(const SX &ahead, const SX &behind, const SX &axis) {
+    return atan2(dot(axis, cross(ahead, behind)),
+                 dot(ahead, behind) - dot(ahead, axis) * dot(behind, axis));
+}
+
 /// Force [N] on a flat plate of an `area` [m^2] in the apparent wind `inflow`, on the axes
 /// `chordwise` and `spanwise`: lift by the wind across its span, drag by all of it.
 inline SX plate_force(const SX &chordwise, const SX &spanwise, const SX &inflow, const SX &rho,
