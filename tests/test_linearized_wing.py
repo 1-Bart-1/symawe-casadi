@@ -13,8 +13,9 @@ AREA = CHORD * (RIBS[0] - RIBS[-1])
 
 
 def rigid_model(mode="linearized", vortex=CIRCULATION, wind=WIND_B,
-                types=("DYNAMIC", "STATIC", "DYNAMIC")):
-    """A `ribbed_wing` that is a body, its ribs stations."""
+                types=("DYNAMIC", "STATIC", "DYNAMIC"), **wing):
+    """A `ribbed_wing` that is a body, its ribs stations, with what else its row says of the
+    `wing`."""
     stations = [dict(name=f"rib{k}", wing="wing", type=type, moment_frac=0.3, stiffness=40.0,
                      points=[f"rib{k}_0", f"rib{k}_1", f"rib{k}_te"])
                 for k, type in enumerate(types)]
@@ -23,7 +24,7 @@ def rigid_model(mode="linearized", vortex=CIRCULATION, wind=WIND_B,
                 extra_inertia_KA=np.diag([4.0, 2.0, 5.0]).tolist())
     return Model(ribbed_wing(TURNED, ribbed_mesh(), wind=wind, stations=stations, bodies=[kite],
                              conditions=dict(aero_mode=mode), chord=CHORD, body="kite",
-                             dynamics_type="RIGID_DYNAMICS"), vortex)
+                             dynamics_type="RIGID_DYNAMICS", **wing), vortex)
 
 
 def moving_state(model, vel_b=(0, 0, 0), omega=(0.1, -0.2, 0.15), twist=(0.05, -0.03)):
@@ -122,6 +123,21 @@ def test_the_drag_of_a_rigid_wing_is_scaled(mode, motion):
     plain, half = (model.evaluate(x, model.parameters(wing_drag_frac=frac),
                                   "aero_force_b")["aero_force_b"][0] for frac in (1.0, 0.5))
     np.testing.assert_allclose(half, plain - 0.5 * plain @ drag * drag, rtol=1e-9)
+
+
+def test_the_drag_share_of_a_wing_that_holds_its_forces_moves_it_alike_about_any_origin():
+    """A share of each strut's drag is left where it acts, so that the moment is that of the
+    forces left; SymbolicAWEModels.jl scales the drag of the whole and leaves its moment."""
+    moved = []
+    for origin in ("rib1_0", "rib1_te", "mast"):
+        model = rigid_model("direct", types=3 * ["STATIC"], origin_idx=origin)
+        x = model.state()
+        moved.append([model.evaluate(x, model.parameters(wing_drag_frac=frac), "acc")["acc"]
+                      for frac in (1.0, 0.5)])
+    for whole, half in moved[1:]:
+        np.testing.assert_allclose(whole, moved[0][0], rtol=1e-9, atol=1e-9)
+        np.testing.assert_allclose(half, moved[0][1], rtol=1e-9, atol=1e-9)
+    assert np.abs(moved[0][1] - moved[0][0]).max() > 0.1
 
 
 def test_a_calm_leaves_no_coefficients():
