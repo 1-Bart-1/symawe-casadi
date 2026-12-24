@@ -4,6 +4,7 @@ version = "0.1.0"
 
 [deps]
 CommonSolve = "38540f10-b2f7-11e9-35d8-d573e4eb0ff2"
+LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
 symawe_casadi_jll = "269049a7-8987-570d-8181-edac574e0bf0"
 
@@ -11,25 +12,32 @@ symawe_casadi_jll = "269049a7-8987-570d-8181-edac574e0bf0"
 symawe_casadi_jll = {path = "jll/symawe_casadi_jll"}
 
 [weakdeps]
+MakieControlPlots = "6d616b69-6563-4f6e-8472-6f6c706c6f74"
 SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
 
 [extensions]
+SymAWECasADiMakieExt = "MakieControlPlots"
 SymAWECasADiSciMLBaseExt = "SciMLBase"
 
 [compat]
+CairoMakie = "0.14, 0.15"
 CommonSolve = "0.2"
 JSON = "0.21, 1"
+LinearAlgebra = "1"
+MakieControlPlots = "0.1.28"
 OrdinaryDiffEqRosenbrock = "1, 2"
-SciMLBase = "2, 3"
+SciMLBase = "3.49"
 SparseArrays = "1"
 Test = "1"
 julia = "1.10"
 symawe_casadi_jll = "0.1.0"
 
 [extras]
+CairoMakie = "13f3f980-e62b-5c42-98c6-ff1f3baf88f0"
 JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
+MakieControlPlots = "6d616b69-6563-4f6e-8472-6f6c706c6f74"
 OrdinaryDiffEqRosenbrock = "43230ef6-c299-4910-a778-202eb28ce4ce"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [targets]
-test = ["JSON", "OrdinaryDiffEqRosenbrock", "Test"]
+test = ["CairoMakie", "JSON", "MakieControlPlots", "OrdinaryDiffEqRosenbrock", "Test"]

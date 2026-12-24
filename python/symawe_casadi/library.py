@@ -130,6 +130,7 @@ def load():
         "place": (c_int, handle, c_char_p),
         "count": (c_int, handle, c_char_p),
         "name": (c_char_p, handle, c_char_p, c_int),
+        "ends": (c_int, handle, c_char_p, c_int, ints),
         "n_properties": (c_int, c_char_p),
         "property_name": (c_void_p, c_char_p, c_int),
         "find_property": (c_int, handle, c_char_p, c_int, c_char_p, POINTER(Property)),

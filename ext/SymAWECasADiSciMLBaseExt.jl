@@ -35,11 +35,11 @@ function refreshing(interval)
         append!(empty!(times), first+interval:interval:last)
         foreach(time -> add_tstop!(integrator, time), times)
         refresh!(integrator.p, x)
-        u_modified!(integrator, true)
+        derivative_discontinuity!(integrator, true)
     end
     function again!(integrator)
         refresh!(integrator.p, integrator.u)
-        u_modified!(integrator, true)
+        derivative_discontinuity!(integrator, true)
     end
     is_due(x, t, integrator) = insorted(t, times)
     return DiscreteCallback(is_due, again!; initialize=start!, save_positions=(false, false))

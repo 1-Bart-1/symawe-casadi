@@ -1,4 +1,4 @@
-using JSON, OrdinaryDiffEqRosenbrock, SparseArrays, SymAWECasADi, Test
+using JSON, LinearAlgebra, OrdinaryDiffEqRosenbrock, SparseArrays, SymAWECasADi, Test
 
 const V3 = joinpath(@__DIR__, "..", "tests", "data", "v3")
 unzipped(name) = read(`gzip -dc $(joinpath(V3, name))`, String)
@@ -406,6 +406,23 @@ const HANGING_LINE = """
             @test found["te_b"] ≈ given["te_b"] atol = 1e-9
         end
     end
+
+    @testset "a segment joins the points at its ends" begin
+        model = Model(v3_system())
+        found = evaluate(model, nothing, nothing, "pos", "length")
+        distances = [norm(found["pos"][:, from] - found["pos"][:, to])
+                     for (from, to) in eachcol(ends(model.system, "segments"))]
+        @test distances ≈ vec(found["length"])
+        @test_throws "only segments and tubes have ends" ends(model.system, "points")
+    end
+
+    @testset "the package loads without a plotting library" begin
+        @test isnothing(Base.get_extension(SymAWECasADi, :SymAWECasADiMakieExt))
+        @test !any(package -> endswith(package.name, "Makie"), keys(Base.loaded_modules))
+        @test isempty(methods(plot_geometry))
+    end
+
+    include("plots.jl")
 
     if VERSION >= v"1.11"
         @testset "every export is documented" begin

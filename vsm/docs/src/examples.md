@@ -20,6 +20,7 @@ CurrentModule = VortexStepMethod
 | `linearize_check.jl` | [`linearize`](@ref) against sweeps of its inputs |
 | `readme_figure.jl` | The figure of the V3 kite below |
 | `bench.jl` | Run times |
+| `bench_solve.jl` | Times of `solve!` to set against another version, such as 6.3.1 |
 
 ![TU Delft V3 kite: geometry, distributions along the span and polars](TU_Delft_V3_Kite.png)
 

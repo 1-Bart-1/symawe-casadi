@@ -250,10 +250,10 @@ VSM_API int vsm_leg_forces(int n, vsm_directions directions, const double *leg,
                            const double *inflow, const double *induced, const double *circulation,
                            const double *rho, double *force);
 
-/* Induced `drag` (1) [N] of all the panels in the uniform inflow `inflow` (3) from their wakes far
- * behind. */
-VSM_API int vsm_trefftz_drag(int n, vsm_directions directions, const struct vsm_panels *panels,
-                             const double *inflow, const double *circulation, const double *rho,
+/* Induced `drag` (1) [N] of all the panels, with the trailing edge points `te_1` and `te_2` (3, n),
+ * in the uniform inflow `inflow` (3) from their wakes far behind. */
+VSM_API int vsm_trefftz_drag(int n, vsm_directions directions, const double *te_1,
+                             const double *te_2, const double *inflow, const double *circulation, const double *rho,
                              double *drag);
 
 /* Force (3, n) [N] on `n` cables in the inflow (3, n); friction runs from `end_1` to `end_2`. */

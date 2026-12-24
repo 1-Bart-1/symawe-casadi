@@ -208,6 +208,19 @@ const char *symawe_name(const symawe_system *system, const char *kind, int index
     }, nullptr);
 }
 
+int symawe_ends(const symawe_system *system, const char *kind, int index, int *ends) {
+    return succeeds([&] {
+        const KiteSystem &joined = system->system();
+        require_component(joined, kind, index);
+        if (kind == std::string("segments"))
+            ends[0] = joined.segments[index].src, ends[1] = joined.segments[index].dst;
+        else if (kind == std::string("tubes"))
+            ends[0] = joined.tubes[index].body_a, ends[1] = joined.tubes[index].body_b;
+        else
+            throw std::invalid_argument("only segments and tubes have ends");
+    });
+}
+
 int symawe_n_properties(const char *kind) {
     return guarded([&] { return int(property_names(kind).size()); }, -1);
 }
