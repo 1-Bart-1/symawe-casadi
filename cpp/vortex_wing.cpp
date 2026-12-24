@@ -260,7 +260,6 @@ void VortexWing::solve(const WingFlow &flow) {
         }
         if (!std::isfinite(total))
             throw std::runtime_error("the circulation is not finite in this flow");
-        n_iterations++;
     }
     circulation = Eigen::Map<VectorXd>(gamma.data(), n);
     net.field("circulation").write(circulation.transpose(), values.data());

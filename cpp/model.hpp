@@ -56,8 +56,6 @@ public:
     const VectorXd &step(const VectorXd &p, double duration);
 
     const Integrator &integrator() const { return flight; }
-    /// Fixed-point iterations of the circulation, since the model was made.
-    long circulation_iterations() const { return vortex_wing ? vortex_wing->n_iterations : 0; }
     /// Whether flights add up the CPU seconds of their parts.
     void set_timed(bool timed) { flight.timed = timed; }
 

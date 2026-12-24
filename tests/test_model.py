@@ -93,6 +93,8 @@ def test_state_and_parameters_take_their_parts_by_name(line):
     assert model.part(np.stack([x, x]), "x.vel").shape == (2, 10, 3)
     with pytest.raises(KeyError):
         model.part(x, "tension")
+    with pytest.raises(ValueError):
+        model.state(vel=np.zeros((3, 10)))
     assert np.all(model.part(model.state(vel=2.0), "x.vel") == 2.0)
 
 

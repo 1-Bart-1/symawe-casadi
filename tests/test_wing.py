@@ -61,3 +61,17 @@ def test_a_circulation_that_does_not_converge_is_an_error(reference):
     hurried = wing_of(reference, max_iterations=3)
     with pytest.raises(LibraryError, match="did not converge in 3 iterations"):
         hurried.solve(reference["le"].T, reference["te"].T, np.ones((hurried.n_panels, 3)))
+
+
+def test_results_of_a_wing_that_is_not_solved_are_refused(reference):
+    wing = wing_of(reference, max_iterations=3)
+
+    def assert_refused():
+        for result in (wing.sensitivity, lambda: wing.coefficients(1.225, (0, 0, 0), 1.0)):
+            with pytest.raises(LibraryError, match="not been solved"):
+                result()
+
+    assert_refused()
+    with pytest.raises(LibraryError, match="did not converge"):
+        wing.solve(reference["le"].T, reference["te"].T, np.ones((wing.n_panels, 3)))
+    assert_refused()

@@ -80,7 +80,7 @@ class Model:
     def with_parts(self, vector, prefix, parts):
         for name, value in parts.items():
             part = self.part(vector, prefix + name)
-            part[:] = np.reshape(value, part.shape) if np.ndim(value) else value
+            part[:] = np.reshape(value, part.shape) if np.ndim(value) == 1 else value
         return vector
 
     def evaluate(self, x, p, *fields):

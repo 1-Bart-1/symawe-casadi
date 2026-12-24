@@ -44,8 +44,8 @@ class System:
         library.symawe_split_lines(self.handle, n_parts)
 
     def split_tubes(self, n_parts):
-        """Split every tube into `n_parts` elements of equal length, the mass and inertia of
-        its end bodies shared out over them."""
+        """Split every tube into `n_parts` elements of equal length, joined by new bodies
+        that each have 1/n_parts of the mean mass of the tube's end bodies."""
         library.symawe_split_tubes(self.handle, n_parts)
 
     def remove_wing(self):

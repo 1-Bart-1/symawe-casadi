@@ -252,7 +252,7 @@ private:
         for (int k : wing_points) system.points[k].extra_mass = share;
     }
 
-    /// Winches, each reeling its first tether, with the settings' drum and drive.
+    /// Winches, each reeling one tether, with the settings' drum and drive.
     void read_winches() {
         Table winches = table("winches");
         Index tether_index = table("tethers").index();
@@ -267,7 +267,7 @@ private:
                 dynamics.refuse("asks for the winch model " + dynamics["model"].text()
                                 + "; only TorqueWinch is here");
             std::vector<Value> tethers = at("tethers").items();
-            if (tethers.empty()) at("tethers").refuse("names no tether");
+            if (tethers.size() != 1) at("tethers").refuse("must name one tether");
             system.winches.push_back(
                 {.name = at("name").text(),
                  .tether = find(tether_index, tethers[0]),

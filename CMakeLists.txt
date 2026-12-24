@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(symawe_casadi VERSION 0.1.0 LANGUAGES C CXX)
+project(symawe_casadi LANGUAGES C CXX)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release)

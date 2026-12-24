@@ -11,12 +11,15 @@ v3_system() = System(document("v3_structure.yml"), document("v3_settings.yml");
 logged(flight, key) =
     reduce(hcat, reduce(vcat, entry[key]; init=Float64[]) for entry in flight)
 
+"""What the `flight` logged at one `step`, as a vector."""
+logged(flight, key, step) = vec(logged(flight[step:step], key))
+
 """The state the `flight` logged at a `step`."""
 function logged_state(model, flight, step)
-    of_point(key) = reshape(logged(flight[step:step], key), 3, :)[:, free_points(model)]
+    of_point(key) = reshape(logged(flight, key, step), 3, :)[:, free_points(model)]
     lines = (:pulley_len, :pulley_vel, :tether_len, :winch_vel)
     return state(model; pos=of_point("pos"), vel=of_point("vel"),
-                 (key => logged(flight[step:step], string(key)) for key in lines)...)
+                 (key => logged(flight, string(key), step) for key in lines)...)
 end
 
 @testset "SymAWECasADi" begin
@@ -27,13 +30,13 @@ end
         first, last = 61, 101
         steps = first:last-1
         p = reduce(hcat, parameters(model;
-                                    rest_length=logged(flight[k+1:k+1], "rest_length"),
-                                    induced_vel=logged(flight[k:k], "induced_vel"),
-                                    chord_weight=logged(flight[k:k], "chord_weight"))
+                                    rest_length=logged(flight, "rest_length", k + 1),
+                                    induced_vel=logged(flight, "induced_vel", k),
+                                    chord_weight=logged(flight, "chord_weight", k))
                    for k in steps)
         start!(model, logged_state(model, flight, first))
         states = fly!(model, p, 0.05)
-        expected = reshape(logged(flight[last:last], "pos"), 3, :)[:, free_points(model)]
+        expected = reshape(logged(flight, "pos", last), 3, :)[:, free_points(model)]
         @test part(model, states[:, end], "x.pos") ≈ expected atol = 1e-3
         @test statistics(model).steps >= length(steps)
         @test all(==(-50.0), part(model, parameters(model; torque=-50.0), "p.torque"))
@@ -43,7 +46,7 @@ end
         settings = VortexSettings(relaxation=0.01, rtol=1e-10, max_iterations=20000)
         model = Model(v3_system(); vortex=settings)
         x = logged_state(model, flight, 251)
-        p = parameters(model; rest_length=logged(flight[251:251], "rest_length"))
+        p = parameters(model; rest_length=logged(flight, "rest_length", 251))
         by_state, by_parameters = linearize(model, x, p)
         @test size(by_state) == (length(x), length(x))
         dp = zero(p)
@@ -88,6 +91,7 @@ end
         @test only(out["tension"]) > 5 * 9.8
         @test_throws ErrorException evaluate(model, x, parameters(model), "nothing")
         @test_throws DimensionMismatch rate(model, x[1:2], parameters(model))
+        @test_throws DimensionMismatch state(model; vel=zeros(1, 3))
     end
 
     @testset "a flat wing alone" begin
@@ -99,7 +103,11 @@ end
         span = range(5, -5, n + 1)
         le = reduce(hcat, [0.0, y, 0.0] for y in span)
         te = le .+ [1.0, 0, 0]
-        solve!(wing, le, te, repeat([10.0, 0, 1.0], 1, n))
+        inflow = repeat([10.0, 0, 1.0], 1, n)
+        @test_throws ErrorException sensitivity(wing)
+        @test_throws DimensionMismatch solve!(wing, le', te', inflow')
+        @test_throws DimensionMismatch Wing(alpha, polar(cl), polar(cd)', polar(cm))
+        solve!(wing, le, te, inflow)
         found = coefficients(wing, 1.225, (0.25, 0, 0), 10.0)
         @test 0.7 * 2π / (1 + 2 / 10) < found.cl / 0.1 < 2π
         @test abs(found.cs) < 1e-10

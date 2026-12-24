@@ -8,8 +8,6 @@ namespace symawe {
 
 /// Fields that give the wing's flow to the Vortex-Step-Method, wing body frame.
 inline const std::vector<std::string> SECTION_FIELDS = {"le_b", "te_b", "inflow_b"};
-/// Parameters that take its solution.
-inline const std::vector<std::string> CIRCULATION_FIELDS = {"p.induced_vel", "p.chord_weight"};
 
 /// The equations of motion of a kite system as a network: the fields `x.*` of the state, `p.*`
 /// of the parameters and `d.*` of the state's rates, and what lies between them.

@@ -73,7 +73,7 @@ private:
     std::vector<std::vector<ryml::ConstNodeRef>> rows;
 };
 
-/// The entry `name` of `index`; `of` says in the error what it was looked up for.
+/// The entry of `index` that `name` names; throws where there is none.
 int find(const std::map<std::string, int> &index, const Value &name);
 
 } // namespace symawe

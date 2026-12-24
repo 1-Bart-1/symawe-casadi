@@ -51,12 +51,6 @@ void add_stages(int n, double *__restrict out, const double *__restrict base, do
     }
 }
 
-std::vector<std::string> names_of(const std::vector<const Field *> &fields) {
-    std::vector<std::string> names;
-    for (const Field *field : fields) names.push_back(field->name);
-    return names;
-}
-
 /// Whether `fields` lie one after the other, in columns, from `start`.
 bool in_one_run(const std::vector<const Field *> &fields, int start) {
     for (const Field *field : fields) {
@@ -102,8 +96,8 @@ SteppingPlan::SteppingPlan(const Network &network) : SteppingPlan(network, Shape
 SteppingPlan::SteppingPlan(const Network &network, const Shape &shape)
     : n_states(extent_of(shape.states)), n_parameters(extent_of(shape.parameters)),
       rate_offset(shape.rates[0]->offset), network(network, n_states + n_parameters),
-      rate_stages(stages_leading_to(network, names_of(shape.rates))),
-      jacobian(network, names_of(shape.states), names_of(shape.rates)),
+      rate_stages(stages_leading_to(network, network.names_of("d."))),
+      jacobian(network, network.names_of("x."), network.names_of("d.")),
       lu(shape.widths, jacobian.rows, jacobian.columns) {}
 
 Integrator::Integrator(std::shared_ptr<const SteppingPlan> plan)

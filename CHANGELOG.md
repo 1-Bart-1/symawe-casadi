@@ -15,8 +15,7 @@
 
 ### Changed
 
-- BREAKING: the Python core and its modules are gone, `io`, `vsm`, `refine`, `trim` and `simulate` among them; `symawe_casadi` now exports `read_system`, `System`, `Model`, `VortexSettings` and `Wing`, and depends on numpy and scipy alone. Arrays hold one row per point, segment or panel.
-- A document that names a body, point, segment or material it does not define is refused, as is a winch of another model than `TorqueWinch`.
+- A document that names a body, point, segment or material it does not define is refused, as is a winch of another model than `TorqueWinch` or one that names several tethers.
 
 ### Fixed
 

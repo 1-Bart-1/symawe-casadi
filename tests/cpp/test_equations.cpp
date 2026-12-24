@@ -145,12 +145,6 @@ VectorXd stacked(const Network &net, const std::vector<std::string> &names,
     return Eigen::Map<VectorXd>(all.data(), all.size());
 }
 
-std::vector<std::string> names_with(const Network &net, const std::string &prefix) {
-    std::vector<std::string> names;
-    for (const Field *field : net.fields_of(prefix)) names.push_back(field->name);
-    return names;
-}
-
 double gap(const VectorXd &found, const VectorXd &expected) {
     double scale = expected.cwiseAbs().maxCoeff();
     return scale ? (found - expected).cwiseAbs().maxCoeff() / scale : found.norm();
@@ -169,8 +163,8 @@ void check_network(const std::string &name, const Network &net, const VectorXd &
     VectorXd given(x.size() + p.size()), direction = noise(given.size(), 1);
     given << x, p;
     direction.tail(p.size()).array() *= p.array().abs() + 1;
-    std::vector<std::string> state = names_with(net, "x."), parameters = names_with(net, "p."),
-                             rate = names_with(net, "d."), all = state;
+    std::vector<std::string> state = net.names_of("x."), parameters = net.names_of("p."),
+                             rate = net.names_of("d."), all = state;
     all.insert(all.end(), parameters.begin(), parameters.end());
 
     Integrator flight(std::make_shared<SteppingPlan>(net));
@@ -220,7 +214,7 @@ void check_chain(int n) {
 /// Numbers in the Jacobian of a chain of `n` links and the products that find them, per link.
 std::pair<double, double> work_per_link(int n) {
     Network net = chain(n);
-    Program program = differentiate(net, names_with(net, "x."), names_with(net, "d."));
+    Program program = differentiate(net, net.names_of("x."), net.names_of("d."));
     double products = 0;
     for (const Program::Phase &phase : program.phases)
         products += BATCH * (phase.in_a_row + phase.sharing_b) + phase.single;

@@ -79,6 +79,12 @@ std::vector<const Field *> Network::fields_of(const std::string &prefix) const {
     return found;
 }
 
+std::vector<std::string> Network::names_of(const std::string &prefix) const {
+    std::vector<std::string> names;
+    for (const Field *field : fields_of(prefix)) names.push_back(field->name);
+    return names;
+}
+
 std::vector<double> Network::base() const {
     std::vector<double> values(size, 0.0);
     for (const Field &field : fields) field.write(field.base, values.data());

@@ -158,8 +158,9 @@ public:
 
     const Field &field(const std::string &name) const { return fields[index_of(name)]; }
     int index_of(const std::string &name) const;
-    /// The fields whose names start with `prefix`, in order.
+    /// The fields whose names start with `prefix`, in order, and those names.
     std::vector<const Field *> fields_of(const std::string &prefix) const;
+    std::vector<std::string> names_of(const std::string &prefix) const;
     /// The value vector before any stage has added to it.
     std::vector<double> base() const;
 

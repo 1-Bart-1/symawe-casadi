@@ -5,15 +5,6 @@
 #include <stdexcept>
 
 namespace symawe {
-namespace {
-
-std::vector<std::string> names_with(const Network &network, const std::string &prefix) {
-    std::vector<std::string> names;
-    for (const Field *field : network.fields_of(prefix)) names.push_back(field->name);
-    return names;
-}
-
-} // namespace
 
 const Derivative &Model::Planned::get(const Network &network,
                                       const std::vector<std::string> &from,
@@ -91,11 +82,11 @@ SparseMatrix Model::evaluated(const Derivative &derivative) {
 
 Linearization Model::linearize(const VectorXd &x, const VectorXd &p) {
     evaluate(x, p);
-    std::vector<std::string> states = names_with(network(), "x.");
+    std::vector<std::string> states = network().names_of("x.");
     Linearization linear{
         evaluated(plan->stepping->jacobian),
-        evaluated(plan->rate_by_parameters.get(network(), names_with(network(), "p."),
-                                               names_with(network(), "d.")))};
+        evaluated(plan->rate_by_parameters.get(network(), network().names_of("p."),
+                                               network().names_of("d.")))};
     if (!vortex_wing) return linear;
     SparseMatrix sections_by_state =
         evaluated(plan->sections_by_state.get(network(), states, SECTION_FIELDS));

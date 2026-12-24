@@ -68,10 +68,44 @@ def test_a_document_that_cannot_be_read_says_where(row, message):
                   points=[dict(name=str(k), pos_ENU=[k, 0, 0]) for k in range(2)])
 
 
-def test_a_winch_of_another_model_is_refused():
-    winch = dict(name="winch", tethers=["tether"], winch_point="0",
-                 dynamics=dict(model="CascadedLengthWinch"))
-    with pytest.raises(LibraryError, match="CascadedLengthWinch"):
-        hanging_line(2, winches=[winch],
-                     tethers=[dict(name="tether", start_point="0", end_point="2",
-                                   segments=["0", "1"])])
+def reeled_line(*winches):
+    """A line of four segments, the lower two a tether and the upper two another, that the
+    `winches` reel."""
+    halves = [("lower", "2", "4", ["2", "3"]), ("upper", "0", "2", ["0", "1"])]
+    tethers = [dict(name=name, start_point=start, end_point=end, segments=segments)
+               for name, start, end, segments in halves]
+    return hanging_line(4, tethers=tethers,
+                        winches=[dict(name=str(k), **winch) for k, winch in enumerate(winches)])
+
+
+def test_a_winch_reels_the_tether_its_document_names():
+    model = Model(reeled_line(dict(tethers=["upper"], winch_point="0"),
+                              dict(tethers=["lower"], winch_point="4")))
+    x = model.state(winch_vel=np.array([1.0, 2.0]))
+    out = model.evaluate(x, model.parameters(), "d.tether_len")
+    assert out["d.tether_len"][:, 0].tolist() == [2.0, 1.0]
+
+
+def test_a_winch_brakes_with_the_friction_its_dynamics_give():
+    radius, friction, inertia, epsilon = 0.1, 100.0, 0.05, 3.0
+    speed = 4.0  # [rad/s] of the motor
+
+    def acceleration(coulomb_friction):
+        winch = dict(tethers=["upper"], winch_point="0", drum_radius=radius, gear_ratio=1.0,
+                     inertia_total=inertia, coulomb_friction=coulomb_friction,
+                     dynamics=dict(model="TorqueWinch", friction_epsilon=epsilon))
+        model = Model(reeled_line(winch))
+        x = model.state(winch_vel=speed * radius)
+        return model.evaluate(x, model.parameters(), "d.winch_vel")["d.winch_vel"][0, 0]
+
+    braking = radius**2 * friction / inertia * speed / np.hypot(speed, epsilon)
+    assert acceleration(0.0) - acceleration(friction) == pytest.approx(braking)
+
+
+@pytest.mark.parametrize("winch, message", [
+    (dict(tethers=["upper"], dynamics=dict(model="CascadedLengthWinch")), "CascadedLengthWinch"),
+    (dict(tethers=["upper", "lower"]), "must name one tether"),
+    (dict(tethers=[]), "must name one tether")])
+def test_a_winch_the_library_does_not_have_is_refused(winch, message):
+    with pytest.raises(LibraryError, match=message):
+        reeled_line(dict(winch_point="0", **winch))

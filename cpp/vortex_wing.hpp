@@ -74,7 +74,6 @@ public:
 
     const std::shared_ptr<const VortexPlan> plan;
     VectorXd circulation; ///< [m^2/s] per panel
-    long n_iterations = 0;
 
 private:
     MatrixXd read(const std::string &field) const;

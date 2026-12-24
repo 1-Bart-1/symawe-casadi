@@ -6,7 +6,7 @@ It reads the awesIO structure document KiteGeometry.jl writes and SymbolicAWEMod
 
 ## Install
 
-Installing builds the library, which takes one to three minutes and needs a C++20 compiler; it is tested with GCC 12 and 14 on Linux. CMake downloads everything else it needs. CasADi is only used during this build.
+Installing builds the library, which takes one to three minutes and needs a C++20 compiler; it is tested with GCC 12 and 14 on x86_64 Linux, the only system it is known to run on. CMake downloads everything else on x86_64 and aarch64 Linux; on another processor, install CasADi's C++ library first. CasADi is only used during this build.
 
 ```bash
 pip install git+https://github.com/1-Bart-1/symawe-casadi
@@ -16,7 +16,7 @@ pip install git+https://github.com/1-Bart-1/symawe-casadi
 using Pkg; Pkg.add(url="https://github.com/1-Bart-1/symawe-casadi")
 ```
 
-The library is built for the processor it is built on. For one that runs elsewhere, set `SYMAWE_ARCH` to what GCC's `-march` should be, such as `x86-64-v3`: `pip install . -C cmake.define.SYMAWE_ARCH=x86-64-v3`.
+The library is built for the processor it is built on. For one that runs elsewhere, set `SYMAWE_ARCH` to what GCC's `-march` should be, such as `x86-64-v3`: `pip install . -C cmake.define.SYMAWE_ARCH=x86-64-v3` for Python, `ENV["SYMAWE_ARCH"] = "x86-64-v3"; Pkg.build("SymAWECasADi")` for Julia.
 
 ## Use
 

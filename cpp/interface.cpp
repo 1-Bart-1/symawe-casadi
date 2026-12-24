@@ -21,7 +21,7 @@ struct symawe_model {
 
 struct symawe_wing {
     VortexWing wing;
-    WingFlow flow;
+    std::optional<WingFlow> solved; ///< the flow last solved, where that succeeded
 };
 
 namespace {
@@ -55,6 +55,11 @@ void store(const Matrix &matrix, double *to) {
 
 VortexSettings settings_of(const symawe_vortex_settings &given) {
     return {given.relaxation, given.rtol, given.max_iterations, given.core_fraction};
+}
+
+const WingFlow &solved_flow(const symawe_wing *wing) {
+    if (!wing->solved) throw std::logic_error("the wing has not been solved in a flow");
+    return *wing->solved;
 }
 
 /// Call `with` the system's list of the components of a `kind`.
@@ -265,9 +270,11 @@ int symawe_solve_wing(symawe_wing *wing, const double *le, const double *te,
         auto columns = [](const double *values, int count) {
             return Matrix3Xd(Map<const Matrix3Xd>(values, 3, count));
         };
-        wing->flow = {columns(le, n + 1), columns(te, n + 1), columns(inflow, n)};
+        WingFlow flow{columns(le, n + 1), columns(te, n + 1), columns(inflow, n)};
+        wing->solved.reset();
         wing->wing.circulation = vector(circulation, n);
-        wing->wing.solve(wing->flow);
+        wing->wing.solve(flow);
+        wing->solved = flow;
         store(wing->wing.circulation, circulation);
         store(wing->wing.induced_velocity(), induced_vel);
         store(wing->wing.chord_weights(), chord_weight);
@@ -275,13 +282,16 @@ int symawe_solve_wing(symawe_wing *wing, const double *le, const double *te,
 }
 
 int symawe_wing_sensitivity(symawe_wing *wing, double *sensitivity) {
-    return succeeds([&] { store(wing->wing.sensitivity(), sensitivity); });
+    return succeeds([&] {
+        solved_flow(wing);
+        store(wing->wing.sensitivity(), sensitivity);
+    });
 }
 
 int symawe_wing_coefficients(const symawe_wing *wing, double rho, const double *reference_point,
                              double area, const double *spanwise, double *into) {
     return succeeds([&] {
-        WingCoefficients found = coefficients(wing->wing, wing->flow, rho,
+        WingCoefficients found = coefficients(wing->wing, solved_flow(wing), rho,
                                               Vector3d(reference_point), area,
                                               Vector3d(spanwise));
         into[0] = found.lift, into[1] = found.drag, into[2] = found.side;

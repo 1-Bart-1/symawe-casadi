@@ -5,17 +5,17 @@
 | feature | here | Julia | Julia files counted |
 |---|---|---|---|
 | component equations | 228 | 1,710 | `generate_system/` point, segment, pulley, tether, winch, wing, body, rigid-body and Timoshenko-tube equations and helpers; `components/kernels.jl`; `winch_models/torque.jl`; `aero_modes/continuous.jl`; the tube law of `system_structure/tube_laws.jl`; the component types of `components/components.jl`; the panel law of `aero_modes/common.jl` |
-| wiring the components | 1,064 | 2,768 | `generate_system/create_sys.jl`, `backends.jl`, `assembly.jl`, `state.jl` and `params.jl` of `kernel_backend/`, the rest of `components/components.jl` |
+| wiring the components | 1,069 | 2,768 | `generate_system/create_sys.jl`, `backends.jl`, `assembly.jl`, `state.jl` and `params.jl` of `kernel_backend/`, the rest of `components/components.jl` |
 | generating their code | 211 | 643 | `kernel_backend/kernel.jl`, `kernel_backend/codegen/mtk_codegen.jl` |
 | running them | 362 | 519 | `kernel_backend/runtime.jl`, `kernel_backend/backend.jl` |
 | Jacobian | 361 | 386 | `kernel_backend/jacobian.jl` |
-| sparse solver and integrator | 480 | 0 | none: KLU and OrdinaryDiffEq.jl |
+| sparse solver and integrator | 475 | 0 | none: KLU and OrdinaryDiffEq.jl |
 | structure, reading and refining | 1,017 | 1,487 | `system_structure/` types, definition models, core, run values and rigid bodies |
-| time stepping, linearization and trim | 249 | 674 | `simulate.jl`, `equilibrium.jl`, `linearize.jl`, the step functions of `symbolic_awe_model.jl` and `model_management.jl` |
-| Vortex-Step-Method | 686 | 2,469 | VortexStepMethod.jl's `filament.jl`, `wake.jl`, `panel.jl`, `panel_aerodynamics.jl`, `body_aerodynamics.jl`, `solver.jl` |
-| **total** | **4,658** | **10,656** | |
+| time stepping, linearization and trim | 241 | 674 | `simulate.jl`, `equilibrium.jl`, `linearize.jl`, the step functions of `symbolic_awe_model.jl` and `model_management.jl` |
+| Vortex-Step-Method | 684 | 2,469 | VortexStepMethod.jl's `filament.jl`, `wake.jl`, `panel.jl`, `panel_aerodynamics.jl`, `body_aerodynamics.jl`, `solver.jl` |
+| **total** | **4,648** | **10,656** | |
 
-On top of these come the C interface with 315 lines, the Python package with 265 and the Julia package with 276.
+On top of these come the C interface with 324 lines, the Python package with 265 and the Julia package with 277.
 
 Each Julia file is counted against the feature it serves; where one file serves several, only the lines of the feature are counted.
 

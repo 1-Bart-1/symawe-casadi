@@ -26,11 +26,12 @@ checked(result) = result == C_NULL ? error(last_error()) : result
 abstract type Handle end
 Base.unsafe_convert(::Type{Ptr{Cvoid}}, object::Handle) = object.handle
 
-"""`vector` as doubles, refused unless it has `count` of them."""
-function doubles(vector, count, what)
-    length(vector) == count ||
-        throw(DimensionMismatch("expected $count $what, not $(length(vector))"))
-    return convert(Array{Float64}, vector)
+"""`array` as doubles, refused unless it has the `shape`."""
+function doubles(array, shape, what)
+    size(array) == shape ||
+        throw(DimensionMismatch("expected $(join(shape, " by ")) $what, not " *
+                                join(size(array), " by ")))
+    return convert(Array{Float64}, array)
 end
 
 # ---- kite systems ----
@@ -109,8 +110,8 @@ end
 """
     split_tubes!(system, n_parts)
 
-Split every tube into `n_parts` elements of equal length, the mass and inertia of its end
-bodies shared out over them.
+Split every tube into `n_parts` elements of equal length, joined by new bodies that each
+have `1/n_parts` of the mean mass of the tube's end bodies.
 """
 function split_tubes!(system::System, n_parts)
     checked(@ccall library.symawe_split_tubes(system::Ptr{Cvoid}, n_parts::Cint)::Cint)
@@ -238,7 +239,7 @@ function with_parts(model, vector, prefix, parts)
     for (name, value) in parts
         field = "$prefix$name"
         part(model, vector, field) .=
-            value isa Number ? value : reshape(value, layout(model, field)[1:2])
+            value isa AbstractVector ? reshape(value, layout(model, field)[1:2]) : value
     end
     return vector
 end
@@ -268,8 +269,8 @@ function parameters(model::Model; parts...)
     return with_parts(model, p, "p.", parts)
 end
 
-given_state(model, x) = doubles(x, model.n_states, "states")
-given_parameters(model, p) = doubles(p, model.n_parameters, "parameters")
+given_state(model, x) = doubles(x, (model.n_states,), "states")
+given_parameters(model, p) = doubles(p, (model.n_parameters,), "parameters")
 
 """
     evaluate(model, x, p, fields...)
@@ -378,7 +379,7 @@ The state after each further step of `duration` [s], a column each, step k with 
 """
 function fly!(model::Model, parameters::AbstractMatrix, duration)
     n_steps = size(parameters, 2)
-    p = doubles(parameters, model.n_parameters * n_steps, "parameters")
+    p = doubles(parameters, (model.n_parameters, n_steps), "parameters")
     states = zeros(model.n_states, n_steps)
     checked(@ccall library.symawe_fly(model::Ptr{Cvoid}, n_steps::Cint, duration::Cdouble,
                                       p::Ptr{Cdouble}, states::Ptr{Cdouble})::Cint)
@@ -439,11 +440,11 @@ mutable struct Wing <: Handle
     chord_weight::Vector{Float64}
     function Wing(alpha, cl, cd, cm; settings=VortexSettings())
         n_panels, n_angles = size(cl)
-        polars = [doubles(table, n_panels * n_angles, "polar values")
+        polars = [doubles(table, (n_panels, n_angles), "polar values")
                   for table in (cl, cd, cm)]
         handle = @ccall library.symawe_build_wing(
             n_panels::Cint, n_angles::Cint,
-            doubles(alpha, n_angles, "angles of attack")::Ptr{Cdouble},
+            doubles(alpha, (n_angles,), "angles of attack")::Ptr{Cdouble},
             polars[1]::Ptr{Cdouble}, polars[2]::Ptr{Cdouble}, polars[3]::Ptr{Cdouble},
             Ref(settings.options)::Ref{VortexOptions})::Ptr{Cvoid}
         wing = new(checked(handle), zeros(n_panels), zeros(3, n_panels), zeros(n_panels))
@@ -461,10 +462,9 @@ section, and the `inflow` [m/s], a column per panel.
 """
 function solve!(wing::Wing, le, te, inflow)
     n_panels = length(wing.circulation)
-    n_edge = 3 * (n_panels + 1)
-    le = doubles(le, n_edge, "edge coordinates")
-    te = doubles(te, n_edge, "edge coordinates")
-    inflow = doubles(inflow, 3 * n_panels, "velocity components")
+    le = doubles(le, (3, n_panels + 1), "edge coordinates")
+    te = doubles(te, (3, n_panels + 1), "edge coordinates")
+    inflow = doubles(inflow, (3, n_panels), "velocity components")
     checked(@ccall library.symawe_solve_wing(
         wing::Ptr{Cvoid}, le::Ptr{Cdouble}, te::Ptr{Cdouble}, inflow::Ptr{Cdouble},
         wing.circulation::Ptr{Cdouble}, wing.induced_vel::Ptr{Cdouble},
@@ -497,8 +497,8 @@ function coefficients(wing::Wing, rho, reference_point, area; spanwise=(0, 1, 0)
     found = zeros(6)
     checked(@ccall library.symawe_wing_coefficients(
         wing::Ptr{Cvoid}, rho::Cdouble,
-        doubles(collect(reference_point), 3, "coordinates")::Ptr{Cdouble}, area::Cdouble,
-        doubles(collect(spanwise), 3, "coordinates")::Ptr{Cdouble},
+        doubles(collect(reference_point), (3,), "coordinates")::Ptr{Cdouble}, area::Cdouble,
+        doubles(collect(spanwise), (3,), "coordinates")::Ptr{Cdouble},
         found::Ptr{Cdouble})::Cint)
     return NamedTuple{(:cl, :cd, :cs, :cmx, :cmy, :cmz)}(found)
 end
