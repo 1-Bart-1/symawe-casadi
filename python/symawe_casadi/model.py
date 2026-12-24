@@ -136,8 +136,9 @@ class Model:
         needs the winches' brakes on; damping against the ground and the wing's lag take no part.
 
         Where the wing's circulation has several solutions, `branch` `attached` or `stalled`
-        solves every state from that of the wing as given at 5 or 20 degrees angle of attack;
-        without one each is solved from the last. It is converged where no load is left of more
+        starts the search from that of the wing as given at 5 or 20 degrees angle of attack, and
+        again where it has found balance; each other solve follows on from the last, without a
+        branch the first from what the model holds. It is converged where no load is left of more
         than `rtol` times the kite's weight, the air's load and the external loads."""
         settings = EquilibriumSettings(hold_pose, base_point and base_point.encode(), flying,
                                        turn_rate, branch and branch.encode(), rtol,

@@ -432,6 +432,9 @@ public:
         }
     }
 
+    /// Find the loads where the search stands anew, as after a change of the wing's circulation.
+    void look_again() { here = at(here.x, here.spin); }
+
     Place here;
     int iterations = 0;
 
@@ -650,7 +653,14 @@ Equilibrium find_equilibrium(Model &model, const VectorXd &x, const VectorXd &p,
     if (settings.base && structure.kite_mass.isZero(0))
         throw std::invalid_argument("there is nothing but tethers, no kite whose pose to hold");
     Search search(structure, x, settings);
+    model.solve_from_last();
     bool converged = search.run();
+    if (converged && settings.branch) {
+        model.solve_from(settings.branch);
+        search.look_again();
+        model.solve_from_last();
+        converged = search.run();
+    }
     Search::Place &found = search.here;
     model.evaluate(found.x, p);
     if (lags) model.network().field("x.wake_lag").write(model.read("steady_lag"), found.x.data());

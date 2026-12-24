@@ -153,8 +153,9 @@ typedef struct {
      * about its tether at `turn_rate` [rad/s], 0 on a great circle. */
     int flying;
     double turn_rate;
-    /* Where the wing's circulation has several solutions: "attached" or "stalled" to solve every
-     * state from that of the wing as given at 5 or 20 degrees angle of attack, NULL to solve each
+    /* Where the wing's circulation has several solutions: "attached" or "stalled" to start the
+     * search from that of the wing as given at 5 or 20 degrees angle of attack, and again where it
+     * has found balance, NULL to start it from what the model holds. Each other solve follows on
      * from the last. */
     const char *branch;
     double rtol;        /* load to be left over the kite's weight, the air's and external loads */
