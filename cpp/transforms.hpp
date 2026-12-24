@@ -36,6 +36,7 @@ struct Transform {
     int base_transform = -1; ///< whose object is the base, instead of a point
     WeightedPoints object;   ///< the body's centre of mass where empty
     int body = -1;           ///< whose nose takes the heading; the wing's where -1
+    int wing = 0;            ///< the wing that it is, where it is one of points
     bool heads = true;       ///< whether there is a nose to turn
     std::vector<int> points, bodies;
 };

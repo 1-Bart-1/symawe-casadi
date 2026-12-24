@@ -1,15 +1,23 @@
 """The model of a kite system, x' = f(x, p): evaluated, flown, linearized and put in
 balance."""
 
+import warnings
 import weakref
+from collections import namedtuple
 from ctypes import byref, c_char_p, c_int
 from pathlib import Path
 
 import numpy as np
 import scipy.sparse as sp
 
-from .library import Equilibrium, EquilibriumSettings, SparseMatrix, library, taken
+from .library import (Equilibrium, EquilibriumSettings, FlightFailed, FlightWarning,
+                      LibraryError, LivePanel, SparseMatrix, library, taken)
+from .log import Log
 from .system import System, transform_text
+
+LiveSection = namedtuple("LiveSection", "x y reynolds n_crit xtr_upper xtr_lower")
+LivePolarCheck = namedtuple("LivePolarCheck",
+                            "panel alpha requested reynolds confidence cl cd cm")
 
 
 class Model:
@@ -33,6 +41,9 @@ class Model:
     above all: "now", at its start; "lagged", at the start of the step before it; or "threaded",
     the same on another core while that step is flown, with the same flight to the last bit. It
     is an attribute that can be set between steps.
+
+    A flight of several steps that fails raises `FlightFailed` with the states flown until then.
+    What a flight warns of, once for each kind of thing, is a `FlightWarning`.
     """
 
     AERO_SOLVES = ("now", "lagged", "threaded")
@@ -215,7 +226,8 @@ class Model:
         torque that holds it, of which the share `torque_damp` is that of the step before, and
         its number of the step's row of `torque` [N m]. After every `reposition_every` steps,
         unless that is 0, the kite is put back where the `transforms` say, as by
-        `reposition`.
+        `reposition`. It is a flight begun at `x`, with a log of its own where one is kept, and
+        checked first as by `check_run`, whose lines it warns of.
 
         By default `dt` is that of the `sample_freq` of `run` and `torque` nothing for its
         `sim_time`."""
@@ -227,9 +239,21 @@ class Model:
         if torque.ndim != 2 or torque.shape[1] != n_winches:
             raise ValueError(f"each step takes {n_winches} torques")
         states = np.zeros((len(torque), self.n_states))
-        library.symawe_simulate(self.handle, self.checked_state(x), self.checked_parameters(p),
-                                len(torque), dt, torque, torque_damp, reposition_every,
-                                transform_text(transforms), states)
+        return self.flown(states, library.symawe_simulate, self.checked_state(x),
+                          self.checked_parameters(p), len(torque), dt, torque, torque_damp,
+                          reposition_every, transform_text(transforms), states)
+
+    def flown(self, states, fly, *arguments):
+        """The `states` that the library's `fly` stores, those of a flight that fails raised
+        with why it did."""
+        try:
+            fly(self.handle, *arguments)
+        except LibraryError as failure:
+            flown = states[:library.symawe_n_stored(self.handle)]
+            raise FlightFailed(str(failure), flown) from None
+        finally:
+            for warning in taken(library.symawe_warnings(self.handle)).splitlines():
+                warnings.warn(warning, FlightWarning, stacklevel=4)
         return states
 
     def check_run(self, x, p):
@@ -237,6 +261,46 @@ class Model:
         one message; return a line for each number that is only suspicious."""
         return taken(library.symawe_check_run(self.handle, self.checked_state(x),
                                               self.checked_parameters(p))).splitlines()
+
+    def check_live_polar(self, reference, panel=None, ramp_step=np.radians(1.0)):
+        """Another solver against the live polar that one panel flies by in the model's own
+        state: the `panel` given, or the one whose polar the network trusts least.
+
+        `reference(section, angles)` solves the panel's section as it is bent, a `LiveSection`
+        of `x` and `y` in chords from the trailing edge over the upper side and back, with its
+        `reynolds`, `n_crit`, `xtr_upper` and `xtr_lower`, and returns a row of lift, drag and
+        moment coefficient for each of the `angles` [rad], NaN where it found none. The angles go
+        from zero to the panel's in steps of `ramp_step`, as a viscous solver is marched, and the
+        polars are compared at the nearest it solved.
+
+        Returns a `LivePolarCheck`: the `panel`, the `alpha` [rad] compared at and the one
+        `requested`, `reynolds`, the network's `confidence`, and `cl`, `cd` and `cm`, each the
+        live polar's and the reference's."""
+        found = LivePanel()
+        library.symawe_check_live_polar(self.handle, -1 if panel is None else panel, byref(found))
+        x, y = np.zeros(found.n_nodes), np.zeros(found.n_nodes)
+        library.symawe_live_contour(self.handle, x, y)
+        section = LiveSection(x, y, found.reynolds, found.n_crit, found.xtr_upper,
+                              found.xtr_lower)
+        ramp = np.sign(found.alpha) * np.arange(0, abs(found.alpha), abs(ramp_step))
+        angles = np.append(ramp, found.alpha)
+        solved = np.reshape(reference(section, angles), (len(angles), 3))
+        usable = np.flatnonzero(~np.isnan(solved[:, 0]))
+        at = usable[abs(angles[usable] - found.alpha).argmin()] if len(usable) else -1
+        live = np.zeros(3)
+        library.symawe_live_coefficients(self.handle, angles[[at]], 1, live)
+        return LivePolarCheck(found.panel, angles[at], found.alpha, found.reynolds,
+                              found.confidence, *zip(live, solved[at]))
+
+    def segment_stretch_stats(self, x, p):
+        """The largest and the mean stretch of the segments in tension at a state, as shares of
+        their rest lengths, and the name of the most stretched one, None where none is in
+        tension. The two segments of a pulley count as one, the first."""
+        stretch, segment = np.zeros(2), np.zeros(1, np.int32)
+        library.symawe_segment_stretch_stats(self.handle, self.checked_state(x),
+                                             self.checked_parameters(p), stretch, segment)
+        name = self.names("tension")[segment[0]] if segment[0] >= 0 else None
+        return stretch[0], stretch[1], name
 
     def save_state(self, path, x, p):
         """Write a state and parameters as a JSON file that names whose each number is."""
@@ -279,8 +343,37 @@ class Model:
             if parameters.ndim != 2 or parameters.shape[1] != self.n_parameters:
                 raise ValueError(f"each step takes {self.n_parameters} parameters")
         states = np.zeros((n_steps, self.n_states))
-        library.symawe_fly(self.handle, n_steps, duration, parameters, states)
-        return states
+        return self.flown(states, library.symawe_fly, n_steps, duration, parameters, states)
+
+    @property
+    def flight_time(self):
+        """The time [s] of the flight since its start."""
+        return library.symawe_flight_time(self.handle)
+
+    def keep_log(self, *fields):
+        """Keep a `Log` of the flight from here on, empty at first and whenever a flight starts:
+        the time, the state and the `fields` after every step, each as it is at the new state
+        with what the step held; without `fields`, every property that a model works out. It
+        stays when a step fails."""
+        names = (c_char_p * len(fields))(*(field.encode() for field in fields))
+        library.symawe_keep_log(self.handle, names if fields else None, len(fields))
+        return self.log
+
+    @property
+    def log(self):
+        """The `Log` that the model keeps, without steps unless `keep_log` began one."""
+        return Log(library.symawe_log_of(self.handle), self)
+
+    def save_flight(self, path):
+        """Write where the flight is as a JSON file: a file of `save_state` that also holds the
+        constants, the time, the wing's circulation and whatever else going on depends on."""
+        Path(path).write_text(taken(library.symawe_write_flight(self.handle)))
+
+    def load_flight(self, path):
+        """Put the model where a file of `save_flight` says, refused unless it is of the same
+        fields and components. It flies on as the model that wrote it would have, to the last
+        bit; its log stays as it is."""
+        library.symawe_read_flight(self.handle, Path(path).read_bytes())
 
     @property
     def aero_solve(self):

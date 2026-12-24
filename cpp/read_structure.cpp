@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include <tuple>
 
+#include "laws.hpp"
 #include "mesh.hpp"
 #include "place_tethers.hpp"
 #include "schema.hpp"
@@ -92,14 +93,35 @@ Choice choose(const std::map<std::string, Choice> &choices, const Value &name) {
     return choose(choices, name, name.text());
 }
 
-const std::map<std::string, WinchModel> WINCH_MODELS = {
-    {"TorqueWinch", WinchModel::TORQUE},
-    {"CascadedLengthWinch", WinchModel::CASCADED_LENGTH}};
-const std::map<std::string, TubeModel> TUBE_MODELS = {
-    {"timoshenko", TubeModel::TIMOSHENKO},
-    {"timoshenko_energy", TubeModel::TIMOSHENKO_ENERGY},
-    {"elastic", TubeModel::ELASTIC},
-    {"elastic_energy", TubeModel::ELASTIC_ENERGY}};
+/// The law of a `kind` that `name` names, with the numbers of its own from the map `numbers`,
+/// which may hold nothing else but what is `known` besides.
+LawChoice chosen_law(const std::string &kind, const Value &name, const Value &numbers,
+                   std::set<std::string> known) {
+    const compiled_kernel *kernel = nullptr;
+    try {
+        kernel = &law(kind, name.text());
+    } catch (const std::invalid_argument &missing) {
+        name.refuse(std::string("is ") + missing.what());
+    }
+    LawChoice choice{name.text()};
+    for (bool constant : {false, true})
+        for (const kernel_quantity &own : own_numbers(law_kind(kind), *kernel, constant)) {
+            Value value = numbers[own.name];
+            std::vector<double> given =
+                value.is_list() ? value.numbers() : std::vector{value.number()};
+            if (int(given.size()) != own.size)
+                value.refuse("must be " + std::to_string(own.size) + " numbers, as the law "
+                             + choice.name + " reads it");
+            choice.numbers[own.name] = given;
+            known.insert(own.name);
+        }
+    if (numbers.is_map())
+        for (Node given : numbers.raw().children())
+            if (!known.contains(key_of(given)))
+                numbers[key_of(given)].refuse("is no number of the law " + choice.name);
+    return choice;
+}
+
 const std::map<std::string, Softening> SOFTENINGS = {{"none", Softening::NONE},
                                                      {"arctangent", Softening::ARCTANGENT},
                                                      {"exponential", Softening::EXPONENTIAL},
@@ -113,13 +135,19 @@ const std::map<std::string, bool> WING_DYNAMICS = {{"PARTICLE_DYNAMICS", false},
 const std::map<std::string, bool> TWISTS = {{"STATIC", false}, {"DYNAMIC", true}};
 const char *const FLAP_TYPE = "KINEMATIC"; ///< of a station that is a flap
 
-/// The aero mode `name` names, SymbolicAWEModels.jl's own names for it included.
-AeroMode aero_mode(const Value &name) {
+/// Give a `wing` the aero mode that `mode` names, SymbolicAWEModels.jl's own names for it
+/// included, or the aero law of that name, alone or in a map under `mode` with its numbers.
+void read_aero_mode(const Value &mode, Wing &wing) {
+    Value name = mode.is_map() ? mode["mode"] : mode;
     std::string short_name;
     for (char letter : name.text())
         if (letter != '_') short_name += std::tolower(letter);
     if (size_t at = short_name.find("aero"); at != std::string::npos) short_name.erase(at, 4);
-    return choose(AERO_MODES, name, short_name);
+    std::map<std::string, AeroMode> modes = AERO_MODES;
+    for (const std::string &own : law_names("aero")) modes.insert({own, AeroMode::LAW});
+    wing.aero_mode = choose(modes, name, modes.contains(name.text()) ? name.text() : short_name);
+    wing.law = {};
+    if (wing.aero_mode == AeroMode::LAW) wing.law = chosen_law("aero", name, mode, {"mode"});
 }
 
 /// The natural cubic spline through `values` at the rising `knots`, at every one of `at`.
@@ -188,7 +216,7 @@ public:
         system.run = settings.run;
         for (int row = 0; row < stations.size(); row++)
             for (int point : find_all(point_index, stations.at(row, "points")))
-                wing_points.push_back(point);
+                station_points.push_back(point);
         read_segments();
         read_pulleys();
         read_tethers();
@@ -196,7 +224,7 @@ public:
         read_tubes();
         read_points();
         read_winches();
-        if (wings.size()) read_wing();
+        read_wings();
         place_tethers(system, tether_starts);
         for (Pulley &pulley : system.pulleys)
             pulley.length = rest_length(system, {pulley.first, pulley.second});
@@ -219,11 +247,13 @@ private:
     Value depower_lengths(int row) const { return segments.at(row, "depower_lengths"); }
 
     void read_segments() {
-        std::set<int> on_wing(wing_points.begin(), wing_points.end());
+        std::set<int> on_wing(station_points.begin(), station_points.end());
         for (int row = 0; row < segments.size(); row++) {
             auto at = [&](const char *header) { return segments.at(row, header); };
             auto [src, dst] = find_pair(point_index, at("points"));
-            Value material = materials.at(find(material_index, at("material")), "parameters");
+            int material_row = find(material_index, at("material"));
+            Value material = materials.at(material_row, "parameters");
+            Value law = materials.at(material_row, "law");
             Segment segment{.name = at("name").text(),
                             .part_of = "",
                             .src = src,
@@ -239,16 +269,19 @@ private:
                             .cd_tether = at("drag_coeff").number(),
                             .depower_lengths = {},
                             .has_drag = !(on_wing.contains(src) && on_wing.contains(dst))};
-            if (material["strain"].given()) {
-                segment.law = {material["strain"].numbers(), material["force"].numbers()};
-                bool rises = std::ranges::is_sorted(segment.law->strain, std::less_equal());
-                if (!rises || segment.law->strain.size() < 2
-                    || segment.law->strain.size() != segment.law->force.size())
-                    material["force"].refuse("must have a number for each of two or more rising "
-                                             "strains");
-            } else {
+            if (law.text() == "linear") {
                 segment.unit_stiffness =
                     material["youngs_modulus"].number() * segment.cross_section();
+            } else {
+                segment.law = chosen_law("line", law, material, {"density", "strain", "force"});
+            }
+            if (law.text() == "force_over_strain") {
+                segment.table = {material["strain"].numbers(), material["force"].numbers()};
+                bool rises = std::ranges::is_sorted(segment.table->strain, std::less_equal());
+                if (!rises || segment.table->strain.size() < 2
+                    || segment.table->strain.size() != segment.table->force.size())
+                    material["force"].refuse("must have a number for each of two or more rising "
+                                             "strains");
             }
             segment.unit_damping = at("unit_damping")
                                        .number(at("damping_per_stiffness").number()
@@ -338,6 +371,8 @@ private:
                  .damping_w = per_axis(at("world_frame_damping")),
                  .fix_static = at("fix_static").truth(),
                  .fix_sphere = at("fix_sphere").truth()});
+            if (Value wing = at("wing"); wing.given())
+                system.bodies.back().wing = find(wing_index, wing);
         }
     }
 
@@ -357,13 +392,17 @@ private:
                       .damping = at("damping").number(),
                       .anchor_a = vector_of<3>(at("anchor_a")),
                       .anchor_b = vector_of<3>(at("anchor_b"))};
-            tube.model = choose(TUBE_MODELS, at("model"));
-            if (tube.model == TubeModel::ELASTIC || tube.model == TubeModel::ELASTIC_ENERGY) {
+            Value model = at("model");
+            tube.law =
+                chosen_law("tube", model.is_map() ? model["model"] : model, model, {"model"});
+            if (tube.is_of_springs()) {
                 tube.axial_stiffness = at("stiffness_axial").number();
                 tube.shear_stiffness = at("stiffness_shear").number();
                 tube.torsion_stiffness = at("stiffness_torsion").number();
                 tube.bending_stiffness_y = tube.bending_stiffness_z =
                     at("stiffness_bending").number();
+                tube.torsion_law = read_law(at("torsion_law"), {}, {});
+                tube.bending_law = read_law(at("bending_law"), {}, {});
             } else {
                 read_rigidities(tubes, row, tube);
             }
@@ -440,6 +479,7 @@ private:
             if (Value body = at("body"); body.given() && !of_wings.contains(body.text()))
                 point.body = find(body_index, body);
             if (Value tube = at("tube"); tube.given()) point.tube = find(tube_index, tube);
+            if (Value wing = at("wing_idx"); wing.given()) point.wing = find(wing_index, wing);
             system.points.push_back(point);
         }
     }
@@ -473,8 +513,10 @@ private:
                 .initial_vel = at("init_vel").number(),
                 .brake = at("brake").truth(),
                 .speed_controlled = at("speed_controlled").truth()};
-            winch.model = choose(WINCH_MODELS, dynamics["model"]);
-            if (winch.model == WinchModel::CASCADED_LENGTH) {
+            winch.law = chosen_law("winch", dynamics["model"], dynamics,
+                                 {"model", "friction_epsilon", "v_max", "position_gain",
+                                  "velocity_gain"});
+            if (winch.law.name == "CascadedLengthWinch") {
                 winch.max_vel = dynamics["v_max"].number();
                 winch.position_gain = dynamics["position_gain"].number();
                 winch.velocity_gain = dynamics["velocity_gain"].number();
@@ -491,63 +533,59 @@ private:
         }
     }
 
-    /// The stations of a rigid wing, whose points ride its body, or of a wing of plates; of
-    /// another wing of points only the chords and flaps.
-    void read_stations() {
-        Wing &wing = *system.wing;
+    /// The wing that the station of a `row` is a section of: the one it names, else the first.
+    int wing_of_station(int row) const {
+        Value wing = stations.at(row, "wing");
+        return wing.given() ? find(wing_index, wing) : 0;
+    }
+
+    /// A station of a rigid wing, whose points ride its body, or of a wing of plates; of another
+    /// wing of points only its chord and flap.
+    void read_station(int row) {
+        auto at = [&](const char *header) { return stations.at(row, header); };
+        int index = wing_of_station(row);
+        const Wing &wing = system.wings[index];
         bool plates = wing.aero_mode == AeroMode::PLATE;
-        if (plates) wing.plate = read_plate_polar(wings.at(0, "plate_polar"));
-        if (wing.body < 0 && !plates) return read_chords();
-        for (int row = 0; row < stations.size(); row++) {
-            auto at = [&](const char *header) { return stations.at(row, header); };
-            Station station{.name = at("name").text(),
-                            .points = find_all(point_index, at("points")),
-                            .twist = at("twist").number(),
-                            .moment_frac = at("moment_frac").number(),
-                            .damping = at("damping").number(),
-                            .stiffness = at("stiffness").number(),
-                            .area = at("area").number()};
-            station.turns = choose(TWISTS, at("type"));
-            if (station.points.empty()) at("points").refuse("must name a point");
-            if (station.turns && (wing.body < 0 || station.points.size() < 2))
-                at("type").refuse("is DYNAMIC, which needs a rigid wing and two points or more");
-            if (plates && (station.points.size() != 1 || !at("chord").given()
-                           || !(station.area > 0)))
-                at("name").refuse("is a plate, which has one point, a chord and an area");
-            place_station(station, at("chord"), at("y_airf"));
-            system.stations.push_back(station);
+        if (wing.body < 0 && !plates) return read_chord(row, index);
+        Station station{.name = at("name").text(),
+                        .points = find_all(point_index, at("points")),
+                        .twist = at("twist").number(),
+                        .moment_frac = at("moment_frac").number(),
+                        .damping = at("damping").number(),
+                        .stiffness = at("stiffness").number(),
+                        .area = at("area").number(),
+                        .wing = index};
+        station.turns = choose(TWISTS, at("type"));
+        if (station.points.empty()) at("points").refuse("must name a point");
+        if (station.turns && (wing.body < 0 || station.points.size() < 2))
+            at("type").refuse("is DYNAMIC, which needs a rigid wing and two points or more");
+        if (plates && (station.points.size() != 1 || !at("chord").given() || !(station.area > 0)))
+            at("name").refuse("is a plate, which has one point, a chord and an area");
+        place_station(station, wing.body, at("chord"), at("y_airf"));
+        system.stations.push_back(station);
+    }
+
+    void read_chord(int row, int wing) {
+        auto at = [&](const char *header) { return stations.at(row, header); };
+        system.wings[wing].chords.push_back(find_all(point_index, at("points")));
+        bool is_flap = at("type").text() == FLAP_TYPE;
+        Value points = at("flap_points"), bodies = at("flap_bodies");
+        if (!is_flap || !(points.given() || bodies.given())) return;
+        Flap flap{.name = at("name").text(), .wing = wing};
+        if (points.given()) {
+            flap.points = find_all(point_index, points);
+        } else {
+            std::tie(flap.body_a, flap.body_b) = find_pair(body_index, bodies);
         }
+        flap.axis = vector_of<3>(at("flap_axis")).normalized();
+        Eigen::MatrixXd chords = rows_of(at("flap_chord_refs"), 3);
+        flap.chord_a = chords.row(0), flap.chord_b = chords.row(1);
+        system.flaps.push_back(flap);
     }
 
-    /// The entries under `header` of a station, none where it has none.
-    std::vector<Value> of_station(int row, const char *header) const {
-        Value list = stations.at(row, header);
-        return list.given() ? list.items() : std::vector<Value>();
-    }
-
-    void read_chords() {
-        for (int row = 0; row < stations.size(); row++) {
-            auto at = [&](const char *header) { return stations.at(row, header); };
-            system.wing->chords.push_back(find_all(point_index, at("points")));
-            bool is_flap = at("type").text() == FLAP_TYPE;
-            Value points = at("flap_points"), bodies = at("flap_bodies");
-            if (!is_flap || !(points.given() || bodies.given())) continue;
-            Flap flap{.name = at("name").text()};
-            if (points.given()) {
-                flap.points = find_all(point_index, points);
-            } else {
-                std::tie(flap.body_a, flap.body_b) = find_pair(body_index, bodies);
-            }
-            flap.axis = vector_of<3>(at("flap_axis")).normalized();
-            Eigen::MatrixXd chords = rows_of(at("flap_chord_refs"), 3);
-            flap.chord_a = chords.row(0), flap.chord_b = chords.row(1);
-            system.flaps.push_back(flap);
-        }
-    }
-
-    /// Give a station its chord, or that from the first of its points to the last, and its span.
-    void place_station(Station &station, const Value &chord, const Value &spanwise) {
-        int body = system.wing->body;
+    /// Give a station on `body` its chord, or that from the first of its points to the last, and
+    /// its span.
+    void place_station(Station &station, int body, const Value &chord, const Value &spanwise) {
         std::vector<Vector3d> places;
         for (int k : station.points) {
             Point &point = system.points[k];
@@ -568,48 +606,54 @@ private:
         station.spanwise = vector_of<3>(spanwise).normalized();
     }
 
-    /// The one wing of a model: its frame and how the air loads it.
-    void read_wing() {
-        if (wings.size() > 1) wings.at(1, "name").refuse("is of a second wing; a model has one");
-        auto at = [&](const char *header) { return wings.at(0, header); };
-        if (system.winches.empty()) at("name").refuse("needs a winch, whose point it flies about");
-        Wing wing{.name = at("name").text(), .base_point = system.winches[0].point};
-        if (rigid(0)) {
+    /// The wings with their stations, each about the point it hangs from.
+    void read_wings() {
+        for (int row = 0; row < wings.size(); row++) read_wing(row);
+        for (int row = 0; row < stations.size(); row++) read_station(row);
+        for (size_t wing = 0; wing < system.wings.size(); wing++)
+            system.wings[wing].base_point = base_point_of(system, wing_points(system, wing));
+    }
+
+    /// The wing of a `row`: its frame and how the air loads it.
+    void read_wing(int row) {
+        auto at = [&](const char *header) { return wings.at(row, header); };
+        Wing wing{.name = at("name").text()};
+        if (rigid(row)) {
             wing.body = find(body_index, at("body"));
             system.bodies[wing.body].angular_damping = per_axis(at("angular_damping"));
             wing.turned_by_stations = at("group_points_moment").truth();
-            complete_body(wing);
+            complete_body(wing, row);
         } else {
-            read_frame(wing);
+            read_frame(wing, row);
         }
-        wing.aero_mode = aero_mode(at("aero_mode"));
+        read_aero_mode(at("aero_mode"), wing);
+        if (wing.aero_mode == AeroMode::PLATE) wing.plate = read_plate_polar(at("plate_polar"));
         wing.drag_corr = at("drag_corr").number();
         wing.force_scale = 1 + at("aero_scale_chord").number();
         wing.aero_z_offset = at("aero_z_offset").number();
         if (wing.aero_z_offset && wing.body < 0)
             at("aero_z_offset").refuse("moves the panels of a rigid wing, not of one of points");
-        system.wing = std::move(wing);
-        read_stations();
+        system.wings.push_back(std::move(wing));
     }
 
-    /// The reference points of the wing's frame.
-    void read_frame(Wing &wing) const {
+    /// The reference points of the frame of the wing of a `row`.
+    void read_frame(Wing &wing, int row) const {
         auto two = [&](const char *header) {
-            Value given = wings.at(0, header);
+            Value given = wings.at(row, header);
             std::vector<Value> ends = given.items();
             if (ends.size() != 2) given.refuse("must name two references");
             return std::pair(weighted(ends[0]), weighted(ends[1]));
         };
-        wing.origin = weighted(wings.at(0, "origin_idx"));
+        wing.origin = weighted(wings.at(row, "origin_idx"));
         std::tie(wing.z_from, wing.z_to) = two("z_ref_points");
         std::tie(wing.y_from, wing.y_to) = two("y_ref_points");
     }
 
-    /// Give the body of a rigid wing the frame of the reference points in the wing's row, where it
-    /// has them, and the centre and inertia of mass given there, else those of the body's row,
+    /// Give the body of a rigid wing the frame of the reference points in the wing's `row`, where
+    /// it has them, and the centre and inertia of mass given there, else those of the body's row,
     /// else the inertia of the masses of its points.
-    void complete_body(Wing &wing) {
-        auto at = [&](const char *header) { return wings.at(0, header); };
+    void complete_body(Wing &wing, int row) {
+        auto at = [&](const char *header) { return wings.at(row, header); };
         Body &body = system.bodies[wing.body];
         Eigen::Matrix3d axes = quaternion_of(body.quat).toRotationMatrix();
         Vector3d centre = body.pos + axes * body.com_offset;
@@ -628,12 +672,12 @@ private:
             inertia = body.mass * geometry_axes * matrix_of(symmetric_or_numbers(unit))
                       * geometry_axes.transpose();
         else if (!wing.has_inertia)
-            inertia = body.mass * unit_inertia_of_points(wing.body, centre);
+            inertia = body.mass * unit_inertia_of_points(wing.body, row, centre);
 
         if (at("origin_idx").given() && at("z_ref_points").given() && at("y_ref_points").given()) {
             std::vector<Vector3d> pos = column(system.points, &Point::pos);
             Wing framed;
-            read_frame(framed);
+            read_frame(framed, row);
             Vector3d origin = Vector3d::Zero();
             for (auto [point, weight] : framed.origin) origin += weight * pos[point];
             Eigen::Matrix3d before = axes;
@@ -654,10 +698,14 @@ private:
         wing.geometry_pos_b = axes.transpose() * (geometry_pos - body.pos);
     }
 
-    /// The inertia [m^2] about `centre`, for each kilogram, of the masses of the points on a wing's
-    /// `body` and stations, in the world's axes.
-    Eigen::Matrix3d unit_inertia_of_points(int body, const Vector3d &centre) const {
-        std::set<int> members(wing_points.begin(), wing_points.end());
+    /// The inertia [m^2] about `centre`, for each kilogram, of the masses of the points on the
+    /// `body` and stations of the wing of a `row`, in the world's axes.
+    Eigen::Matrix3d unit_inertia_of_points(int body, int row, const Vector3d &centre) const {
+        std::set<int> members;
+        for (int station = 0; station < stations.size(); station++)
+            if (wing_of_station(station) == row)
+                for (int point : find_all(point_index, stations.at(station, "points")))
+                    members.insert(point);
         for (size_t k = 0; k < system.points.size(); k++)
             if (system.points[k].body == body) members.insert(k);
         Eigen::Matrix3d inertia = Eigen::Matrix3d::Zero();
@@ -696,9 +744,10 @@ private:
     const Document &structure;
     const Start &start;
     Table points, segments, stations, wings, materials;
-    Index material_index, point_index, segment_index, body_index, tube_index;
+    Index material_index, point_index, segment_index, wing_index = wings.index();
+    Index body_index, tube_index;
     std::set<std::string> of_wings; ///< bodies that follow their wing's points
-    std::vector<int> wing_points;
+    std::vector<int> station_points;
     std::map<int, Vector3d> tether_damping; ///< of the points between a tether's segments
     std::vector<TetherStart> tether_starts;
     KiteSystem system;
@@ -817,7 +866,7 @@ void apply_conditions(KiteSystem &system, const Document &conditions) {
     if (Value field = conditions["wind_field"]; field.given())
         environment.wind_field = wind_field_of(field);
     for (Point &point : system.points) point.wind = environment.wind_ground;
-    if (system.wing) system.wing->wind = environment.wind_ground;
+    for (Wing &wing : system.wings) wing.wind = environment.wind_ground;
     if (Value law = conditions["profile_law"]; law.given())
         environment.profile_law = law.integer();
     if (Value brakes = conditions["winch_brake"]; brakes.given()) {
@@ -825,23 +874,31 @@ void apply_conditions(KiteSystem &system, const Document &conditions) {
         if (each.size() != system.winches.size()) brakes.refuse("must have one value per winch");
         for (size_t k = 0; k < each.size(); k++) system.winches[k].brake = each[k].truth();
     }
-    if (Value mode = conditions["aero_mode"]; mode.given()) {
-        if (!system.wing) mode.refuse("is given for a structure without a wing");
-        system.wing->aero_mode = aero_mode(mode);
-        if (system.wing->aero_mode == AeroMode::PLATE && !system.wing->plate)
-            mode.refuse("is plate, which the wing's row must say for its stations to be read so");
-    }
-    if (system.wing && system.wing->aero_mode == AeroMode::LINEARIZED && system.wing->body < 0)
-        throw std::invalid_argument("the aero mode linearized needs a rigid wing");
-    if (Value unsteady = conditions["unsteady"]; unsteady.given()) {
-        if (!system.wing) unsteady.refuse("is given for a structure without a wing");
-        read_unsteady(unsteady, *system.wing);
+    std::vector<Wing> &wings = system.wings;
+    for (const char *key : {"aero_mode", "unsteady", "mesh"})
+        if (Value given = conditions[key]; given.given() && wings.empty())
+            given.refuse("is given for a structure without a wing");
+    for (Wing &wing : wings) {
+        if (Value mode = conditions["aero_mode"]; mode.given()) {
+            read_aero_mode(mode, wing);
+            if (wing.aero_mode == AeroMode::PLATE && !wing.plate)
+                mode.refuse("is plate, which a wing's row must say for its stations to be read so");
+        }
+        if (wing.aero_mode == AeroMode::LINEARIZED && wing.body < 0)
+            throw std::invalid_argument("the aero mode linearized needs a rigid wing");
+        if (wing.aero_mode == AeroMode::LAW && wing.body < 0)
+            throw std::invalid_argument("the aero law " + wing.law.name + " loads a wing as a "
+                                        "whole, which needs a rigid wing");
+        if (Value unsteady = conditions["unsteady"]; unsteady.given())
+            read_unsteady(unsteady, wing);
     }
     if (Value mesh = conditions["mesh"]; mesh.given()) {
-        if (!system.wing) mesh.refuse("is given for a structure without a wing");
-        system.wing->mesh = read_mesh(mesh, system.points, system.wing->body < 0);
+        std::vector<Value> meshes = mesh.is_list() ? mesh.items() : std::vector<Value>{mesh};
+        if (meshes.size() != wings.size()) mesh.refuse("must be a list of one mesh per wing");
+        for (size_t wing = 0; wing < wings.size(); wing++)
+            wings[wing].mesh = read_mesh(meshes[wing], system.points, wings[wing].body < 0);
     }
-    if (system.wing) check_mesh(*system.wing);
+    for (const Wing &wing : wings) check_mesh(wing);
 }
 
 } // namespace

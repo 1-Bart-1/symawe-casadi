@@ -1,4 +1,4 @@
-using JSON, LinearAlgebra, OrdinaryDiffEqRosenbrock, SparseArrays, SymAWECasADi, Test
+using JSON, LinearAlgebra, OrdinaryDiffEqRosenbrock, SparseArrays, SymAWECasADi, Test, Xfoil
 
 const V3 = joinpath(@__DIR__, "..", "tests", "data", "v3")
 unzipped(name) = read(`gzip -dc $(joinpath(V3, name))`, String)
@@ -113,6 +113,8 @@ const HANGING_LINE = """
         @test model.system.winches[1].brake isa Bool
         @test model.system.environment.profile_law isa Int
         @test size(model.system.wing.induced_vel, 1) == 3
+        @test length(model.system.wings) == 1 &&
+              model.system.wings[1].name == model.system.wing.name
         @test :tension in propertynames(model.system.segments[1])
 
         tension = model.system.segments[3].tension
@@ -131,6 +133,49 @@ const HANGING_LINE = """
         pos = system.points[2].pos
         split_lines!(system, 2)
         @test_throws "changed as a whole" pos[1]
+    end
+
+    @testset "a kite flies on a law of one's own, compiled apart" begin
+        build = mktempdir()
+        example = joinpath(@__DIR__, "..", "examples", "own_laws")
+        run(pipeline(`cmake -S $example -B $build`; stdout=devnull))
+        run(pipeline(`cmake --build $build`; stdout=devnull))
+        load_laws(joinpath(build, "libown_laws.so"))
+        v3_on(dynamics) =
+            System(replace(document("v3_structure.yml"), "model: TorqueWinch" => dynamics),
+                   document("v3_settings.yml");
+                   conditions=unzipped("v3_conditions.json.gz"))
+        function reeling(dynamics)
+            model = Model(v3_on(dynamics))
+            model.system.winches[1].brake = false
+            model.system.winches[1].torque = -200.0
+            return model
+        end
+        built_in, own = reeling("model: TorqueWinch"), reeling("model: PlainTorqueWinch")
+        x = logged_state(own, flight, 61)
+        @test rate(own, x, nothing) ≈ rate(built_in, x, nothing) rtol = 1e-12
+        flights = map((built_in, own)) do model
+            start!(model, x; abstol=1e-8, reltol=1e-8)
+            fly!(model, 4, 0.05)
+        end
+        # the circulation is iterated to 1e-6, which lets rounding grow to that
+        @test flights[2] ≈ flights[1] rtol = 1e-5
+        @test !isapprox(part(own, flights[2][:, end], "x.tether_len"),
+                        part(own, x, "x.tether_len"); atol=1e-3)
+
+        braked = reeling("model: GeneratorWinch, generator_gain: 40.0")
+        winch = braked.system.winches[1]
+        @test winch.generator_gain == 40.0
+        moving = state(braked; winch_vel=0.5)
+        acc() = evaluate(braked, moving, nothing, "d.winch_vel")["d.winch_vel"][1]
+        before = acc()
+        winch.generator_gain = 60.0
+        @test acc() - before ≈ -20.0 * 0.5 / winch.inertia
+        gain = only(part(braked, 1:length(parameters(braked)), "p.winch_generator_gain"))
+        speed = only(part(braked, 1:length(moving), "x.winch_vel"))
+        @test linearize(braked, moving, nothing)[2][speed, gain] ≈ -0.5 / winch.inertia
+        @test_throws "generator_gain is missing" v3_on("model: GeneratorWinch")
+        @test_throws "is SailWinch, none of the winch laws" v3_on("model: SailWinch")
     end
 
     @testset "numbers in use keep their model" begin
@@ -153,6 +198,17 @@ const HANGING_LINE = """
         @test flown(:threaded) == lagged
         @test flown(:now) != lagged
         @test flown(:now)[:, 1] == lagged[:, 1]
+        function frozen(when::Symbol)
+            held = copy(model)
+            held.aero_solve, held.run.aero_interval = when, 0
+            return fly!(start!(held, x), 8, dt)
+        end
+        @test frozen(:now) == frozen(:lagged)
+        @test frozen(:now)[:, 1] == flown(:now)[:, 1] && frozen(:now) != flown(:now)
+        from_file = VortexSettings(v3_system()).options
+        @test from_file == VortexSettings().options
+        @test (from_file.loop, from_file.viscosity, from_file.lifting_line) == (0, 0, 0)
+        @test VortexSettings(v3_system(); viscosity=0.035).options.viscosity == 0.035
         @test Model(v3_system(); aero_solve=:threaded).aero_solve === :threaded
         @test_throws ArgumentError model.aero_solve = :later
 
@@ -167,6 +223,17 @@ const HANGING_LINE = """
             return state
         end
         @test reduce(hcat, states) == lagged
+
+        mktempdir() do directory
+            first = copy(model)
+            first.aero_solve = :lagged
+            fly!(start!(first, x), 5, dt)
+            file = save_flight(joinpath(directory, "flight.json"), first)
+            resumed = load_flight!(file, Model(
+                v3_system(); vortex=VortexSettings(relaxation=0.01, rtol=1e-6)))
+            @test resumed.aero_solve === :lagged && resumed.flight_time == first.flight_time
+            @test fly!(resumed, 3, dt) == lagged[:, 6:8]
+        end
     end
 
     @testset "the solvers of SciML fly the V3 as the library does" begin
@@ -216,7 +283,9 @@ const HANGING_LINE = """
         @test_throws "flies by the pressure" use_live_polars!(v3_system())
         conditions = JSON.parse(unzipped("v3_conditions.json.gz"))
         around = range(0, 2pi, 41)[1:end-1]
-        x, y = (1 .+ cos.(around)) ./ 2, 0.06 .* sin.(around)
+        x = (1 .+ cos.(around)) ./ 2
+        half = @. 0.6 * (0.2969sqrt(x) - 0.126x - 0.3516x^2 + 0.2843x^3 - 0.1036x^4)
+        y = sign.(sin.(around)) .* half # the NACA 0012 with a closed trailing edge
         per_strut(value) = fill(value, length(conditions["mesh"]["strut_le"]))
         conditions["aero_mode"] = "pressure"
         conditions["mesh"]["surface"] = Dict(
@@ -230,6 +299,25 @@ const HANGING_LINE = """
         polars = out["p.live_polars"]
         @test size(polars, 1) == 27
         @test all(polars[9, :] .> polars[1, :])
+
+        start!(model)
+        asked = []
+        function given(section, angles)
+            push!(asked, (section, angles))
+            return [6angles 0angles 0angles]
+        end
+        check = check_live_polar(model; panel=3, reference=given)
+        section, angles = only(asked)
+        @test check.panel == 3 && check.alpha == check.requested == angles[end]
+        @test angles[1] == 0 && all(diff(angles) .<= deg2rad(1) + 1e-12)
+        @test check.cl[2] == 6check.alpha && 0.1 < check.confidence <= 1
+        @test length(section.x) == length(section.y) == 40 && section.reynolds > 1e5
+        by_xfoil = check_live_polar(model; panel=3)
+        @test by_xfoil.requested == check.requested
+        @test abs(by_xfoil.alpha - by_xfoil.requested) <= deg2rad(1)
+        @test by_xfoil.cl[1] ≈ by_xfoil.cl[2] atol = 0.1
+        @test_throws "does not fly by live polars" check_live_polar(
+            Model(v3_system(); vortex=VortexSettings()))
     end
 
     @testset "a beam kite is refined and written" begin
@@ -258,6 +346,12 @@ const HANGING_LINE = """
         @test_throws DimensionMismatch rate(model, x[1:2], parameters(model))
         @test_throws DimensionMismatch state(model; vel=zeros(1, 3))
         @test isempty(check_run(model, x, parameters(model)))
+        largest, mean, most = segment_stretch_stats(model, x, parameters(model))
+        lengths = evaluate(model, x, parameters(model), "length", "rest_length")
+        @test largest ≈ mean ≈ only(lengths["length"]) / only(lengths["rest_length"]) - 1
+        @test most == 1 && largest > 0
+        @test tube_mass(0.1, 2.0; areal_density=0.05) ≈ 2pi * 0.1 * 2.0 * 0.05
+        @test_throws "not negative" tube_mass(-0.1, 2.0; areal_density=0.05)
         @test_throws "mass of end must be positive" check_run(
             model, x, parameters(model; extra_mass=[0 -5.0]))
 
@@ -303,6 +397,23 @@ const HANGING_LINE = """
         mktempdir() do directory
             file = save_state(joinpath(directory, "state.json"), model, x, parameters(model))
             @test load_state(file, model) == (x, parameters(model))
+            log = keep_log!(model, "tension")
+            p = parameters(model)
+            flown = fly!(start!(model, x), 3, 0.05)
+            @test log.states == flown && log.time ≈ 0.05 * (1:3)
+            @test model.flight_time == log.time[end] && column_names(log, "tension") == ["line"]
+            @test vec(log["tension"]) ==
+                  [only(evaluate(model, flown[:, k], p, "tension")["tension"]) for k in 1:3]
+            kept = load_log(save_log(joinpath(directory, "log.json"), log))
+            @test (kept.fields, kept.time, kept["tension"]) ==
+                  (log.fields, log.time, log["tension"])
+            failure = try
+                fly!(start!(model, x), [p p NaN * p], 0.05)
+            catch thrown
+                thrown
+            end
+            @test failure isa FlightFailed && failure.states == flown[:, 1:2]
+            @test model.log.states == flown[:, 1:2] && present_state(model) == flown[:, 2]
             write(joinpath(directory, "line.yaml"), HANGING_LINE)
             write(joinpath(directory, "settings.yaml"), settings)
             project = joinpath(directory, "system.yaml")
@@ -346,7 +457,8 @@ const HANGING_LINE = """
     @testset "the settings give the run and the air their numbers" begin
         settings = replace(document("v3_settings.yml"),
                            "abs_tol: 1.0e-6" => "abs_tol: 1.0e-4",
-                           "rel_tol: 1.0e-6" => "rel_tol: 1.0e-3",
+                           "rel_tol: 1.0e-6" =>
+                               "rel_tol: 1.0e-3\n  aero_interval: 3\n  min_wind: 0.1",
                            "sim_time: 20.0" => "sim_time: 0.3",
                            "sample_freq: 20" => "sample_freq: 50",
                            "g_earth: 9.81" => "g_earth: 1.62")
@@ -355,6 +467,7 @@ const HANGING_LINE = """
         run = model.run
         @test (run.abs_tol, run.rel_tol) == (1e-4, 1e-3)
         @test (run.sample_freq, run.sim_time) == (50, 0.3)
+        @test (run.aero_interval, run.aero_keep_last, run.min_wind) == (3, 0, 0.1)
         x, p = state(model), parameters(model)
         lighter = rate(model, x, p)[end] - rate(earth, x, parameters(earth))[end]
         @test lighter ≈ 9.81 - 1.62
@@ -362,6 +475,12 @@ const HANGING_LINE = """
         @test size(coarse, 2) == 15
         @test coarse == fly!(start!(model, x; abstol=1e-4, reltol=1e-3), 15, 0.02)
         @test coarse != fly!(start!(earth, x), 15, 0.02)
+        thick = parameters(model; diameter=4.0)
+        told = check_run(model, x, thick)
+        @test occursin("p.diameter", only(told))
+        @test_logs (:warn, only(told)) simulate!(model, x, thick)
+        @test_throws "rest_length of line must be positive" simulate!(
+            model, x, parameters(model; rest_length=0.0))
     end
 
     @testset "what others put in a document is written back" begin

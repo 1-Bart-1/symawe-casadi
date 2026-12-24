@@ -61,6 +61,9 @@ public:
     static void stencil(int n, int i, double factors[3]);
     /// The derivatives of the weights to the angles `alpha`.
     std::vector<double> weight_slopes(const double *alpha) const;
+    /// The derivatives of the weights at the angles `alpha` to the panel's width and to the
+    /// wing's area, one after the other.
+    std::vector<double> weight_slopes_to_size(const double *alpha) const;
 
     static constexpr double REACH = 0.5 * M_PI / 180; ///< [rad] the lift's slope is taken over
     std::vector<double> weight;

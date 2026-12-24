@@ -76,13 +76,20 @@ const Define segment_strain{{
         return {{"strain", smooth_norm(q["pos_dst"] - q["pos_src"]) / q["rest_length"] - 1}};
     }}};
 
-/// A segment whose elastic force is read from a table over its strain, slack included.
-const Define nonlinear_segment{{
-    "nonlinear_segment", segment_inputs({{"strain"}, {"force_line", 2}}), SEGMENT_CONSTANTS,
+/// The elastic force [N] of a line at its strain, slack included, on the line that its table
+/// follows there.
+const Define line_of_table{{
+    "line_of_table", {{"strain"}, {"force_line", 2}}, {},
+    [](const Symbols &q) -> std::vector<Output> {
+        return {{"force", q["force_line"](0) + q["force_line"](1) * q["strain"]}};
+    }}};
+
+/// A segment whose elastic `force` [N] a law gives.
+const Define segment_of_law{{
+    "segment_of_law", segment_inputs({{"force"}}), SEGMENT_CONSTANTS,
     [](const Symbols &q) {
         return segment_loads(q, [&](const SX &, const SX &rate) {
-            SX force = q["force_line"](0) + q["force_line"](1) * q["strain"];
-            return nonlinear_tension(force, q["rest_length"], rate, q["unit_damping"]);
+            return nonlinear_tension(q["force"], q["rest_length"], rate, q["unit_damping"]);
         });
     }}};
 
@@ -99,7 +106,8 @@ const Define point_load{{
     {},
     [](const Symbols &q) -> std::vector<Output> {
         SX drag = point_drag(q["wind"] - q["vel"], q["rho"], q["drag_coeff"], q["area"]);
-        return {{"load", drag + q["external_force"] - vertcat(0, 0, q["mass"] * q["g"])}};
+        return {{"load", drag + q["external_force"] - vertcat(0, 0, q["mass"] * q["g"])},
+                {"drag", drag}};
     }}};
 
 const Define point_rates{{

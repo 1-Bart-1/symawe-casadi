@@ -4,6 +4,7 @@
 #include <variant>
 #include <vector>
 
+#include "laws.hpp"
 #include "system.hpp"
 
 namespace symawe {
@@ -204,15 +205,19 @@ std::vector<std::string> names_of(const std::vector<Component> &list) {
 
 /// Call `with(field, values, names)` for every parameter `p.*` of the components of `system`, or
 /// every constant `c.*` where `constant`, the names being those of the components its columns
-/// belong to.
+/// belong to. The own numbers of the laws that winches, segments and tubes follow are among them.
 template <typename With>
 void for_each_held(const KiteSystem &system, bool constant, With with) {
+    std::string prefix = constant ? "c." : "p.";
     auto of_kind = [&]<typename Component>(const std::vector<Component> &list,
                                            const std::vector<std::string> &names) {
         using Of = Parameters<Component>;
         for (const Held<Component> &held : constant ? Of::CONSTANTS : Of::LIST)
-            with(std::string(constant ? "c." : "p.") + Of::PREFIX + held.name,
-                 values_of(list, held), names);
+            with(prefix + Of::PREFIX + held.name, values_of(list, held), names);
+    };
+    auto of_laws = [&]<typename Component>(const char *kind, const std::vector<Component> &list) {
+        for (const auto &[name, values] : law_numbers(kind, list, constant))
+            with(prefix + Parameters<Component>::PREFIX + name, values, names_of(list));
     };
     of_kind(std::vector{system.environment}, {"environment"});
     of_kind(system.points, names_of(system.points));
@@ -223,9 +228,12 @@ void for_each_held(const KiteSystem &system, bool constant, With with) {
     of_kind(system.tubes, names_of(system.tubes));
     of_kind(system.stations, names_of(system.stations));
     of_kind(system.flaps, names_of(system.flaps));
-    std::vector<Wing> wings;
-    if (system.wing) wings.push_back(*system.wing);
+    of_laws("line", system.segments);
+    of_laws("winch", system.winches);
+    of_laws("tube", system.tubes);
+    const std::vector<Wing> &wings = system.wings;
     of_kind(wings, names_of(wings));
+    of_laws("aero", wings);
     if (!constant && system.environment.wind_field == WindField::PER_POINT) {
         with("p.wind", values_of(system.points, {"wind", &Point::wind}), names_of(system.points));
         with("p.wing_wind", values_of(wings, {"wind", &Wing::wind}), names_of(wings));

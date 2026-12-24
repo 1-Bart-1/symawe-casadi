@@ -17,7 +17,8 @@ class Value;
 /// `geometry` is the path of an awesIO aerodynamic geometry, YAML with the sections of the wing
 /// and the polars of their airfoils, or of an .obj file, whose slices get polars from NeuralFoil;
 /// where it is empty, the settings name it. `settings` is the path of a VortexStepMethod settings
-/// file, whose first wing says how panels are laid over the sections, or empty for its defaults.
+/// file, whose wings say how panels are laid over the sections of the system's wings in turn, its
+/// first for those it has none for, or empty for its defaults.
 /// `networks` is the directory of NeuralFoil's networks.
 ///
 /// The sections of a wing of points are at its struts: the points of each station furthest ahead

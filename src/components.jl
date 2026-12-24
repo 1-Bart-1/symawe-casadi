@@ -136,6 +136,7 @@ Base.show(io::IO, component::Component) =
 function component_property(system, name)
     name in KINDS && return Components(system, name)
     name === :environment && return Component(system, name, 1)
+    name === :wings && return Components(system, :wing)
     name === :wing && return count_of(system, name) == 0 ? nothing : Component(system, name, 1)
     return getfield(system, name)
 end
@@ -147,4 +148,4 @@ end
 
 version(::ModelSystem) = 0
 Base.getproperty(system::ModelSystem, name::Symbol) = component_property(system, name)
-Base.propertynames(::ModelSystem) = (KINDS..., :environment, :wing)
+Base.propertynames(::ModelSystem) = (KINDS..., :environment, :wings, :wing)

@@ -48,7 +48,7 @@ const Define plate_wind{{
         SX chordwise = turned(unit(q["chord"]), q["spanwise"], q["twist"]);
         SX normal = cross(chordwise, q["spanwise"]);
         return {{"inflow", inflow}, {"chordwise", chordwise},
-                {"alpha", atan2(dot(inflow, normal), dot(inflow, chordwise))}};
+                {"alpha", flow_angle(dot(inflow, normal), dot(inflow, chordwise))}};
     }}};
 
 const Define plate_load{{
@@ -122,7 +122,7 @@ const Define wing_kinematics{{
                 {"turn_rate", seen("omega_b")},
                 {"turn_acc", seen("omega_rate")},
                 {"apparent_wind_b", apparent_wind_b},
-                {"angle_of_attack", atan2(normal, forward) + q["mid_twist"]},
+                {"angle_of_attack", flow_angle(normal, forward) + q["mid_twist"]},
                 {"side_slip",
                  atan2(side, smooth_norm(vertcat(forward, normal)))}};
     }}};
@@ -355,7 +355,7 @@ const Define wing_flow{{
     [](const Symbols &q) -> std::vector<Output> {
         SX inflow = mtimes(q.square("axes").T(), q["inflow"]), omega = q["omega_b"];
         SX forward = smooth_norm(vertcat(inflow(0), inflow(2)));
-        return {{"inflow_b", inflow}, {"alpha", atan2(inflow(2), inflow(0))},
+        return {{"inflow_b", inflow}, {"alpha", flow_angle(inflow(2), inflow(0))},
                 {"beta", atan2(inflow(1), forward)},
                 {"omega_x", omega(0)}, {"omega_y", omega(1)}, {"omega_z", omega(2)}};
     }}};
@@ -432,7 +432,7 @@ const Define wagner_lag{{
     {},
     [](const Symbols &q) -> std::vector<Output> {
         SX inflow = q["inflow"];
-        SX alpha = atan2(dot(inflow, q["normal"]), dot(inflow, q["chordwise"]));
+        SX alpha = flow_angle(dot(inflow, q["normal"]), dot(inflow, q["chordwise"]));
         WagnerLag wagner(alpha, q["lag"], q["wagner_gains"], q["wagner_rates"]);
         return {{"rate", wagner.rate(smooth_norm(inflow), q["chord"])},
                 {"steady", alpha / q["wagner_rates"]},
@@ -449,6 +449,16 @@ const Define placed_panel{{
                 {"apparent_mass", panel_apparent_mass(panel, q["rho"])}};
     },
     Derivatives::NEVER_TAKEN}};
+
+/// A force with the share `drag_frac` of its drag, the part along the `inflow`.
+const Define drag_share{{
+    "drag_share",
+    {{"force_b", 3}, {"inflow", 3}, {"drag_frac"}},
+    {},
+    [](const Symbols &q) -> std::vector<Output> {
+        SX along = unit(q["inflow"]);
+        return {{"force", q["force_b"] - (1 - q["drag_frac"]) * dot(q["force_b"], along) * along}};
+    }}};
 
 const Define to_world{{
     "to_world",

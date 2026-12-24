@@ -112,9 +112,12 @@ def test_over_a_step_the_linearized_loads_follow_the_flow():
     assert linear < 0.02 * held
 
 
-def test_the_drag_of_a_linearized_wing_is_scaled():
-    model = rigid_model()
-    x = moving_state(model)
+@pytest.mark.parametrize("mode, motion", [
+    ("linearized", {}),
+    ("direct", dict(omega=(0, 0, 0), twist=(0, 0)))])  # each strut holds the drag of its own flow
+def test_the_drag_of_a_rigid_wing_is_scaled(mode, motion):
+    model = rigid_model(mode)
+    x = moving_state(model, **motion)
     drag = WIND_B / np.linalg.norm(WIND_B)
     plain, half = (model.evaluate(x, model.parameters(wing_drag_frac=frac),
                                   "aero_force_b")["aero_force_b"][0] for frac in (1.0, 0.5))

@@ -8,6 +8,7 @@ from conftest import HIGH, ribbed_mesh, ribbed_wing, system_of
 from symawe_casadi import LibraryError, Model
 from symawe_casadi.components import property_names
 from test_flaps import CIRCULATION, DELTAS, FLAPS
+from test_live_polars import wing_of as pressure_wing
 from test_rigid_wing import ALPHA, CD, CL, wing_of
 
 KINDS = ("environment", "points", "segments", "pulleys", "tethers", "winches", "bodies", "tubes",
@@ -27,13 +28,14 @@ STATE = {("points", "pos"): "pos", ("points", "vel"): "vel",
          ("wing", "wake_lag"): "wake_lag"}
 "What a model works out, which no system lets one set."
 WORKED_OUT = {
-    "points": {"acc", "force", "mass", "rho"},
+    "points": {"acc", "force", "aero_force", "drag_force", "mass", "rho"},
     "segments": {"wind", "length", "tension", "rest_rate"},
     "pulleys": {"acc"}, "tethers": {"vel", "stretched_length", "force"},
     "winches": {"acc", "holding_torque", "length", "force", "friction"},
     "bodies": {"acc", "omega_rate_b", "force", "moment", "total_mass", "total_com_offset",
                "total_inertia"},
-    "stations": {"angle", "acc", "moment", "total_mass"}, "flaps": {"deflection"},
+    "stations": {"angle", "acc", "moment", "aero_moment", "tether_moment", "total_mass"},
+    "flaps": {"deflection"},
     "wing": {"panel_alpha", "pos", "vel", "acc", "axes", "omega_b", "omega_rate", "elevation",
              "azimuth", "distance", "elevation_vel", "azimuth_vel", "distance_vel",
              "elevation_acc", "azimuth_acc", "distance_acc", "heading", "course", "turn_rate",
@@ -406,3 +408,70 @@ def test_an_array_of_parameters_flies_as_the_numbers_in_place():
     given.row(p, "p.unit_stiffness", "slack")[:] = 4e2
     placed.system.segments["slack"].unit_stiffness = 4e2
     np.testing.assert_array_equal(given.fly([p, p], 0.01), placed.fly(2, 0.01))
+
+
+def in_wind(model, wind, *fields, pulled=()):
+    """The `fields` at the state the model starts in, the ground wind being `wind` [m/s] and the
+    points `pulled` by a force of their own."""
+    p = model.parameters()
+    model.part(p, "p.wind_ground")[:] = wind
+    for k, point in enumerate(pulled):
+        model.row(p, "p.external_force", point)[:] = TURNED.apply([0.5, 0, 3.0 + k])
+    return model.evaluate(model.state(), p, *fields)
+
+
+def test_the_drag_of_a_point_is_apart_from_its_other_loads():
+    model = Model(lines())
+    fields = ("force", "drag_force", "aero_force")
+    calm, windy = (in_wind(model, wind, *fields) for wind in ([0, 0, 0], [8.0, 2.0, 0.5]))
+    assert not calm["drag_force"].any() and not windy["aero_force"].any()
+    assert np.linalg.norm(windy["drag_force"], axis=1).min() > 0.01
+    np.testing.assert_allclose(windy["force"] - windy["drag_force"], calm["force"], atol=1e-9)
+
+    for name in model.names("p.diameter"):  # so that only the point itself drags
+        model.system.segments[name].diameter = 0.0
+    alone = in_wind(model, [8.0, 2.0, 0.5], "drag_force", "rho", "wind")
+    mass = model.names("drag_force").index("mass")
+    wind = alone["wind"][mass]
+    expected = 0.5 * alone["rho"][mass, 0] * 1.1 * 0.3 * np.linalg.norm(wind) * wind
+    assert np.linalg.norm(expected) > 1
+    np.testing.assert_allclose(alone["drag_force"][mass], expected, rtol=1e-6)
+
+
+@pytest.mark.parametrize("mode", ["continuous", "direct", "pressure"])
+def test_the_aerodynamic_forces_of_the_points_of_a_wing_add_up_to_the_wings(mode):
+    model = Model(pressure_wing(ribbed_mesh()) if mode == "pressure" else wing(mode))
+    fields = ("force", "aero_force", "drag_force", "aero_force_b", "aero_moment_b", "axes",
+              "pos", "wing_pos")
+    calm, windy = (in_wind(model, wind, *fields)
+                   for wind in ([0, 0, 0], TURNED.apply([12.0, 1.0, 2.0])))
+    axes = windy["axes"].reshape(3, 3).T
+    np.testing.assert_allclose(windy["aero_force"].sum(0), axes @ windy["aero_force_b"][0],
+                               rtol=1e-9)
+    arms = windy["pos"] - windy["wing_pos"]
+    np.testing.assert_allclose(np.cross(arms, windy["aero_force"]).sum(0),
+                               axes @ windy["aero_moment_b"][0], rtol=1e-6, atol=1e-6)
+    assert np.linalg.norm(windy["aero_force"].sum(0)) > 10 and not calm["aero_force"].any()
+    np.testing.assert_allclose(windy["force"] - windy["aero_force"] - windy["drag_force"],
+                               calm["force"], atol=1e-9)
+
+
+@pytest.mark.parametrize("mode", ["continuous", "linearized"])
+def test_the_moment_of_a_station_is_that_of_the_air_and_that_of_its_other_loads(mode):
+    model = Model(rigid(mode), CIRCULATION)
+    fields = ("station_moment", "station_aero_moment", "station_tether_moment")
+    wind = TURNED.apply([12.0, 1.0, 2.0])
+    pulled = ("rib0_te", "rib2_te")
+    calm, windy = (in_wind(model, at, *fields, pulled=pulled) for at in (1e-9 * wind, wind))
+    free = in_wind(model, wind, *fields)
+    turning = [0, 2]
+    assert abs(calm["station_moment"][turning]).min() > 0.5  # of the pulls
+    np.testing.assert_allclose(calm["station_aero_moment"], 0, atol=1e-9)
+    np.testing.assert_allclose(windy["station_tether_moment"], calm["station_moment"], atol=1e-9)
+    np.testing.assert_allclose(free["station_tether_moment"], 0, atol=1e-9)
+    np.testing.assert_allclose(windy["station_aero_moment"], free["station_moment"], atol=1e-9)
+    assert abs(windy["station_aero_moment"][turning]).min() > 1e-2
+    for station in turning:
+        loads = model.system.stations[station]
+        assert loads.aero_moment + loads.tether_moment == pytest.approx(loads.moment)
+        assert loads.aero_moment == pytest.approx(free["station_aero_moment"][station, 0])

@@ -411,7 +411,6 @@ def test_settings_of_kiteutils_are_converted_without_a_loss_untold():
                           ("points", "extra_mass")):
         for row in range(len(document[block]["data"])):
             cell(block, header, None, row)(document)
-    cell("bodies", "extra_mass", 0.0)(document), cell("bodies", "extra_mass", 0.0, 1)(document)
     settings, structure, told = convert(old, document, ("left", 0.2, 5.2))
     # KiteUtils.jl flies in air of 0 degC unless the settings say otherwise
     assert settings["environment"].pop("temp_ref") == 0.0
@@ -428,6 +427,11 @@ def test_settings_of_kiteutils_are_converted_without_a_loss_untold():
     assert {(s, k) for s, values in old.items() for k in values} == here | set(told)
     assert "Rodas5P" in told["solver", "solver"]
     System(json.dumps(structure), yaml.safe_dump(settings))
+    # the bodies of the tube that a point of the wing rides are the wing's own mass
+    cell("spanwise_stations", "points", ["le", "te", "rider"])(document)
+    _, structure, told = convert(old, document, ("left", 0.2, 5.2))
+    assert "dropped" in told["kite", "mass"]
+    assert {row["extra_mass"] for row in rows(structure, "points")} == {None}
 
 
 def test_a_cell_of_an_optional_column_may_be_empty_which_awesio_refuses():

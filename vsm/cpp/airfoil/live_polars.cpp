@@ -11,9 +11,10 @@ namespace vsm {
 
 LivePolars::LivePolars(std::shared_ptr<const NeuralFoil> network,
                        std::vector<KulfanParameters> base, VectorXd offsets, double n_crit,
-                       int n_stations)
+                       int n_stations, double xtr_upper, double xtr_lower)
     : network(std::move(network)), basis(n_stations, NeuralFoil::N_WEIGHTS),
-      base(std::move(base)), offsets(std::move(offsets)), n_crit(n_crit), deformed(this->base),
+      base(std::move(base)), offsets(std::move(offsets)), n_crit(n_crit), xtr_upper(xtr_upper),
+      xtr_lower(xtr_lower), deformed(this->base),
       alpha_ref(VectorXd::Zero(this->base.size())) {
     if (this->base.empty()) throw std::invalid_argument("live polars without a panel");
     for (const KulfanParameters &airfoil : this->base)
@@ -56,7 +57,8 @@ SampledPolars LivePolars::sample(const VectorXd &alpha_ref, const VectorXd &reyn
     for (int panel = 0; panel < n_panels(); panel++)
         for (int k = 0; k < n_samples; k++)
             inputs.col(panel * n_samples + k) = NeuralFoil::input_of(
-                deformed[panel], {polars.alpha(k, panel), reynolds(panel), n_crit});
+                deformed[panel],
+                {polars.alpha(k, panel), reynolds(panel), n_crit, xtr_upper, xtr_lower});
 
     AirfoilCoefficients sampled = network->evaluate(inputs).coefficients();
     auto by_panel = [&](const VectorXd &values) {
@@ -84,8 +86,8 @@ std::vector<VectorXd> LivePolars::pressure(const std::vector<Contour> &contours,
     check_panels(reynolds.size(), "Reynolds numbers");
     MatrixXf inputs(NeuralFoil::N_INPUTS, n_panels());
     for (int panel = 0; panel < n_panels(); panel++)
-        inputs.col(panel) = NeuralFoil::input_of(deformed[panel],
-                                                 {alpha(panel), reynolds(panel), n_crit});
+        inputs.col(panel) = NeuralFoil::input_of(
+            deformed[panel], {alpha(panel), reynolds(panel), n_crit, xtr_upper, xtr_lower});
     NeuralFoilOutput output = network->evaluate(inputs);
     MatrixXd upper = output.edge_velocity(Side::UPPER), lower = output.edge_velocity(Side::LOWER);
     std::vector<VectorXd> pressure;

@@ -2,7 +2,7 @@
 
 Kite system models from one compiled library, for C, Python and Julia: read a structure document, fly it in time, linearize it, or solve for its state at rest.
 
-It reads the awesIO structure document KiteGeometry.jl writes and SymbolicAWEModels.jl reads, so both sides fly the identical kite. The wing's aerodynamics come from the Vortex-Step-Method, whose circulation is re-solved as the wing moves. That solver is a package of its own in [`vsm/`](vsm/README.md), `VSM` in Python and `VortexStepMethod` in Julia, which needs nothing of the kite library.
+It reads the awesIO structure document KiteGeometry.jl writes and SymbolicAWEModels.jl reads, so both sides fly the identical kite. The wing's aerodynamics come from the Vortex-Step-Method, whose circulation is re-solved as the wing moves. A winch, a line, a tube or a rigid wing follows the law its row names, the library's or one of your own that is compiled apart. That solver is a package of its own in [`vsm/`](vsm/README.md), `VSM` in Python and `VortexStepMethod` in Julia, which needs nothing of the kite library.
 
 ## Install
 
@@ -92,6 +92,21 @@ flowchart LR
 ```
 
 Each kind of component is one short function of CasADi symbols in `kernels/components.hpp`, and CasADi derives its small Jacobian. Both are compiled once, eight instances at a time, and serve every kite. `cpp/wiring.cpp` lays a kite out as index arrays over these kernels, with no compilation. From that one description follow the order to evaluate them in, the products that assemble the sparse Jacobian, and a block LU planned once on its pattern. Flights are stepped by Rodas5P, a stiffly accurate Rosenbrock method of order five.
+
+## Laws of your own
+
+A winch, a line, a tube and the air on a rigid wing follow the law that the structure document names, and that law may be yours: a kernel written in CasADi in a folder of your own, compiled with `add_compiled_kernels` into a library of your own and loaded beside this one, which is neither rebuilt nor changed. `examples/own_laws` holds two winch laws, two line laws, a tube law and an aero law to start from, and `docs/interface.md` says what each kind is given and returns.
+
+```bash
+cmake -S examples/own_laws -B build/own_laws && cmake --build build/own_laws
+```
+
+```python
+from symawe_casadi import load_laws
+
+load_laws("build/own_laws/libown_laws.so")
+# winches: dynamics: {model: GeneratorWinch, generator_gain: 0.5}
+```
 
 ## A system of your own
 

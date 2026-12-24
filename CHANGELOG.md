@@ -4,6 +4,12 @@
 
 ### Added
 
+- `segment_stretch_stats`: the largest and mean stretch of the segments in tension, a pulley's two as one line. `tube_mass`: the mass of a tube's fabric from its areal density.
+- Tubes of springs: `torsion_law` and `bending_law` as a map of numbers soften the springs about the axes with their angles, and `split_tubes` makes a row of stiffer springs of one.
+- A file that KiteGeometry.jl places a kite from is refused as one that is not placed; `docs/interface.md` says which document is read.
+- `p.wing_drag_frac` scales the drag of a rigid wing that holds its forces (`aero_mode: direct`) too. `scripts/convert_settings.py` shares the kite's mass out as KiteGeometry.jl does, also where the file has bodies that are not the wing's.
+- No wind: in no flow at all a wing's loads and their derivatives are zero, not NaN, and below `run.min_wind`, 0.5 m/s, a wing of any mode has no wake, as in SymbolicAWEModels.jl. `find_equilibrium` balances a kite hanging in still air.
+- Several wings in one system, each with its own frame, aerodynamics, circulation, outputs and damping frame: `system.wings`, a `mesh` for each in the conditions, the columns `wing_idx` of points and `wing` of bodies. A wing needs no winch: its outputs are taken about the winch its lines lead to, else a fixed point, else the origin.
 - A C++ library with a C interface, `include/symawe_casadi.h`, and a Python (`symawe_casadi`) and a Julia (`SymAWECasADi`) package on it. The component equations are written in CasADi and compiled with their Jacobians when the library is built; opening a structure document then needs neither CasADi nor a compiler.
 - `Model`: segment, line and point drag, pulley, winch, wing frame, frame damping, panel aerodynamics, rigid body and inflated Timoshenko tube as one model x' = f(x, p). `evaluate` gives any of its quantities by name, `fly` steps it with the Rosenbrock method Rodas5P on its sparse Jacobian, `find_equilibrium` solves for the state at rest or flying crosswind, and `copy` gives every thread its own.
 - `add_mesh`, `read_system` and `read_project`: the aerodynamic mesh of a wing from its aerodynamic geometry, polars and VortexStepMethod settings, or from an `.obj` file, so that no kite needs another package for it. A mesh in the conditions still wins.
@@ -14,6 +20,7 @@
 - `scripts/convert_settings.py`: a KiteUtils.jl settings file and its structure document as the two files this library reads.
 - `Model.linearize`: the sparse derivatives of the state's rate to the state and to the parameters, the response of the wing's circulation included.
 - `VortexSettings`: with it a `Model` solves the wing's circulation itself, by the Vortex-Step-Method, wherever it is evaluated and at the start of every step.
+- Laws of one's own: a winch law, a line law, a tube law or the law of the air on a rigid wing written as a kernel outside the library, compiled with `add_compiled_kernels` (`cmake/laws.cmake`) into a library of the user's own and loaded with `load_laws` (`symawe_add_laws` in C), is named in the structure document like the library's own, under `model` of a winch's `dynamics`, as the `law` of a line's material, as a tube's `model` or as a wing's `aero_mode`. Its own numbers stand beside the name and are parameters of the model. `examples/own_laws` is a library to copy.
 - `add_compiled_kernels`: a CMake function that compiles kernels written outside the library, for systems that are not kites; `scripts/kernel_mwe` does so for a chain of point masses.
 - Parameters in flight: wind, loads, masses, damping, stiffness, brakes, constraints and the data of winches, pulleys, bodies, tubes and wings are `p.*` fields with a named column per component.
 - Constraints and loads: `fix_static`, `fix_sphere`, external forces and moments, apparent mass, damping against the world and the wing, pulley brakes, winches of set speed, of cascaded length control and of several tethers, wind per point.
@@ -29,6 +36,14 @@
 - Segments that follow a table of force over strain.
 - `find_equilibrium` with the kite's pose held, at rest or flying crosswind on a great circle or in a turn, its speed, course, sideslip and steering moment found with the shape; `steer`, which applies that moment; `start(warm=True)`; and `find_steady_state`.
 - `check_run`, `simulate`, `save_state`, `load_state`, `read_project`, `project_file`.
+- `keep_log`: a model keeps the time, the state and any fields after every step of its flight, in a `Log` that `save` and `load_log` keep as a JSON file both packages read. `Model.flight_time` is the time of the flight.
+- `run.aero_interval`, `run.aero_keep_last` and `run.min_wind`, from the `solver` block of the settings: a wing solved every so many steps or no more, a failed solve that keeps the last one with a warning, and the least wind a wing has a wake in. Warnings of a flight are `FlightWarning`s, `symawe_warnings` in C.
+- `VortexSettings`: `loop` (relaxed, Anderson, Newton), `viscosity` (the artificial viscosity past stall, with its derivatives), `elliptic_start` and `lifting_line`; `VortexSettings(of=system)` reads them from the `solver_settings` of the wing's VortexStepMethod settings.
+- Live polars warn once of a section the network does not trust and once of a wing solved outside the sampled angles (`p.live_drift`); `check_live_polar` compares the polar a panel flies by with another solver, XFoil in Julia after `using Xfoil`; and the `airfoil` block of the VortexStepMethod settings gives their `live_offsets`, `n_crit`, `xtr_upper` and `xtr_lower`.
+- `simulate` checks its run as `check_run` does and warns of what is suspicious, a rigid wing without stations among it; a structure with a point that is fixed and on a body is refused.
+- Per point `aero_force` and `drag_force`, per station `aero_moment` and `tether_moment`, as fields and as properties.
+- `save_flight`, `load_flight`: a flight goes on from a file as it would have without it, to the last bit, the wing's circulation and a lagged solve included.
+- A step that fails leaves the flight where it began; `fly` and `simulate` raise `FlightFailed` with the states flown until then, and the log keeps them.
 - Numbers in place: `model.system.segments[1].unit_stiffness = 5e4` changes the number that the next step reads, for every state, parameter and constant of every component, and reads what the model works out; on a system it is the number the next model is built from. `step(dt)` and `fly(n, dt)` go by the model's own numbers.
 - `ODEProblem(model, tspan)`, a package extension for the solvers of OrdinaryDiffEq, and `Model.right_hand_side` for those of scipy: the rate and its Jacobian on a fixed sparse pattern, the circulation held between refreshes or solved at every call.
 - `aero_solve`: a model solves what a step holds of the aerodynamics at the start of the step before it (`lagged`) and on a thread of its own while that step is flown (`threaded`), with the same flight to the last bit either way; `snapshot_aero`, `solve_aero` and `use_aero` do the same by a worker of the caller.
@@ -53,6 +68,7 @@
 - The settings hold the simulation and its start only. Mass, line drag, winch data and plate polars stand in the structure document, and `p.cd_tether` has a column per segment.
 - The columns `init_stretched_length`, `init_tether_force` and `init_stretch_frac` of tethers place them.
 - A document that names a body, point, segment or material it does not define is refused, as is an unknown name of a model, law or mode.
+- A line follows the law that its material names, `linear` or `force_over_strain`, where the presence of `strain` in the material's parameters decided before; a material of another law that no loaded library has is refused for a line.
 
 ### Fixed
 

@@ -3,6 +3,7 @@
 #include <Eigen/Geometry>
 #include <cfenv>
 #include <condition_variable>
+#include <ranges>
 #include <set>
 #include <stdexcept>
 #include <thread>
@@ -10,8 +11,6 @@
 #include "mesh.hpp"
 
 namespace symawe {
-
-constexpr double MIN_WIND = 0.5; ///< [m/s] below which a wing that holds its forces has none
 
 const Derivative &Model::Derivatives::get(const Network &network,
                                           const std::vector<std::string> &from,
@@ -28,31 +27,37 @@ Model::Plan::Plan(const KiteSystem &system, std::optional<VortexSettings> settin
       free_points(symawe::free_points(system)) {
     has_effect = numbers_read(network);
     profile_law = network.field("c.profile_law").offset;
-    const AeroMesh *mesh = system.wing ? system.wing->panels() : nullptr;
+    for (size_t wing = 0; wing < system.wings.size(); wing++)
+        if (system.wings[wing].panels()) paneled.push_back(wing);
     for (const auto &[field, parameter] : symawe::held_fields(system)) {
         held_fields.push_back(field);
         holding_parameters.push_back(parameter);
     }
-    if (settings && !mesh)
+    if (settings && paneled.empty())
         throw std::invalid_argument("a system without an aerodynamic mesh has no circulation");
-    if (!mesh) return;
-    section_fields = symawe::section_fields(*mesh);
+    if (paneled.empty()) return;
+    bool is_live = system.wings[paneled[0]].mesh->network != nullptr;
+    section_fields = symawe::section_fields(system);
     std::vector<std::string> flow_fields = section_fields;
-    if (mesh->network) flow_fields.push_back("panel_rho");
+    if (is_live) flow_fields.push_back("panel_rho");
     section_stages = stages_leading_to(network, flow_fields);
     held_stages = stages_leading_to(network, held_fields);
-    if (mesh->network && !settings)
+    if (is_live && !settings)
         throw std::invalid_argument("live polars need the wing's circulation to be solved");
     if (!settings) return;
-    if (mesh->law) laid_parameters = {"p.le_offset", "p.te_offset"};
+    auto is_laid = [&](int wing) { return system.wings[wing].mesh->law.has_value(); };
+    if (std::ranges::any_of(paneled, is_laid)) laid_parameters = {"p.le_offset", "p.te_offset"};
     solved_parameters = laid_parameters;
     solved_parameters.insert(solved_parameters.end(), {"p.induced_vel", "p.chord_weight"});
     for (const std::string &solved : solved_parameters)
         std::fill_n(has_effect.begin() + network.field(solved).offset,
                     network.field(solved).extent(), 0);
-    if (mesh->network) live.emplace(system);
-    vortex = std::make_shared<VortexPlan>(
-        LiftTable{mesh->alpha_grid, mesh->cl, mesh->deflections}, *settings);
+    if (is_live) live.emplace(system);
+    for (int wing : paneled) {
+        const AeroMesh &mesh = *system.wings[wing].mesh;
+        vortex.push_back(std::make_shared<VortexPlan>(
+            LiftTable{mesh.alpha_grid, mesh.cl, mesh.deflections}, *settings));
+    }
 }
 
 /// Solves what a model's steps hold in memory of its own: on a thread of its own where it is
@@ -139,11 +144,9 @@ private:
 
 Model::Model(const KiteSystem &system, std::optional<VortexSettings> vortex)
     : run_settings(system.run), plan(std::make_shared<Plan>(system, vortex)),
-      flight(plan->stepping) {
-    if (plan->vortex) {
-        vortex_wing.emplace(plan->vortex);
-        flown_circulation = vortex_wing->circulation;
-    }
+      flight(plan->stepping), becalmed(system.wings.size(), 0) {
+    for (const auto &of_wing : plan->vortex) vortex_wings.emplace_back(of_wing);
+    flown_circulation = circulation();
     if (plan->live) live.emplace(*plan->live);
     std::vector<std::string> found = plan->holding_parameters;
     found.insert(found.end(), plan->solved_parameters.begin(), plan->solved_parameters.end());
@@ -189,13 +192,29 @@ void Model::use(const double *p) {
 void Model::set(const VectorXd &x, const double *p) {
     use(p);
     bool holds = !plan->held_fields.empty();
-    if (!vortex_wing && !holds) return;
+    if (!solves() && !holds) return;
     double since = flight.now();
     run(plan->section_stages, x.data());
-    becalmed = holds && read("inflow_b").rowwise().mean().norm() < MIN_WIND;
-    if (vortex_wing) solve_circulation();
+    MatrixXd inflow = read("inflow_b");
+    becalmed.assign(system().wings.size(), 0);
+    for (int wing : plan->paneled)
+        becalmed[wing] =
+            inflow(Eigen::all, network().wings[wing].panels).rowwise().mean().norm() < run_settings.min_wind;
+    if (solves()) solve_circulation();
     if (holds) hold(x.data());
     flight.add_time(Part::CIRCULATION, since);
+}
+
+VectorXd Model::circulation() const {
+    VectorXd of_all(network().field("p.induced_vel").count * int(solves()));
+    for (size_t k = 0; k < vortex_wings.size(); k++)
+        of_all(network().wings[plan->paneled[k]].panels) = vortex_wings[k].circulation;
+    return of_all;
+}
+
+void Model::set_circulation(const VectorXd &of_all) {
+    for (size_t k = 0; k < vortex_wings.size(); k++)
+        vortex_wings[k].circulation = of_all(network().wings[plan->paneled[k]].panels);
 }
 
 void Model::run(const Indices &stages, const double *x) {
@@ -205,85 +224,154 @@ void Model::run(const Indices &stages, const double *x) {
     plan->stepping->network.run(stages, values);
 }
 
-/// The flow of the wing where its sections were last found.
-WingFlow Model::wing_flow() {
-    WingFlow flow{read("le_b"), read("te_b"), read("inflow_b")};
-    if (!plan->vortex->lift.deflections.empty())
-        flow.deflection = read("panel_deflection").transpose();
+/// The flow of the wing `wing` where its sections were last found.
+WingFlow Model::wing_flow(int wing) {
+    const WingPart &part = network().wings[wing];
+    auto all = Eigen::all;
+    WingFlow flow{read("le_b")(all, part.sections), read("te_b")(all, part.sections),
+                  read("inflow_b")(all, part.panels)};
+    if (!system().wings[wing].mesh->deflections.empty())
+        flow.deflection = read("panel_deflection")(0, part.panels).transpose();
     return flow;
 }
 
-void Model::solve(const WingFlow &flow) {
+void Model::solve(VortexWing &wing, const WingFlow &flow) {
     if (live) solve_live(flow);
-    else vortex_wing->solve(flow);
+    else wing.solve(flow);
 }
 
 void Model::solve_from(std::optional<Branch> branch) {
     solve_from_last();
-    if (branch && !vortex_wing)
+    if (branch && !solves())
         throw std::invalid_argument("a wing whose circulation is given has no branches of it");
     if (!branch) return;
-    vortex_wing->circulation.setZero();
     constexpr double NORMAL = 5 * M_PI / 180, PAST_STALL = 20 * M_PI / 180;
     double alpha = *branch == Branch::ATTACHED ? NORMAL : PAST_STALL;
     use(plan->initial.parameters.data());
     run(plan->section_stages, initial_state().data());
-    WingFlow flow = wing_flow();
-    flow.inflow.colwise() = Vector3d(std::cos(alpha), 0, std::sin(alpha));
-    solve(flow);
-    branch_circulation = vortex_wing->circulation;
+    for (size_t k = 0; k < vortex_wings.size(); k++) {
+        vortex_wings[k].circulation.setZero();
+        WingFlow flow = wing_flow(plan->paneled[k]);
+        flow.inflow.colwise() = Vector3d(std::cos(alpha), 0, std::sin(alpha));
+        solve(vortex_wings[k], flow);
+    }
+    branch_circulation = circulation();
 }
 
-/// Lay the sections over the struts as they are: put their offsets from these in the parameters,
-/// and find the wing's flow with them.
+/// Lay the sections of the wings whose mesh has a law for it over their struts as they are, but
+/// for a wing in a calm: put their offsets from these in the parameters, and find the wings' flow
+/// with them.
 void Model::lay_sections() {
-    auto [le, te] = lay_offsets(*plan->system.wing->mesh, read("strut_le"), read("strut_te"));
     double *values = flight.values();
-    network().field("p.le_offset").write(le, values);
-    network().field("p.te_offset").write(te, values);
+    const Field &le_offset = network().field("p.le_offset");
+    const Field &te_offset = network().field("p.te_offset");
+    MatrixXd strut_le = read("strut_le"), strut_te = read("strut_te");
+    MatrixXd le = le_offset.read(values), te = te_offset.read(values);
+    auto all = Eigen::all;
+    for (int wing : plan->paneled) {
+        const AeroMesh &mesh = *system().wings[wing].mesh;
+        if (!mesh.law || becalmed[wing]) continue;
+        const WingPart &part = network().wings[wing];
+        auto [own_le, own_te] =
+            lay_offsets(mesh, strut_le(all, part.struts), strut_te(all, part.struts));
+        le(all, part.sections) = own_le;
+        te(all, part.sections) = own_te;
+    }
+    le_offset.write(le, values);
+    te_offset.write(te, values);
     plan->stepping->network.reset(values);
     plan->stepping->network.run(plan->section_stages, values);
 }
 
 /// The derivatives of the offsets that `lay_sections` finds, leading before trailing edges, to
-/// the edges of the struts likewise.
+/// the edges of the struts likewise: nothing of a wing to another's struts.
 MatrixXd Model::offset_slopes() {
     constexpr double STEP = 1e-6; ///< [m]
-    const AeroMesh &mesh = *plan->system.wing->mesh;
-    std::array<Eigen::Matrix3Xd, 2> struts = {read("strut_le"), read("strut_te")};
-    int n_struts = 3 * struts[0].cols(), n_offsets = 3 * (mesh.n_panels() + 1);
-    MatrixXd slopes(2 * n_offsets, 2 * n_struts);
-    for (int k = 0; k < slopes.cols(); k++) {
-        double &moved = struts[k / n_struts].data()[k % n_struts];
-        slopes.col(k).setZero();
-        for (double step : {STEP, -STEP}) {
-            moved += step;
-            auto [le, te] = lay_offsets(mesh, struts[0], struts[1]);
-            slopes.col(k).head(n_offsets) += le.reshaped() / (2 * step);
-            slopes.col(k).tail(n_offsets) += te.reshaped() / (2 * step);
-            moved -= step;
+    int n_struts = 3 * network().field("strut_le").count;
+    int n_offsets = 3 * network().field("p.le_offset").count;
+    MatrixXd slopes = MatrixXd::Zero(2 * n_offsets, 2 * n_struts);
+    std::array<MatrixXd, 2> of_all = {read("strut_le"), read("strut_te")};
+    for (int wing : plan->paneled) {
+        const AeroMesh &mesh = *system().wings[wing].mesh;
+        if (!mesh.law || becalmed[wing]) continue;
+        const WingPart &part = network().wings[wing];
+        std::array<Eigen::Matrix3Xd, 2> struts = {of_all[0](Eigen::all, part.struts),
+                                                  of_all[1](Eigen::all, part.struts)};
+        for (int k = 0; k < 2 * struts[0].size(); k++) {
+            int edge = k / struts[0].size(), place = k % struts[0].size();
+            double &moved = struts[edge].data()[place];
+            auto column = slopes.col(edge * n_struts + 3 * part.struts[place / 3] + place % 3);
+            for (double step : {STEP, -STEP}) {
+                moved += step;
+                auto [le, te] = lay_offsets(mesh, struts[0], struts[1]);
+                for (size_t section = 0; section < part.sections.size(); section++) {
+                    int row = 3 * part.sections[section];
+                    column.segment(row, 3) += le.col(section) / (2 * step);
+                    column.segment(n_offsets + row, 3) += te.col(section) / (2 * step);
+                }
+                moved -= step;
+            }
         }
     }
     return slopes;
 }
 
-/// Put the induced velocity, none in a calm, and chord weights of the wing's flow in the
-/// parameters, and with them the offsets of the sections it is solved on, where these are laid
+/// Put the induced velocity, none in a calm, and chord weights of the wings' flows in the
+/// parameters, and with them the offsets of the sections they are solved on, where these are laid
 /// over the struts as they are.
 void Model::solve_circulation() {
-    if (becalmed) {
-        const Field &induced = network().field("p.induced_vel");
-        induced.write(MatrixXd::Zero(induced.size, induced.count), flight.values());
-        return;
-    }
     if (!plan->laid_parameters.empty()) lay_sections();
-    WingFlow flow = wing_flow();
-    if (branch_circulation.size())
-        vortex_wing->circulation = flow.inflow.rowwise().mean().norm() * branch_circulation;
-    solve(flow);
     double *values = flight.values();
-    network().field("p.induced_vel").write(vortex_wing->induced_velocity(), values);
-    network().field("p.chord_weight").write(vortex_wing->chord_weights(), values);
+    const Field &induced_vel = network().field("p.induced_vel");
+    const Field &chord_weight = network().field("p.chord_weight");
+    MatrixXd induced = MatrixXd::Zero(3, induced_vel.count), weights = chord_weight.read(values);
+    for (size_t k = 0; k < vortex_wings.size(); k++) {
+        int wing = plan->paneled[k];
+        if (becalmed[wing]) continue;
+        const Indices &panels = network().wings[wing].panels;
+        WingFlow flow = wing_flow(wing);
+        if (branch_circulation.size())
+            vortex_wings[k].circulation =
+                flow.inflow.rowwise().mean().norm() * branch_circulation(panels);
+        solve(vortex_wings[k], flow);
+        induced(Eigen::all, panels) = vortex_wings[k].induced_velocity();
+        weights(Eigen::all, panels) = vortex_wings[k].chord_weights();
+    }
+    induced_vel.write(induced, values);
+    chord_weight.write(weights, values);
+}
+
+/// The derivative of the induced velocities and, below them, the chord weights of all wings to
+/// the section fields, each column by column: nothing of a wing in a calm, or of one to another.
+MatrixXd Model::sensitivity() {
+    int n_panels = network().field("p.induced_vel").count;
+    int n_sections = network().field("le_b").count;
+    bool deflected = plan->section_fields.size() > 3;
+    MatrixXd of_all = MatrixXd::Zero(4 * n_panels, 6 * n_sections + (deflected ? 4 : 3) * n_panels);
+    auto places = [](const Indices &columns, int size, int first) {
+        Indices found;
+        for (int column : columns)
+            for (int k = 0; k < size; k++) found.push_back(first + size * column + k);
+        return found;
+    };
+    auto join = [](std::initializer_list<Indices> lists) {
+        Indices joined;
+        for (const Indices &list : lists) joined.insert(joined.end(), list.begin(), list.end());
+        return joined;
+    };
+    for (size_t k = 0; k < vortex_wings.size(); k++) {
+        int wing = plan->paneled[k];
+        if (becalmed[wing]) continue;
+        const WingPart &part = network().wings[wing];
+        Indices rows = join({places(part.panels, 3, 0), places(part.panels, 1, 3 * n_panels)});
+        Indices columns = join({places(part.sections, 3, 0),
+                                places(part.sections, 3, 3 * n_sections),
+                                places(part.panels, 3, 6 * n_sections)});
+        if (!system().wings[wing].mesh->deflections.empty())
+            columns = join({columns, places(part.panels, 1, 6 * n_sections + 3 * n_panels)});
+        of_all(rows, columns) = vortex_wings[k].sensitivity();
+    }
+    return of_all;
 }
 
 /// Solve the circulation with the polars of the sections as they are bent, sampled about its
@@ -292,66 +380,90 @@ void Model::solve_circulation() {
 void Model::solve_live(const WingFlow &flow) {
     Eigen::Matrix3d axes = read("axes").reshaped(3, 3);
     Vector3d origin = read("wing_pos");
-    live->bend({flow.le, flow.te, plan->system.wing->mesh->chord_weight},
+    VortexWing &wing = vortex_wings.front();
+    live->bend({flow.le, flow.te, system().wings[0].mesh->chord_weight},
                axes.transpose() * (read("pos").colwise() - origin), flow.inflow,
                read("panel_rho"));
     auto sample = [&](const VectorXd &alpha) { return live->lift_about(alpha); };
-    bool from_rest = vortex_wing->circulation.isZero(0) || branch_circulation.size();
-    vortex_wing->solve(flow, sample);
-    if (from_rest) vortex_wing->solve(flow, sample);
-    for (const auto &[parameter, columns] : live->parameters(vortex_wing->angle_of_attack()))
+    bool from_rest = wing.circulation.isZero(0) || branch_circulation.size();
+    wing.solve(flow, sample);
+    if (from_rest) wing.solve(flow, sample);
+    for (const auto &[parameter, columns] : live->parameters(wing.angle_of_attack()))
         network().field(parameter).write(columns, flight.values());
 }
 
-/// Put what the wing holds at the state `x`, nothing in a calm, in the parameters that hold it.
+/// Put what the wings hold at the state `x`, nothing in a calm, in the parameters that hold it.
 void Model::hold(const double *x) {
     run(plan->held_stages, x);
+    auto calm = [&](int wing) { return becalmed[wing]; };
     for (size_t k = 0; k < plan->held_fields.size(); k++) {
-        MatrixXd held = read(plan->held_fields[k]);
-        if (becalmed) held.setZero();
+        const std::string &field = plan->held_fields[k];
+        MatrixXd held = read(field);
+        for (int wing : plan->paneled | std::views::filter(calm))
+            held(Eigen::all, network().wings[wing].held(field)).setZero();
         network().field(plan->holding_parameters[k]).write(held, flight.values());
     }
-    if (plan->system.wing->aero_mode != AeroMode::LINEARIZED) return;
-    const Field &jacobian = network().field("p.aero_jacobian");
-    MatrixXd slopes = MatrixXd::Zero(1, jacobian.count);
-    if (!becalmed) slopes = coefficient_slopes().reshaped().transpose();
-    jacobian.write(slopes, flight.values());
+    auto jacobian = std::ranges::find(network().fields, "p.aero_jacobian", &Field::name);
+    if (jacobian != network().fields.end())
+        jacobian->write(coefficient_slopes(), flight.values());
 }
 
-/// The derivatives of the coefficients the wing holds to their inputs, (coefficients, inputs), the
-/// circulation following.
+/// The derivatives of the coefficients that linearized wings hold to their inputs, each wing's to
+/// each of its inputs in turn, the circulation following; none in a calm.
 MatrixXd Model::coefficient_slopes() {
     const std::vector<std::string> causes = {"x.body_vel", "x.body_omega", "x.station_twist",
                                              "p.station_twist"};
     const std::vector<std::string> coefficients = {"solved_coefficients"};
     MatrixXd by_cause = derivative(causes, coefficients);
-    if (vortex_wing)
+    if (solves())
         by_cause += derivative({"p.induced_vel", "p.chord_weight"}, coefficients)
-                    * (vortex_wing->sensitivity() * derivative(causes, plan->section_fields));
+                    * (sensitivity() * derivative(causes, plan->section_fields));
     const KiteSystem &system = plan->system;
-    int n_bodies = system.bodies.size(), n_stations = system.stations.size(), n_turning = 0;
-    int body = 3 * system.wing->body, twists = 6 * n_bodies;
+    int n_bodies = system.bodies.size(), twists = 6 * n_bodies;
     int given_twists = twists + network().field("x.station_twist").count;
+    Indices twist_of; ///< the place of each station's twist among the causes
+    for (int n_turning = 0; const Station &station : system.stations)
+        twist_of.push_back(station.turns ? twists + n_turning++ : given_twists + twist_of.size());
 
-    Eigen::Matrix3d axes = read("axes").reshaped(3, 3);
-    MatrixXd angles = read("aero_inputs");
-    double speed = read("wing_inflow_b").norm(), alpha = angles(0), beta = angles(1);
-    Eigen::Matrix<double, 3, 2> inflow_by_angles;
-    inflow_by_angles << -sin(alpha) * cos(beta), -cos(alpha) * sin(beta), //
-        0, cos(beta),                                                    //
-        cos(alpha) * cos(beta), -sin(alpha) * sin(beta);
-    MatrixXd slopes(by_cause.rows(), N_FLOW_INPUTS + n_stations);
-    slopes.leftCols(2) = -speed * by_cause.middleCols(body, 3) * axes * inflow_by_angles;
-    slopes.middleCols(2, 3) = by_cause.middleCols(3 * n_bodies + body, 3);
-    for (int k = 0; k < n_stations; k++)
-        slopes.col(N_FLOW_INPUTS + k) =
-            by_cause.col(system.stations[k].turns ? twists + n_turning++ : given_twists + k);
+    MatrixXd all_axes = read("axes"), angles = read("aero_inputs"), inflow = read("wing_inflow_b");
+    MatrixXd slopes = MatrixXd::Zero(1, network().field("p.aero_jacobian").count);
+    for (int wing : plan->paneled) {
+        const WingPart &part = network().wings[wing];
+        if (part.slopes.empty() || becalmed[wing]) continue;
+        MatrixXd own = by_cause(part.coefficients, Eigen::all);
+        int body = 3 * system.wings[wing].body;
+        Eigen::Matrix3d axes = all_axes.col(wing).reshaped(3, 3);
+        double speed = inflow.col(wing).norm();
+        double alpha = angles(part.inputs[0]), beta = angles(part.inputs[1]);
+        Eigen::Matrix<double, 3, 2> inflow_by_angles;
+        inflow_by_angles << -sin(alpha) * cos(beta), -cos(alpha) * sin(beta), //
+            0, cos(beta),                                                    //
+            cos(alpha) * cos(beta), -sin(alpha) * sin(beta);
+        MatrixXd of_wing(own.rows(), part.inputs.size());
+        of_wing.leftCols(2) = -speed * own.middleCols(body, 3) * axes * inflow_by_angles;
+        of_wing.middleCols(2, 3) = own.middleCols(3 * n_bodies + body, 3);
+        for (size_t k = 0; k < part.stations.size(); k++)
+            of_wing.col(N_FLOW_INPUTS + k) = own.col(twist_of[part.stations[k]]);
+        slopes(0, part.slopes) = of_wing.reshaped().transpose();
+    }
     return slopes;
+}
+
+/// The rows of the wing `wing` in the derivatives of the fields that are held.
+Indices Model::held_rows(int wing) const {
+    Indices rows;
+    for (int first = 0; const std::string &name : plan->held_fields) {
+        const Field &field = network().field(name);
+        for (int column : network().wings[wing].held(name))
+            for (int k = 0; k < field.size; k++) rows.push_back(first + field.size * column + k);
+        first += field.extent();
+    }
+    return rows;
 }
 
 void Model::evaluate(const VectorXd &x, const VectorXd &p) {
     check(x, p);
-    if (live) vortex_wing->circulation.setZero();
+    if (live) vortex_wings.front().circulation.setZero();
     set(x, p.data());
     run(range(network().stages.size()), x.data());
 }
@@ -369,7 +481,7 @@ MatrixXd Model::read_present(const std::string &name) {
                     && std::equal(own, own + n_numbers, read_at.begin() + n_states());
     if (!is_fresh) {
         VectorXd held = parameters();
-        if (vortex_wing) vortex_wing->circulation = flown_circulation;
+        set_circulation(flown_circulation);
         set(state, nullptr);
         run(range(network().stages.size()), state.data());
         std::ranges::copy(held, flight.own_numbers());
@@ -428,20 +540,24 @@ SparseMatrix Model::response(const std::vector<std::string> &from) {
         return network().field(field).offset - n_states();
     };
     SparseMatrix found(n, from == parameters ? n : n_states());
-    if (becalmed) return found;
-    if (vortex_wing) {
+    if (solves()) {
         SparseMatrix sections = derivative(from, plan->section_fields);
         if (!plan->laid_parameters.empty()) {
             MatrixXd laid = offset_slopes() * derivative(from, {"strut_le", "strut_te"});
             found = parameter_rows(laid.sparseView(), first("p.le_offset"), n);
             sections += derivative(parameters, plan->section_fields) * found;
         }
-        MatrixXd solved = vortex_wing->sensitivity() * sections;
+        MatrixXd solved = sensitivity() * sections;
         found += parameter_rows(solved.sparseView(), first("p.induced_vel"), n);
     }
     if (const std::vector<std::string> &fields = plan->held_fields; !fields.empty()) {
         SparseMatrix held = derivative(from, fields);
         held += derivative(parameters, fields) * found;
+        std::set<int> of_calm;
+        for (int wing : plan->paneled)
+            if (becalmed[wing])
+                for (int row : held_rows(wing)) of_calm.insert(row);
+        held.prune([&](int row, int, double) { return !of_calm.contains(row); });
         found += parameter_rows(held, first(plan->holding_parameters[0]), n);
     }
     return found;
@@ -459,7 +575,7 @@ Linearization Model::linearize(const VectorXd &x, const VectorXd &p,
     };
     Linearization linear{to_all(network().names_of("x.")), to_all(network().names_of("p."))};
     const std::vector<std::string> &holding = plan->holding_parameters;
-    if (!vortex_wing && holding.empty()) return linear;
+    if (!solves() && holding.empty()) return linear;
     linear.by_state += linear.by_parameters * response(network().names_of("x."));
     linear.by_parameters +=
         SparseMatrix(linear.by_parameters * response(network().names_of("p.")));
@@ -472,7 +588,7 @@ Linearization Model::linearize(const VectorXd &x, const VectorXd &p,
     int n_laid = lays ? 2 * network().field("p.le_offset").extent() : 0;
     linear.by_parameters.prune([&](int, int parameter, double) {
         bool is_laid = parameter >= laid && parameter < laid + n_laid;
-        return !is_laid && (parameter < held || (parameter >= solved && !vortex_wing));
+        return !is_laid && (parameter < held || (parameter >= solved && !solves()));
     });
     return linear;
 }
@@ -536,8 +652,109 @@ void Model::start(const VectorXd &x, Tolerances tolerances, bool warm) {
     flown_circulation.setZero();
     awaited.reset();
     given_aero.reset();
-    if (warm && vortex_wing) flown_circulation = vortex_wing->circulation;
+    if (warm) flown_circulation = circulation();
     flight.start(tolerances);
+    last_solved.reset();
+    warned.clear();
+    flown_time = 0;
+    flown_steps = 0;
+    kept.time.clear();
+    kept.numbers.clear();
+}
+
+void Model::go_on_from(const VectorXd &x) {
+    FlightLog log = std::move(kept);
+    std::vector<std::string> told = std::move(warned);
+    double time = flown_time;
+    long steps = flown_steps;
+    start(x, flight.tolerances);
+    kept = std::move(log);
+    warned = std::move(told);
+    flown_time = time;
+    flown_steps = steps;
+}
+
+int FlightLog::first_of(const std::string &name) const {
+    int first = 0;
+    for (const Kept &kept : fields) {
+        if (kept.name == name) return first;
+        first += kept.size * kept.count;
+    }
+    throw std::invalid_argument("the log has no field " + name);
+}
+
+const FlightLog::Kept &FlightLog::field(const std::string &name) const {
+    first_of(name);
+    return *std::ranges::find(fields, name, &Kept::name);
+}
+
+void Model::keep_log(const std::vector<std::string> &fields) {
+    std::vector<std::string> all = network().names_of("x.");
+    for (const std::string &name : fields)
+        if (std::ranges::find(all, name) == all.end()) all.push_back(name);
+    FlightLog log;
+    for (const std::string &name : all) {
+        const Field &field = network().field(name);
+        auto names = network().names.find(name);
+        log.fields.push_back({name, field.size, field.count,
+                              names == network().names.end() ? std::vector<std::string>()
+                                                             : names->second});
+    }
+    kept_stages = stages_leading_to(network(), all);
+    kept = std::move(log);
+}
+
+/// Add the time and the log's fields, as they are at the state with what the last step held.
+void Model::record() {
+    run(kept_stages, state.data());
+    read_at.clear();
+    kept.time.push_back(flown_time);
+    for (const FlightLog::Kept &field : kept.fields) {
+        MatrixXd columns = read(field.name);
+        kept.numbers.insert(kept.numbers.end(), columns.data(), columns.data() + columns.size());
+    }
+}
+
+FlightState Model::flight_state() const {
+    int n_numbers = n_parameters() + plan->stepping->n_constants;
+    return {flown_time, flown_steps, flight.tolerances, flight.step_size, when_solved, state,
+            Eigen::Map<const VectorXd>(flight.own_numbers(), n_numbers), flown_circulation,
+            branch_circulation, awaited, given_aero, last_solved, steps_since_solve};
+}
+
+void Model::resume(const FlightState &from) {
+    check_state(from.state);
+    auto check_size = [](const VectorXd &numbers, long size, const char *what) {
+        if (numbers.size() != size)
+            throw std::invalid_argument(std::string("the flight is of another model: its ")
+                                        + what + " are " + std::to_string(numbers.size())
+                                        + ", not " + std::to_string(size));
+    };
+    long n_numbers = n_parameters() + plan->stepping->n_constants;
+    check_size(from.numbers, n_numbers, "parameters and constants");
+    check_size(from.circulation, flown_circulation.size(), "circulations");
+    if (from.branch.size()) check_size(from.branch, flown_circulation.size(), "circulations");
+    for (const auto *solved : {&from.given_aero, &from.last_solved})
+        if (*solved) check_size(**solved, n_solved(), "solved numbers");
+    if (from.awaited) {
+        check_size(from.awaited->state, n_states(), "states");
+        check_size(from.awaited->numbers, n_numbers, "parameters and constants");
+    }
+    set_aero_solve(from.aero_solve);
+    solver.reset();
+    state = from.state;
+    std::ranges::copy(from.numbers, flight.own_numbers());
+    flown_circulation = from.circulation;
+    branch_circulation = from.branch;
+    awaited = from.awaited;
+    given_aero = from.given_aero;
+    last_solved = from.last_solved;
+    steps_since_solve = from.steps_since_solve;
+    flight.tolerances = from.tolerances;
+    flight.step_size = from.step_size;
+    flown_time = from.time;
+    flown_steps = from.steps;
+    read_at.clear();
 }
 
 const VectorXd &Model::step(const VectorXd &p, double duration) {
@@ -545,20 +762,99 @@ const VectorXd &Model::step(const VectorXd &p, double duration) {
     return step_with(p.data(), duration);
 }
 
+void Model::warn_once(const std::string &kind, const std::string &warning) {
+    if (std::ranges::count(warned, kind)) return;
+    warned.push_back(kind);
+    warnings += warning + "\n";
+}
+
+/// Warn once of live polars of shapes their network does not know, and once of a wing that
+/// flies outside the angles they were sampled at.
+void Model::look_at_live_polars() {
+    auto rounded = [](double number) {
+        std::string text = std::to_string(std::round(100 * number) / 100);
+        return text.substr(0, text.find('.') + 3);
+    };
+    double confidence = read("p.live_confidence").minCoeff(), drift = read("p.live_drift")(0);
+    if (confidence < 0.5)
+        warn_once("live confidence",
+                  "the live polars are of a section far from those their network was trained "
+                  "on: it trusts them by " + rounded(confidence) + " of 1");
+    if (drift > 1)
+        warn_once("live range",
+                  "the wing is solved outside the angles its live polars were sampled at, by "
+                  + rounded(drift) + " of their reach, where it flies their last value");
+}
+
+LivePanel Model::live_panel(int panel) const {
+    if (!live) throw std::invalid_argument("the wing does not fly by live polars");
+    Model solved(*this);
+    solved.refresh(state.data());
+    return solved.live->panel(panel, solved.vortex_wings.front().angle_of_attack());
+}
+
+/// The numbers that a solve of what a step holds found, with its `circulation`.
+void Model::gather(const VectorXd &circulation, double *solved) const {
+    const double *values = const_cast<Integrator &>(flight).values();
+    for (int place : solved_places) *solved++ = values[place];
+    std::ranges::copy(circulation, solved);
+}
+
+/// Go by the parameters `p` and by what a step holds: solved where the step is due a solve, else
+/// as the last solve found it.
+void Model::solve_for_step(const double *p) {
+    int interval = run_settings.aero_interval;
+    bool due = !last_solved || (interval > 0 && steps_since_solve >= interval);
+    try {
+        if (when_solved != AeroSolve::NOW) {
+            use(p);
+            take_lagged(due);
+        } else if (due) {
+            set_circulation(flown_circulation);
+            set(state, p);
+            flown_circulation = circulation();
+        } else {
+            use(p);
+            take(last_solved->data());
+        }
+    } catch (const std::runtime_error &failure) {
+        if (!run_settings.aero_keep_last || !last_solved) throw;
+        warn_once("solve", std::string("a solve of the wing's aerodynamics failed, and the step "
+                                       "goes by the last that did not: ") + failure.what());
+        use(p);
+        take(last_solved->data());
+        return;
+    }
+    if (!due) return;
+    if (!last_solved) last_solved.emplace(n_solved());
+    gather(flown_circulation, last_solved->data());
+    steps_since_solve = 0;
+}
+
 const VectorXd &Model::step_with(const double *p, double duration) {
     double since = flight.now();
     if (given_aero) {
         use(p);
-        take(std::exchange(given_aero, {})->data());
-    } else if (when_solved != AeroSolve::NOW && holds_anything()) {
-        use(p);
-        take_lagged();
+        last_solved = std::exchange(given_aero, {});
+        take(last_solved->data());
+        steps_since_solve = 0;
+    } else if (holds_anything()) {
+        solve_for_step(p);
     } else {
-        if (vortex_wing) vortex_wing->circulation = flown_circulation;
-        set(state, p);
-        if (vortex_wing) flown_circulation = vortex_wing->circulation;
+        use(p);
     }
-    flight.advance(state.data(), duration);
+    if (live) look_at_live_polars();
+    step_start = state;
+    try {
+        flight.advance(state.data(), duration);
+    } catch (...) {
+        state = step_start;
+        throw;
+    }
+    steps_since_solve++;
+    flown_time += duration;
+    flown_steps++;
+    if (!kept.fields.empty()) record();
     flight.add_time(Part::FLIGHT, since);
     return state;
 }
@@ -572,7 +868,7 @@ void Model::set_aero_solve(AeroSolve when) {
 
 Model::Snapshot Model::snapshot() {
     Snapshot now{state, VectorXd(n_parameters() + plan->stepping->n_constants),
-                 flown_circulation, branch_circulation};
+                 flown_circulation, branch_circulation, run_settings.min_wind};
     auto constants = std::copy_n(flight.values() + n_states(), n_parameters(), now.numbers.data());
     std::copy_n(flight.own_numbers() + n_parameters(), plan->stepping->n_constants, constants);
     return now;
@@ -581,11 +877,11 @@ Model::Snapshot Model::snapshot() {
 /// Solve what a step holds from `from` in this model's memory, whatever its own flight is at.
 void Model::solve_at(const Snapshot &from, double *solved) {
     branch_circulation = from.branch;
+    run_settings.min_wind = from.min_wind;
     std::ranges::copy(from.numbers, flight.own_numbers());
-    if (vortex_wing) vortex_wing->circulation = from.circulation;
+    set_circulation(from.circulation);
     set(from.state, nullptr);
-    for (int place : solved_places) *solved++ = flight.values()[place];
-    if (vortex_wing) std::ranges::copy(vortex_wing->circulation, solved);
+    gather(circulation(), solved);
 }
 
 /// Put what a solve found in the numbers the flight goes by.
@@ -599,24 +895,34 @@ Model::Solver &Model::own_solver() {
     return *solver;
 }
 
-/// Take what the solve begun a step ago found, or with none a solve from here, and begin the one
-/// for the next step, which with none is that same one.
-void Model::take_lagged() {
+/// Where the step is `due` a solve, take what the one begun for it found, or with none one from
+/// here; else what the last solve found. Begin the solve for the next step where that is due
+/// one, which after a solve from here is that same one.
+void Model::take_lagged(bool due) {
     bool is_new = !solver;
     Solver &solving = own_solver();
-    bool begins = !awaited;
-    if (begins) awaited = snapshot();
-    if (begins || is_new) solving.begin(*awaited, flight.timed);
-    try {
-        take(solving.result().data());
-    } catch (...) {
-        awaited.reset();
-        throw;
+    bool begins = due && !awaited;
+    if (due) {
+        if (begins) awaited = snapshot();
+        if (begins || is_new) solving.begin(*awaited, flight.timed);
+        try {
+            take(solving.result().data());
+        } catch (...) {
+            awaited.reset();
+            throw;
+        }
+        flight.seconds[int(Part::CIRCULATION)] += solving.seconds_spent();
+    } else {
+        take(last_solved->data());
     }
-    flight.seconds[int(Part::CIRCULATION)] += solving.seconds_spent();
-    if (begins) return;
-    awaited = snapshot();
-    solving.begin(*awaited, flight.timed);
+    int interval = run_settings.aero_interval;
+    bool next_is_due = interval > 0 && (due ? 1 : steps_since_solve + 1) >= interval;
+    if (!next_is_due) {
+        awaited.reset();
+    } else if (!begins) {
+        awaited = snapshot();
+        solving.begin(*awaited, flight.timed);
+    }
 }
 
 void Model::snapshot_aero() {
@@ -637,9 +943,9 @@ void Model::use_aero(const double *solved) {
 
 void Model::refresh(const double *x) {
     awaited.reset();
-    if (vortex_wing) vortex_wing->circulation = flown_circulation;
+    set_circulation(flown_circulation);
     set(Eigen::Map<const VectorXd>(x, n_states()), nullptr);
-    if (vortex_wing) flown_circulation = vortex_wing->circulation;
+    flown_circulation = circulation();
 }
 
 void Model::rate(const double *x, bool solved, double *rate) {

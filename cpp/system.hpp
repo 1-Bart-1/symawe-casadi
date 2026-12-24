@@ -5,13 +5,17 @@
 #pragma once
 
 #include <Eigen/Geometry>
+#include <map>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "airfoil/live_polars.hpp"
 #include "airfoil/section_aero.hpp"
+#include "vortex_wing.hpp"
 
 namespace symawe {
 
@@ -57,6 +61,12 @@ struct RunSettings {
     double abs_tol, rel_tol; ///< bounds of the local error of every state
     double sample_freq;      ///< steps per second [Hz]
     double sim_time;         ///< time of a simulation [s]
+    /// Steps from one solve of what a step holds of the wing's aerodynamics to the next; 0 for
+    /// none after the first.
+    double aero_interval = 1;
+    /// Whether a step whose solve fails goes by the last that did not, with a warning.
+    double aero_keep_last = 0;
+    double min_wind = 0.5; ///< [m/s] below which a wing has no wake
 };
 
 /// Refuse the number of a wind profile that there is none of.
@@ -81,9 +91,17 @@ struct Point {
     int body = -1; ///< body the point rides rigidly, where it is placed
     int tube = -1; ///< tube whose deflected centreline it rides, where it is placed
     int station = -1; ///< station of a rigid wing it turns with, besides riding its body
+    int wing = -1;    ///< wing it is a point of, where it says so itself
 
     /// Whether the point moves on its own, with a state of its own.
     bool free() const { return !fixed && body < 0 && tube < 0; }
+};
+
+/// The equations a component follows, by the name a structure document gives them, and the
+/// numbers that are theirs alone, by the names their kernel reads them by.
+struct LawChoice {
+    std::string name;
+    std::map<std::string, std::vector<double>> numbers = {};
 };
 
 /// Elastic force [N] of a line over its strain, straight between the rising strains and on
@@ -109,7 +127,8 @@ struct Segment {
     double cd_tether;    ///< drag coefficient, on the diameter times the length
     std::optional<Vector2d> depower_lengths; ///< rest lengths [m] at 0 and 100 % depower
     Flag has_drag = true;
-    std::optional<ForceLaw> law; ///< instead of the stiffness and what is left of it in slack
+    LawChoice law = {}; ///< of its elastic force, instead of the stiffness; without a name none
+    std::optional<ForceLaw> table; ///< that the law `force_over_strain` reads
 
     double cross_section() const { return 0.25 * M_PI * diameter * diameter; }
 };
@@ -134,10 +153,6 @@ struct Tether {
     double length; ///< initial rest length [m]
 };
 
-/// What a winch follows: its motor torque, or a set length through a position and a velocity
-/// controller, whose motor takes up the tether's force and the friction.
-enum class WinchModel { TORQUE, CASCADED_LENGTH };
-
 /// A drum reeling its tethers together.
 struct Winch {
     std::string name;
@@ -154,7 +169,10 @@ struct Winch {
     Flag speed_controlled = false; ///< keeping its speed whatever pulls
     double torque = 0;       ///< [N m] of its motor
     double set_length = NAN; ///< [m] the length controller keeps, or NaN that of its tethers
-    WinchModel model = WinchModel::TORQUE;
+    /// what it follows: `TorqueWinch` its motor torque, `CascadedLengthWinch` a set length
+    /// through a position and a velocity controller, whose motor takes up the tether's force and
+    /// the friction
+    LawChoice law = {"TorqueWinch"};
     double max_vel = 0;       ///< [m/s] the length controller asks for
     double position_gain = 0; ///< [1/s] of the length controller
     double velocity_gain = 0; ///< [N s] of motor torque per speed error
@@ -192,6 +210,27 @@ struct AeroMesh {
     std::vector<std::shared_ptr<const vsm::SectionAero>> surfaces;
     /// that gives the polars as the wing flies, in place of tables, where they are live
     std::shared_ptr<const vsm::NeuralFoil> network;
+    /// how live polars are sampled, as the `airfoil` block of its VortexStepMethod settings says:
+    /// the angles [rad] about each panel's own, at most `LiveSampling::MOST` of them, and the
+    /// transition
+    struct LiveSampling {
+        static constexpr int MOST = 9;
+        Eigen::VectorXd offsets = vsm::LivePolars::default_offsets();
+        double n_crit = 9, xtr_upper = 1, xtr_lower = 1;
+
+        /// The offsets with as many more beyond the last as make `MOST`, where the polar stays
+        /// as it is at the last.
+        Eigen::VectorXd all_offsets() const {
+            int given = offsets.size();
+            Eigen::VectorXd all = Eigen::VectorXd::LinSpaced(MOST, 1 - given, MOST - given);
+            all = offsets[given - 1] + all.array() * (offsets[given - 1] - offsets[given - 2]);
+            all.head(given) = offsets;
+            return all;
+        }
+    } live;
+    /// how its circulation is solved, as the `solver_settings` of its VortexStepMethod settings
+    /// say
+    vsm::VortexSettings solver = {};
 
     int n_panels() const { return chord_weight.size(); }
 };
@@ -199,8 +238,9 @@ struct AeroMesh {
 /// How the air loads a wing: not at all; by its panels, their forces following the motion or
 /// held in the wing's frame over each step; by its panels likewise, each force spread over the
 /// chord as the pressure on its surface is; as a whole, by coefficients that follow the flow
-/// linearly over each step; or by a flat plate at each of its stations.
-enum class AeroMode { NONE, CONTINUOUS, DIRECT, PRESSURE, LINEARIZED, PLATE };
+/// linearly over each step; by a flat plate at each of its stations; or as a whole by a law
+/// that its document names.
+enum class AeroMode { NONE, CONTINUOUS, DIRECT, PRESSURE, LINEARIZED, PLATE, LAW };
 
 /// The mean of some points, each with its weight.
 using WeightedPoints = std::vector<std::pair<int, double>>;
@@ -227,6 +267,7 @@ struct Station {
     double stiffness = 0;   ///< [N m/rad] against its turning
     double mass = 0;        ///< [kg] that turns with it besides its points'
     double area = 0;        ///< [m^2] of its plate
+    int wing = 0;           ///< the wing it is a section of
 };
 
 /// A hinged trailing edge of a wing of points. It deflects by the angle between two bodies, or
@@ -238,6 +279,7 @@ struct Flap {
     Vector3d axis = Vector3d::UnitY(); ///< in the frame of the wing, or of the first body
     Vector3d chord_a = Vector3d::UnitX(), chord_b = Vector3d::UnitX(); ///< in each body's frame
     double rest_angle = NAN; ///< [rad], or NaN that of the system as it is placed
+    int wing = 0;            ///< the wing it deflects the panels of
 };
 
 /// A wing whose body frame is that of a rigid body or fitted from weighted groups of points.
@@ -247,8 +289,10 @@ struct Wing {
     Vector3d wind = Vector3d::Zero(); ///< [m/s] of its own, for `WindField::PER_POINT`
     int body = -1; ///< the body it is, or -1 for a wing of points
     WeightedPoints origin, z_from, z_to, y_from, y_to; ///< of a wing of points
-    int base_point; ///< point the frame following the wing turns about
+    int base_point = -1; ///< point the frame following the wing turns about, or -1 for the
+                         ///< world's origin
     AeroMode aero_mode = AeroMode::CONTINUOUS;
+    LawChoice law = {}; ///< that loads it with `AeroMode::LAW`
     std::optional<AeroMesh> mesh;
     std::vector<std::vector<int>> chords; ///< the points of each station of a wing of points
     std::optional<PlatePolar> plate;
@@ -269,7 +313,8 @@ struct Wing {
     bool flow_curvature = false; ///< whether a pitching section has the moment of a curved flow
 
     bool flies_by_panels() const {
-        return aero_mode != AeroMode::NONE && aero_mode != AeroMode::PLATE;
+        return aero_mode != AeroMode::NONE && aero_mode != AeroMode::PLATE
+               && aero_mode != AeroMode::LAW;
     }
     /// The mesh where the wing flies by its panels, else null.
     const AeroMesh *panels() const {
@@ -298,6 +343,7 @@ struct Body {
     Vector3d damping_w = Vector3d::Zero(); ///< [1/s] per world axis against the ground
     Flag fix_static = false;               ///< held where it is
     Flag fix_sphere = false; ///< moving only towards and from the world's origin
+    int wing = -1; ///< the wing whose frame damps it, or -1 for the one it is, else the only one
 };
 
 /// How a tube's rigidity in bending or torsion softens with the moment, up to a limit: not at
@@ -318,11 +364,6 @@ struct SofteningLaw {
     }
 };
 
-/// A tube is a two-node Timoshenko element, or six springs along the axes of its first body and
-/// about those of its second at rest. Its loads follow from force laws in small rotations or
-/// from its strain energy at finite ones.
-enum class TubeModel { TIMOSHENKO, TIMOSHENKO_ENERGY, ELASTIC, ELASTIC_ENERGY };
-
 /// An inflated tube joining two bodies, unstrained in the bodies' initial pose.
 ///
 /// The stiffnesses of a Timoshenko tube are EA and GA [N], GJ and EI [N m^2]; those of springs
@@ -331,7 +372,12 @@ struct Tube {
     std::string name;
     std::string part_of; ///< the tube it was split from, if any
     int body_a, body_b;
-    TubeModel model = TubeModel::TIMOSHENKO;
+    /// `timoshenko`, a two-node Timoshenko element, or `elastic`, six springs along the axes of
+    /// its first body and about those of its second at rest; with `_energy` its loads follow
+    /// from its strain energy at finite rotations, else from force laws in small ones
+    LawChoice law = {"timoshenko"};
+    /// Whether it is of springs, whose stiffnesses its row gives.
+    bool is_of_springs() const { return law.name.starts_with("elastic"); }
     double axial_stiffness, shear_stiffness, torsion_stiffness;
     double bending_stiffness_y, bending_stiffness_z;
     double rest_length = NAN; ///< [m], or NaN that of the bodies' initial pose
@@ -353,9 +399,9 @@ struct KiteSystem {
     std::vector<Winch> winches;
     std::vector<Body> bodies;
     std::vector<Tube> tubes;
-    std::optional<Wing> wing;
-    std::vector<Station> stations; ///< of the wing, those that turn or carry a plate
-    std::vector<Flap> flaps;       ///< of the wing
+    std::vector<Wing> wings;
+    std::vector<Station> stations; ///< of the wings, those that turn or carry a plate
+    std::vector<Flap> flaps;       ///< of the wings
     RunSettings run;
     /// The structure document it was read from, for what of it is not here.
     std::shared_ptr<const Document> document;
@@ -369,6 +415,26 @@ auto column(const std::vector<Component> &list, Value Component::*member) {
     for (const Component &one : list) values.push_back(one.*member);
     return values;
 }
+
+/// The indices of those of `list` that meet the `condition`.
+template <typename Component, typename Condition>
+std::vector<int> indices_where(const std::vector<Component> &list, Condition condition) {
+    std::vector<int> found;
+    for (size_t k = 0; k < list.size(); k++)
+        if (condition(list[k])) found.push_back(k);
+    return found;
+}
+
+/// Groups of indices that are joined pair by pair.
+class Groups {
+public:
+    explicit Groups(int count) : parents(count) { std::iota(parents.begin(), parents.end(), 0); }
+    int of(int k) const { return parents[k] == k ? k : of(parents[k]); }
+    void join(int a, int b) { parents[of(a)] = of(b); }
+
+private:
+    std::vector<int> parents;
+};
 
 /// The unit quaternion along the scalar-first `quat`, and back.
 Eigen::Quaterniond quaternion_of(const Vector4d &quat);
@@ -406,8 +472,26 @@ void split_lines(KiteSystem &system, int n_parts);
 /// Points riding a tube ride the element they lie on.
 void split_tubes(KiteSystem &system, int n_parts);
 
-/// Take the wing's frame and aerodynamics off, as a structure document without a wing has it:
-/// its points stay, and every segment has line drag.
+/// Take the wings' frames and aerodynamics off, as a structure document without a wing has it:
+/// their points stay, and every segment has line drag.
 void remove_wing(KiteSystem &system);
+
+/// The points of the wing `index`: those that say so, those of its frame, stations and struts,
+/// and those riding its body.
+std::vector<int> wing_points(const KiteSystem &system, int index);
+
+/// The wing whose frame damps each point, or -1 for none: the wing it is a point of or rides
+/// the body of, else the one wing that the free points it is joined to by segments, not through
+/// a point that is held, touch. Throws for a free point with such damping that has none.
+std::vector<int> damping_wings(const KiteSystem &system);
+
+/// The wing whose frame damps each body, or -1 for none: the one its row names, else the one it
+/// is the body of, else the only one.
+std::vector<int> damping_wings_of_bodies(const KiteSystem &system);
+
+/// The point a wing of the points `members` flies about: that of the first winch joined to them
+/// by segments, bodies and tubes, else the first fixed point that is, else -1 for the world's
+/// origin.
+int base_point_of(const KiteSystem &system, const std::vector<int> &members);
 
 } // namespace symawe

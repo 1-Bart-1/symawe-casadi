@@ -1,14 +1,16 @@
 import gc
+import json
 import re
 import threading
+import warnings
 from pathlib import Path
 
 import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from conftest import ribbed_mesh, ribbed_wing
-from symawe_casadi import LibraryError, Model, VortexSettings
+from conftest import SETTINGS, ribbed_mesh, ribbed_wing, system_of
+from symawe_casadi import FlightWarning, LibraryError, Model, VortexSettings, read_project
 from v3_run import V3_VSM, logged_parameters, logged_state, read_flight, read_run
 
 RUN = Path(__file__).parent / "data" / "v3"
@@ -98,19 +100,114 @@ def test_a_step_with_none_before_it_solves_at_its_own_state(which):
         assert (again[1] != expected[1]).any()
 
 
+def in_the_wake(held, solved, state, **parameters):
+    """The parameters of the wing `held`, whose wake is given, with the wake that the wing
+    `solved` finds at a `state`."""
+    wake = solved.evaluate(state, solved.parameters(**parameters), *WAKE)
+    return held.parameters(**parameters, **{name[2:]: value for name, value in wake.items()})
+
+
+@pytest.mark.parametrize("aero_solve", ["now", "lagged"])
+@pytest.mark.parametrize("interval", [3, 0])
+def test_a_wing_solved_at_intervals_flies_in_the_wake_of_its_last_solve(aero_solve, interval):
+    spaced, solved, held = wing(aero_solve=aero_solve), wing(), wing(None)
+    spaced.run.aero_interval = interval
+    assert spaced.copy().run.aero_interval == interval
+    states = [spaced.state()]
+    for step in range(8):
+        if step == 0:
+            p = in_the_wake(held, solved, states[0])
+        elif interval and step % interval == 0:  # a lagged solve begins a step early
+            p = in_the_wake(held, solved, states[-2 if aero_solve == "lagged" else -1])
+        states.append(held.step(p, DT))
+        np.testing.assert_allclose(spaced.step(DT), states[-1], rtol=1e-7, atol=1e-9)
+    assert abs(wing().fly(8, DT)[-1] - states[-1]).max() > 1e-6
+
+
+@pytest.mark.parametrize("aero_solve", ["now", "lagged"])
+def test_a_wing_keeps_its_last_solve_when_one_fails_and_warns_of_it_once(aero_solve):
+    few = VortexSettings(relaxation=0.1, rtol=1e-12, max_iterations=120)
+    kept, solved, held = wing(few, aero_solve=aero_solve), wing(), wing(None)
+    kept.run.aero_keep_last = True
+    kept.run.min_wind = 0  # so that the wing has a wake to solve in the lull as well
+    states = [kept.state(), *kept.fly(3, DT)]
+    wind = kept.system.environment.wind_ground
+    lull = 0.02 * np.array(wind)  # that so few iterations miss
+    wind[:] = lull
+    p = in_the_wake(held, solved, states[2])  # of the last solve before the lull
+    held.part(p, "p.wind_ground")[:] = lull
+    held.start(states[3])
+    with pytest.warns(FlightWarning, match="goes by the last that did not: .*did not converge"):
+        flown = kept.fly(2, DT)
+    np.testing.assert_allclose(flown, held.fly([p, p], DT), rtol=1e-7, atol=1e-9)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        np.testing.assert_allclose(kept.step(DT), held.step(p, DT), rtol=1e-7, atol=1e-9)
+    strict = wing(few, aero_solve=aero_solve)
+    strict.run.min_wind = 0
+    strict.fly(3, DT)
+    strict.system.environment.wind_ground[:] = lull
+    with pytest.raises(LibraryError, match="did not converge"):
+        strict.fly(2, DT)
+
+
+def test_a_wing_that_holds_its_forces_has_none_below_the_least_wind():
+    model = Model(ribbed_wing(TURNED, ribbed_mesh(), conditions=dict(aero_mode="direct")), EXACT)
+    log = model.keep_log("p.held_force_le", "p.induced_vel")
+    model.step(DT)
+    assert abs(log["p.held_force_le"]).max() > 1 and abs(log["p.induced_vel"]).max() > 1e-3
+    model.run.min_wind = 20.0  # above the wind of 12 m/s
+    model.step(DT)
+    assert not log["p.held_force_le"][1].any() and not log["p.induced_vel"][1].any()
+
+
+def test_the_settings_say_how_often_a_wing_is_solved_and_what_a_failed_solve_does():
+    settings = SETTINGS | dict(solver=dict(aero_interval=4, aero_keep_last=True, min_wind=0.2))
+    run = Model(system_of(settings=settings)).run
+    assert (run.aero_interval, run.aero_keep_last, run.min_wind) == (4, 1, 0.2)
+    run = wing().run
+    assert (run.aero_interval, run.aero_keep_last, run.min_wind) == (1, 0, 0.5)
+
+
+def test_a_kite_solves_its_circulation_as_its_vsm_settings_say(tmp_path):
+    for name in ("system.yaml", "v3_settings.yml", "v3_structure.yml", "cfd_aero_geometry.yaml"):
+        (tmp_path / name).write_bytes((RUN / name).read_bytes())
+    (tmp_path / "2D_polars_drag_adjusted").symlink_to(RUN / "2D_polars_drag_adjusted")
+    solver = dict(aerodynamic_model_type="LLT", solver_type="ANDERSON", max_iterations=77,
+                  rtol=1e-7, relaxation_factor=0.2, core_radius_fraction=0.1,
+                  is_with_artificial_viscosity=True, artificial_viscosity_factor=0.05,
+                  type_initial_gamma_distribution="ELLIPTIC")
+    settings = (RUN / "vsm_settings.yaml").read_text()
+    (tmp_path / "vsm_settings.yaml").write_text(
+        settings + "solver_settings: " + json.dumps(solver) + "\n")
+    given = VortexSettings(of=read_project(tmp_path / "system.yaml"))
+    assert (given.lifting_line, given.loop, given.max_iterations, given.rtol, given.relaxation,
+            given.core_fraction, given.viscosity, given.elliptic_start) == (
+                1, 1, 77, 1e-7, 0.2, 0.1, 0.05, 1)
+    plain = VortexSettings(of=read_project(RUN / "system.yaml"))
+    default = VortexSettings()
+    assert all(getattr(plain, name) == getattr(default, name) for name, _ in default._fields_)
+    assert VortexSettings(of=read_project(tmp_path / "system.yaml"), viscosity=0).viscosity == 0
+    for block, refusal in (("{solver_type: FAST}", "is FAST, none of LOOP, ANDERSON, NONLIN"),
+                           ("{correct_aoa: true}", "correct_aoa is true, but a kite's forces")):
+        (tmp_path / "vsm_settings.yaml").write_text(settings + "solver_settings: " + block)
+        with pytest.raises(LibraryError, match=refusal):
+            read_project(tmp_path / "system.yaml")
+
+
 @pytest.mark.parametrize("which", ["lagged", "threaded"])
 def test_an_error_of_a_solve_is_that_of_the_step_that_would_go_by_it(which):
     few = VortexSettings(relaxation=0.1, rtol=1e-12, max_iterations=120)
     now, late = wing(few), wing(few, aero_solve=which)
     for model in (now, late):
         model.fly(3, DT)
-        model.system.environment.wind_ground[:] *= 0.02  # a lull that so few iterations miss
+        model.system.environment.wind_ground[:] *= 0.06  # a lull that so few iterations miss
     with pytest.raises(LibraryError, match="did not converge") as error:
         now.step(DT)
     late.step(DT)  # in the wake from before the lull
     with pytest.raises(LibraryError, match=re.escape(str(error.value))):
         late.step(DT)
-    late.system.environment.wind_ground[:] /= 0.02
+    late.system.environment.wind_ground[:] /= 0.06
     late.fly(2, DT)
 
 

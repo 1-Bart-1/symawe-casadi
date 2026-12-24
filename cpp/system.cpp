@@ -12,6 +12,16 @@ void require_parts(int n_parts) {
     if (n_parts < 1) throw std::invalid_argument("a line or tube splits into one part or more");
 }
 
+/// The points at the other ends of the segments at each point.
+std::vector<std::vector<int>> neighbours_of(const KiteSystem &system) {
+    std::vector<std::vector<int>> neighbours(system.points.size());
+    for (const Segment &segment : system.segments) {
+        neighbours[segment.src].push_back(segment.dst);
+        neighbours[segment.dst].push_back(segment.src);
+    }
+    return neighbours;
+}
+
 } // namespace
 
 Eigen::Quaterniond quaternion_of(const Vector4d &quat) {
@@ -104,9 +114,7 @@ void split_tubes(KiteSystem &system, int n_parts) {
     std::vector<Tube> elements;
     for (const Tube &tube : system.tubes) {
         const Body a = system.bodies[tube.body_a], b = system.bodies[tube.body_b];
-        if (tube.model == TubeModel::ELASTIC || tube.model == TubeModel::ELASTIC_ENERGY)
-            throw std::invalid_argument("the tube " + tube.name
-                                        + " is of springs, which do not split");
+        bool springs = tube.is_of_springs();
         Vector3d start = a.pos + rotated(a.quat, tube.anchor_a);
         Vector3d chord = b.pos + rotated(b.quat, tube.anchor_b) - start;
         auto velocity = [](const Body &body, const Vector3d &anchor) -> Vector3d {
@@ -119,7 +127,12 @@ void split_tubes(KiteSystem &system, int n_parts) {
             Tube element = tube;
             element.name = tube.name + "_" + std::to_string(i);
             if (element.part_of.empty()) element.part_of = tube.name;
-            element.damping = tube.damping / (n_parts * n_parts);
+            if (springs) // in a row, each as many times stiffer, as a beam of their rigidity is
+                for (double Tube::*stiffness :
+                     {&Tube::axial_stiffness, &Tube::shear_stiffness, &Tube::torsion_stiffness,
+                      &Tube::bending_stiffness_y, &Tube::bending_stiffness_z})
+                    element.*stiffness *= n_parts;
+            else element.damping = tube.damping / (n_parts * n_parts);
             element.rest_length = tube.rest_length / n_parts;
             if (i > 1) {
                 element.body_a = system.bodies.size() - 1;
@@ -158,8 +171,98 @@ double ForceLaw::at(double x) const {
     return force[cell] + slope * (x - strain[cell]);
 }
 
+std::vector<int> wing_points(const KiteSystem &system, int index) {
+    const Wing &wing = system.wings[index];
+    std::set<int> points;
+    for (const WeightedPoints *group :
+         {&wing.origin, &wing.z_from, &wing.z_to, &wing.y_from, &wing.y_to})
+        for (auto [point, weight] : *group) points.insert(point);
+    for (const std::vector<int> &chord : wing.chords) points.insert(chord.begin(), chord.end());
+    if (wing.mesh)
+        for (const std::vector<int> *edge : {&wing.mesh->strut_le, &wing.mesh->strut_te})
+            points.insert(edge->begin(), edge->end());
+    for (const Station &station : system.stations)
+        if (station.wing == index) points.insert(station.points.begin(), station.points.end());
+    for (size_t k = 0; k < system.points.size(); k++) {
+        const Point &point = system.points[k];
+        if (point.wing == index || (wing.body >= 0 && point.body == wing.body)) points.insert(k);
+    }
+    return {points.begin(), points.end()};
+}
+
+std::vector<int> damping_wings(const KiteSystem &system) {
+    int n = system.points.size();
+    std::vector<int> wing_of(n, -1);
+    for (size_t wing = 0; wing < system.wings.size(); wing++)
+        for (int point : wing_points(system, wing)) wing_of[point] = wing;
+    std::vector<char> held(n, 0);
+    for (const Winch &winch : system.winches) held[winch.point] = 1;
+    for (int k = 0; k < n; k++) {
+        const Point &point = system.points[k];
+        if (point.fixed || (point.body >= 0 && system.bodies[point.body].fixed)) held[k] = 1;
+    }
+    auto loose = [&](int k) { return wing_of[k] < 0 && !held[k] && system.points[k].free(); };
+    auto counts_for = [&](int k) {
+        int body = system.points[k].body;
+        return wing_of[k] >= 0 || body < 0 ? wing_of[k] : system.bodies[body].wing;
+    };
+    std::vector<std::vector<int>> neighbours = neighbours_of(system);
+    std::vector<int> damping = wing_of;
+    std::vector<char> seen(n, 0);
+    for (int start = 0; start < n; start++) {
+        if (seen[start] || !loose(start)) continue;
+        std::vector<int> chain = {start};
+        std::set<int> touched;
+        seen[start] = 1;
+        for (size_t at = 0; at < chain.size(); at++)
+            for (int next : neighbours[chain[at]]) {
+                if (loose(next)) {
+                    if (!std::exchange(seen[next], 1)) chain.push_back(next);
+                } else if (int wing = counts_for(next); !held[next] && wing >= 0) {
+                    touched.insert(wing);
+                }
+            }
+        if (touched.size() != 1) continue;
+        for (int k : chain) damping[k] = *touched.begin();
+    }
+    for (int k = 0; k < n; k++)
+        if (loose(k) && damping[k] < 0 && !system.points[k].damping_b.isZero(0))
+            throw std::invalid_argument("the point " + system.points[k].name + " is damped against "
+                                        "the frame of a wing, but hangs from none or several");
+    return damping;
+}
+
+std::vector<int> damping_wings_of_bodies(const KiteSystem &system) {
+    std::vector<int> damping = column(system.bodies, &Body::wing);
+    for (size_t wing = 0; wing < system.wings.size(); wing++)
+        if (int body = system.wings[wing].body; body >= 0 && damping[body] < 0)
+            damping[body] = wing;
+    if (system.wings.size() == 1) std::ranges::replace(damping, -1, 0);
+    return damping;
+}
+
+int base_point_of(const KiteSystem &system, const std::vector<int> &members) {
+    int n = system.points.size(), n_bodies = system.bodies.size();
+    if (members.empty()) return -1;
+    Groups joined(n + n_bodies);
+    for (const Segment &segment : system.segments) joined.join(segment.src, segment.dst);
+    for (const Tube &tube : system.tubes) joined.join(n + tube.body_a, n + tube.body_b);
+    for (int k = 0; k < n; k++) {
+        const Point &point = system.points[k];
+        if (point.body >= 0) joined.join(k, n + point.body);
+        if (point.tube >= 0) joined.join(k, n + system.tubes[point.tube].body_a);
+    }
+    for (int member : members) joined.join(member, members.front());
+    int own = joined.of(members.front());
+    for (const Winch &winch : system.winches)
+        if (joined.of(winch.point) == own) return winch.point;
+    for (int k = 0; k < n; k++)
+        if (system.points[k].fixed && joined.of(k) == own) return k;
+    return -1;
+}
+
 void remove_wing(KiteSystem &system) {
-    system.wing.reset();
+    system.wings.clear();
     system.stations.clear();
     system.flaps.clear();
     for (Point &point : system.points) point.station = -1;
