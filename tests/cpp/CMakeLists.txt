@@ -28,7 +28,13 @@ endif()
 add_test(NAME aero_thread COMMAND test_aero_thread ${v3} ${conditions})
 
 # a kite on the laws of the example, flown as a program of a user's own does
+set(symawe_casadi_DIR ${PROJECT_SOURCE_DIR}/cmake)
 add_subdirectory(${PROJECT_SOURCE_DIR}/examples/own_laws own_laws)
 add_executable(test_own_laws test_own_laws.cpp)
 target_link_libraries(test_own_laws PRIVATE symawe_casadi own_laws)
 add_test(NAME own_laws COMMAND test_own_laws ${v3} ${conditions})
+
+# the example built as a user builds it, with the package that the library archive holds
+add_test(NAME installed_package COMMAND ${CMAKE_COMMAND} -Dbuild=${PROJECT_BINARY_DIR}
+  -Dexample=${PROJECT_SOURCE_DIR}/examples/own_laws -Dprefix=${CMAKE_CURRENT_BINARY_DIR}/installed
+  -P ${CMAKE_CURRENT_SOURCE_DIR}/installed_package.cmake)

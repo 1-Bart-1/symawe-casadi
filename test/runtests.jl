@@ -135,7 +135,8 @@ const HANGING_LINE = """
     @testset "a kite flies on a law of one's own, compiled apart" begin
         build = mktempdir()
         example = joinpath(@__DIR__, "..", "examples", "own_laws")
-        run(pipeline(`cmake -S $example -B $build`; stdout=devnull))
+        run(pipeline(`cmake -S $example -B $build -Dsymawe_casadi_DIR=$(cmake_dir())`;
+                     stdout=devnull))
         run(pipeline(`cmake --build $build`; stdout=devnull))
         load_laws(joinpath(build, "libown_laws.so"))
         v3_on(dynamics) =

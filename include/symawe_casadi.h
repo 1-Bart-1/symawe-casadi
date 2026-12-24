@@ -23,7 +23,7 @@ SYMAWE_API const char *symawe_last_error(void);
 
 /* ---- laws of one's own ---- */
 
-struct compiled_kernel; /* what `add_compiled_kernels` of cmake/laws.cmake makes of a kernel */
+struct compiled_kernel; /* what `add_compiled_kernels` of the CMake package makes of a kernel */
 
 /* A law that structure documents may name: of a `kind`, "winch", "line", "tube" or "aero", under
  * a `name`, with the kernel of its equations. */

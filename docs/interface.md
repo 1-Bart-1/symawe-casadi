@@ -5,7 +5,7 @@ The C header `include/symawe_casadi.h` is the reference; the Python and Julia pa
 | what | C | Python | Julia |
 |---|---|---|---|
 | read a kite system | `symawe_read_system` | `read_system`, `System` | `read_system`, `System` |
-| let documents name laws of one's own | `symawe_add_laws` | `load_laws` | `load_laws` |
+| let documents name laws of one's own, built with the CMake package | `symawe_add_laws`, `find_package(symawe_casadi)` | `load_laws`, `cmake_dir` | `load_laws`, `cmake_dir` |
 | read the one a project file names, or another of its files | `symawe_project_file` | `read_project`, `project_file` | `read_project`, `project_file` |
 | give its wing an aerodynamic mesh from files | `symawe_add_mesh`, `symawe_add_project_mesh` | `System.add_mesh`, `read_system`, `read_project` | `add_mesh!`, `read_system`, `read_project` |
 | refine it | `symawe_split_lines`, `symawe_split_tubes` | `System.split_lines`, `split_tubes` | `split_lines!`, `split_tubes!` |
@@ -323,10 +323,12 @@ With a `material`, `diameter` and `pressure` a Timoshenko tube takes the rigidit
 
 ## Laws of one's own
 
-A winch's `dynamics` name its law under `model`, a line's material names one as its `law`, a tube its `model` and a rigid wing its `aero_mode`. Each name stands for a kernel, the library's own or one compiled elsewhere: write the kernel in CasADi as `kernels/` does, compile it with `add_compiled_kernels` into a shared library of your own, and list it there as `symawe_laws`, by kind and name. `examples/own_laws` is such a library, to copy; it needs a checkout of this repository for `cmake/laws.cmake`, which is all it includes, and CasADi, which CMake finds or downloads, but not the library itself, built or installed.
+A winch's `dynamics` name its law under `model`, a line's material names one as its `law`, a tube its `model` and a rigid wing its `aero_mode`. Each name stands for a kernel, the library's own or one compiled elsewhere: write the kernel in CasADi as `kernels/` does, compile it with `add_compiled_kernels` into a shared library of your own, and list it there as `symawe_laws`, by kind and name. `examples/own_laws` is such a library, to copy. It is built with the CMake package `symawe_casadi`, which the Python wheel and the library archive of the Julia package hold, so that no checkout is needed: `find_package(symawe_casadi)` gives `add_compiled_kernels` and the target `symawe_casadi::laws`, and CMake finds or downloads CasADi for it. `cmake_dir()` of the Python or the Julia package is the folder to find it in, as is `cmake` of a checkout; the archive unpacked under a prefix is found by `CMAKE_PREFIX_PATH`, and gives the library itself as `symawe_casadi::symawe_casadi` besides. The library of laws links nothing of this one.
 
 ```bash
-cmake -S examples/own_laws -B build/own_laws && cmake --build build/own_laws
+cmake -S examples/own_laws -B build/own_laws \
+    -Dsymawe_casadi_DIR=$(python -c "import symawe_casadi; print(symawe_casadi.cmake_dir())")
+cmake --build build/own_laws
 ```
 
 ```python

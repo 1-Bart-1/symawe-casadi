@@ -98,7 +98,9 @@ Each kind of component is one short function of CasADi symbols in `kernels/compo
 A winch, a line, a tube and the air on a rigid wing follow the law that the structure document names, and that law may be yours: a kernel written in CasADi in a folder of your own, compiled with `add_compiled_kernels` into a library of your own and loaded beside this one, which is neither rebuilt nor changed. `examples/own_laws` holds two winch laws, two line laws, a tube law and an aero law to start from, and `docs/interface.md` says what each kind is given and returns.
 
 ```bash
-cmake -S examples/own_laws -B build/own_laws && cmake --build build/own_laws
+cmake -S examples/own_laws -B build/own_laws \
+    -Dsymawe_casadi_DIR=$(python -c "import symawe_casadi; print(symawe_casadi.cmake_dir())")
+cmake --build build/own_laws
 ```
 
 ```python

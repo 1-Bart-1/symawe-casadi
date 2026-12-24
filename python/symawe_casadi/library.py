@@ -199,6 +199,12 @@ library = load()
 law_libraries = []
 
 
+def cmake_dir():
+    """The folder of the CMake package that a library of laws of one's own is built with:
+    `cmake -Dsymawe_casadi_DIR=<folder>` lets its `find_package(symawe_casadi)` find it."""
+    return str(resources.files(__package__).joinpath("cmake"))
+
+
 def load_laws(path):
     """Let the structure documents read from now on name the laws of the library at `path`, one
     built as `examples/own_laws` is: a winch's under `model` of its `dynamics`, a line's as the

@@ -12,7 +12,7 @@ from scipy.integrate import solve_ivp
 from scipy.optimize import brentq
 
 from conftest import SETTINGS, at_rest, ribbed_mesh, ribbed_wing, system_of
-from symawe_casadi import LibraryError, Model, System, load_laws
+from symawe_casadi import LibraryError, Model, System, cmake_dir, load_laws
 from symawe_casadi.library import library
 from symawe_casadi.system import read_text
 from test_rigid_wing import TURNED, wing_of
@@ -29,12 +29,14 @@ SLENDER = dict(mode="slender", area=12.0, lift_slope=5.0, drag_coeff=0.1)
 
 @pytest.fixture(scope="session", autouse=True)
 def own_laws():
-    """The library of the example, built in `build/own_laws` and loaded."""
+    """The library of the example, built in `build/own_laws` with the CMake package that the
+    Python package holds, and loaded."""
     build = ROOT / "build" / "own_laws"
     build.mkdir(parents=True, exist_ok=True)
     with open(build / "lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        for arguments in (["-S", ROOT / "examples" / "own_laws", "-B", build], ["--build", build]):
+        for arguments in (["-S", ROOT / "examples" / "own_laws", "-B", build,
+                           f"-Dsymawe_casadi_DIR={cmake_dir()}"], ["--build", build]):
             subprocess.run(["cmake", *arguments], check=True, capture_output=True)
     load_laws(build / "libown_laws.so")
     return ctypes.CDLL(str(build / "libown_laws.so"))
