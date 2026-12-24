@@ -690,7 +690,7 @@ private:
         const std::vector<Segment> &segments = system.segments;
         add_brakes();
         add_rest_lengths();
-        add_fields(names_of(segments), {{"tension", 1}, {"spring", 3}});
+        add_fields(names_of(segments), {{"tension", 1}, {"spring", 3}, {"end_drag", 3}});
         add_segment_wind(column(segments, &Segment::src), column(segments, &Segment::dst));
         auto has_law = [](const Segment &segment) { return !segment.law.name.empty(); };
         pull(kernel_segment, indices_where(segments, std::not_fn(has_law)));
@@ -750,8 +750,7 @@ private:
         apply<Segment>(kernel, which, inputs, {},
                        {{"tension", {{"tension", which}}},
                         {"spring", {{"force", src}, {"force", dst, -1.0}, {"spring", which}}},
-                        {"end_drag", {{"force", src}, {"force", dst}, {"drag_force", src},
-                                      {"drag_force", dst}}},
+                        {"end_drag", {{"force", src}, {"force", dst}, {"end_drag", which}}},
                         {"end_mass", {{"mass", src}, {"mass", dst}}}});
     }
 
@@ -891,6 +890,10 @@ private:
                   {{"pos_src", {"pos", column(segments, &Segment::src)}},
                    {"pos_dst", {"pos", column(segments, &Segment::dst)}}},
                   {}, {{"length", {"length"}}});
+        Combination drag;
+        for (size_t k = 0; k < segments.size(); k++)
+            for (int end : {segments[k].src, segments[k].dst}) drag.push_back({int(k), end, 1});
+        net.combine("drag_force", "end_drag", drag);
         Combination sum, mean;
         for (size_t t = 0; t < system.tethers.size(); t++)
             for (int k : system.tethers[t].segments) {
