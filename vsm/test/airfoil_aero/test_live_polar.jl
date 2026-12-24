@@ -1,7 +1,6 @@
 using Test
 using LinearAlgebra
 using Statistics
-using Xfoil
 using VortexStepMethod
 using VortexStepMethod.AirfoilAero
 using VortexStepMethod: Panel, Section, calculate_cl, calculate_cd, calculate_cm,

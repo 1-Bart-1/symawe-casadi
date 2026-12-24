@@ -1,5 +1,5 @@
 /// Panels between sections, the vortices on them and the velocity those induce.
-#include <Eigen/Geometry>
+#include <Eigen/Core>
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -19,75 +19,105 @@ using GivenPoints = Eigen::Map<const Eigen::Matrix3Xd>;
 struct Wakes {
     std::vector<double> direction, speed;
 
-    Wakes(int n, int n_directions, const double *inflow)
-        : direction(slabs(3, n, n_directions)), speed(slabs(1, n, n_directions)) {
+    Wakes(int n, Directions directions, const double *inflow)
+        : direction(slabs(3, n, directions)), speed(slabs(1, n, directions)) {
         for (int k = 0; k < n; k++)
             if (GivenPoints(inflow, 3, n).col(k).squaredNorm() == 0)
                 throw std::invalid_argument("a panel without inflow has no wake");
-        add_kernel(kernel_wake, n, n_directions, {{"inflow", {inflow, 3, n, {}}}}, {},
+        add_kernel({kernel_wake, kernel_wake_tangent}, n, directions,
+                   {{"inflow", {inflow, 3, n, {}}}}, {},
                    {{"wake_dir", {direction.data(), 3, n, {}}}, {"speed", {speed.data(), 1, n, {}}}});
     }
 };
 
-/// Every point with every ring, the ring running first.
-struct PointsAndRings {
-    Indices point, ring;
-
-    PointsAndRings(int n_points, int n) {
-        for (int i = 0; i < n_points; i++)
-            for (int j = 0; j < n; j++) point.push_back(i), ring.push_back(j);
-    }
-    int count() const { return point.size(); }
-};
-
 /// The numbers of vectors one after the other as arrays per axis, slab by slab.
-void write_by_axis(const std::vector<double> &vectors, int count, int n_directions, double *out) {
-    for (int direction = 0; direction <= n_directions; direction++)
+void write_by_axis(const std::vector<double> &vectors, int count, double *out) {
+    for (size_t slab = 0; slab < vectors.size(); slab += 3 * size_t(count))
         for (int axis = 0; axis < 3; axis++)
-            for (int k = 0; k < count; k++)
-                *out++ = vectors[(size_t(direction) * count + k) * 3 + axis];
+            for (int k = 0; k < count; k++) *out++ = vectors[slab + 3 * k + axis];
 }
 
-/// Points between the ends of a panel's legs, as its aerodynamic centre is between those of
-/// its bound vortex.
-void place_control_points(int n, double along, vsm_panels &panels) {
-    Points bound_1(panels.bound_1, 3, n), bound_2(panels.bound_2, 3, n), te_1(panels.te_1, 3, n),
-        te_2(panels.te_2, 3, n), control(panels.control_point, 3, n),
-        centre(panels.aero_centre, 3, n);
-    for (int k = 0; k < n; k++) {
-        double share = (centre.col(k) - bound_2.col(k)).norm()
-                       / (bound_1.col(k) - bound_2.col(k)).norm();
-        control.col(k) = share * (bound_1.col(k) + along * (te_1.col(k) - bound_1.col(k)))
-                         + (1 - share) * (bound_2.col(k) + along * (te_2.col(k) - bound_2.col(k)));
+/// Which edge of the line through the `n` + 1 `nodes` each of as many rays from `start` along
+/// `direction` comes closest to, ahead of its start.
+Indices edges_met(int n, const double *start, const double *direction, const double *nodes,
+                  const std::vector<double> &is_first, const std::vector<double> &is_last) {
+    PointsAndRings pairs(n + 1, n);
+    const Indices &ray = pairs.point, &edge = pairs.ring;
+    int count = pairs.count();
+    auto ahead = slabs(1, count, {}), distance = ahead, from_node = ahead, length = ahead;
+    add_kernel({kernel_edge_meeting, kernel_edge_meeting_tangent}, count, {},
+               {{"start", {start, 3, n + 1, ray}}, {"direction", {direction, 3, n + 1, ray}},
+                {"node_1", {nodes, 3, n + 1, edge}}, {"node_2", {nodes + 3, 3, n + 1, edge}}},
+               {{"is_first", pick(is_first, edge)}, {"is_last", pick(is_last, edge)}},
+               {{"ahead", {ahead.data(), 1, count, {}}},
+                {"distance", {distance.data(), 1, count, {}}},
+                {"from_node", {from_node.data(), 1, count, {}}},
+                {"length", {length.data(), 1, count, {}}}});
+    if (*std::ranges::min_element(length) < 1e-12)
+        throw std::invalid_argument("two trailing edge points coincide");
+    Indices met;
+    double before = -INFINITY; // how far along the line the last ray met it
+    for (int k = 0; k <= n; k++) {
+        double nearest = INFINITY, passed = 0, at = 0;
+        met.push_back(-1);
+        for (int pair = k * n; pair < (k + 1) * n; passed += length[pair++])
+            if (ahead[pair] > 0 && distance[pair] < nearest)
+                nearest = distance[pair], at = passed + from_node[pair], met.back() = edge[pair];
+        if (met.back() < 0) throw std::invalid_argument("a leg does not reach the trailing edge");
+        if (at <= before) throw std::invalid_argument("two legs cross");
+        before = at;
     }
+    return met;
 }
 
-/// Where the ray from `start` along the unit vector `direction` comes closest to the line
-/// through `nodes`, its ends carried on, ahead of `start`; and how far along the line.
-std::pair<Vector3d, double> meet(const Vector3d &start, const Vector3d &direction,
-                                 const GivenPoints &nodes) {
-    int n = nodes.cols() - 1;
-    double nearest = INFINITY, passed = 0, at = 0;
-    Vector3d found;
-    for (int k = 0; k < n; k++) {
-        Vector3d edge = nodes.col(k + 1) - nodes.col(k), from = start - nodes.col(k);
-        double length = edge.norm(), across = edge.dot(direction);
-        if (length < 1e-12) throw std::invalid_argument("two trailing edge points coincide");
-        double square = length * length - across * across;
-        double share = square > 1e-10 * length * length
-                           ? (edge.dot(from) - across * from.dot(direction)) / square
-                           : 0;
-        share = std::clamp(share, k == 0 ? -INFINITY : 0.0, k == n - 1 ? INFINITY : 1.0);
-        Vector3d point = nodes.col(k) + share * edge;
-        double ahead = (point - start).dot(direction);
-        double distance = (start + ahead * direction - point).norm();
-        if (ahead > 0 && distance < nearest)
-            nearest = distance, found = point, at = passed + share * length;
-        passed += length;
+/// For each of the `n` + 1 sections, the numbers of the panels on both sides of it added up; a
+/// section at an end counts its panel twice.
+std::vector<double> sum_beside(int n, Directions directions, const double *vectors) {
+    auto sum = slabs(3, n + 1, directions);
+    for (int slab = 0; slab < slab_count(directions); slab++)
+        for (int node = 0; node <= n; node++)
+            for (int panel : {std::max(node - 1, 0), std::min(node, n - 1)})
+                for (int axis = 0; axis < 3; axis++)
+                    sum[3 * (slab * (n + 1) + node) + axis] +=
+                        vectors[3 * (slab * n + panel) + axis];
+    return sum;
+}
+
+/// The arc length along the bound vortex up to each of the `n` + 1 sections.
+std::vector<double> arc_of(int n, Directions directions, const double *width) {
+    auto arc = slabs(1, n + 1, directions);
+    for (int slab = 0; slab < slab_count(directions); slab++)
+        for (int k = 0; k < n; k++)
+            arc[slab * (n + 1) + k + 1] = arc[slab * (n + 1) + k] + width[slab * n + k];
+    return arc;
+}
+
+/// The direction of the span about each section, as it is over the length of a leg to either
+/// side, so that legs square to it do not cross where the bound vortex bends.
+std::vector<double> span_about_sections(int n, Directions directions, const vsm_panels &panels,
+                                        double aero_centre) {
+    auto arc = arc_of(n, directions, panels.width), span = slabs(3, n + 1, directions);
+    PointsAndRings pairs(n + 1, n);
+    Indices before, after, next = pairs.ring;
+    for (int section : pairs.point) {
+        before.push_back(std::max(section - 1, 0));
+        after.push_back(std::min(section, n - 1));
     }
-    if (std::isinf(nearest))
-        throw std::invalid_argument("a leg does not reach the trailing edge");
-    return {found, at};
+    for (int &section : next) section++;
+    add_kernel({kernel_span_about_section, kernel_span_about_section_tangent}, pairs.count(),
+               directions,
+               {{"arc_1", {arc.data(), 1, n + 1, pairs.ring}},
+                {"arc_2", {arc.data(), 1, n + 1, next}},
+                {"arc", {arc.data(), 1, n + 1, pairs.point}},
+                {"chord_1", {panels.chord, 1, n, before}},
+                {"chord_2", {panels.chord, 1, n, after}}, {"y", {panels.y, 3, n, pairs.ring}}},
+               {{"centre_at", aero_centre}}, {{"span", {span.data(), 3, n + 1, pairs.point}}});
+    auto beside = sum_beside(n, directions, panels.y);
+    for (int node = 0; node <= n; node++)
+        if (GivenPoints(span.data(), 3, n + 1).col(node).norm() < 1e-12)
+            for (size_t at = 3 * node; at < span.size(); at += 3 * (n + 1))
+                std::copy_n(&beside[at], 3, &span[at]);
+    return span;
 }
 
 } // namespace
@@ -95,7 +125,7 @@ std::pair<Vector3d, double> meet(const Vector3d &start, const Vector3d &directio
 
 using namespace vsm;
 
-int vsm_make_panels(int n, int n_directions, const double *le, const double *te,
+int vsm_make_panels(int n, vsm_directions directions, const double *le, const double *te,
                     double aero_centre, double control_point, vsm_panels *out) {
     return guarded([&] {
         if (n < 1) throw std::invalid_argument("a wing needs a panel");
@@ -103,25 +133,26 @@ int vsm_make_panels(int n, int n_directions, const double *le, const double *te,
         before.front() = 0, after.back() = n - 1;
         std::vector<double> is_first(n, 0.0), is_last(n, 0.0);
         is_first.front() = is_last.back() = 1;
-        size_t slabs_of = 1 + n_directions;
+        size_t slabs_of = slab_count(directions);
         for (double *vectors : {out->x, out->y, out->z, out->aero_centre, out->control_point,
                                 out->bound_1, out->bound_2})
             std::fill_n(vectors, 3 * n * slabs_of, 0.0);
         for (double *scalars : {out->chord, out->width}) std::fill_n(scalars, n * slabs_of, 0.0);
-        auto weight = slabs(1, n, n_directions);
+        auto weight = slabs(1, n, directions);
 
         std::map<std::string, Given> edges = {
             {"le_1", {le, 3, n + 1, left}}, {"te_1", {te, 3, n + 1, left}},
             {"le_2", {le, 3, n + 1, right}}, {"te_2", {te, 3, n + 1, right}}};
-        add_kernel(kernel_panel_width, n, n_directions, edges, {{"centre_at", aero_centre}},
+        add_kernel({kernel_panel_width, kernel_panel_width_tangent}, n, directions, edges,
+                   {{"centre_at", aero_centre}},
                    {{"width", {out->width, 1, n, {}}}});
-        add_kernel(kernel_chord_weight, n, n_directions,
+        add_kernel({kernel_chord_weight, kernel_chord_weight_tangent}, n, directions,
                    {{"width_before", {out->width, 1, n, before}}, {"width", {out->width, 1, n, {}}},
                     {"width_after", {out->width, 1, n, after}}},
                    {{"is_first", is_first}, {"is_last", is_last}},
                    {{"chord_weight", {weight.data(), 1, n, {}}}});
         edges.insert({"chord_weight", {weight.data(), 1, n, {}}});
-        add_kernel(kernel_vortex_panel, n, n_directions, edges,
+        add_kernel({kernel_vortex_panel, kernel_vortex_panel_tangent}, n, directions, edges,
                    {{"centre_at", aero_centre}, {"control_at", control_point}},
                    {{"x", {out->x, 3, n, {}}}, {"y", {out->y, 3, n, {}}}, {"z", {out->z, 3, n, {}}},
                     {"chord", {out->chord, 1, n, {}}}, {"aero_centre", {out->aero_centre, 3, n, {}}},
@@ -135,61 +166,73 @@ int vsm_make_panels(int n, int n_directions, const double *le, const double *te,
     });
 }
 
-int vsm_turn_legs(int n, const double *te_data, double aero_centre, double control_point,
-                  const double *direction, vsm_panels *panels) {
+int vsm_turn_legs(int n, vsm_directions directions, const double *te, double aero_centre,
+                  double control_point, const double *direction, vsm_panels *panels) {
     return guarded([&] {
-        GivenPoints te(te_data, 3, n + 1), x(panels->x, 3, n), y(panels->y, 3, n),
-            z(panels->z, 3, n), bound_1(panels->bound_1, 3, n), bound_2(panels->bound_2, 3, n);
-        std::vector<double> arc = {0};
-        for (int k = 0; k < n; k++) arc.push_back(arc.back() + panels->width[k]);
-        Eigen::Matrix3Xd ends(3, n + 1);
-        double before = -INFINITY;
-        for (int node = 0; node <= n; node++) {
-            Vector3d start = node < n ? bound_1.col(node) : bound_2.col(n - 1);
-            int one = std::max(node - 1, 0), other = std::min(node, n - 1);
-            Vector3d leg;
-            if (direction) {
-                Vector3d normal = (z.col(one) + z.col(other)).normalized();
-                Vector3d along(direction);
-                leg = along - along.dot(normal) * normal;
-            } else {
-                // the span's direction as it is over the length of a leg to either side, so
-                // that the legs do not cross where the bound vortex bends
-                double length = (1 - aero_centre) * 0.5
-                                * (panels->chord[one] + panels->chord[other]);
-                Vector3d span = Vector3d::Zero();
-                for (int k = 0; k < n; k++)
-                    span += std::max(0.0, std::min(arc[k + 1], arc[node] + length)
-                                              - std::max(arc[k], arc[node] - length))
-                            * y.col(k);
-                if (span.norm() < 1e-12) span = y.col(one) + y.col(other);
-                span.normalize();
-                Vector3d chordwise = x.col(one) + x.col(other);
-                leg = chordwise - chordwise.dot(span) * span;
-            }
-            if (leg.norm() < 1e-9)
-                throw std::invalid_argument("a leg runs along the span or the normal");
-            auto [end, at] = meet(start, leg.normalized(), te);
-            if (at <= before) throw std::invalid_argument("two legs cross");
-            before = at;
-            ends.col(node) = end;
+        int n_slabs = slab_count(directions);
+        std::vector<double> along, normal;
+        if (direction) {
+            for (int slab = 0; slab < n_slabs; slab++)
+                for (int node = 0; node <= n; node++)
+                    along.insert(along.end(), direction + 3 * slab, direction + 3 * slab + 3);
+            normal = sum_beside(n, directions, panels->z);
+        } else {
+            along = sum_beside(n, directions, panels->x);
+            normal = span_about_sections(n, directions, *panels, aero_centre);
         }
-        Points(panels->te_1, 3, n) = ends.leftCols(n);
-        Points(panels->te_2, 3, n) = ends.rightCols(n);
-        place_control_points(n, (control_point - aero_centre) / (1 - aero_centre), *panels);
+        auto start = slabs(3, n + 1, directions), leg = start, end = start;
+        auto length = slabs(1, n + 1, directions);
+        for (int slab = 0; slab < n_slabs; slab++) {
+            double *to = &start[size_t(3) * (n + 1) * slab];
+            std::copy_n(panels->bound_1 + size_t(3) * n * slab, 3 * n, to);
+            std::copy_n(panels->bound_2 + size_t(3) * n * (slab + 1) - 3, 3, to + 3 * n);
+        }
+        add_kernel({kernel_leg_direction, kernel_leg_direction_tangent}, n + 1, directions,
+                   {{"along", {along.data(), 3, n + 1, {}}},
+                    {"normal", {normal.data(), 3, n + 1, {}}}}, {},
+                   {{"direction", {leg.data(), 3, n + 1, {}}},
+                    {"length", {length.data(), 1, n + 1, {}}}});
+        if (!std::all_of(length.begin(), length.begin() + n + 1,
+                         [](double each) { return each >= 1e-9; }))
+            throw std::invalid_argument("a leg runs along the span or the normal");
+        std::vector<double> is_first(n, 0.0), is_last(n, 0.0);
+        is_first.front() = is_last.back() = 1;
+        Indices edge = edges_met(n, start.data(), leg.data(), te, is_first, is_last), next = edge;
+        for (int &node : next) node++;
+        add_kernel({kernel_edge_meeting, kernel_edge_meeting_tangent}, n + 1, directions,
+                   {{"start", {start.data(), 3, n + 1, {}}},
+                    {"direction", {leg.data(), 3, n + 1, {}}}, {"node_1", {te, 3, n + 1, edge}},
+                    {"node_2", {te, 3, n + 1, next}}},
+                   {{"is_first", pick(is_first, edge)}, {"is_last", pick(is_last, edge)}},
+                   {{"point", {end.data(), 3, n + 1, {}}}});
+        for (int slab = 0; slab < n_slabs; slab++) {
+            const double *ends = &end[size_t(3) * (n + 1) * slab];
+            std::copy_n(ends, 3 * n, panels->te_1 + size_t(3) * n * slab);
+            std::copy_n(ends + 3, 3 * n, panels->te_2 + size_t(3) * n * slab);
+        }
+        std::fill_n(panels->control_point, size_t(3) * n * n_slabs, 0.0);
+        add_kernel({kernel_point_between_legs, kernel_point_between_legs_tangent}, n, directions,
+                   {{"aero_centre", {panels->aero_centre, 3, n, {}}},
+                    {"bound_1", {panels->bound_1, 3, n, {}}},
+                    {"bound_2", {panels->bound_2, 3, n, {}}}, {"te_1", {panels->te_1, 3, n, {}}},
+                    {"te_2", {panels->te_2, 3, n, {}}}},
+                   {{"along", (control_point - aero_centre) / (1 - aero_centre)}},
+                   {{"point", {panels->control_point, 3, n, {}}}});
     });
 }
 
-int vsm_filament_velocity(int filament, int n, int n_directions, const double *point,
+int vsm_filament_velocity(int filament, int n, vsm_directions directions, const double *point,
                           const double *start, const double *end, const double *shape,
                           double *velocity) {
     return guarded([&] {
-        const compiled_kernel *kernels[] = {&kernel_bound_velocity, &kernel_leg_velocity,
-                                            &kernel_wake_velocity};
+        const DifferentiableKernel kernels[] = {
+            {kernel_bound_velocity, kernel_bound_velocity_tangent},
+            {kernel_leg_velocity, kernel_leg_velocity_tangent},
+            {kernel_wake_velocity, kernel_wake_velocity_tangent}};
         if (filament < VSM_BOUND || filament > VSM_WAKE)
             throw std::invalid_argument("there is no such filament");
-        auto out = slabs(3, n, n_directions);
-        add_kernel(*kernels[filament], n, n_directions,
+        auto out = slabs(3, n, directions);
+        add_kernel(kernels[filament], n, directions,
                    {{"point", {point, 3, n, {}}}, {"start", {start, 3, n, {}}},
                     {"end", {end, 3, n, {}}}, {"shape", {shape, 1, n, {}}}},
                    {}, {{"velocity", {out.data(), 3, n, {}}}});
@@ -197,56 +240,73 @@ int vsm_filament_velocity(int filament, int n, int n_directions, const double *p
     });
 }
 
-int vsm_induction(int rings, int n_points, int n, int n_directions, const double *point,
-                  const vsm_panels *panels, const double *inflow, double core_fraction,
+int vsm_induction(int rings, int n_points, int n, vsm_directions directions, const double *point,
+                  const vsm_panels *panels, const double *inflow, const double *core_fraction,
                   double *induction) {
     return guarded([&] {
         if (rings < VSM_WHOLE || rings > VSM_WITHOUT_OWN_2D)
             throw std::invalid_argument("there is no such part of the rings");
         if (rings == VSM_WITHOUT_OWN_2D && n_points != n)
             throw std::invalid_argument("a point that sees no 2-D vortex belongs to a panel");
-        Wakes wakes(n, n_directions, inflow);
+        Wakes wakes(n, directions, inflow);
         PointsAndRings pairs(n_points, n);
-        auto velocity = slabs(3, pairs.count(), n_directions);
-        bool with_bound = rings != VSM_WITHOUT_BOUND;
-        std::map<std::string, Constant> constants;
-        if (with_bound) constants.insert({"core_fraction", core_fraction});
-        add_kernel(with_bound ? kernel_ring_velocity : kernel_trailed_velocity, pairs.count(),
-                   n_directions,
-                   {{"point", {point, 3, n_points, pairs.point}},
-                    {"bound_1", {panels->bound_1, 3, n, pairs.ring}},
-                    {"bound_2", {panels->bound_2, 3, n, pairs.ring}},
+        auto velocity = slabs(3, pairs.count(), directions);
+        std::map<std::string, Added> sum = {{"velocity", {velocity.data(), 3, pairs.count(), {}}}};
+        Given points = {point, 3, n_points, pairs.point},
+              bound_1 = {panels->bound_1, 3, n, pairs.ring},
+              bound_2 = {panels->bound_2, 3, n, pairs.ring};
+        add_kernel({kernel_trailed_velocity, kernel_trailed_velocity_tangent}, pairs.count(),
+                   directions,
+                   {{"point", points}, {"bound_1", bound_1}, {"bound_2", bound_2},
                     {"te_1", {panels->te_1, 3, n, pairs.ring}},
                     {"te_2", {panels->te_2, 3, n, pairs.ring}},
                     {"wake_dir", {wakes.direction.data(), 3, n, pairs.ring}},
                     {"speed", {wakes.speed.data(), 1, n, pairs.ring}}},
-                   constants, {{"velocity", {velocity.data(), 3, pairs.count(), {}}}});
+                   {}, sum);
+        if (rings != VSM_WITHOUT_BOUND)
+            add_kernel({kernel_bound_velocity, kernel_bound_velocity_tangent}, pairs.count(),
+                       directions,
+                       {{"point", points}, {"start", bound_2}, {"end", bound_1},
+                        {"shape", {core_fraction, 1, 1, Indices(pairs.count(), 0)}}},
+                       {}, sum);
         if (rings == VSM_WITHOUT_OWN_2D) {
             Indices own;
             for (int k = 0; k < n; k++) own.push_back(k * n + k);
-            add_kernel(kernel_self_induction, n, n_directions,
+            add_kernel({kernel_self_induction, kernel_self_induction_tangent}, n, directions,
                        {{"point", {point, 3, n, {}}}, {"bound_1", {panels->bound_1, 3, n, {}}},
                         {"bound_2", {panels->bound_2, 3, n, {}}}},
                        {}, {{"velocity", {velocity.data(), 3, pairs.count(), own, {-1.0}}}});
         }
-        write_by_axis(velocity, pairs.count(), n_directions, induction);
+        write_by_axis(velocity, pairs.count(), induction);
     });
 }
 
-int vsm_curved_bound_induction(int n, int n_directions, const vsm_panels *panels,
-                               const double *inflow, double aero_centre, double core_fraction,
-                               double *induction) {
+int vsm_add_induced(int n_points, int n, vsm_directions directions, const double *induction,
+                    const double *circulation, double *velocity) {
+    return guarded([&] {
+        size_t per_axis = size_t(n) * n_points;
+        for_products(directions, [&](int slab, int of_induction, int of_circulation) {
+            Eigen::Map<const Eigen::VectorXd> gamma(circulation + size_t(n) * of_circulation, n);
+            for (int axis = 0; axis < 3; axis++)
+                Points(velocity + size_t(3) * n_points * slab, 3, n_points).row(axis).noalias() +=
+                    gamma.transpose()
+                    * Eigen::Map<const MatrixXd>(
+                        induction + per_axis * (3 * size_t(of_induction) + axis), n, n_points);
+        });
+    });
+}
+
+int vsm_curved_bound_induction(int n, vsm_directions directions, const vsm_panels *panels,
+                               const double *inflow, double aero_centre,
+                               const double *core_fraction, double *induction) {
     return guarded([&] {
         // the bound vorticity of a thin airfoil, in strips over the chord
         constexpr int STRIPS = 24;
         double shares = 0;
         for (int strip = 0; strip < STRIPS; strip++)
             shares += std::pow(std::cos((strip + 0.5) * M_PI / 2 / STRIPS), 2);
-        Wakes wakes(n, n_directions, inflow);
-        auto arc = slabs(1, n + 1, n_directions);
-        for (int slab = 0; slab <= n_directions; slab++)
-            for (int k = 0; k < n; k++)
-                arc[slab * (n + 1) + k + 1] = arc[slab * (n + 1) + k] + panels->width[slab * n + k];
+        Wakes wakes(n, directions, inflow);
+        auto arc = arc_of(n, directions, panels->width);
         auto next = [](Indices sections) {
             for (int &section : sections) section++;
             return sections;
@@ -254,8 +314,8 @@ int vsm_curved_bound_induction(int n, int n_directions, const vsm_panels *panels
         PointsAndRings pairs(n, n);
         const Indices &own = pairs.point, &ring = pairs.ring;
         std::vector<double> corners[4];
-        for (std::vector<double> &corner : corners) corner = slabs(3, n * n, n_directions);
-        add_kernel(kernel_unrolled_ring, n * n, n_directions,
+        for (std::vector<double> &corner : corners) corner = slabs(3, n * n, directions);
+        add_kernel({kernel_unrolled_ring, kernel_unrolled_ring_tangent}, n * n, directions,
                    {{"point", {panels->aero_centre, 3, n, own}}, {"x", {panels->x, 3, n, own}},
                     {"y", {panels->y, 3, n, own}}, {"arc_own_1", {arc.data(), 1, n + 1, own}},
                     {"arc_own_2", {arc.data(), 1, n + 1, next(own)}},
@@ -268,17 +328,18 @@ int vsm_curved_bound_induction(int n, int n_directions, const vsm_panels *panels
                     {"te_1", {corners[2].data(), 3, n * n, {}}},
                     {"te_2", {corners[3].data(), 3, n * n, {}}}});
 
-        auto velocity = slabs(3, n * n, n_directions);
+        auto velocity = slabs(3, n * n, directions);
         for (int strip = 0; strip < STRIPS; strip++) {
             double phi = (strip + 0.5) * M_PI / 2 / STRIPS;
             double weight = std::pow(std::cos(phi), 2) / shares;
             auto add_spread = [&](const Given &bound_1, const Given &bound_2, const Given &te_1,
                                   const Given &te_2, double sign) {
-                add_kernel(kernel_spread_ring, n * n, n_directions,
+                add_kernel({kernel_spread_ring, kernel_spread_ring_tangent}, n * n, directions,
                            {{"point", {panels->aero_centre, 3, n, own}}, {"bound_1", bound_1},
                             {"bound_2", bound_2}, {"te_1", te_1}, {"te_2", te_2},
-                            {"speed", {wakes.speed.data(), 1, n, own}}},
-                           {{"core_fraction", core_fraction}, {"centre_at", aero_centre},
+                            {"speed", {wakes.speed.data(), 1, n, own}},
+                            {"core_fraction", {core_fraction, 1, 1, Indices(n * n, 0)}}},
+                           {{"centre_at", aero_centre},
                             {"chordwise", std::pow(std::sin(phi), 2)}},
                            {{"velocity", {velocity.data(), 3, n * n, {}, {sign * weight}}}});
             };
@@ -287,6 +348,6 @@ int vsm_curved_bound_induction(int n, int n_directions, const vsm_panels *panels
             add_spread({corners[0].data(), 3, n * n, {}}, {corners[1].data(), 3, n * n, {}},
                        {corners[2].data(), 3, n * n, {}}, {corners[3].data(), 3, n * n, {}}, -1);
         }
-        write_by_axis(velocity, n * n, n_directions, induction);
+        write_by_axis(velocity, n * n, induction);
     });
 }

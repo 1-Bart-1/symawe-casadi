@@ -100,7 +100,7 @@ function deform_kulfan!(out::KulfanParameters, basis::KulfanBasis,
 end
 
 """
-    chord_residual(basis, deflection) -> Vector{Float64}
+    chord_residual(basis, deflection) -> Vector
 
 The part of a deflection the CST basis can represent. `C(x)` vanishes at both chord
 ends, so the basis can put neither the leading nor the trailing edge off the chord
@@ -113,7 +113,7 @@ Removes the straight line through the deflection's own endpoints, which
 [`chord_line`](@ref) returns, and gives back what is left.
 """
 chord_residual(basis::KulfanBasis, deflection::AbstractVector) =
-    chord_residual!(similar(basis.x), basis, deflection)
+    chord_residual!(similar(basis.x, number_type(deflection)), basis, deflection)
 
 """
     chord_residual!(residual, basis, deflection) -> residual
@@ -135,7 +135,7 @@ its angle of attack, when the frame it measured the deflection in has not alread
 absorbed it. It is the part [`chord_residual`](@ref) removes.
 """
 chord_line(basis::KulfanBasis, deflection::AbstractVector) =
-    remove_chord_line!(similar(basis.x), basis, deflection)
+    remove_chord_line!(similar(basis.x, number_type(deflection)), basis, deflection)
 
 """
     remove_chord_line!(residual, basis, deflection) -> (offset, slope)
@@ -146,12 +146,15 @@ function remove_chord_line!(residual::AbstractVector, basis::KulfanBasis,
                             deflection::AbstractVector)
     length(deflection) == length(residual) == length(basis.x) || throw(ArgumentError(
         "Deflection must be sampled on the basis' $(length(basis.x)) stations."))
-    offset, slope, written = Ref(0.0), Ref(0.0), dense(residual)
+    T = number_type(deflection)
+    offset, slope = zeros(MMatrix{1, slab_count(T)}), zeros(MMatrix{1, slab_count(T)})
+    written = dense(T, residual)
     checked_input(@ccall library.vsm_chord_line(length(basis.x)::Cint,
-        basis.x::Ptr{Cdouble}, dense(deflection)::Ptr{Cdouble}, offset::Ptr{Cdouble},
-        slope::Ptr{Cdouble}, written::Ptr{Cdouble})::Cint)
-    write_back!(residual, written)
-    return (offset[], slope[])
+        directions_of(T)::Directions, basis.x::Ptr{Cdouble},
+        dense(T, deflection)::Ptr{Cdouble}, offset::Ptr{Cdouble}, slope::Ptr{Cdouble},
+        written::Ptr{Cdouble})::Cint)
+    write_back!(T, residual, written)
+    return (packed_number(T, offset, 1), packed_number(T, slope, 1))
 end
 
 deform_kulfan(basis::KulfanBasis, base::KulfanParameters,
@@ -162,7 +165,7 @@ deform_kulfan!(out::KulfanParameters, basis::KulfanBasis, base::KulfanParameters
     deform_kulfan!(out, basis, base, camber, camber, residual)
 
 """
-    control_point_deflection(basis, fractions, deflections) -> Vector{Float64}
+    control_point_deflection(basis, fractions, deflections) -> Vector
 
 Resample a deflection given at arbitrary chord `fractions` onto `basis.x`, by linear
 interpolation, held flat outside the sampled range. This is the generic bridge from
@@ -177,11 +180,12 @@ function control_point_deflection(basis::KulfanBasis, fractions::AbstractVector,
     length(fractions) == length(deflections) || throw(ArgumentError(
         "control_point_deflection: $(length(fractions)) fractions for " *
         "$(length(deflections)) deflections."))
-    resampled = zero(basis.x)
-    isempty(fractions) && return resampled
+    T, n_stations = number_type(fractions, deflections), length(basis.x)
+    isempty(fractions) && return zeros(T, n_stations)
+    resampled = empty_pack(T, n_stations)
     checked_input(@ccall library.vsm_resample_deflection(length(fractions)::Cint,
-        collect(Float64, fractions)::Ptr{Cdouble},
-        collect(Float64, deflections)::Ptr{Cdouble}, length(basis.x)::Cint,
-        basis.x::Ptr{Cdouble}, resampled::Ptr{Cdouble})::Cint)
-    return resampled
+        directions_of(T)::Directions, dense(T, fractions)::Ptr{Cdouble},
+        dense(T, deflections)::Ptr{Cdouble}, n_stations::Cint, basis.x::Ptr{Cdouble},
+        resampled::Ptr{Cdouble})::Cint)
+    return unpack!(Vector{T}(undef, n_stations), resampled)
 end

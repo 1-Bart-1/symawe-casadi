@@ -585,7 +585,8 @@ def _stalling_solver(polar_data, angle_of_attack, n_panels=12):
 
 def _target(solver, alpha_array, viscosity):
     speed = np.linspace(9.0, 11.0, solver.n_panels)
-    return solver._flow.target(alpha_array, speed, viscosity)
+    solver._flow.viscosity[:] = viscosity
+    return solver._flow.target(alpha_array, speed)
 
 
 @pytest.mark.parametrize("seed", range(3))
