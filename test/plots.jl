@@ -65,6 +65,18 @@ entries(fig) = [[entry.label[] for (_, group) in legend.entrygroups[] for entry 
         @test_throws ArgumentError plot_wing(Model(beam))
     end
 
+    @testset "a line without a wing is drawn, and flown by its last point" begin
+        line = Model(System(HANGING_LINE, document("v3_settings.yml")))
+        ax = only(blocks(plot_geometry(line), Axis3))
+        @test places(only(drawn(ax, LineSegments))) == [[0, 0, 10], [0, 0, 8.99]]
+        @test collect(ax.finallimits[].origin) ≈ [-0.13, -0.13, 8.96] atol = 0.01
+        @test isempty(blocks(plot_flight(line, state(line)[:, :]), Axis))
+        flown = fly!(start!(line), 3, 0.01)
+        fig = plot_flight(line, flown; outputs=["tension"], dt=0.01)
+        @test places(only(drawn(only(blocks(fig, Axis3)), Lines))) ≈
+              [vec(part(line, state, "x.pos")) for state in eachcol(flown)]
+    end
+
     @testset "a flight is drawn as its path and its outputs over time" begin
         outputs = ["elevation", "tension" => ["1", "2"], "wing_vel"]
         fig = plot_flight(model, states, p; outputs, dt=0.05, label="first")

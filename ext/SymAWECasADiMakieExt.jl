@@ -67,43 +67,43 @@ the points.
 function geometry(model::Model, x, p)
     found = evaluate(model, x, p, intersect(GEOMETRY_FIELDS, fields(model))...)
     pos, system = found["pos"], model.system
-    origins, turns = Vector{Float64}[], Matrix{Float64}[]
-    leading_edge = trailing_edge = forces = Point3d[]
-    reach = 1.0
-    if haskey(found, "axes")
-        push!(origins, vec(found["wing_pos"]))
-        push!(turns, reshape(found["axes"], 3, 3))
-    end
-    if haskey(found, "le_b")
-        le, te = (origins[1] .+ turns[1] * found[edge] for edge in ("le_b", "te_b"))
-        reach = sum(norm, eachcol(te - le)) / size(le, 2)
-        force = turns[1] * (found["panel_force_le"] + found["panel_force_te"])
-        largest = maximum(norm, eachcol(force))
-        from = middles((le + te) / 2)
-        to = from + force * (largest > 0 ? reach / largest : 0.0)
-        leading_edge, trailing_edge = points_of(le), points_of(te)
-        forces = points_of(reshape(vcat(from, to), 3, :))
-    end
-    middle(columns) = vec(sum(columns; dims=2)) / size(columns, 2)
-    centre = haskey(found, "le_b") ? middle([le te]) :
-             isempty(origins) ? middle(pos) : origins[1]
+    origins = [Vector(origin) for origin in eachcol(found["x.body_pos"])]
+    turns = [rotation(quat) for quat in eachcol(found["x.body_quat"])]
     bodies = ends(system, "tubes")
     anchors = (found["c.tube_anchor_a"], found["c.tube_anchor_b"])
-    for (origin, quat) in zip(eachcol(found["x.body_pos"]), eachcol(found["x.body_quat"]))
-        push!(origins, origin)
-        push!(turns, rotation(quat))
-    end
-    first_body = length(origins) - size(found["x.body_pos"], 2)
-    tubes = [Point3d(origins[first_body+bodies[side, tube]] +
-                     turns[first_body+bodies[side, tube]] * anchors[side][:, tube])
+    tubes = [Point3d(origins[bodies[side, tube]] +
+                     turns[bodies[side, tube]] * anchors[side][:, tube])
              for tube in axes(bodies, 2) for side in 1:2]
+    wing = (; leading_edge=Point3d[], trailing_edge=Point3d[], forces=Point3d[], reach=1.0,
+            centre=middle(pos))
+    if !isnothing(system.wing)
+        origin, turn = vec(found["wing_pos"]), reshape(found["axes"], 3, 3)
+        pushfirst!(origins, origin)
+        pushfirst!(turns, turn)
+        wing = haskey(found, "le_b") ? panels(found, origin, turn) :
+               (; wing..., centre=origin)
+    end
     frame_axes = ntuple(3) do axis
-        [Point3d(origin + far * reach * turn[:, axis])
+        [Point3d(origin + far * wing.reach * turn[:, axis])
          for (origin, turn) in zip(origins, turns) for far in 0:1]
     end
     segments = points_of(pos[:, vec(ends(system, "segments"))])
     return (; points=points_of(pos), segments, tension=vec(found["tension"]), tubes,
-            leading_edge, trailing_edge, forces, frame_axes, centre)
+            frame_axes, wing...)
+end
+
+middle(columns) = vec(sum(columns; dims=2)) / size(columns, 2)
+
+"""What [`geometry`](@ref) has of a wing with panels, whose frame is at the `origin`."""
+function panels(found, origin, turn)
+    le, te = (origin .+ turn * found[edge] for edge in ("le_b", "te_b"))
+    reach = sum(norm, eachcol(te - le)) / size(le, 2)
+    force = turn * (found["panel_force_le"] + found["panel_force_te"])
+    largest = maximum(norm, eachcol(force))
+    from = middles((le + te) / 2)
+    to = from + force * (largest > 0 ? reach / largest : 0.0)
+    return (; leading_edge=points_of(le), trailing_edge=points_of(te),
+            forces=points_of(reshape([from; to], 3, :)), reach, centre=middle([le te]))
 end
 
 """The two triangles of every panel between `n_sections`, the edges one after the other."""
@@ -200,10 +200,9 @@ field_of(output) = output isa Pair ? first(output) : output
 
 """Elevation, azimuth, heading and angle of attack of a wing, and the winches' forces."""
 function default_outputs(model)
-    usual = ["elevation", "azimuth", "heading", "angle_of_attack", "winch_force"]
-    return filter(usual) do field
-        field in fields(model) && SymAWECasADi.layout(model, field)[2] > 0
-    end
+    of_wing = ["elevation", "azimuth", "heading", "angle_of_attack"]
+    return [isnothing(model.system.wing) ? String[] : of_wing;
+            isempty(model.system.winches) ? String[] : ["winch_force"]]
 end
 
 """
@@ -227,7 +226,7 @@ end
 
 """The field and the column of it that hold the path of the kite, or of a `point`."""
 function path_source(model, point)
-    isnothing(point) && "wing_pos" in fields(model) && return "wing_pos", 1
+    isnothing(point) && !isnothing(model.system.wing) && return "wing_pos", 1
     names = component_names(model.system, "points")
     isnothing(point) && return "pos", length(names)
     index = findfirst(==(point), names)
