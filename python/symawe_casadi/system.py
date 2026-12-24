@@ -6,6 +6,7 @@ import weakref
 from importlib import resources
 from pathlib import Path
 
+from .components import Component, Components
 from .library import LibraryError, library, taken
 
 
@@ -29,20 +30,55 @@ class System:
     (`winch_brake`), the wing's aerodynamic mesh (`mesh`), how its loads are found (`aero_mode`)
     and what its motion adds (`unsteady`). The `wind_field` is `profile`, the ground wind along
     the height profile, or `per_point`, a wind of each point's own.
+
+    The components of each of `System.KINDS` are an attribute, by index or name, and so are the
+    `environment` and the `wing`, None where there is none. Their numbers are those that a model
+    is built from, and of `Model.system` those of the model: `system.segments["kcu"].diameter`
+    reads and sets one, `system.points[0].pos[2]` an element of an array.
     """
 
     KINDS = ("points", "segments", "pulleys", "tethers", "winches", "bodies", "tubes",
-             "stations")
+             "stations", "flaps")
 
     def __init__(self, structure, settings, conditions=None):
         texts = (text.encode() if isinstance(text, str) else text
                  for text in (structure, settings, conditions))
-        self.handle = library.symawe_read_system(*texts)
+        self.adopt(library.symawe_read_system(*texts))
         weakref.finalize(self, library.symawe_free_system, self.handle)
 
+    def adopt(self, handle):
+        self.handle = handle
+        self.arrays = weakref.WeakSet()
+        "Arrays in use over the system's numbers."
+
+    @classmethod
+    def of_model(cls, model):
+        """The system of a `model`, whose numbers are the model's."""
+        system = cls.__new__(cls)
+        system.adopt(library.symawe_model_system(model.handle))
+        system.model = model
+        return system
+
+    def __getattr__(self, name):
+        if name in self.KINDS:
+            return Components(self, name)
+        if name == "environment":
+            return Component(self, name, 0)
+        if name == "wing":
+            return Component(self, name, 0) if self.names(name) else None
+        raise AttributeError(f"a system has no {name}")
+
+    def __dir__(self):
+        return [*super().__dir__(), *self.KINDS, "environment", "wing"]
+
+    def whole(self):
+        """The handle to change the system as a whole by, which would move numbers in use."""
+        if self.arrays:
+            raise BufferError("arrays over the system's numbers are still in use")
+        return self.handle
+
     def names(self, kind):
-        """The names of the components of a `kind`, one of `System.KINDS`, in
-        order."""
+        """The names of the components of a `kind`, one of `System.KINDS`, in order."""
         count = library.symawe_count(self.handle, kind.encode())
         return [library.symawe_name(self.handle, kind.encode(), k).decode()
                 for k in range(count)]
@@ -50,23 +86,23 @@ class System:
     def split_lines(self, n_parts):
         """Split every line that carries drag and runs over no pulley into `n_parts` segments,
         as stiff and as heavy together as the line."""
-        library.symawe_split_lines(self.handle, n_parts)
+        library.symawe_split_lines(self.whole(), n_parts)
 
     def split_tubes(self, n_parts):
         """Split every tube into `n_parts` elements of equal length, joined by new bodies
         that each have 1/n_parts of the mean mass of the tube's end bodies."""
-        library.symawe_split_tubes(self.handle, n_parts)
+        library.symawe_split_tubes(self.whole(), n_parts)
 
     def remove_wing(self):
         """Take the wing's frame and aerodynamics off, leaving its points and lines."""
-        library.symawe_remove_wing(self.handle)
+        library.symawe_remove_wing(self.whole())
 
     def use_live_polars(self, model_size="xlarge"):
         """Fly the wing, one of `aero_mode` pressure, by polars and pressures that NeuralFoil's
         network of `model_size`, "xxsmall" to "xxxlarge", gives as its ribs bend, in place of the
         mesh's tables."""
         with resources.as_file(resources.files(__package__) / "neuralfoil") as directory:
-            library.symawe_use_live_polars(self.handle, str(directory).encode(),
+            library.symawe_use_live_polars(self.whole(), str(directory).encode(),
                                            model_size.encode())
 
     def place(self, *transforms):

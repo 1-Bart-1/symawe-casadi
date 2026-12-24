@@ -24,6 +24,8 @@
 - Segments that follow a table of force over strain.
 - `find_equilibrium`, with the kite's pose held, and `find_steady_state`.
 - `check_run`, `simulate`, `save_state`, `load_state`, `read_project`, `project_file`.
+- Numbers in place: `model.system.segments[1].unit_stiffness = 5e4` changes the number that the next step reads, for every state, parameter and constant of every component, and reads what the model works out; on a system it is the number the next model is built from. `step(dt)` and `fly(n, dt)` go by the model's own numbers.
+- `ODEProblem(model, tspan)`, a package extension for the solvers of OrdinaryDiffEq, and `Model.right_hand_side` for those of scipy: the rate and its Jacobian on a fixed sparse pattern, the circulation held between refreshes or solved at every call.
 - `scripts/profile_v3.py`, `reference/julia/profile_v3.jl`, `scripts/plot_profile.py`: where the CPU time of a V3 step goes on each side.
 
 - `vsm/`: the Vortex-Step-Method as a package of its own, one compiled solver with directional derivatives behind the Python package `VSM` and the Julia package `VortexStepMethod`. They take the place of awegroup's Vortex-Step-Method 2.3.0 and of VortexStepMethod.jl 6.3.1 under the same names, calls and defaults; `vsm/README.md` lists the numbers that change.
@@ -34,6 +36,7 @@
 ### Changed
 
 - Both packages are under LGPL-3.0-only; the solver package keeps the MIT notices of the packages it carries over.
+- `parameters` returns the parameters as the model now has them; `symawe_parameters` takes the place of `symawe_initial_parameters`.
 - A document that names a body, point, segment or material it does not define is refused, as is an unknown name of a model, law or mode.
 
 ### Fixed

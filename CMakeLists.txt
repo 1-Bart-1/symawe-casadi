@@ -15,7 +15,7 @@ add_subdirectory(vsm)
 
 add_library(symawe_core STATIC
   cpp/document.cpp cpp/equilibrium.cpp cpp/factorization.cpp cpp/integrator.cpp
-  cpp/live_sections.cpp cpp/model.cpp cpp/panels.cpp cpp/read_structure.cpp cpp/run.cpp
+  cpp/live_sections.cpp cpp/model.cpp cpp/panels.cpp cpp/properties.cpp cpp/read_structure.cpp cpp/run.cpp
   cpp/sha256.cpp cpp/system.cpp cpp/transforms.cpp cpp/tube_laws.cpp cpp/wiring.cpp
   cpp/write_structure.cpp)
 target_include_directories(symawe_core PUBLIC cpp)

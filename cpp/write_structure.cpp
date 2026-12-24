@@ -132,7 +132,9 @@ std::pair<int, int> ends_of(const KiteSystem &system, const Tether &tether) {
 
 } // namespace
 
-std::string write_system(const KiteSystem &system, const std::string &name) {
+std::string write_system(const KiteSystem &given, const std::string &name) {
+    KiteSystem system = given;
+    settle_rest_lengths(system);
     using Law = std::tuple<double, double, ForceLaw>; // density, Young's modulus or force law
     std::map<Law, std::string> materials;
     auto law_of = [](const Segment &segment) {

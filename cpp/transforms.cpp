@@ -215,10 +215,12 @@ Eigen::Matrix3d fitted_axes(const Wing &wing, const std::vector<Vector3d> &pos) 
 }
 
 Pose::Pose(const KiteSystem &system)
-    : pos(column(system.points, &Point::pos)), vel(pos.size(), Vector3d::Zero()),
-      body_pos(column(system.bodies, &Body::pos)), body_vel(body_pos.size(), Vector3d::Zero()),
-      body_spin(body_vel) {
-    for (const Body &body : system.bodies) body_quat.push_back(quaternion_of(body.quat));
+    : pos(column(system.points, &Point::pos)), vel(column(system.points, &Point::vel)),
+      body_pos(column(system.bodies, &Body::pos)), body_vel(column(system.bodies, &Body::vel)) {
+    for (const Body &body : system.bodies) {
+        body_quat.push_back(quaternion_of(body.quat));
+        body_spin.push_back(body_quat.back() * body.omega_b);
+    }
 }
 
 std::vector<Transform> read_transforms(std::string_view text, const KiteSystem &system) {
@@ -234,9 +236,14 @@ void place(KiteSystem &system, const std::vector<Transform> &transforms) {
         turn.carry(before);
         turn.turn();
     }
-    for (size_t k = 0; k < system.points.size(); k++) system.points[k].pos = pose.pos[k];
+    for (size_t k = 0; k < system.points.size(); k++) {
+        system.points[k].pos = pose.pos[k];
+        system.points[k].vel = pose.vel[k];
+    }
     for (size_t k = 0; k < system.bodies.size(); k++) {
         system.bodies[k].pos = pose.body_pos[k];
+        system.bodies[k].vel = pose.body_vel[k];
+        system.bodies[k].omega_b = pose.body_quat[k].conjugate() * pose.body_spin[k];
         system.bodies[k].quat = scalar_first(pose.body_quat[k]);
     }
 }

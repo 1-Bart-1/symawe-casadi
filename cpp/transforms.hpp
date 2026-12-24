@@ -17,7 +17,7 @@ struct Pose {
     std::vector<Quaternion> body_quat;
     std::vector<Vector3d> body_spin; ///< [rad/s], world frame
 
-    /// The pose of the system as given, at rest.
+    /// The pose and motion of the system as given.
     explicit Pose(const KiteSystem &system);
 };
 

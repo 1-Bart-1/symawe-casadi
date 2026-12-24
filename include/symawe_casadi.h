@@ -58,10 +58,34 @@ SYMAWE_API int symawe_use_live_polars(symawe_system *system, const char *directo
 SYMAWE_API int symawe_place(symawe_system *system, const char *transforms);
 
 /* How many components of a `kind` the system has: "points", "segments", "pulleys", "tethers",
- * "winches", "bodies", "tubes" or "stations", those of a wing that turn or carry a plate. */
+ * "winches", "bodies", "tubes", "stations", those of a wing that turn or carry a plate, "flaps"
+ * or "wing", of which there is one at most. */
 SYMAWE_API int symawe_count(const symawe_system *system, const char *kind);
 /* The name of component `index` of a `kind`, valid until the system is changed. */
 SYMAWE_API const char *symawe_name(const symawe_system *system, const char *kind, int index);
+
+/* What the numbers of a property stand for. */
+typedef enum { SYMAWE_NUMBER, SYMAWE_FLAG, SYMAWE_CHOICE } symawe_property_kind;
+
+/* A property of a component, `count` columns of `size` numbers, where they are held: what is
+ * written to `numbers` is what a model is built from or, of a model's system, what its next step
+ * goes by. Where `refusal` is not NULL they are not to be changed, for the reason it gives.
+ *
+ * Numbers without a refusal stay where they are until the system is changed as a whole or freed;
+ * others, and the refusal, hold until the system is asked for another property. */
+typedef struct {
+    double *numbers;
+    int size, count;
+    symawe_property_kind kind;
+    const char *refusal;
+} symawe_property;
+
+/* The names of the properties of a `kind` of component: those of `symawe_count` or
+ * "environment", whose index is 0. A name is to be freed by `symawe_free_text`. */
+SYMAWE_API int symawe_n_properties(const char *kind);
+SYMAWE_API char *symawe_property_name(const char *kind, int index);
+SYMAWE_API int symawe_find_property(symawe_system *system, const char *kind, int index,
+                                    const char *name, symawe_property *property);
 
 /* ---- models: x' = f(x, p) ---- */
 
@@ -85,12 +109,20 @@ SYMAWE_API symawe_model *symawe_build_model(const symawe_system *system,
 /* Another model of the same system, sharing what does not change. */
 SYMAWE_API symawe_model *symawe_copy_model(const symawe_model *model);
 SYMAWE_API void symawe_free_model(symawe_model *model);
+/* The system of a model, whose properties are the model's own numbers: the state its flight is at,
+ * its parameters, and what it works out from them there. It is not to be freed, and is the
+ * model's: a copy has its own. */
+SYMAWE_API symawe_system *symawe_model_system(symawe_model *model);
 
 SYMAWE_API int symawe_n_states(const symawe_model *model);
 SYMAWE_API int symawe_n_parameters(const symawe_model *model);
-/* The state of the system as given, at rest, and its parameters. */
+/* The state of the system as given, and the state and parameters the model now has.
+ *
+ * Wherever a state or parameters are taken below, NULL stands for those the model now has. Others
+ * that are given leave the model's own alone. */
 SYMAWE_API int symawe_initial_state(const symawe_model *model, double *x);
-SYMAWE_API int symawe_initial_parameters(const symawe_model *model, double *p);
+SYMAWE_API int symawe_present_state(const symawe_model *model, double *x);
+SYMAWE_API int symawe_parameters(const symawe_model *model, double *p);
 
 /* The model's quantities are fields by name, of `count` columns of `size` numbers. Those named
  * `x.*` make up the state and those named `p.*` the parameters, column by column from number
@@ -127,6 +159,19 @@ SYMAWE_API int symawe_linearize(symawe_model *model, const double *x, const doub
                                 symawe_sparse_matrix *by_state,
                                 symawe_sparse_matrix *by_parameters);
 
+/* x' = f(x) with the model's own parameters, for a solver of others to integrate. Where it is not
+ * `solved`, what the model holds over a step, the wing's circulation above all, stays as
+ * `symawe_refresh` last found it, and the calls allocate nothing and look nothing up; where it is,
+ * it is found anew at every `x`. `symawe_holds_anything` says whether there is any difference. */
+SYMAWE_API int symawe_rate(symawe_model *model, const double *x, int solved, double *rate);
+SYMAWE_API int symawe_refresh(symawe_model *model, const double *x);
+SYMAWE_API int symawe_holds_anything(const symawe_model *model);
+/* The Jacobian of that rate to the state: where its entries lie, always the same, the `value` of
+ * the pattern being NULL; and their `values` at `x`, in that order. */
+SYMAWE_API int symawe_jacobian_pattern(symawe_model *model, int solved,
+                                       symawe_sparse_matrix *pattern);
+SYMAWE_API int symawe_jacobian(symawe_model *model, const double *x, int solved, double *values);
+
 /* The state `x` at rest near `x_guess` where every free point, pulley rope and body is in
  * equilibrium to within an acceleration of `tolerance` [m/s^2], the tethers' lengths kept. */
 SYMAWE_API int symawe_find_trim(symawe_model *model, const double *x_guess, const double *p,
@@ -162,7 +207,8 @@ SYMAWE_API int symawe_reposition(symawe_model *model, const char *transforms, in
 /* Begin a flight at the state `x`; the tolerances bound the local error of every state. */
 SYMAWE_API int symawe_start(symawe_model *model, const double *x, double abstol, double reltol);
 /* Fly on for `n_steps` steps of `duration` [s], step k with column k of `parameters` held over
- * it, and store the state after each in the columns of `states`. */
+ * it, or with the model's own where that is NULL, and store the state after each in the columns
+ * of `states`. */
 SYMAWE_API int symawe_fly(symawe_model *model, int n_steps, double duration,
                           const double *parameters, double *states);
 

@@ -2,7 +2,7 @@
 
 julia_version = "1.12.7"
 manifest_format = "2.0"
-project_hash = "6c5c780e9ad2ab3bca4bd837bfe03ce8d32f705c"
+project_hash = "88afb023c6af8b2e7770e3c2af0d95e79a9013a8"
 
 [[deps.Artifacts]]
 uuid = "56f22d72-fd6d-98f1-02f0-08ddc0907c33"
@@ -55,6 +55,12 @@ deps = ["SparseArrays"]
 path = "."
 uuid = "8825b5f1-1523-4a40-a010-134de28e6172"
 version = "0.1.0"
+
+    [deps.SymAWECasADi.extensions]
+    SymAWECasADiSciMLBaseExt = "SciMLBase"
+
+    [deps.SymAWECasADi.weakdeps]
+    SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
 
 [[deps.libblastrampoline_jll]]
 deps = ["Artifacts", "Libdl"]

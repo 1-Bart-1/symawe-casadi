@@ -21,8 +21,19 @@ struct Linearization {
     SparseMatrix by_state, by_parameters;
 };
 
+/// The places of a sparse matrix's entries, column by column, and which of them each entry of
+/// the planned Jacobian is.
+struct JacobianPattern {
+    std::vector<int> column_start, row;
+    Indices slots;
+};
+
 /// The model of a system. Copies share what does not change, so that each thread can cheaply
 /// have its own.
+///
+/// A model has numbers of its own, that may be changed where they are: the state its flight is
+/// at, its parameters `p.*`, and the constants `c.*`, that every call goes by. Calls that are
+/// given parameters, or a state, go by those instead and leave the model's own alone.
 ///
 /// With `VortexSettings` the wing's circulation follows the state: it is solved wherever the
 /// model is evaluated or linearized, and at the start of every step, over which the induced
@@ -40,9 +51,16 @@ public:
     const KiteNetwork &network() const { return plan->network; }
     int n_states() const { return plan->stepping->n_states; }
     int n_parameters() const { return plan->stepping->n_parameters; }
-    /// The state of the system as given, at rest, and its parameters.
+    /// The state of the system as given.
     const std::vector<double> &initial_state() const { return plan->initial.state; }
-    const std::vector<double> &initial_parameters() const { return plan->initial.parameters; }
+    const VectorXd &present_state() const { return state; }
+    /// The model's own parameters.
+    VectorXd parameters() const;
+    /// The numbers of the field `x.*`, `p.*` or `c.*` that are the model's own, at `place` of the
+    /// network's.
+    double *own_number(int place);
+    /// Whether the number at `place` is read by the model and not worked out by it.
+    bool has_effect(int place) const { return plan->has_effect[place]; }
     const Indices &free_points() const { return plan->free_points; }
     /// Refuse a state or parameters of another size.
     void check(const VectorXd &x, const VectorXd &p) const;
@@ -55,6 +73,8 @@ public:
                        const VectorXd &p);
     /// The field `name` where the model was last evaluated, (numbers, columns).
     MatrixXd read(const std::string &name) { return network().field(name).read(flight.values()); }
+    /// The field `name` at the model's own state and parameters. What `read` gives stays.
+    MatrixXd read_present(const std::string &name);
 
     /// The derivatives at `x` and `p` of the numbers of the `fields`, the state's rate where
     /// none are named, field by field and column by column. The responses of the circulation and
@@ -79,8 +99,22 @@ public:
 
     /// Begin a flight at the state `x`.
     void start(const VectorXd &x, Tolerances tolerances);
-    /// Fly on for `duration` [s] with the parameters `p` held, and return the state.
+    /// Fly on for `duration` [s] with the parameters `p` held, by default the model's own, and
+    /// return the state.
     const VectorXd &step(const VectorXd &p, double duration);
+    const VectorXd &step(double duration) { return step_with(nullptr, duration); }
+
+    /// The rate of the state at `x` with the model's own parameters, for a solver of others.
+    /// Where it is `solved`, what the model holds over a step, the circulation above all, is
+    /// found anew at `x`; else it stays as `refresh` last found it, and nothing is allocated.
+    void rate(const double *x, bool solved, double *rate);
+    void refresh(const double *x);
+    /// Whether the model holds anything over a step.
+    bool holds_anything() const { return vortex_wing || !plan->held_fields.empty(); }
+    /// The Jacobian of `rate` to the state, its entries as `jacobian_pattern` places them. Where
+    /// it is `solved`, it includes the response of what is found anew.
+    void jacobian(const double *x, bool solved, double *values);
+    const JacobianPattern &jacobian_pattern(bool solved);
 
     const Integrator &integrator() const { return flight; }
     /// Whether flights add up the CPU seconds of their parts.
@@ -112,6 +146,8 @@ private:
         Indices section_stages; ///< those the wing's flow depends on
         Indices held_stages;    ///< those that what it holds depends on
         Initial initial;
+        std::vector<char> has_effect; ///< of the numbers of the network
+        int profile_law;              ///< its place among them
         Indices free_points, moving_bodies;
         Derivatives derivatives;
     };
@@ -119,7 +155,9 @@ private:
     /// Where everything is and how it moves in the state `x`.
     Pose pose_at(const VectorXd &x);
     void check_state(const VectorXd &x) const;
-    void set(const VectorXd &x, const VectorXd &p);
+    void use(const double *p);
+    void set(const VectorXd &x, const double *p);
+    const VectorXd &step_with(const double *p, double duration);
     void run(const Indices &stages, const double *x);
     void solve_circulation();
     void solve_live(const WingFlow &flow);
@@ -127,8 +165,9 @@ private:
     MatrixXd coefficient_slopes();
     SparseMatrix derivative(const std::vector<std::string> &from,
                             const std::vector<std::string> &to);
-    /// The derivatives of all parameters that follow the state and the others.
-    Linearization response();
+    /// The derivatives of all parameters that follow the others and the state to the fields
+    /// `from`, the state's or all parameters'.
+    SparseMatrix response(const std::vector<std::string> &from);
 
     std::shared_ptr<const Plan> plan;
     Integrator flight;
@@ -136,6 +175,8 @@ private:
     std::optional<LiveSections> live;
     bool becalmed = false; ///< a wing that holds forces, in too little wind to have any
     VectorXd state, flown_circulation;
+    std::array<std::optional<JacobianPattern>, 2> patterns; ///< of the rate held and solved
+    Numbers read_at; ///< the model's own numbers where all its fields were last found with them
 };
 
 } // namespace symawe

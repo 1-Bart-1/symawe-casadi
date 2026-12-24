@@ -2,6 +2,7 @@
 
 #include <Eigen/Geometry>
 #include <Eigen/SparseLU>
+#include <set>
 #include <stdexcept>
 
 namespace symawe {
@@ -23,6 +24,8 @@ Model::Plan::Plan(const KiteSystem &system, std::optional<VortexSettings> settin
       free_points(symawe::free_points(system)) {
     for (size_t k = 0; k < system.bodies.size(); k++)
         if (!system.bodies[k].fixed) moving_bodies.push_back(k);
+    has_effect = numbers_read(network);
+    profile_law = network.field("c.profile_law").offset;
     const AeroMesh *mesh = system.wing ? system.wing->panels() : nullptr;
     for (const auto &[field, parameter] : symawe::held_fields(system)) {
         held_fields.push_back(field);
@@ -39,6 +42,9 @@ Model::Plan::Plan(const KiteSystem &system, std::optional<VortexSettings> settin
     if (mesh->network && !settings)
         throw std::invalid_argument("live polars need the wing's circulation to be solved");
     if (!settings) return;
+    for (const char *solved : {"p.induced_vel", "p.chord_weight"})
+        std::fill_n(has_effect.begin() + network.field(solved).offset,
+                    network.field(solved).extent(), 0);
     if (mesh->network) live.emplace(system);
     vortex = std::make_shared<VortexPlan>(
         LiftTable{mesh->alpha_grid, mesh->cl, mesh->deflections}, *settings);
@@ -51,6 +57,7 @@ Model::Model(const KiteSystem &system, std::optional<VortexSettings> vortex)
         flown_circulation = vortex_wing->circulation;
     }
     if (plan->live) live.emplace(*plan->live);
+    std::ranges::copy(plan->initial.parameters, flight.own_numbers());
     start(Eigen::Map<const VectorXd>(initial_state().data(), n_states()), {});
 }
 
@@ -68,10 +75,25 @@ void Model::check(const VectorXd &x, const VectorXd &p) const {
                                     + std::to_string(p.size()));
 }
 
-/// Take `x` and `p`, with the circulation and the held forces that belong to them.
-void Model::set(const VectorXd &x, const VectorXd &p) {
-    check(x, p);
-    flight.set_parameters(p.data());
+VectorXd Model::parameters() const {
+    return Eigen::Map<const VectorXd>(flight.own_numbers(), n_parameters());
+}
+
+double *Model::own_number(int place) {
+    return place < n_states() ? state.data() + place : flight.own_numbers() + place - n_states();
+}
+
+/// Go by the parameters `p`, or where that is null the model's own.
+void Model::use(const double *p) {
+    require_profile_law(*own_number(plan->profile_law));
+    if (!p) read_at.clear();
+    flight.use(p);
+}
+
+/// Take `x` and `p`, or where that is null the model's own, with the circulation and the held
+/// forces that belong to them.
+void Model::set(const VectorXd &x, const double *p) {
+    use(p);
     bool holds = !plan->held_fields.empty();
     if (!vortex_wing && !holds) return;
     double since = flight.now();
@@ -171,15 +193,40 @@ MatrixXd Model::coefficient_slopes() {
 }
 
 void Model::evaluate(const VectorXd &x, const VectorXd &p) {
+    check(x, p);
     if (live) vortex_wing->circulation.setZero();
-    set(x, p);
+    set(x, p.data());
     run(range(network().stages.size()), x.data());
+}
+
+MatrixXd Model::read_present(const std::string &name) {
+    struct Restored {
+        Integrator &flight;
+        bool before = flight.uses_given();
+        ~Restored() { flight.go_on(before); }
+    } restored{flight};
+    int n_numbers = n_parameters() + plan->stepping->n_constants;
+    const double *own = flight.own_numbers();
+    bool is_fresh = !read_at.empty()
+                    && std::equal(state.begin(), state.end(), read_at.begin())
+                    && std::equal(own, own + n_numbers, read_at.begin() + n_states());
+    if (!is_fresh) {
+        VectorXd held = parameters();
+        if (vortex_wing) vortex_wing->circulation = flown_circulation;
+        set(state, nullptr);
+        run(range(network().stages.size()), state.data());
+        std::ranges::copy(held, flight.own_numbers());
+        read_at.assign(state.begin(), state.end());
+        read_at.insert(read_at.end(), own, own + n_numbers);
+    }
+    flight.go_on(false);
+    return read(name);
 }
 
 void Model::evaluate_only(const std::vector<std::string> &fields, const VectorXd &x,
                           const VectorXd &p) {
     check(x, p);
-    flight.set_parameters(p.data());
+    use(p.data());
     run(stages_leading_to(network(), fields), x.data());
 }
 
@@ -217,27 +264,24 @@ SparseMatrix parameter_rows(const SparseMatrix &block, int first, int n_paramete
     return rows;
 }
 
-Linearization Model::response() {
+SparseMatrix Model::response(const std::vector<std::string> &from) {
     const std::vector<std::string> parameters = network().names_of("p.");
     int n = n_parameters();
     auto first = [&](const std::string &field) {
         return network().field(field).offset - n_states();
     };
-    auto of = [&](const std::vector<std::string> &from) {
-        SparseMatrix found(n, from == parameters ? n : n_states());
-        if (becalmed) return found;
-        if (vortex_wing) {
-            MatrixXd solved = vortex_wing->sensitivity() * derivative(from, plan->section_fields);
-            found = parameter_rows(solved.sparseView(), first("p.induced_vel"), n);
-        }
-        if (const std::vector<std::string> &fields = plan->held_fields; !fields.empty()) {
-            SparseMatrix held = derivative(from, fields);
-            held += derivative(parameters, fields) * found;
-            found += parameter_rows(held, first(plan->holding_parameters[0]), n);
-        }
-        return found;
-    };
-    return {of(network().names_of("x.")), of(parameters)};
+    SparseMatrix found(n, from == parameters ? n : n_states());
+    if (becalmed) return found;
+    if (vortex_wing) {
+        MatrixXd solved = vortex_wing->sensitivity() * derivative(from, plan->section_fields);
+        found = parameter_rows(solved.sparseView(), first("p.induced_vel"), n);
+    }
+    if (const std::vector<std::string> &fields = plan->held_fields; !fields.empty()) {
+        SparseMatrix held = derivative(from, fields);
+        held += derivative(parameters, fields) * found;
+        found += parameter_rows(held, first(plan->holding_parameters[0]), n);
+    }
+    return found;
 }
 
 Linearization Model::linearize(const VectorXd &x, const VectorXd &p,
@@ -253,9 +297,9 @@ Linearization Model::linearize(const VectorXd &x, const VectorXd &p,
     Linearization linear{to_all(network().names_of("x.")), to_all(network().names_of("p."))};
     const std::vector<std::string> &holding = plan->holding_parameters;
     if (!vortex_wing && holding.empty()) return linear;
-    Linearization followed = response();
-    linear.by_state += linear.by_parameters * followed.by_state;
-    linear.by_parameters += SparseMatrix(linear.by_parameters * followed.by_parameters);
+    linear.by_state += linear.by_parameters * response(network().names_of("x."));
+    linear.by_parameters +=
+        SparseMatrix(linear.by_parameters * response(network().names_of("p.")));
     // the parameters that follow lie at the end of them, the circulation's last
     int solved = network().field("p.induced_vel").offset - n_states();
     int held = holding.empty() ? solved : network().field(holding[0]).offset - n_states();
@@ -355,6 +399,7 @@ VectorXd Model::find_trim(const VectorXd &x_guess, const VectorXd &p, double tol
 
 Pose Model::pose_at(const VectorXd &x) {
     check_state(x);
+    use(nullptr);
     run(stages_leading_to(network(), {"pos", "vel"}), x.data());
     Pose pose(system());
     for (auto [field, vectors] :
@@ -413,6 +458,11 @@ void Model::start(const VectorXd &x, Tolerances tolerances) {
 }
 
 const VectorXd &Model::step(const VectorXd &p, double duration) {
+    check(state, p);
+    return step_with(p.data(), duration);
+}
+
+const VectorXd &Model::step_with(const double *p, double duration) {
     double since = flight.now();
     if (vortex_wing) vortex_wing->circulation = flown_circulation;
     set(state, p);
@@ -420,6 +470,80 @@ const VectorXd &Model::step(const VectorXd &p, double duration) {
     flight.advance(state.data(), duration);
     flight.add_time(Part::FLIGHT, since);
     return state;
+}
+
+void Model::refresh(const double *x) {
+    if (vortex_wing) vortex_wing->circulation = flown_circulation;
+    set(Eigen::Map<const VectorXd>(x, n_states()), nullptr);
+    if (vortex_wing) flown_circulation = vortex_wing->circulation;
+}
+
+void Model::rate(const double *x, bool solved, double *rate) {
+    if (solved) refresh(x);
+    else use(nullptr);
+    std::copy_n(flight.rate(x), n_states(), rate);
+}
+
+void Model::jacobian(const double *x, bool solved, double *values) {
+    const JacobianPattern &pattern = jacobian_pattern(solved);
+    if (solved) refresh(x);
+    else use(nullptr);
+    std::fill_n(values, pattern.row.size(), 0.0);
+    if (!solved || !holds_anything()) {
+        flight.rate(x);
+        return flight.add_jacobian(pattern.slots, values);
+    }
+    run(range(network().stages.size()), x);
+    flight.add_jacobian(pattern.slots, values);
+    const std::vector<std::string> states = network().names_of("x."),
+                                   parameters = network().names_of("p.");
+    SparseMatrix followed = derivative(parameters, network().names_of("d.")) * response(states);
+    for (int column = 0; column < followed.outerSize(); column++) {
+        auto place = pattern.row.begin() + pattern.column_start[column];
+        auto end = pattern.row.begin() + pattern.column_start[column + 1];
+        for (SparseMatrix::InnerIterator entry(followed, column); entry; ++entry) {
+            place = std::find(place, end, entry.row());
+            if (place == end) throw std::logic_error("an entry lies outside of the pattern");
+            values[place - pattern.row.begin()] += entry.value();
+        }
+    }
+}
+
+const JacobianPattern &Model::jacobian_pattern(bool solved) {
+    std::optional<JacobianPattern> &pattern = patterns[solved && holds_anything()];
+    if (pattern) return *pattern;
+    const Derivative &planned = plan->stepping->jacobian;
+    std::vector<std::set<int>> rows(n_states());
+    for (size_t k = 0; k < planned.rows.size(); k++)
+        rows[planned.columns[k]].insert(planned.rows[k]);
+    if (solved && holds_anything()) {
+        // every state that the flow or what is held follows may change every rate that they do
+        const std::vector<std::string> states = network().names_of("x.");
+        std::set<int> causes, effects;
+        for (const auto *fields : {&plan->section_fields, &plan->held_fields})
+            if (!fields->empty()) {
+                const Derivative &cause = plan->derivatives.get(network(), states, *fields);
+                causes.insert(cause.columns.begin(), cause.columns.end());
+            }
+        std::vector<std::string> following = plan->holding_parameters;
+        following.insert(following.end(), {"p.induced_vel", "p.chord_weight"});
+        const Derivative &effect =
+            plan->derivatives.get(network(), following, network().names_of("d."));
+        effects.insert(effect.rows.begin(), effect.rows.end());
+        for (int cause : causes) rows[cause].insert(effects.begin(), effects.end());
+    }
+    pattern.emplace();
+    for (const std::set<int> &column : rows) {
+        pattern->column_start.push_back(pattern->row.size());
+        pattern->row.insert(pattern->row.end(), column.begin(), column.end());
+    }
+    pattern->column_start.push_back(pattern->row.size());
+    for (size_t k = 0; k < planned.rows.size(); k++) {
+        auto start = pattern->row.begin() + pattern->column_start[planned.columns[k]];
+        pattern->slots.push_back(std::find(start, pattern->row.end(), planned.rows[k])
+                                 - pattern->row.begin());
+    }
+    return *pattern;
 }
 
 } // namespace symawe
