@@ -14,8 +14,9 @@ given: its points, segments and tubes, and the panels of its wing.
 
 With `tension` the segments have the colour of their tension [N]. `forces` draws the force
 of the air on every panel, the largest as long as the mean chord, and `frames` the axes x,
-y and z of the wing and of every body. Within a `radius` [m] only what is that near the
-wing is in view, or near the middle of the points where there is no wing.
+y and z of the wing and of every body. With a `radius` [m] only what is that near the
+middle of the wing's panels is in view; without panels it is the wing's origin, without a
+wing the middle of the points.
 """
 function plot_geometry end
 
@@ -58,7 +59,7 @@ function plot_wing end
     plot_sphere_trajectory(model, flights; labels, size=(800, 800))
 
 A figure of where the wing is seen from the point it flies about, in each of the `states`,
-as a path on the unit sphere: east, north and up. Several `flights`, a matrix of states
+as a path on the unit sphere. Several `flights`, a matrix of states
 each, are drawn together under their `labels`.
 """
 function plot_sphere_trajectory end

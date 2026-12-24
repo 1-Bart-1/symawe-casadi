@@ -9,8 +9,8 @@ import SymAWECasADi: plot_geometry, plot_flight, plot_flight!, plot_wing,
 const STYLE = (
     series=["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2",
             "#ec4647"],
-    ink="#191919", grid="#e7e7e7", segment="#666666", panel=("#257de0", 0.35),
-    force="#f47230", frame=("#ec4647", "#008a17", "#257de0"),
+    ink="#191919", grid="#e7e7e7", axis="#c2c2c2", segment="#666666",
+    panel=("#257de0", 0.35), force="#f47230", frame=("#ec4647", "#008a17", "#6a4ce2"),
     tension=["#84b9f3", "#0e3d7e"],
     line=2, hairline=1, tube=5, marker=7, point=5)
 
@@ -20,7 +20,8 @@ const THEME = Theme(
     Axis3=(xgridcolor=STYLE.grid, ygridcolor=STYLE.grid, zgridcolor=STYLE.grid),
     Legend=(framevisible=false,))
 
-const WORLD = (xlabel="east [m]", ylabel="north [m]", zlabel="up [m]")
+const WORLD = (xlabel="east [m]", ylabel="north [m]", zlabel="up [m]",
+               protrusions=(70, 30, 40, 30))
 
 """Fields that are angles [rad], shown in degrees."""
 const ANGLES = ("elevation", "azimuth", "heading", "course", "angle_of_attack",
@@ -60,7 +61,8 @@ What is drawn of a kite at a state, in the world's frame: its `points`; the two 
 every segment and of every tube, one after the other; the `tension` of every segment; the
 wing's edges at the sides of its panels; from the middle of every panel a line along the
 force on it, the longest of the length `reach`; the x, y and z axes of the wing and of
-every body, as long; and the `centre` of the wing, else of the points.
+every body, as long; and the `centre` of the panels, else the wing's origin, else that of
+the points.
 """
 function geometry(model::Model, x, p)
     found = evaluate(model, x, p, intersect(GEOMETRY_FIELDS, fields(model))...)
@@ -73,8 +75,7 @@ function geometry(model::Model, x, p)
         push!(turns, reshape(found["axes"], 3, 3))
     end
     if haskey(found, "le_b")
-        in_world(columns) = origins[1] .+ turns[1] * columns
-        le, te = in_world(found["le_b"]), in_world(found["te_b"])
+        le, te = (origins[1] .+ turns[1] * found[edge] for edge in ("le_b", "te_b"))
         reach = sum(norm, eachcol(te - le)) / size(le, 2)
         force = turns[1] * (found["panel_force_le"] + found["panel_force_te"])
         largest = maximum(norm, eachcol(force))
@@ -83,7 +84,9 @@ function geometry(model::Model, x, p)
         leading_edge, trailing_edge = points_of(le), points_of(te)
         forces = points_of(reshape(vcat(from, to), 3, :))
     end
-    centre = isempty(origins) ? vec(sum(pos; dims=2)) / size(pos, 2) : origins[1]
+    middle(columns) = vec(sum(columns; dims=2)) / size(columns, 2)
+    centre = haskey(found, "le_b") ? middle([le te]) :
+             isempty(origins) ? middle(pos) : origins[1]
     bodies = ends(system, "tubes")
     anchors = (found["c.tube_anchor_a"], found["c.tube_anchor_b"])
     for (origin, quat) in zip(eachcol(found["x.body_pos"]), eachcol(found["x.body_quat"]))
@@ -113,7 +116,7 @@ end
 function limits_around(points)
     low, high = reduce((a, b) -> min.(a, b), points), reduce((a, b) -> max.(a, b), points)
     half = (high - low) / 2
-    half = 1.05 * max.(half, 0.1 * maximum(half), 1e-3)
+    half = 1.05 * max.(half, 0.25 * maximum(half), 1e-3)
     return Tuple((low[i] + high[i]) / 2 .+ (-half[i], half[i]) for i in 1:3)
 end
 
@@ -268,7 +271,10 @@ function plot_flight!(fig::Figure, model::Model, states, p=nothing;
     source, column = path_source(model, point)
     found = along(model, states, p, unique([source; field_of.(outputs)]))
     time = dt .* axes(states, 2)
-    lines!(path_axis(fig), points_of(found[source][:, column, :]); linewidth=STYLE.line)
+    path = path_axis(fig)
+    lines!(path, points_of(found[source][:, column, :]); linewidth=STYLE.line)
+    drawn = [point for plot in path.scene.plots for point in plot[1][]]
+    limits!(path, limits_around(drawn)...)
     for (ax, output) in zip(flat_axes(fig), outputs)
         for (name, values) in lines_of(model, output, found[field_of(output)])
             named = join(filter(!isempty, [something(label, ""), name]), ", ")
@@ -312,6 +318,9 @@ const SPHERE_GRID = [
     [[direction(elevation, azimuth) for elevation in deg2rad.(0:5:90)]
      for azimuth in deg2rad.(0:30:330)]]
 
+"""Where the names of the world's axes stand beside the sphere."""
+const COMPASS = (east=Point3d(1.2, 0, 0), north=Point3d(0, 1.2, 0), up=Point3d(0, 0, 1.2))
+
 function plot_sphere_trajectory(model::Model, states::AbstractMatrix, p=nothing;
                                 label=nothing, size=(800, 800))
     return sphere_figure(model, [states], p, [label], size)
@@ -325,10 +334,16 @@ end
 function sphere_figure(model, flights, p, labels, size)
     with_theme(THEME) do
         fig = Figure(; size)
-        ax = Axis3(fig[1, 1]; aspect=:data, limits=(-1, 1, -1, 1, 0, 1), xlabel="east",
-                   ylabel="north", zlabel="up")
-        foreach(arc -> lines!(ax, arc; color=STYLE.grid, linewidth=STYLE.hairline),
-                SPHERE_GRID)
+        ax = Axis3(fig[1, 1]; aspect=:data, limits=(-1.2, 1.2, -1.2, 1.2, 0, 1.2))
+        hidedecorations!(ax)
+        hidespines!(ax)
+        for arc in SPHERE_GRID
+            lines!(ax, arc; color=STYLE.axis, linewidth=STYLE.hairline)
+        end
+        for (name, tip) in pairs(COMPASS)
+            lines!(ax, [zero(tip), tip]; color=STYLE.ink, linewidth=STYLE.hairline)
+            text!(ax, tip; text=string(name), color=STYLE.ink)
+        end
         for (states, label) in zip(flights, labels)
             found = along(model, states, p, ["elevation", "azimuth"])
             lines!(ax, direction.(vec(found["elevation"]), vec(found["azimuth"]));
