@@ -8,6 +8,12 @@
 
 namespace symawe {
 
+double tube_mass(double radius, double length, double areal_density) {
+    if (radius < 0 || length < 0 || areal_density < 0)
+        throw std::invalid_argument("a tube's radius, length and areal density are not negative");
+    return 2 * M_PI * radius * length * areal_density;
+}
+
 using namespace vsm;
 namespace {
 

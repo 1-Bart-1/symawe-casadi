@@ -6,7 +6,7 @@ import yaml
 from scipy.spatial.transform import Rotation
 
 from conftest import SETTINGS, at_rest, rates, system_of
-from symawe_casadi import LibraryError, Model, System
+from symawe_casadi import LibraryError, Model, System, tube_mass
 
 LENGTH = 2.0
 EA, GA, GJ, EIY, EIZ, SHEAR_COEFF = 1e5, 2e4, 300.0, 800.0, 500.0, 8 / 9
@@ -263,9 +263,64 @@ def test_a_tube_that_cannot_be_is_refused(tube, message):
         two_bodies(**tube)
 
 
-def test_a_tube_outside_the_range_of_the_fits_or_of_springs_split_is_refused():
+def test_a_tube_outside_the_range_of_the_fits_is_refused():
     with pytest.raises(LibraryError, match="outside the range of Breukels"):
         two_bodies(materials=[dict(name="fabric", law="breukels2011", parameters=breukels())],
                    material="fabric", diameter=0.02, pressure=PRESSURE)
-    with pytest.raises(LibraryError, match="do not split"):
-        two_bodies(model="elastic", **SPRINGS).split_tubes(2)
+
+
+@pytest.mark.parametrize("model", ["elastic", "elastic_energy"])
+def test_the_springs_of_a_tube_soften_with_their_angles_by_their_laws(model):
+    system = two_bodies(model=model, **SPRINGS,
+                        torsion_law=dict(softening="arctangent", limit=1.0),
+                        bending_law=dict(softening="exponential", limit=2.0))
+    _, twist = tip_at_rest(system, body_external_moment_b=np.array([0.5, 0, 0]))
+    assert 1.0 * np.arctan(300.0 * twist[0] / 1.0) == pytest.approx(0.5, rel=1e-5)
+    for axis in (1, 2):
+        moment = np.zeros(3)
+        moment[axis] = 0.75
+        _, turn = tip_at_rest(system, body_external_moment_b=moment)
+        assert 2.0 * (1 - np.exp(-800.0 * turn[axis] / 2.0)) == pytest.approx(0.75, rel=1e-5)
+        assert turn[axis] > 1.2 * 0.75 / 800.0
+    with pytest.raises(LibraryError, match="breukels, none of"):
+        two_bodies(model=model, **SPRINGS, bending_law="breukels")
+
+
+@pytest.mark.parametrize("n_parts", [2, 5])
+def test_a_split_tube_of_springs_is_a_row_of_stiffer_ones(n_parts):
+    whole, split = (two_bodies(model="elastic", **SPRINGS) for _ in range(2))
+    split.split_tubes(n_parts)
+    assert len(split.tubes) == n_parts
+    pull = dict(body_external_force=np.array([3.0, 0, 0]))
+    np.testing.assert_allclose(tip_at_rest(split, **pull)[0], tip_at_rest(whole, **pull)[0],
+                               rtol=1e-9)
+    # each joint, at the far end of its part, turns by the moment about it
+    arms = LENGTH * np.arange(n_parts) / n_parts
+    for axis in range(3):
+        moment = dict(body_external_moment_b=np.eye(3)[axis])
+        (pos, turn), (_, alone) = tip_at_rest(split, **moment), tip_at_rest(whole, **moment)
+        np.testing.assert_allclose(turn, alone, rtol=1e-5, atol=1e-9)
+        sag = np.cross(np.eye(3)[axis], [1.0, 0, 0]) * arms.sum()
+        np.testing.assert_allclose(pos - [LENGTH, 0, 0],
+                                   sag / (n_parts * SPRINGS["stiffness_bending"]), atol=1e-6)
+    # under a force on the tip the shear springs add up as well
+    pos, _ = tip_at_rest(split, body_external_force=np.array([0, 0, 1.0]))
+    bent = np.sum(arms**2) / (n_parts * SPRINGS["stiffness_bending"])
+    assert pos[2] == pytest.approx(bent + 1.0 / SPRINGS["stiffness_shear"], rel=1e-4)
+    read_back = System(split.document("row"), yaml.safe_dump(SETTINGS))
+    np.testing.assert_allclose(
+        tip_at_rest(read_back, body_external_force=np.array([0, 0, 1.0]))[0], pos, rtol=1e-9)
+
+
+def test_many_springs_in_a_row_bend_as_a_beam_of_their_rigidity():
+    split = two_bodies(model="elastic", **SPRINGS)
+    split.split_tubes(40)
+    pos, _ = tip_at_rest(split, body_external_force=np.array([0, 0, 1.0]))
+    beam = LENGTH**3 / (3 * SPRINGS["stiffness_bending"] * LENGTH)
+    assert pos[2] == pytest.approx(beam + 1.0 / SPRINGS["stiffness_shear"], rel=0.05)
+
+
+def test_the_fabric_of_a_tube_weighs_its_surface_times_its_areal_density():
+    assert tube_mass(0.1, 2.0, 0.05) == pytest.approx(0.05 * 2 * np.pi * 0.1 * 2.0)
+    with pytest.raises(LibraryError, match="not negative"):
+        tube_mass(-0.1, 2.0, 0.05)

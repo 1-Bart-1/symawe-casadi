@@ -62,3 +62,38 @@ def test_a_document_that_cannot_be_read_says_where(row, message):
     with pytest.raises(LibraryError, match=message):
         system_of(materials=[line], segments=[{**segment, **row}],
                   points=[dict(name=str(k), pos_ENU=[k, 0, 0]) for k in range(2)])
+
+
+AUTHORING = """
+variables: {dyneema: {n_segments: 6, density: 970}}
+points:
+  headers: [name, pos_cad, type, wing_idx, transform_idx]
+  data:
+    - [kcu, [0, 0, 0], DYNAMIC, 1, 1]
+transforms:
+  headers: [idx, elevation]
+  data: [[1, 70]]
+"""
+"A file as V3Kite.jl keeps them, which KiteGeometry.jl places a kite from"
+
+
+def test_a_document_that_kitegeometry_wrote_is_read_and_a_file_it_places_from_is_not():
+    for name, n_points in (("v3_structure.yml", 44), ("v3_beam_structure.yml", 220)):
+        system = read_system(V3 / name, V3 / "v3_settings.yml")
+        assert len(system.points) == n_points
+        assert Model(system).n_states
+    with pytest.raises(LibraryError, match="not a placed document: KiteGeometry.jl places"):
+        System(AUTHORING, yaml.safe_dump(SETTINGS))
+
+
+def test_segments_and_tubes_name_what_they_join():
+    line = hanging_line(3)
+    model = Model(line)
+    found = model.evaluate(model.state(), model.parameters(), "pos", "length")
+    pos, length = found["pos"], found["length"]
+    first, second = line.ends("segments").T
+    assert np.allclose(np.linalg.norm(pos[first] - pos[second], axis=1), length[:, 0])
+    assert (model.system.ends("segments") == line.ends("segments")).all()
+    assert (cantilever(2).ends("tubes") == [[0, 1], [1, 2]]).all()
+    with pytest.raises(LibraryError, match="only segments and tubes have ends"):
+        line.ends("points")

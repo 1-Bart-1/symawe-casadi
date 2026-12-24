@@ -6,6 +6,8 @@ import weakref
 from importlib import resources
 from pathlib import Path
 
+import numpy as np
+
 from .components import Component, Components
 from .library import LibraryError, library, taken
 
@@ -34,12 +36,14 @@ class System:
 
     `conditions`, a JSON or YAML text, may give the wind (`wind_ground`, `wind_field`,
     `profile_law`, `h_ref`, `alpha`, `z0`, `rho_0`, `g`), the brakes of the winches
-    (`winch_brake`), the wing's aerodynamic mesh (`mesh`), how its loads are found (`aero_mode`)
-    and what its motion adds (`unsteady`). The `wind_field` is `profile`, the ground wind along
-    the height profile, or `per_point`, a wind of each point's own.
+    (`winch_brake`), the aerodynamic mesh of the wing or a list of one for each wing (`mesh`),
+    how the wings' loads are found (`aero_mode`) and what their motion adds (`unsteady`). The
+    `wind_field` is `profile`, the ground wind along the height profile, or `per_point`, a wind
+    of each point's own.
 
     The components of each of `System.KINDS` are an attribute, by index or name, and so are the
-    `environment` and the `wing`, None where there is none. Their numbers are those that a model
+    `environment`, the `wings` and the first of them, the `wing`, None where there is none. Their
+    numbers are those that a model
     is built from, and of `Model.system` those of the model: `system.segments["kcu"].diameter`
     reads and sets one, `system.points[0].pos[2]` an element of an array.
     """
@@ -71,12 +75,14 @@ class System:
             return Components(self, name)
         if name == "environment":
             return Component(self, name, 0)
+        if name == "wings":
+            return Components(self, "wing")
         if name == "wing":
             return Component(self, name, 0) if self.names(name) else None
         raise AttributeError(f"a system has no {name}")
 
     def __dir__(self):
-        return [*super().__dir__(), *self.KINDS, "environment", "wing"]
+        return [*super().__dir__(), *self.KINDS, "environment", "wings", "wing"]
 
     def whole(self):
         """The handle to change the system as a whole by, which would move numbers in use."""
@@ -89,6 +95,14 @@ class System:
         count = library.symawe_count(self.handle, kind.encode())
         return [library.symawe_name(self.handle, kind.encode(), k).decode()
                 for k in range(count)]
+
+    def ends(self, kind):
+        """The indices of the two points that each of the "segments" joins, or of the two bodies
+        of each of the "tubes", a row each."""
+        ends = np.zeros((len(self.names(kind)), 2), np.intc)
+        for index, pair in enumerate(ends):
+            library.symawe_ends(self.handle, kind.encode(), index, pair)
+        return ends
 
     def add_mesh(self, aero_geometry=None, vsm_settings=None):
         """Give the wing its aerodynamic mesh from files, unless it has one or flies without
@@ -154,6 +168,12 @@ def read_system(structure, settings, conditions=None, strict=True, aero_geometry
     if aero_geometry or vsm_settings:
         system.add_mesh(aero_geometry, vsm_settings)
     return system
+
+
+def tube_mass(radius, length, areal_density):
+    """Mass [kg] of the fabric of an inflated tube of a `radius` and `length` [m], of
+    `areal_density` [kg/m²], to give to the bodies at its ends."""
+    return library.symawe_tube_mass(radius, length, areal_density)
 
 
 def project_file(project, entry):

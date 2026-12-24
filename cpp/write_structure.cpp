@@ -73,7 +73,7 @@ public:
             {"segments", segments()},            {"pulleys", as_read("pulleys")},
             {"tethers", tethers()},              {"winches", winches()},
             {"bodies", bodies()},                {"tubes", tubes()}};
-        if (system.wing) {
+        if (!system.wings.empty()) {
             blocks["wings"] = wings();
             for (const char *block : {"spanwise_stations", "canopy_faces"})
                 blocks[block] = as_read(block);
@@ -178,11 +178,19 @@ private:
 
     Rows tubes() {
         return rows_of("tubes", system.tubes, [&](const Tube &tube) {
-            return Cells{{"bodies", list({yaml(system.bodies[tube.body_a].name),
-                                          yaml(system.bodies[tube.body_b].name)})},
-                         {"damping", yaml(tube.damping)},
-                         {"anchor_a", yaml(tube.anchor_a)},
-                         {"anchor_b", yaml(tube.anchor_b)}};
+            Cells cells{{"bodies", list({yaml(system.bodies[tube.body_a].name),
+                                         yaml(system.bodies[tube.body_b].name)})},
+                        {"damping", yaml(tube.damping)},
+                        {"anchor_a", yaml(tube.anchor_a)},
+                        {"anchor_b", yaml(tube.anchor_b)}};
+            if (tube.is_of_springs())
+                for (auto [header, stiffness] :
+                     {std::pair("stiffness_axial", tube.axial_stiffness),
+                      std::pair("stiffness_shear", tube.shear_stiffness),
+                      std::pair("stiffness_torsion", tube.torsion_stiffness),
+                      std::pair("stiffness_bending", tube.bending_stiffness_y)})
+                    cells.emplace_back(header, yaml(stiffness));
+            return cells;
         });
     }
 
@@ -203,11 +211,12 @@ private:
             return cells;
         });
         Table table(source, "bodies");
-        if (!system.wing || system.wing->body >= 0) return rows;
-        Value follower = Table(source, "wings").at(0, "body");
-        if (!follower.given()) return rows;
-        int row = find(table.index(), follower);
-        rows.push_back({row, moved(table, row)});
+        for (size_t wing = 0; wing < system.wings.size(); wing++) {
+            Value follower = Table(source, "wings").at(wing, "body");
+            if (system.wings[wing].body >= 0 || !follower.given()) continue;
+            int row = find(table.index(), follower);
+            rows.push_back({row, moved(table, row, wing)});
+        }
         return rows;
     }
 
@@ -217,28 +226,31 @@ private:
             {AeroMode::NONE, "none"},         {AeroMode::CONTINUOUS, "continuous"},
             {AeroMode::DIRECT, "direct"},     {AeroMode::PRESSURE, "pressure"},
             {AeroMode::LINEARIZED, "linearized"}, {AeroMode::PLATE, "plate"}};
-        Cells cells = moved(table, 0);
-        const Wing &wing = *system.wing;
-        cells.emplace_back("aero_mode", wing.aero_mode == AeroMode::LAW
-                                            ? yaml(wing.law, "mode")
-                                            : yaml(MODES.at(wing.aero_mode)));
-        return {{0, cells}};
+        Rows rows;
+        for (size_t k = 0; k < system.wings.size(); k++) {
+            const Wing &wing = system.wings[k];
+            Cells cells = moved(table, k, k);
+            cells.emplace_back("aero_mode", wing.aero_mode == AeroMode::LAW
+                                                ? yaml(wing.law, "mode")
+                                                : yaml(MODES.at(wing.aero_mode)));
+            rows.push_back({int(k), cells});
+        }
+        return rows;
     }
 
-    /// The pose of a `row` that moves with the wing.
-    Cells moved(const Table &table, int row) const {
+    /// The pose of a `row` that moves with the wing `wing`.
+    Cells moved(const Table &table, int row, int wing) const {
         std::vector<double> pos = table.at(row, "pos_ENU").numbers();
         std::vector<double> quat = table.at(row, "Q_KA2ENU").numbers();
-        Motion motion = motion_of_wing();
+        Motion motion = motion_of(system.wings[wing]);
         Quaternion turned =
             motion.turn * quaternion_of(Eigen::Map<const Vector4d>(quat.data()));
         return {{"pos_ENU", yaml(motion(Eigen::Map<const Vector3d>(pos.data())))},
                 {"Q_KA2ENU", yaml(scalar_first(turned))}};
     }
 
-    /// How the wing moved since the document.
-    Motion motion_of_wing() const {
-        const Wing &wing = *system.wing;
+    /// How a `wing` moved since the document.
+    Motion motion_of(const Wing &wing) const {
         auto vector_at = [&](const char *block, const std::string &name, const char *header) {
             Table table(source, block);
             return table.at(table.index().at(name), header).numbers();

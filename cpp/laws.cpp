@@ -118,8 +118,8 @@ struct Registry {
                  {"line", "force_over_strain", &kernel_line_of_table},
                  {"tube", "timoshenko", &kernel_soft_tube},
                  {"tube", "timoshenko_energy", &kernel_energy_tube},
-                 {"tube", "elastic", &kernel_elastic_tube},
-                 {"tube", "elastic_energy", &kernel_elastic_energy_tube}})
+                 {"tube", "elastic", &kernel_soft_elastic_tube},
+                 {"tube", "elastic_energy", &kernel_soft_elastic_energy_tube}})
             add(own);
     }
 

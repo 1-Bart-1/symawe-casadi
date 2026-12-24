@@ -8,14 +8,27 @@ namespace symawe {
 
 using namespace vsm;
 
-/// Fields that give the flow of a wing of the `mesh` to the Vortex-Step-Method, wing body frame.
-std::vector<std::string> section_fields(const AeroMesh &mesh);
-/// What the wing of the `system` holds over a step in its body frame: each field, and the
-/// parameter that holds it. With `AeroMode::DIRECT` the panels' forces [N] at the edges of its
-/// struts; with `AeroMode::PRESSURE` the traction [N] of their surfaces on the ribs' points and
-/// its moment [N m] and arm [m]; with `AeroMode::LINEARIZED` the coefficients of the wing and its
-/// stations and what they are linear in, whose derivatives `p.aero_jacobian` holds.
+/// Fields that give the flow of the wings of the `system` that fly by panels to the
+/// Vortex-Step-Method, each in its wing's body frame.
+std::vector<std::string> section_fields(const KiteSystem &system);
+/// What the wings of the `system` hold over a step in their body frames: each field, and the
+/// parameter that holds it. With `AeroMode::DIRECT` the panels' forces [N] at the edges of a
+/// wing's struts; with `AeroMode::PRESSURE` the traction [N] of their surfaces on the ribs' points
+/// and its moment [N m] and arm [m]; with `AeroMode::LINEARIZED` the coefficients of the wing and
+/// its stations and what they are linear in, whose derivatives `p.aero_jacobian` holds.
 std::vector<std::pair<std::string, std::string>> held_fields(const KiteSystem &system);
+
+/// Where the numbers of one wing lie in the fields that hold those of all wings one after the
+/// other: the columns of its panels, the sections between them, its struts, stations and flaps,
+/// the pairs of a panel and a point that its surface loads, and of a linearized wing its inputs,
+/// its coefficients and the derivatives of these to each input in turn.
+struct WingPart {
+    Indices panels, sections, struts, stations, flaps, pairs, inputs, coefficients, slopes;
+
+    /// The columns of a field that the wing holds over a step.
+    const Indices &held(const std::string &field) const;
+};
+std::vector<WingPart> parts_of(const KiteSystem &system);
 /// Coefficients of a linearized wing before those of its stations, lift, drag, side force and
 /// the moment about each axis, and their inputs before the stations' twists, the angle of attack,
 /// the side slip and the turn rate about each axis.
@@ -25,6 +38,7 @@ constexpr int N_WING_COEFFICIENTS = 6, N_FLOW_INPUTS = 5;
 struct KiteNetwork : Network {
     std::map<std::string, std::vector<std::string>> names; ///< per field, where it has them
     std::map<std::string, Indices> owners; ///< of the state's fields that not all have a column of
+    std::vector<WingPart> wings; ///< where each wing's numbers lie
 
     /// The name of the component that `column` of the field `name` belongs to.
     const std::string &component(const std::string &name, int column) const;
@@ -37,7 +51,7 @@ struct KiteNetwork : Network {
 /// The state holds the free points' positions and velocities, the pulleys' split and rope
 /// speed, the tethers' rest lengths, the winches' reel-out speeds and the bodies' poses and
 /// motions; the parameters what `Parameters` lists, the winches' torques and set lengths, and
-/// last the wing's induced velocity (body frame) and chord weights.
+/// last the wings' induced velocity (body frames) and chord weights.
 KiteNetwork wire(const KiteSystem &system);
 
 /// Indices of the points that move on their own, in the order the state holds them.

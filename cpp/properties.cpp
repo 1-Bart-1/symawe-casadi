@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <optional>
 #include <set>
 #include <stdexcept>
 
@@ -58,7 +59,7 @@ Component &component_of(KiteSystem &system, int index) {
     if constexpr (std::is_same_v<Component, Environment>)
         return system.environment;
     else if constexpr (std::is_same_v<Component, Wing>)
-        return system.wing.value();
+        return system.wings.at(index);
     else
         return list_of(system, static_cast<Component *>(nullptr)).at(index);
 }
@@ -73,8 +74,8 @@ std::function<Place(KiteSystem &, int)> in(Value Component::*member) {
 
 /// The place of a number of the wing's mesh.
 std::function<Place(KiteSystem &, int)> in_mesh(double AeroMesh::*member) {
-    return [member](KiteSystem &system, int) {
-        return place_of(system.wing.value().mesh.value().*member);
+    return [member](KiteSystem &system, int index) {
+        return place_of(system.wings.at(index).mesh.value().*member);
     };
 }
 
@@ -190,15 +191,15 @@ const std::map<std::string, Rows> &table() {
              {{"wind", in(&Wing::wind), {"p.wing_wind", "wing_air"},
                "it follows the environment's wind_ground, but in a wind_field per_point"},
               {"force_scale",
-               [](KiteSystem &system, int) {
-                   Wing &wing = system.wing.value(); // its mesh takes the number as it is laid
+               [](KiteSystem &system, int index) {
+                   Wing &wing = system.wings.at(index); // its mesh takes the number as it is laid
                    return place_of(wing.mesh ? wing.mesh->force_scale : wing.force_scale);
                },
                {"c.wing_force_scale"}},
               {"inflow_le_frac", in_mesh(&AeroMesh::inflow_le_frac), {"c.wing_inflow_le_frac"}},
               {"chord_weight",
-               [](KiteSystem &system, int) {
-                   std::vector<double> &weights = system.wing.value().mesh.value().chord_weight;
+               [](KiteSystem &system, int index) {
+                   std::vector<double> &weights = system.wings.at(index).mesh.value().chord_weight;
                    return Place{weights.data(), 1, int(weights.size())};
                },
                {"p.chord_weight"}, "it is found with the circulation", true},
@@ -225,11 +226,11 @@ const Rows &rows_of_kind(const std::string &kind) {
 
 /// What a model is built as, which none of its numbers can change.
 const std::set<std::string> STRUCTURE = {
-    "name", "fixed", "body", "tube", "station", "wind_field", "src", "dst", "law", "table",
-    "first", "second", "segments", "tethers", "point", "points", "model", "body_a", "body_b",
-    "torsion_law", "bending_law", "turns", "aero_mode", "mesh", "chords", "plate", "origin",
-    "base_point", "wagner", "flow_curvature", "apparent_mass_share", "depower_lengths",
-    "aero_z_offset", "geometry_axes_b", "geometry_pos_b"};
+    "name", "fixed", "body", "tube", "station", "wing", "wind_field", "src", "dst", "law",
+    "table", "first", "second", "segments", "tethers", "point", "points", "model", "body_a",
+    "body_b", "torsion_law", "bending_law", "turns", "aero_mode", "mesh", "chords", "plate",
+    "origin", "base_point", "wagner", "flow_curvature", "apparent_mass_share",
+    "depower_lengths", "aero_z_offset", "geometry_axes_b", "geometry_pos_b"};
 
 const Row &row_of(const std::string &kind, const std::string &name) {
     const Rows &rows = rows_of_kind(kind);
@@ -244,23 +245,28 @@ const Row &row_of(const std::string &kind, const std::string &name) {
     throw std::invalid_argument("the " + kind + " have no " + name + ", only " + all);
 }
 
-/// The place of the number `name` of the own of the law that a component follows.
+/// The refusal of a number `name` of the own of a law for one of a `kind` that follows another.
+std::invalid_argument not_of_its_law(const std::string &kind, const std::string &name) {
+    return std::invalid_argument("the " + kind + " have no " + name
+                                 + ", except those whose law has one");
+}
+
+/// The place of the number `name` of the own of the law that a component of a `kind` follows.
 template <typename Component>
-std::function<Place(KiteSystem &, int)> in_law(const std::string &name) {
-    return [name](KiteSystem &system, int index) {
+std::function<Place(KiteSystem &, int)> in_law(const std::string &kind, const std::string &name) {
+    return [kind, name](KiteSystem &system, int index) {
         Component &component = component_of<Component>(system, index);
         auto found = component.law.numbers.find(name);
-        if (found == component.law.numbers.end())
-            throw std::invalid_argument(component.name + " follows the law " + component.law.name
-                                        + ", which has no " + name);
+        if (found == component.law.numbers.end()) throw not_of_its_law(kind, name);
         return Place{found->second.data(), int(found->second.size())};
     };
 }
+
 /// A kind of component that follows a law: the kind of that law, the prefix of its fields and
 /// the places of the law's own numbers.
 struct LawFollower {
     const char *law_kind, *prefix;
-    std::function<Place(KiteSystem &, int)> (*in_law)(const std::string &);
+    std::function<Place(KiteSystem &, int)> (*in_law)(const std::string &, const std::string &);
 };
 const std::map<std::string, LawFollower> LAW_FOLLOWERS = {
     {"segments", {"line", Parameters<Segment>::PREFIX, in_law<Segment>}},
@@ -279,7 +285,7 @@ std::optional<Row> own_row(const std::string &kind, const std::string &name) {
     std::vector<std::string> own = own_names(law_kind);
     if (std::ranges::find(own, name) == own.end()) return {};
     return Row{.name = name,
-               .in_system = in_law(name),
+               .in_system = in_law(kind, name),
                .fields = {std::string("p.") + prefix + name, std::string("c.") + prefix + name}};
 }
 
@@ -310,9 +316,13 @@ std::vector<Columns> columns_of(const KiteNetwork &network, const Row &row, int 
             if (owner == owners->second.end()) continue;
             column = owner - owners->second.begin();
         }
-        if (row.of_all) column = 0;
-        if (column < field->count)
-            found.push_back({&*field, column, row.of_all ? field->count : 1});
+        int count = 1;
+        if (row.of_all) { // the panels of the wing
+            const Indices &panels = network.wings.at(index).panels;
+            if (panels.empty()) continue;
+            column = panels.front(), count = panels.size();
+        }
+        if (column < field->count) found.push_back({&*field, column, count});
     }
     return found;
 }
@@ -327,9 +337,6 @@ std::string refusal_of(const std::string &kind, const Row &row) {
 std::vector<std::string> property_names(const std::string &kind) {
     std::vector<std::string> names;
     for (const Row &row : rows_of_kind(kind)) names.push_back(row.name);
-    if (auto follower = LAW_FOLLOWERS.find(kind); follower != LAW_FOLLOWERS.end())
-        for (const std::string &own : own_names(follower->second.law_kind))
-            if (std::ranges::find(names, own) == names.end()) names.push_back(own);
     return names;
 }
 
@@ -355,6 +362,7 @@ Property model_property(Model &model, const std::string &kind, int index,
     std::optional<Row> own = own_row(kind, name);
     const Row &row = own ? *own : row_of(kind, name);
     std::vector<Columns> columns = columns_of(model.network(), row, index);
+    if (columns.empty() && own) throw not_of_its_law(kind, name);
     if (columns.empty())
         throw std::invalid_argument("the model has no " + name + " of the " + kind
                                     + (row.hint.empty() ? "" : ": " + row.hint));

@@ -205,6 +205,27 @@ std::pair<VectorXd, VectorXd> read_state(const Model &model, std::string_view te
     return {x, p};
 }
 
+StretchStats segment_stretch_stats(Model &model, const VectorXd &x, const VectorXd &p) {
+    model.evaluate(x, p);
+    Eigen::RowVectorXd length = model.read("length"), rest = model.read("rest_length");
+    std::vector<char> counted(length.size(), 1);
+    for (const Pulley &pulley : model.system().pulleys) {
+        length[pulley.first] += length[pulley.second];
+        rest[pulley.first] += rest[pulley.second];
+        counted[pulley.second] = 0;
+    }
+    StretchStats stats;
+    int n_stretched = 0;
+    for (int k = 0; k < length.size(); k++) {
+        double stretch = length[k] / rest[k] - 1;
+        if (!counted[k] || stretch <= 0) continue;
+        stats.mean += stretch, n_stretched++;
+        if (stretch > stats.largest) stats.largest = stretch, stats.segment = k;
+    }
+    if (n_stretched) stats.mean /= n_stretched;
+    return stats;
+}
+
 std::string project_file(std::string_view text, const std::string &entry) {
     return Document(text, "the project")["system"][entry].text();
 }

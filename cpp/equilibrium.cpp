@@ -220,7 +220,8 @@ public:
     /// model was evaluated.
     double load() {
         double sum = model.read("p.g")(0, 0) * kite_mass.sum();
-        if (model.system().wing) sum += model.read("aero_force_b").norm();
+        if (!model.system().wings.empty())
+            sum += model.read("aero_force_b").colwise().norm().sum();
         for (const char *field : {"p.external_force", "p.body_external_force",
                                   "p.body_external_force_b", "p.body_external_moment_b"})
             sum += model.read(field).colwise().norm().sum();
@@ -638,9 +639,14 @@ Equilibrium find_equilibrium(Model &model, const VectorXd &x, const VectorXd &p,
         throw std::invalid_argument("a flying kite needs its pose held");
     if (settings.turn_rate != 0 && !settings.flying)
         throw std::invalid_argument("only a flying kite has a turn rate");
+    if (settings.base && model.system().wings.size() > 1)
+        throw std::invalid_argument("the pose of one kite is held, and the system has "
+                                    + std::to_string(model.system().wings.size()) + " wings");
     model.check(x, p);
-    bool lags = model.system().wing && model.system().wing->panels()
-                && model.system().wing->wagner;
+    Indices lagging = indices_where(model.system().wings, [](const Wing &wing) {
+        return wing.panels() && wing.wagner;
+    });
+    bool lags = !lagging.empty();
     VectorXd calm = with(model, p, {"p.damping_w", "p.body_damping_w"}, 0);
     if (lags) calm = with(model, calm, {"p.wing_wagner_gains"}, 0);
     struct Branched {
@@ -666,10 +672,12 @@ Equilibrium find_equilibrium(Model &model, const VectorXd &x, const VectorXd &p,
     }
     Search::Place &found = search.here;
     model.evaluate(found.x, p);
-    if (lags) model.network().field("x.wake_lag").write(model.read("steady_lag"), found.x.data());
+    if (lags)
+        model.network().field("x.wake_lag").write(model.read("steady_lag")(Eigen::all, lagging),
+                                                  found.x.data());
     Vector3d centre = structure.centre(found.x), moment = structure.moment(found.x, found.force);
     double sideslip = NAN;
-    if (settings.flying && model.system().wing)
+    if (settings.flying && !model.system().wings.empty())
         // the heading is that of the axis from the leading to the trailing edge
         sideslip = std::remainder(model.read("course")(0, 0) - model.read("heading")(0, 0) - M_PI,
                                   2 * M_PI);
@@ -691,8 +699,8 @@ VectorXd find_steady_state(Model &model, const VectorXd &x, const VectorXd &p, d
     if (!(dt > 0) || !(duration >= 0))
         throw std::invalid_argument("a steady state needs a positive step and duration");
     VectorXd held = with(model, p, {"p.winch_brake"}, 1);
-    if (model.system().wing && model.system().wing->body >= 0)
-        held[field_place(model, "p.body_fix_sphere", 0, model.system().wing->body)] = 1;
+    for (const Wing &wing : model.system().wings)
+        if (wing.body >= 0) held[field_place(model, "p.body_fix_sphere", 0, wing.body)] = 1;
     Model flying = model;
     flying.start(x);
     VectorXd state = x;

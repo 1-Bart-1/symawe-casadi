@@ -88,11 +88,12 @@ std::vector<SectionAero> sections_of(const AeroMesh &mesh) {
 
 } // namespace
 
-PlacedPanels::PlacedPanels(const KiteSystem &system) {
-    const AeroMesh &mesh = *system.wing->mesh;
+PlacedPanels::PlacedPanels(const KiteSystem &system, int index) {
+    const Wing &wing = system.wings[index];
+    const AeroMesh &mesh = *wing.mesh;
     std::vector<Vector3d> pos = column(system.points, &Point::pos);
-    int body = system.wing->body;
-    axes = body < 0 ? fitted_axes(*system.wing, pos)
+    int body = wing.body;
+    axes = body < 0 ? fitted_axes(wing, pos)
                     : quaternion_of(system.bodies[body].quat).toRotationMatrix();
     int n = mesh.n_panels();
     for (auto [edge, points, offset] : {std::tuple(&le, &mesh.strut_le, &mesh.le_offset_b),
@@ -152,7 +153,8 @@ StrutPlace place_among_struts(const AeroMesh &mesh, int panel) {
 
 std::vector<std::vector<int>> ribs_of(const KiteSystem &system) {
     constexpr double ALIKE = 1e-9; ///< [m]
-    const AeroMesh &mesh = *system.wing->mesh;
+    const Wing &wing = system.wings.front();
+    const AeroMesh &mesh = *wing.mesh;
     std::vector<std::vector<int>> ribs;
     for (size_t strut = 0; strut < mesh.strut_le.size(); strut++) {
         std::vector<int> edges = {mesh.strut_le[strut], mesh.strut_te[strut]};
@@ -160,9 +162,9 @@ std::vector<std::vector<int>> ribs_of(const KiteSystem &system) {
             return std::ranges::all_of(
                 edges, [&](int edge) { return std::ranges::count(chord, edge) > 0; });
         };
-        auto station = std::ranges::find_if(system.wing->chords, has_both);
+        auto station = std::ranges::find_if(wing.chords, has_both);
         std::vector<int> rib;
-        for (int point : station == system.wing->chords.end() ? edges : *station) {
+        for (int point : station == wing.chords.end() ? edges : *station) {
             auto is_alike = [&](int other) {
                 return (system.points[other].pos - system.points[point].pos).norm() < ALIKE;
             };
@@ -173,10 +175,15 @@ std::vector<std::vector<int>> ribs_of(const KiteSystem &system) {
     return ribs;
 }
 
-std::vector<int> nearest_flaps(const KiteSystem &system, const PlacedPanels &placed) {
-    const Vector3d &spanwise = system.wing->mesh->spanwise_b;
+std::vector<int> nearest_flaps(const KiteSystem &system, int index,
+                               const PlacedPanels &placed) {
+    const Vector3d &spanwise = system.wings[index].mesh->spanwise_b;
+    std::vector<int> own;
     std::vector<double> flaps;
-    for (const Flap &flap : system.flaps) {
+    for (size_t k = 0; k < system.flaps.size(); k++) {
+        const Flap &flap = system.flaps[k];
+        if (flap.wing != index) continue;
+        own.push_back(k);
         Vector3d hinge = flap.body_a < 0 ? system.points[flap.points[1]].pos
                                          : Vector3d((system.bodies[flap.body_a].pos
                                                      + system.bodies[flap.body_b].pos) / 2);
@@ -186,14 +193,14 @@ std::vector<int> nearest_flaps(const KiteSystem &system, const PlacedPanels &pla
     for (size_t k = 0; k < placed.chord.size(); k++) {
         double panel = spanwise.dot(placed.middle(k, 0.5));
         auto distance = [&](double flap) { return std::fabs(flap - panel); };
-        nearest.push_back(std::ranges::min_element(flaps, {}, distance) - flaps.begin());
+        nearest.push_back(own[std::ranges::min_element(flaps, {}, distance) - flaps.begin()]);
     }
     return nearest;
 }
 
 SurfaceMap::SurfaceMap(const KiteSystem &system, const PlacedPanels &placed)
-    : sections(sections_of(*system.wing->mesh)) {
-    const AeroMesh &mesh = *system.wing->mesh;
+    : sections(sections_of(*system.wings.front().mesh)) {
+    const AeroMesh &mesh = *system.wings.front().mesh;
     std::vector<std::vector<int>> ribs = ribs_of(system);
     for (int k = 0; k < mesh.n_panels(); k++) {
         Contour rest = sections[k].at(0, 0).contour;

@@ -181,6 +181,15 @@ def test_a_number_of_a_law_changes_in_place_and_has_its_derivative():
     np.testing.assert_array_equal(model.rate(x), model.right_hand_side().rate(0, x))
 
 
+def test_a_number_of_a_law_is_none_of_a_component_that_follows_another():
+    system = hung("linear", linear(), winch=dict(dynamics=dict(model="TorqueWinch")))
+    for held in (system, Model(system).system):
+        with pytest.raises(AttributeError, match="winches have no generator_gain, except those"):
+            held.winches[0].generator_gain = 1.0
+        with pytest.raises(AttributeError, match="segments have no cubic_stiffness, except"):
+            held.segments[0].cubic_stiffness
+
+
 def test_a_tube_law_of_ones_own_loads_its_bodies():
     stiffness, damping, apart, speed = 400.0, 30.0, np.array([0.3, 0.0, 1.2]), 0.5
     bodies = [dict(name=name, pos_ENU=pos, Q_KA2ENU=[1.0, 0, 0, 0], extra_mass=2.0,

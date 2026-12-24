@@ -231,8 +231,7 @@ void for_each_held(const KiteSystem &system, bool constant, With with) {
     of_laws("line", system.segments);
     of_laws("winch", system.winches);
     of_laws("tube", system.tubes);
-    std::vector<Wing> wings;
-    if (system.wing) wings.push_back(*system.wing);
+    const std::vector<Wing> &wings = system.wings;
     of_kind(wings, names_of(wings));
     of_laws("aero", wings);
     if (!constant && system.environment.wind_field == WindField::PER_POINT) {

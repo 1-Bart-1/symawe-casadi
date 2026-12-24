@@ -4,6 +4,12 @@
 
 ### Added
 
+- `segment_stretch_stats`: the largest and mean stretch of the segments in tension, a pulley's two as one line. `tube_mass`: the mass of a tube's fabric from its areal density.
+- Tubes of springs: `torsion_law` and `bending_law` as a map of numbers soften the springs about the axes with their angles, and `split_tubes` makes a row of stiffer springs of one.
+- A file that KiteGeometry.jl places a kite from is refused as one that is not placed; `docs/interface.md` says which document is read.
+- `p.wing_drag_frac` scales the drag of a rigid wing that holds its forces (`aero_mode: direct`) too. `scripts/convert_settings.py` shares the kite's mass out as KiteGeometry.jl does, also where the file has bodies that are not the wing's.
+- No wind: in no flow at all a wing's loads and their derivatives are zero, not NaN, and below 0.5 m/s a wing of any mode has no wake, as in SymbolicAWEModels.jl. `find_equilibrium` balances a kite hanging in still air.
+- Several wings in one system, each with its own frame, aerodynamics, circulation, outputs and damping frame: `system.wings`, a `mesh` for each in the conditions, the columns `wing_idx` of points and `wing` of bodies. A wing needs no winch: its outputs are taken about the winch its lines lead to, else a fixed point, else the origin.
 - A C++ library with a C interface, `include/symawe_casadi.h`, and a Python (`symawe_casadi`) and a Julia (`SymAWECasADi`) package on it. The component equations are written in CasADi and compiled with their Jacobians when the library is built; opening a structure document then needs neither CasADi nor a compiler.
 - `Model`: segment, line and point drag, pulley, winch, wing frame, frame damping, panel aerodynamics, rigid body and inflated Timoshenko tube as one model x' = f(x, p). `evaluate` gives any of its quantities by name, `fly` steps it with the Rosenbrock method Rodas5P on its sparse Jacobian, `find_equilibrium` solves for the state at rest or flying crosswind, and `copy` gives every thread its own.
 - `add_mesh`, `read_system` and `read_project`: the aerodynamic mesh of a wing from its aerodynamic geometry, polars and VortexStepMethod settings, or from an `.obj` file, so that no kite needs another package for it. A mesh in the conditions still wins.
@@ -44,6 +50,8 @@
 - Workflows that test the C++, Python and Julia sides and check the licence of every file.
 - Releases with one compiled library per platform, built with BinaryBuilder.jl (`bin/build_libraries`, recipes `deps/build_tarballs.jl` and `vsm/deps/build_tarballs.jl`), the same bytes from the same sources, inside the Python wheels and loaded by the Julia packages through `symawe_casadi_jll` and `vortex_step_method_jll`, so that installing a release compiles nothing.
 - `uv.lock` and `Manifest-v<version>.toml.default` pin every dependency; `bin/install` installs from the latter.
+- Plots in the Julia package, in an extension that loads with MakieControlPlots: `plot_geometry` of a system or a state, `plot_flight` and `plot_flight!` of a flight's path and outputs over time, `plot_wing` of the wing's solution along its span, `plot_sphere_trajectory`, `plot_body_frame`, `replay` and `record_flight`. The package itself loads no plotting library.
+- `ends`, `System.ends` in Python and `symawe_ends` in C: the points that each segment joins and the bodies of each tube.
 
 ### Changed
 

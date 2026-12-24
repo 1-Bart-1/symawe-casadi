@@ -11,15 +11,15 @@ using symawe_casadi_jll: libsymawe_casadi
 import CommonSolve: step! # the one of SciML's solvers, so that both can be used together
 
 export System, read_system, read_project, project_file, write_system, component_names,
-    property_names, add_mesh!, split_lines!, split_tubes!, remove_wing!, use_live_polars!,
-    place!, load_laws
+    property_names, ends, add_mesh!, split_lines!, split_tubes!, remove_wing!,
+    use_live_polars!, place!, load_laws
 export Model, VortexSettings, fields, free_points, state, present_state, parameters, part,
     column_names
 export evaluate, rate, linearize, find_equilibrium, steer, find_steady_state, Equilibrium,
     reposition, start!, step!, fly!, set_timed!, statistics
 export rate!, jacobian!, jacobian_prototype, refresh!, holds_anything
 export snapshot_aero!, solve_aero!, use_aero!
-export check_run, simulate!, save_state, load_state
+export check_run, segment_stretch_stats, simulate!, save_state, load_state, tube_mass
 
 const library = libsymawe_casadi
 const networks = joinpath(dirname(@__DIR__), "vsm", "data", "neuralfoil")
@@ -57,6 +57,7 @@ function load_laws(path)
 end
 
 include("components.jl")
+include("plots.jl")
 
 """`array` as doubles, refused unless it has the `shape`."""
 function doubles(array, shape, what)
@@ -79,15 +80,17 @@ written back.
 
 `conditions`, a JSON or YAML text, may give the wind (`wind_ground`, `wind_field`,
 `profile_law`, `h_ref`, `alpha`, `z0`, `rho_0`, `g`), the brakes of the winches
-(`winch_brake`), the wing's aerodynamic mesh (`mesh`), how its loads are found (`aero_mode`)
-and what its motion adds (`unsteady`). The `wind_field` is `profile`, the ground wind along
-the height profile, or `per_point`, a wind of each point's own.
+(`winch_brake`), the aerodynamic mesh of the wing or a list of one for each wing (`mesh`),
+how the wings' loads are found (`aero_mode`) and what their motion adds (`unsteady`). The
+`wind_field` is `profile`, the ground wind along the height profile, or `per_point`, a wind
+of each point's own.
 
 The `points`, `segments`, `pulleys`, `tethers`, `winches`, `bodies`, `tubes`, `stations` and
-`flaps` of a system are properties of it, by index or name, and so are its `environment` and
-its `wing`, `nothing` where there is none. Their numbers are those that a model is built
-from, and of `model.system` those of the model: `system.segments["kcu"].diameter` reads and
-sets one, `system.points[1].pos[3]` an element of an array.
+`flaps` of a system are properties of it, by index or name, and so are its `environment`,
+its `wings` and the first of them, its `wing`, `nothing` where there is none. Their numbers
+are those that a model is built from, and of `model.system` those of the model:
+`system.segments["kcu"].diameter` reads and sets one, `system.points[1].pos[3]` an element
+of an array.
 """
 mutable struct System <: Handle
     handle::Ptr{Cvoid}
@@ -104,7 +107,7 @@ end
 
 version(system::System) = getfield(system, :version)
 Base.getproperty(system::System, name::Symbol) = component_property(system, name)
-Base.propertynames(::System) = (KINDS..., :environment, :wing)
+Base.propertynames(::System) = (KINDS..., :environment, :wings, :wing)
 
 """
     read_system(structure, settings; conditions=nothing, strict=true, aero_geometry=nothing,
@@ -137,6 +140,18 @@ function add_mesh!(system::System; aero_geometry=nothing, vsm_settings=nothing)
         system::Ptr{Cvoid}, something(aero_geometry, "")::Cstring,
         something(vsm_settings, "")::Cstring, networks::Cstring)::Cint)
     return system
+end
+
+"""
+    tube_mass(radius, len; areal_density)
+
+Mass [kg] of the fabric of an inflated tube of a `radius` and length `len` [m], of
+`areal_density` [kg/m²], to give to the bodies at its ends, as in SymbolicAWEModels.jl.
+"""
+function tube_mass(radius, len; areal_density)
+    mass = @ccall library.symawe_tube_mass(radius::Cdouble, len::Cdouble,
+                                           areal_density::Cdouble)::Cdouble
+    return mass < 0 ? error(last_error()) : mass
 end
 
 """
@@ -193,6 +208,22 @@ function component_names(system::Handle, kind)
     name(k) =
         @ccall library.symawe_name(system::Ptr{Cvoid}, kind::Cstring, k::Cint)::Cstring
     return [unsafe_string(checked(name(k))) for k in 0:count_of(system, kind)-1]
+end
+
+"""
+    ends(system, kind)
+
+The indices of the two points that each of the "segments" joins, or of the two bodies of
+each of the "tubes", a column each.
+"""
+function ends(system::Handle, kind)
+    joined = zeros(Cint, 2, count_of(system, kind))
+    for index in axes(joined, 2)
+        checked(@ccall library.symawe_ends(system::Ptr{Cvoid}, kind::Cstring,
+                                           (index - 1)::Cint,
+                                           view(joined, :, index)::Ptr{Cint})::Cint)
+    end
+    return Int.(joined) .+ 1
 end
 
 """
@@ -818,6 +849,22 @@ function simulate!(model::Model, x, p, torque=nothing, dt=1 / model.run.sample_f
         torque::Ptr{Cdouble}, torque_damp::Cdouble, reposition_every::Cint,
         transform_text(transforms)::Cstring, states::Ptr{Cdouble})::Cint)
     return states
+end
+
+"""
+    segment_stretch_stats(model, x, p)
+
+The largest and the mean stretch of the segments in tension at a state, as shares of their
+rest lengths, and the index of the most stretched one, 0 where none is in tension, as in
+SymbolicAWEModels.jl. The two segments of a pulley count as one, the first.
+"""
+function segment_stretch_stats(model::Model, x, p)
+    stretch, segment = zeros(2), Ref{Cint}(0)
+    checked(@ccall library.symawe_segment_stretch_stats(
+        model::Ptr{Cvoid}, given_state(model, x)::Ptr{Cdouble},
+        given_parameters(model, p)::Ptr{Cdouble}, stretch::Ptr{Cdouble},
+        segment::Ptr{Cint})::Cint)
+    return stretch[1], stretch[2], Int(segment[]) + 1
 end
 
 """

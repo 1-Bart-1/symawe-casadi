@@ -64,11 +64,12 @@ columns:
       unit: "-"
       value: {type: boolean, default: false}
     wing_idx:
-      description: The wing whose frame damps the point. A model has one wing.
+      description: >
+        The wing that the point is a point of, whose frame damps it. Without it that is the wing
+        of the station it is on or of the body it rides, else the wing it hangs from.
       unit: "-"
       value: {$ref: "#/definitions/name"}
       reference: wings
-      read: false
     anchor_b:
       description: Place of the point in its body's frame, which its position gives here.
       unit: m
@@ -267,9 +268,10 @@ columns:
     aero_mode:
       description: >
         How the air loads the wing: none, continuous, direct, pressure, linearized or plate, or
-        SymbolicAWEModels.jl's name of it; or, for a rigid wing, the name of an aero law of a
-        library loaded with laws, alone or in a map under `mode` with the numbers of that law's
-        own, each by the name the law reads it by.
+        SymbolicAWEModels.jl's name of it. Left out it is continuous, where SymbolicAWEModels.jl
+        holds the forces of a wing of points and linearizes a rigid one. For a rigid wing it may
+        also be the name of an aero law of a library loaded with laws, alone or in a map under
+        `mode` with the numbers of that law's own, each by the name the law reads it by.
       unit: "-"
       value:
         anyOf:
@@ -409,11 +411,12 @@ columns:
       unit: "-"
       value: {type: boolean, default: false}
     wing:
-      description: The wing whose frame damps the body. A model has one wing.
+      description: >
+        The wing whose frame damps the body, where it is not a wing's own body or the system has
+        several wings.
       unit: "-"
       value: {$ref: "#/definitions/name"}
       reference: wings
-      read: false
     principal_frame_method:
       description: How principal axes are found, which this library does not need.
       unit: "-"
@@ -480,11 +483,15 @@ columns:
       unit: N/m
       value: {$ref: "#/definitions/non_negative"}
     torsion_law:
-      description: How a beam softens in torsion.
+      description: >
+        How a beam softens in torsion with its twist [1/m], or by its numbers a spring with its
+        angle [rad].
       unit: "-"
       value: {$ref: "#/definitions/softening", default: linear}
     bending_law:
-      description: How a beam softens in bending.
+      description: >
+        How a beam softens in bending with its curvature [1/m], or by its numbers a spring with
+        its angle [rad].
       unit: "-"
       value: {$ref: "#/definitions/softening", default: linear}
     stiffness_axial:

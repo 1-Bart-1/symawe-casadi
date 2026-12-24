@@ -6,6 +6,9 @@
 
 namespace symawe {
 
+/// Mass [kg] of the fabric of a tube of a `radius` and `length` [m], of `areal_density` [kg/m^2].
+double tube_mass(double radius, double length, double areal_density);
+
 /// An inflated tube of a `radius` [m] at a `pressure` [Pa], by the constants C1 to C19 of
 /// Breukels' 2011 fits.
 struct InflatedTube {

@@ -13,6 +13,7 @@ The C header `include/symawe_casadi.h` is the reference; the Python and Julia pa
 | turn it to an elevation, azimuth and heading | `symawe_place` | `System.place` | `place!` |
 | write it, with its wing or without | `symawe_write_system`, `symawe_remove_wing` | `System.document`, `write`, `remove_wing` | `write_system`, `remove_wing!` |
 | names of its components | `symawe_count`, `symawe_name` | `System.names` | `component_names` |
+| what its segments and tubes join | `symawe_ends` | `System.ends` | `ends` |
 | numbers of a system or of a model, read and changed where they are | `symawe_find_property`, `symawe_property_name`, `symawe_model_system` | `System.segments[...]`, `Model.system` | `system.segments[...]`, `model.system`, `property_names` |
 | assemble a model, copy it | `symawe_build_model`, `symawe_copy_model` | `Model`, `Model.copy` | `Model`, `copy` |
 | how a model is flown | `symawe_run` | `Model.run` | `model.run` |
@@ -30,12 +31,14 @@ The C header `include/symawe_casadi.h` is the reference; the Python and Julia pa
 | state after flying with the winches braked | `symawe_find_steady_state` | `Model.find_steady_state` | `find_steady_state` |
 | turn a state as a system | `symawe_reposition` | `Model.reposition` | `reposition` |
 | check a state and parameters before a run | `symawe_check_run` | `Model.check_run` | `check_run` |
+| how far its segments are stretched | `symawe_segment_stretch_stats` | `Model.segment_stretch_stats` | `segment_stretch_stats` |
 | fly under the winches' holding torque, put back at intervals | `symawe_simulate` | `Model.simulate` | `simulate!` |
 | keep a state and parameters on file | `symawe_write_state`, `symawe_read_state` | `Model.save_state`, `load_state` | `save_state`, `load_state` |
 | fly | `symawe_start`, `symawe_fly` | `Model.start`, `step`, `fly` | `start!`, `step!`, `fly!` |
 | its rate and sparse Jacobian for a solver of others | `symawe_rate`, `symawe_refresh`, `symawe_jacobian_pattern`, `symawe_jacobian` | `Model.right_hand_side` | `ODEProblem`, `rate!`, `refresh!`, `jacobian_prototype`, `jacobian!` |
 | what a flight took | `symawe_flight_statistics`, `symawe_set_timed` | `Model.statistics`, `time` | `statistics`, `set_timed!` |
 | what went wrong | `symawe_last_error` | raises `LibraryError` | throws |
+| plots of a kite, a flight and a wing's solution | | | `plot_geometry`, `plot_flight`, `plot_flight!`, `plot_wing`, `plot_sphere_trajectory`, `plot_body_frame`, `replay`, `record_flight` |
 
 ## State and parameters
 
@@ -77,7 +80,7 @@ The parameters `p`, held over each step, are the model's inputs. They start at w
 | `p.body_fix_static`, `p.body_fix_sphere` | body | as of a point |
 | `p.tube_axial_stiffness`, `p.tube_shear_stiffness`, `p.tube_torsion_stiffness`, `p.tube_bending_stiffness_y`, `p.tube_bending_stiffness_z`, `p.tube_damping` | tube | rigidities (EA, GA, GJ, EIy, EIz) or spring stiffnesses, and damping [s] over stiffness |
 | `p.station_twist`, `p.station_moment_frac`, `p.station_damping`, `p.station_stiffness`, `p.station_mass`, `p.station_area` | station | twist [rad] of one that does not turn, place along the chord its moment is taken about, damping [1/s] and stiffness [N m/rad] of its turning, mass [kg] that turns besides its points', and area [m²] of its plate |
-| `p.wing_drag_corr`, `p.wing_drag_frac` | wing | factors on the drag of its plates and on that of a linearized wing |
+| `p.wing_drag_corr`, `p.wing_drag_frac` | wing | factors on the drag of its plates and on that of a rigid wing that is linearized or holds its forces |
 | `p.flap_rest_angle` | flap | angle [rad] its deflection is counted from, at first the one the system is placed at |
 | `p.wing_wind_disturbance` | wing | wind [m/s] on top of that at its origin, in its outputs |
 | `p.wing_wagner_gains`, `p.wing_wagner_rates`, `p.mean_chordwise`, `p.mean_normal`, `p.mean_chord` | wing, with Wagner's lag | A and b of the indicial function, and the mean axes and chord [m] its angle of attack is taken with |
@@ -94,7 +97,7 @@ The fields `c.*` are further numbers that may change between steps, to which `li
 
 ## Numbers in place
 
-`model.system.segments["kcu"].unit_stiffness = 5e4` changes the number that the next step reads, in the model's own memory: nothing is built again and nothing is copied. A component is found by its index, from 0 in Python and from 1 in Julia, or by its name, among the `points`, `segments`, `pulleys`, `tethers`, `winches`, `bodies`, `tubes`, `stations` and `flaps`; the `environment` and the `wing` are one each. A vector reads as an array over the same memory, so `model.system.points[0].pos[2] += 1` works too, and it keeps the model alive.
+`model.system.segments["kcu"].unit_stiffness = 5e4` changes the number that the next step reads, in the model's own memory: nothing is built again and nothing is copied. A component is found by its index, from 0 in Python and from 1 in Julia, or by its name, among the `points`, `segments`, `pulleys`, `tethers`, `winches`, `bodies`, `tubes`, `stations` and `flaps`; the `environment` is one, the `wings` are a list, and the `wing` is the first of them. A vector reads as an array over the same memory, so `model.system.points[0].pos[2] += 1` works too, and it keeps the model alive.
 
 - The parameters `p.*` and constants `c.*` above are properties under their names without the prefix and the kind: `p.winch_drum_radius` is `winches[...].drum_radius`. So is the state: `pos` and `vel` of free points, `first_length` and `vel` of pulleys, `length` of tethers, `vel` of winches, `pos`, `vel`, `quat` and `omega_b` of bodies, `twist` and `twist_vel` of turning stations, and the wing's `wake_lag`. A quaternion is to be of unit length.
 - What the model works out from them is read the same way, at the state the flight is at, with the circulation solved there: `tension`, `length` and `wind` of segments; `acc`, `force`, `mass`, `rho` and `wind` of points; `total_mass`, `acc` and loads of bodies; the wing's `elevation`, `heading`, `angle_of_attack`, `aero_force_b` and more. It cannot be set. `property_names` lists all of a kind.
@@ -135,6 +138,31 @@ The rate of a quaternion draws it back to unit length, so it needs no projection
 
 On the V3 kite over 2 s of the logged flight, the circulation refreshed every 0.05 s, `Rodas5P` of OrdinaryDiffEq and the library's own stepper end 7e-6 m apart at tolerances of 1e-4 and 1.5e-7 m apart at 1e-6. On a loaded machine the solver of OrdinaryDiffEq took 0.57 s and 0.50 s per simulated second at those tolerances, the smallest of three runs each, and the library's own 0.09 s and 0.38 s.
 
+## Plots
+
+The Julia package draws a kite, its flights and its wing's solution once MakieControlPlots is loaded, with a backend of Makie: GLMakie for a window, CairoMakie for files. Without it the package loads no plotting library, and the functions have no methods. Each returns a figure of Makie, which `save("kite.png", figure)` writes. They draw a system of one wing, and refuse one of several.
+
+```julia
+using CairoMakie, MakieControlPlots, SymAWECasADi
+model = Model(read_project("system.yaml"); vortex=VortexSettings())
+states = simulate!(model, nothing, nothing)
+plot_geometry(model, states[:, end]; radius=12, tension=true)
+plot_flight(model, states; outputs=["elevation", "tension" => ["kcu"], "winch_force"])
+plot_wing(model, states[:, end])
+```
+
+| function | draws |
+|---|---|
+| `plot_geometry(model, x, p)`, `plot_geometry(system)` | the kite in three dimensions: points, segments, tubes between their bodies' anchors, the wing's panels and the force of the air on each. `tension` colours the segments by their tension, `frames` adds the axes of the wing and of every body, `radius` [m] keeps only what is that near the wing in view |
+| `plot_flight(model, states, p)` | the path of the wing, or of a `point`, and each of the `outputs` over time on an axis of its own: any field by name, or `field => names` for some of its components; a vector gives a line for each of x, y and z, and angles are in degrees. `plot_flight!(figure, ...)` adds a second flight to compare, each under its `label` |
+| `plot_wing(model, x, p)` | along the span, for every panel: angle of attack, the lift coefficient of its polar there, the circulation that gives this lift on its chord in its flow, and the force of the air |
+| `plot_sphere_trajectory(model, states, p)` | where the wing is seen from the point it flies about, on the unit sphere; a list of flights is drawn together |
+| `plot_body_frame(model, x, p; dir)` | the wing's leading and trailing edge and its struts' ends in its own frame, from the `:front`, the `:side` or the `:top`, with `extra_points` such as measured ones over them |
+| `replay(model, states, p)` | the figure of `plot_geometry` with a slider through the flight |
+| `record_flight(path, model, states, p)` | the same as a film, an `.mp4` or a `.gif` |
+
+A state `x` and parameters `p` left out are the model's own, and `p` may be a matrix with a column for every state of a flight. `ends(system, "segments")` gives the two points that each segment joins and `ends(system, "tubes")` the two bodies of each tube, by index, which is what the drawing of a system goes by.
+
 ## Aerodynamics on another core
 
 What a step holds of the wing's aerodynamics, the circulation above all, is solved at the start of that step. Where one flight is to use two cores, `aero_solve` of a model moves that solve to a thread of the model's own:
@@ -173,6 +201,8 @@ Beyond the schema it also refuses a name that is taken twice, a reference to a r
 
 The length a tether is placed at, `init_stretched_length`, and its `init_tether_force` or `init_stretch_frac` there are applied as the document is read: what hangs from the tether's free end moves with it.
 
+The document is a placed kite. The files that V3Kite.jl keeps of its kites are not: they are what KiteGeometry.jl places a kite from, with `variables`, `transforms`, design positions (`pos_cad`, `pos` of bodies), rows by index, `n_segments` of a line and the `type` of a point, and no units or metadata. KiteGeometry.jl reads those, places the kite, divides its lines and writes the structure document with `to_yaml`; that document is what this library reads, and such a file itself is refused as one that is not placed. `reference/julia/fly_v3.jl` and `reference/julia/beam_structure.jl` write `tests/data/v3/v3_structure.yml` and `v3_beam_structure.yml` that way. Of what a placed document says of placing, `init_stretched_length`, `init_tether_force` and `init_stretch_frac` of a tether are read, as above.
+
 `write_system` gives the document back as the system is placed and split, with the columns and blocks of others as they were.
 
 ## Settings file
@@ -189,7 +219,7 @@ solver:
   rel_tol: 1.0e-6
 initial: # what is left out stays as the structure has it
   l_tethers: [250.0] # length the tethers of each winch are placed at [m]
-  elevations: [70.0] # of the kite, seen from its winch [deg]
+  elevations: [70.0] # of the kite, seen from its winch or its fixed tether end [deg]
   v_reel_outs: [0.0] # of each winch [m/s]
   depowers: [25.0] # [%], for segments with depower_lengths
 environment:
@@ -214,7 +244,7 @@ A segment's `material` gives its `density` and either a `youngs_modulus` or a la
 
 ## Rigid wings, stations and plates
 
-A wing is a rigid body unless its `dynamics_type` is `PARTICLE_DYNAMICS`, as in SymbolicAWEModels.jl. It is the `body` it names, and its points ride on that body. `angular_damping` [1/s] damps the body per axis, by default its spin about the span.
+A wing is a rigid body unless its `dynamics_type` is `PARTICLE_DYNAMICS`, as in SymbolicAWEModels.jl. A wing whose row and conditions name no `aero_mode` flies `continuous`, its panels' forces following the motion within a step, which neither depends on the step nor leaves a term out of the derivatives. SymbolicAWEModels.jl holds them over a step for a wing of points (`direct`) and linearizes a rigid wing (`linearized`): a file that is to fly here as it does there names its mode. It is the `body` it names, and its points ride on that body. `angular_damping` [1/s] damps the body per axis, by default its spin about the span.
 
 The wing's row may say more of that body, in the frame of its `pos_ENU` and `Q_KA2ENU`, by default the body's, which the wing's aerodynamic geometry is drawn in too:
 
@@ -239,6 +269,16 @@ A row of `spanwise_stations` of `type: KINEMATIC` on a wing of points is a flap.
 
 A mesh with a list `delta` [rad] has polars over the angle of attack and the deflection: `cl`, `cd` and `cm` then hold, for every panel and angle of attack, a list over `delta`. Each panel reads them at the deflection of the flap nearest to it along the span.
 
+## Several wings
+
+A system may have several rows of `wings`. A station and a canopy face name theirs in the column `wing`, a point may in `wing_idx`, and a body may in `wing`. Each wing has its own frame, aerodynamics, circulation and outputs: a field of a wing, such as `elevation` or `aero_force_b`, has a row for each, and the fields of panels, sections and struts hold those of all wings, one wing after the other, as do `p.induced_vel` and `p.chord_weight`. The wings do not induce velocity on each other.
+
+A free point with `body_frame_damping` is damped against the frame of its own wing, or of the one wing it hangs from: the wing reached over segments and free points that are not held, as in SymbolicAWEModels.jl. One that hangs from none, or from several, is refused. A body is damped against the wing it names, else the wing it is the body of, else the only wing; with several wings and none named it is damped in its own axes against the ground.
+
+A wing's `elevation`, `azimuth` and the other outputs are taken about the point of the winch that its lines lead to, else about the fixed point they lead to, else about the origin. So a kite on a fixed tether end needs no winch. A transform of `place` and `reposition` turns the first wing unless its `body` names another, and `write` gives every wing back where it stands.
+
+`aero_mode: pressure` and `use_live_polars` fly a system of one wing, and are refused with more, as is `find_equilibrium` with a pose held. A plate's angle of attack is the field `plate_alpha`.
+
 ## The mesh of a wing from its files
 
 Where the conditions give no `mesh`, a wing that flies by panels gets one from an `aero_geometry` and `vsm_settings`: those named to `read_system` or `add_mesh`, or in the project file. A given mesh wins, so a recorded flight is replayed on its own. The `aero_geometry` wins over the `geometry_file` or `obj_file` of the settings, which is looked for relative to these and then beside them.
@@ -256,7 +296,7 @@ An aerodynamic geometry in YAML has a table `wing_sections`, with `airfoil_id` a
 
 With `dat_file`, `cp_file` and `cf_file` an airfoil also has the pressure and friction that `aero_mode: pressure` spreads and that `use_live_polars` starts from. `masure_regression` is refused, since its models can be read by Python only.
 
-Of the settings the first of `wings` counts: `n_panels`, `spanwise_panel_distribution` (`LINEAR`, `COSINE`, `SPLIT_PROVIDED`, `BILLOWING` with `billowing_percentage`, or `UNCHANGED`), `use_prior_polar`, `crease_frac`, and the blocks `airfoil` and `mesh`.
+Of the settings a wing takes the entry of `wings` at its own place, or the first where there are fewer: `n_panels`, `spanwise_panel_distribution` (`LINEAR`, `COSINE`, `SPLIT_PROVIDED`, `BILLOWING` with `billowing_percentage`, or `UNCHANGED`), `use_prior_polar`, `crease_frac`, and the blocks `airfoil` and `mesh`.
 
 A wing of points has a strut at each station, from its foremost to its rearmost point, and stations run from +y to -y. The panels are laid between the struts as the structure places them, and each edge of a panel moves with the two struts beside it. If the geometry has as many sections as there are struts, each strut has the airfoil of its section. If it has others, or with `use_prior_polar: true`, the airfoils are laid over the span as the geometry has them; without that setting other numbers are refused. A rigid wing has its panels where the geometry has them.
 
@@ -279,7 +319,7 @@ A row of the table `tubes` joins two `bodies`, from `anchor_a` to `anchor_b` [m]
 | `elastic` | four springs on the ends' relative motion | `stiffness_axial`, `stiffness_shear`, `stiffness_torsion`, `stiffness_bending` |
 | `elastic_energy` | the same springs as the gradient of their energy | the same |
 
-With a `material`, `diameter` and `pressure` a Timoshenko tube takes the rigidities it is not given from Breukels' fits, or from its fabric's `membrane_stiffness` [N/m]. Its `torsion_law` (`linear`, `breukels`) and `bending_law` (`linear`, `breukels`, `saturating`, `comer_levy`) say how it softens as it deforms; either may also be a map of a `softening` (`arctangent`, `exponential`, `power`) with its `limit` [N m] and, for `power`, its `knee`, `exponent` and `knee_slope`.
+With a `material`, `diameter` and `pressure` a Timoshenko tube takes the rigidities it is not given from Breukels' fits, or from its fabric's `membrane_stiffness` [N/m]. Its `torsion_law` (`linear`, `breukels`) and `bending_law` (`linear`, `breukels`, `saturating`, `comer_levy`) say how it softens as it deforms; either may also be a map of a `softening` (`arctangent`, `exponential`, `power`) with its `limit` [N m] and, for `power`, its `knee`, `exponent` and `knee_slope`. The springs of an `elastic` tube about its axes soften by such a map too, with their angles [rad]. `split_tubes` makes of a tube of springs a row of them, each as many times stiffer, which with ever more parts bends as a beam of the rigidities EA, GA, GJ and EI that are its stiffnesses times its length. `tube_mass(radius, length, areal_density)` is the mass of a tube's fabric, for the bodies at its ends.
 
 ## Laws of one's own
 
@@ -303,7 +343,7 @@ A document read afterwards may name these laws, and a model of it flies, lineari
 | `aero` | `aero_mode` of a rigid wing, a name or a map with the name under `mode` | `inflow_b` (3) [m/s], the air past the wing in its frame, its angle of attack `alpha` and side slip `beta` [rad], `rho` [kg/m^3], `omega_b` (3) [rad/s], `axes` (9), the rotation from the wing's frame to the world by columns | `force_b` [N] and `moment_b` [N m] about the origin of the wing's body, in its frame; they are the wing's `aero_force_b` and `aero_moment_b` |
 | `tube` | `model` of the tube, a name or a map with the name under `model` | `pos_a`, `vel_a`, `quat_a`, `omega_b_a` and the same of `_b`, the bodies' states; as constants `rest_length`, `axes`, `rest_rot_a`, `rest_rot_b`, `rest_rotation`, `rest_origin_offset` of how it was placed | `force_a`, `force_b` [N] on the bodies and `moment_a`, `moment_b` [N m] about their origins |
 
-A kernel reads only what it declares. An input that is none of these is first a number that its kind of component holds, by the name after the prefix in the table of parameters (`drum_radius`, `inertia`, `brake`; `diameter`, `unit_damping`; `axial_stiffness`, `damping`; `drag_frac`) or the environment's (`g`, `wind_ground`), and else the law's own: the document gives it beside the law's name, in the winch's `dynamics`, the material's `parameters` (with the line's `density`), the tube's `model` or the wing's `aero_mode`, as a number or a list of as many as the kernel declares. The model holds it as `p.winch_<name>`, `p.<name>`, `p.tube_<name>` or `p.wing_<name>` with a column per component, `c.` for a constant of the kernel, so it is a property of the component, changes in place and has its derivative like any other. A number the law needs and the document lacks is refused, and so is one it does not read.
+A kernel reads only what it declares. An input that is none of these is first a number that its kind of component holds, by the name after the prefix in the table of parameters (`drum_radius`, `inertia`, `brake`; `diameter`, `unit_damping`; `axial_stiffness`, `damping`; `drag_frac`) or the environment's (`g`, `wind_ground`), and else the law's own: the document gives it beside the law's name, in the winch's `dynamics`, the material's `parameters` (with the line's `density`), the tube's `model` or the wing's `aero_mode`, as a number or a list of as many as the kernel declares. The model holds it as `p.winch_<name>`, `p.<name>`, `p.tube_<name>` or `p.wing_<name>` with a column per component, `c.` for a constant of the kernel, so it is a property of the component by that name, changes in place and has its derivative like any other; `property_names` lists what every component of a kind has, which these are not. A number the law needs and the document lacks is refused, and so is one it does not read.
 
 A kernel that lacks an output of its kind, reads a given quantity at another size or is compiled without its Jacobian is refused when it is added, as is a name that another kernel has. The library's own laws are entries of the same list: `TorqueWinch`, `CascadedLengthWinch`, `force_over_strain`, `timoshenko`, `timoshenko_energy`, `elastic`, `elastic_energy`; the aero modes of panels and plates are not laws. A law has no state of its own, and an aero law loads a rigid wing as a whole: a wing of points, and the twist of a rigid wing's stations, have none.
 
@@ -317,7 +357,7 @@ The third document of `read_system` holds what belongs to a run instead of the s
 | `wind_field` | `profile`, or `per_point` for a wind of each point's own |
 | `g` | gravity [m/s²] |
 | `winch_brake` | whether each winch is held |
-| `mesh` | the wing's aerodynamic mesh, with `delta` its polars over the flaps' deflection, with `surface` the pressure on its struts' sections |
+| `mesh` | the wing's aerodynamic mesh, or a list of one for each wing, with `delta` its polars over the flaps' deflection, with `surface` the pressure on its struts' sections |
 | `aero_mode` | `continuous`: the panels' forces follow the motion; `direct`: they are held in the wing's frame over each step; `pressure`: each is spread over the chord as the pressure is; `linearized`: a rigid wing's coefficients are linear over each step; `plate`: a plate at every station; `none`. A wing may give its own in a column of this name. Without either it is `continuous`, the better model, where SymbolicAWEModels.jl has `direct` for a wing of points and `linearized` for a rigid one |
 | `unsteady` | a map of what the wing's motion adds: `wagner`, whether its circulation lags its angle of attack, with `wagner_gains` and `wagner_rates`; `apparent_mass`, the share of the air its panels carry along as flat plates that is added to its points; `flow_curvature`, whether a pitching section has the moment of a curved flow |
 
@@ -343,7 +383,7 @@ for _ in range(100):
     x = model.step(model.steer(x, p, found.steering_moment), 0.01)
 ```
 
-A pose need not have a state that keeps the kite loaded: beyond some elevation a kite at rest overflies its lift and collapses, and the search ends without having `converged`. A wing in no airflow at all has no derivative of its load, and the search refuses a state where it meets one: give still air a wind of 1e-9 m/s. Near stall one shape in one wind can have several circulations. Each solve of the search follows on from the last, the first from the circulation the model holds. With `branch` the first starts from the circulation of the wing as given, at 5 degrees angle of attack for `attached` and 20 for `stalled`, and so does one more where the search has found balance, from which it goes on to the state it returns, so that this depends little on where the search began. A circulation solved anew from the branch in every state would jump between two solutions near stall, and no search settles on a jump.
+A pose need not have a state that keeps the kite loaded: beyond some elevation a kite at rest overflies its lift and collapses, and the search ends without having `converged`. In an inflow below 0.5 m/s a wing has no wake, as in SymbolicAWEModels.jl: its panels are loaded by their polars alone, and a wing that holds its forces has none. In no flow at all the loads and their derivatives are zero, so a kite hanging in still air is balanced as any other. Near stall one shape in one wind can have several circulations. Each solve of the search follows on from the last, the first from the circulation the model holds. With `branch` the first starts from the circulation of the wing as given, at 5 degrees angle of attack for `attached` and 20 for `stalled`, and so does one more where the search has found balance, from which it goes on to the state it returns, so that this depends little on where the search began. A circulation solved anew from the branch in every state would jump between two solutions near stall, and no search settles on a jump.
 
 `simulate` puts every winch under the torque that holds it plus the one given, for the `sim_time` of `run` where none is. `check_run` refuses numbers that are not finite and masses, inertias, lengths and radii that are not positive, all in one message, and returns what is only suspicious: a negative extra mass or damping, a very small inertia, a drag-carrying line of an odd diameter, no stiffness.
 
