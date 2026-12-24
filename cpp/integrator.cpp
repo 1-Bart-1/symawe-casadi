@@ -98,10 +98,11 @@ SteppingPlan::SteppingPlan(const Network &network, const Shape &shape)
     : n_states(extent_of(shape.states)), n_parameters(extent_of(shape.parameters)),
       n_constants(extent_of(shape.constants)), rate_offset(shape.rates[0]->offset),
       network(network, n_states + n_parameters + n_constants),
-      rate_stages(stages_leading_to(network, network.names_of("d."))),
-      busy_rate_stages(stages_leading_to(network, network.names_of("d."), true)),
       jacobian(network, network.names_of("x."), network.names_of("d.")),
-      lu(shape.widths, jacobian.rows, jacobian.columns) {}
+      lu(shape.widths, jacobian.rows, jacobian.columns) {
+    for (Resting resting = 0; resting < 1u << network.idle_stages.size(); resting++)
+        rates.push_back(pass_to(network, network.names_of("d."), resting));
+}
 
 Integrator::Integrator(std::shared_ptr<const SteppingPlan> plan)
     : plan(std::move(plan)),
@@ -134,8 +135,7 @@ void Integrator::use(const double *p) {
 const double *Integrator::rate(const double *x) {
     double since = now();
     std::copy_n(x, plan->n_states, values());
-    plan->network.reset(values());
-    plan->network.run(idle ? plan->busy_rate_stages : plan->rate_stages, values());
+    plan->network.run(plan->rates[resting], values());
     evaluations.rates++;
     add_time(Part::RIGHT_HAND_SIDE, since);
     return values() + plan->rate_offset;
@@ -144,7 +144,7 @@ const double *Integrator::rate(const double *x) {
 void Integrator::differentiate() {
     double since = now();
     const Derivative &jacobian = plan->jacobian;
-    jacobian.evaluate(plan->network, values(), pool.data(), idle);
+    jacobian.evaluate(plan->network, values(), pool.data(), resting);
     for (size_t k = 0; k < jacobian.rows.size(); k++)
         jacobian_blocks[plan->lu.slots[k]] = jacobian.entry(pool.data(), k);
     evaluations.jacobians++;

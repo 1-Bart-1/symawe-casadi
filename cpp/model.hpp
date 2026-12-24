@@ -261,6 +261,7 @@ private:
         Initial initial;
         std::vector<char> has_effect; ///< of the numbers of the network
         int profile_law;              ///< its place among them
+        Indices confining; ///< the parameters that confine a point where set, among theirs
         Indices free_points;
         Derivatives derivatives;
     };

@@ -1,9 +1,11 @@
 /// The work of a step of the V3 kite, held to what it is so that it does not grow unseen: the
-/// stages and kernel instances of a rate, the products of its Jacobian, and with
+/// stages and kernel instances of a rate, the numbers it sets back and the places its kernels
+/// add to, the products of its Jacobian and those of them taken one by one, and with
 /// COUNTS_ALLOCATIONS the memory that a rate, a Jacobian and a step between two solves of the
-/// wing's circulation ask for, which is none.
+/// wing's circulation ask for, which is none, and how often a step that solves does.
 ///
 ///     test_step_work <directory of the V3 kite> <its conditions, unzipped>
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <fstream>
@@ -19,7 +21,10 @@ using namespace symawe;
 
 namespace {
 
-constexpr long MAX_STAGES = 48, MAX_INSTANCES = 459, MAX_PRODUCTS = 137365;
+constexpr long MAX_STAGES = 47, MAX_INSTANCES = 459, MAX_RESET = 4209, MAX_TARGETS = 71;
+constexpr long MAX_PRODUCTS = 118537, MAX_SINGLE = 36943, MAX_SOLVING = 140;
+/// The V3 flies in a uniform wind with no point confined.
+constexpr Resting RESTING = 1 << WIND_PROFILE | 1 << CONFINEMENT;
 std::atomic<long> n_allocations = 0;
 int n_failed = 0;
 
@@ -98,19 +103,25 @@ void check_work(const KiteSystem &v3) {
     Network net = wire(v3);
     SteppingPlan plan(net);
     long instances = 0;
-    for (int k : plan.busy_rate_stages)
+    const Pass &rate = plan.rates[RESTING];
+    for (int k : rate.stages)
         if (const auto *apply = std::get_if<Apply>(&net.stages[k])) {
             instances += apply->count;
             check(std::string(apply->kernel->name) != "profile_wind",
                   "a rate in a uniform wind evaluates the wind's profile");
         }
     Program program = differentiate(net, net.names_of("x."), net.names_of("d."));
-    long products = 0;
-    for (const Program::Phase &phase : program.busy_products.phases)
-        products += BATCH * (phase.in_a_row + phase.sharing_b) + phase.single;
-    check_at_most(plan.busy_rate_stages.size(), MAX_STAGES, "stages of a rate");
+    long products = program.products[RESTING].count();
+    check_at_most(rate.stages.size(), MAX_STAGES, "stages of a rate");
     check_at_most(instances, MAX_INSTANCES, "kernel instances of a rate");
     check_at_most(products, MAX_PRODUCTS, "products of a Jacobian");
+    long reset = 0, targets = 0, single = 0;
+    for (const Pass::Run &run : rate.written) reset += run.count;
+    for (const Indices &wanted : rate.targets) targets += wanted.size();
+    for (const Program::Phase &phase : program.products[RESTING].phases) single += phase.single;
+    check_at_most(reset, MAX_RESET, "numbers a rate sets back");
+    check_at_most(targets, MAX_TARGETS, "places the kernels of a rate add to");
+    check_at_most(single, MAX_SINGLE, "products of a Jacobian taken one by one");
 }
 
 [[maybe_unused]] void check_allocations(const KiteSystem &v3) {
@@ -126,6 +137,10 @@ void check_work(const KiteSystem &v3) {
           "a Jacobian asks for memory");
     check(allocations_of([&] { model.step(0.05); }) == 0,
           "a step between two solves asks for memory");
+    long solving = 0;
+    for (int step = 0; step < 3; step++)
+        solving = std::max(solving, allocations_of([&] { model.step(0.05); }));
+    check_at_most(solving, MAX_SOLVING, "times a step that solves asks for memory");
 }
 
 } // namespace

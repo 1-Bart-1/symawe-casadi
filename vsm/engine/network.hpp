@@ -165,11 +165,10 @@ public:
     void look_up(const std::string &target, const std::vector<std::string> &sources,
                  Tables tables);
 
-    /// Say of the stages added since there were `first` that they are idle at times: they then
-    /// add nothing, and an evaluation that is told so leaves them out.
-    void idle_since(size_t first) {
-        for (size_t k = first; k < stages.size(); k++) idle_stages.push_back(k);
-    }
+    /// Say of the stages added since there were `first` that they are idle at times, together
+    /// with the others of their `kind`: they then add nothing, and an evaluation that is told
+    /// so leaves them out.
+    void idle_since(size_t first, int kind);
 
     const Field &field(const std::string &name) const { return fields[index_of(name)]; }
     int index_of(const std::string &name) const;
@@ -181,7 +180,7 @@ public:
 
     std::vector<Field> fields;
     std::vector<Stage> stages;
-    Indices idle_stages; ///< those that add nothing at times
+    std::vector<Indices> idle_stages; ///< of each kind, those that add nothing at times
     int size = 0;
     /// fields in the order the derivatives' chain rule should go through them, before others
     std::vector<std::string> eliminate_first;
@@ -189,6 +188,13 @@ public:
 private:
     std::map<std::string, int> by_name;
 };
+
+/// The kinds of idle stages that add nothing, a bit each.
+using Resting = unsigned;
+constexpr int MAX_IDLE_KINDS = 3;
+
+/// The kind of idle stages each stage of `network` belongs to, -1 for none.
+std::vector<int> idle_kinds(const Network &network);
 
 /// The outputs of `kernel` stacked, (numbers, instances), at the columns of its stacked
 /// `inputs`; the kernel has no constants.

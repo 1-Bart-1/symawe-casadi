@@ -147,6 +147,12 @@ void Network::apply(const compiled_kernel &kernel, int count,
     stages.push_back(std::move(stage));
 }
 
+void Network::idle_since(size_t first, int kind) {
+    require(kind >= 0 && kind < MAX_IDLE_KINDS, "no such kind of idle stages");
+    idle_stages.resize(std::max<size_t>(idle_stages.size(), kind + 1));
+    for (size_t k = first; k < stages.size(); k++) idle_stages[kind].push_back(k);
+}
+
 void Network::combine(const std::string &target, const std::string &source,
                       const Combination &entries) {
     const Field &to = field(target), &from = field(source);
@@ -197,6 +203,13 @@ void Network::look_up(const std::string &target, const std::vector<std::string> 
         require(values.rows() == to.count && values.cols() == n_values,
                 "a table of " + target + " has another shape");
     stages.push_back(Lookup{index_of(target), from, std::move(tables)});
+}
+
+std::vector<int> idle_kinds(const Network &network) {
+    std::vector<int> kinds(network.stages.size(), -1);
+    for (size_t kind = 0; kind < network.idle_stages.size(); kind++)
+        for (int k : network.idle_stages[kind]) kinds[k] = kind;
+    return kinds;
 }
 
 MatrixXd evaluate(const compiled_kernel &kernel, const std::vector<MatrixXd> &inputs) {

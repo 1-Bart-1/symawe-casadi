@@ -15,6 +15,10 @@ constexpr Place SUMS = Place(1) << 40; ///< sums are numbered from here until th
                                        ///< pool before them is known
 constexpr Place ONE = -1;              ///< the constant one, likewise
 constexpr Place NO_SUM_YET = INT64_MAX;
+/// Whether a number is zero under each set of kinds of idle stages that add nothing, a bit for
+/// each set.
+using Zeros = std::uint8_t;
+static_assert(1 << MAX_IDLE_KINDS <= 8 * sizeof(Zeros));
 
 /// The derivative of number `row` to number `column` is `weight` times the number at `place`.
 struct Derivative {
@@ -31,10 +35,13 @@ struct Edge {
     auto key() const { return std::pair(row, column); }
 };
 
+/// A product of an edge that leaves the number `via` and one that enters it, or of a
+/// derivative and its weight, with no number between.
 struct Product {
     int row, column;
     Place a, b;
     Place target = -1;
+    int via = -1;
     auto key() const { return std::pair(row, column); }
 };
 
@@ -43,13 +50,6 @@ struct Planned {
     std::vector<Program::Phase> phases;
     std::vector<Place> target, a, b;
 };
-
-/// Whether each stage of `network` is one of its idle ones.
-std::vector<char> idle_stages_of(const Network &network) {
-    std::vector<char> idle(network.stages.size(), 0);
-    for (int k : network.idle_stages) idle[k] = 1;
-    return idle;
-}
 
 /// The derivatives of a kernel stage, places counted from its own first.
 std::vector<Derivative> derivatives_of(const Network &network, const Apply &stage) {
@@ -121,12 +121,85 @@ void sort_by_lanes(std::vector<Product> &products) {
     });
 }
 
+/// Where constants lie among the other numbers of the pool, in its order.
+Place in_pool_order(Place place) { return place < 0 ? ONE - place - SUMS : place; }
+
+/// The products in one of the orders that may leave neighbours in the pool together: that of
+/// the lanes, or by two of the row, the column and the number between them, then by the factor
+/// that runs.
+constexpr int N_ORDERS = 6;
+void sort_products(std::vector<Product> &products, int order) {
+    if (order == 0) return sort_by_lanes(products);
+    std::ranges::sort(products, {}, [order](const Product &p) -> std::array<Place, 5> {
+        Place a = in_pool_order(p.a), b = in_pool_order(p.b);
+        switch (order) {
+        case 1: return {p.row, p.via, b, a, p.column};
+        case 2: return {p.column, p.via, a, b, p.row};
+        case 3: return {p.via, p.row, b, a, p.column};
+        case 4: return {p.via, p.column, a, b, p.row};
+        default: return {p.row, p.column, p.via, a, b};
+        }
+    });
+}
+
+/// Give the sums that `products` await, each named by its edge, the places after `next` in
+/// the order they come, and note them in `places`.
+void place_sums(std::vector<Product> &products, std::vector<Place> &places, Place &next) {
+    for (Product &product : products) {
+        if (product.target >= 0) continue;
+        Place &place = places[product.target + SUMS];
+        if (place == NO_SUM_YET) place = SUMS + next++;
+        product.target = place;
+    }
+}
+
+/// The batches of products in the order they are taken: of each kind those of `BATCH`, then
+/// those of three, then the single ones.
+struct Batches {
+    std::array<std::vector<Product>, Program::N_KINDS> fours, threes;
+    std::vector<Product> single;
+
+    explicit Batches(const std::vector<Product> &products) {
+        // constants are numbered downwards here but upwards in the pool
+        auto distance = [](Place from, Place to) { return from < 0 ? from - to : to - from; };
+        enum { NONE = Program::N_KINDS, SHARING_A };
+        auto step = [&](size_t k) -> int {
+            if (k + 1 >= products.size()) return NONE;
+            const Product &one = products[k], &next = products[k + 1];
+            std::array steps{next.target - one.target, distance(one.a, next.a),
+                             distance(one.b, next.b)};
+            if (steps == std::array<Place, 3>{1, 1, 1}) return Program::IN_A_ROW;
+            if (steps == std::array<Place, 3>{1, 1, 0}) return Program::SHARING_B;
+            if (steps == std::array<Place, 3>{1, 0, 1}) return SHARING_A;
+            if (steps == std::array<Place, 3>{0, 1, 1}) return Program::INTO_ONE;
+            return NONE;
+        };
+        for (size_t start = 0; start < products.size();) {
+            int kind = step(start);
+            size_t end = start + 1;
+            while (kind != NONE && step(end - 1) == kind) end++;
+            for (int size : {BATCH, 3})
+                for (; kind != NONE && start + size <= end; start += size) {
+                    Product lead = products[start];
+                    if (kind == SHARING_A) std::swap(lead.a, lead.b);
+                    int of = kind == SHARING_A ? Program::SHARING_B : kind;
+                    (size == BATCH ? fours : threes)[of].push_back(lead);
+                }
+            single.insert(single.end(), products.begin() + start, products.begin() + end);
+            start = end;
+        }
+    }
+
+    long n_single() const { return single.size(); }
+};
+
 /// The edges left between the numbers of a network, and the program so far.
 class Eliminator {
 public:
     Eliminator(const Network &network, const std::vector<std::string> &from,
                const std::vector<std::string> &to)
-        : network(network), starts(within(network, from)), ends(within(network, to)) {
+        : network(network), starts(within(network, from)), ends(within(network, to)),
+          planned(1 << network.idle_stages.size()) {
         std::vector<Product> products;
         for (std::vector<Derivative> &derivatives : relevant_derivatives())
             for (const Derivative &d : derivatives)
@@ -162,8 +235,7 @@ public:
         program.sums_offset = n_derivatives + program.constants.size();
         program.size = program.sums_offset + n_sums;
         if (program.size > INT32_MAX) throw std::length_error("the model's Jacobian is too large");
-        program.products = placed(all);
-        program.busy_products = placed(busy);
+        for (const Planned &products : planned) program.products.push_back(placed(products));
         for (const Edge &edge : edges) {
             program.rows.push_back(edge.row);
             program.columns.push_back(edge.column);
@@ -204,7 +276,7 @@ private:
                 leads[d.column] = 1;
             }
         }
-        std::vector<char> idle = idle_stages_of(network);
+        std::vector<int> idle = idle_kinds(network);
         for (size_t k = 0; k < stages.size(); k++) {
             const auto *apply = std::get_if<Apply>(&network.stages[k]);
             program.stage_offsets.push_back(apply && !stages[k].empty() ? n_derivatives : -1);
@@ -215,7 +287,7 @@ private:
             for (Derivative &d : stages[k]) d.place += n_derivatives;
             Place first = n_derivatives;
             n_derivatives += Place(blocks_of(apply->count)) * apply->kernel->n_nonzeros * LANES;
-            if (idle[k]) idle_derivatives.emplace_back(first, n_derivatives);
+            if (idle[k] >= 0) idle_derivatives.push_back({first, n_derivatives, idle[k]});
         }
         return stages;
     }
@@ -238,13 +310,18 @@ private:
     }
     double value_of(Place constant) const { return program.constants[ONE - constant]; }
 
-    /// Whether the number at `place` is zero while the idle stages add nothing: a derivative of
-    /// theirs, or a sum of products that each have such a number.
-    bool rests(Place place) const {
-        if (place >= SUMS) return !is_busy[place - SUMS];
-        return std::ranges::any_of(idle_derivatives, [&](const auto &range) {
-            return place >= range.first && place < range.second;
-        });
+    /// When the number at `place` is zero: a derivative of an idle stage, or a sum of products
+    /// that each have such a number.
+    Zeros zero_under(Place place) const {
+        if (place >= SUMS) return zero_sums[place - SUMS];
+        for (const IdleDerivatives &idle : idle_derivatives)
+            if (place >= idle.first && place < idle.end) {
+                Zeros zeros = 0;
+                for (size_t resting = 0; resting < planned.size(); resting++)
+                    zeros |= (resting >> idle.kind & 1) << resting;
+                return zeros;
+            }
+        return 0;
     }
 
     Place final_place(Place place) const {
@@ -277,7 +354,8 @@ private:
         for (const Edge &out : leaving) {
             int through = out.column - field.offset;
             for (int k = first[through]; k < first[through + 1]; k++)
-                products.push_back({out.row, entering[k].column, out.place, entering[k].place});
+                products.push_back(
+                    {out.row, entering[k].column, out.place, entering[k].place, -1, out.column});
         }
         accumulate(std::move(products));
     }
@@ -314,20 +392,33 @@ private:
         }
         merged.insert(merged.end(), edge, edges.end());
         edges = std::move(merged);
-        sort_by_lanes(summed);
-        for (Product &product : summed) {
-            if (product.target >= 0) continue; // else edge `target + SUMS` awaits its sum
-            Edge &into = edges[product.target + SUMS];
-            if (into.place == NO_SUM_YET) into.place = SUMS + n_sums++;
-            product.target = into.place;
+        int best = 0;
+        for (long least = -1, order = 0; order < N_ORDERS; order++) {
+            std::vector<Product> trial = summed;
+            std::vector<Place> places(edges.size(), NO_SUM_YET);
+            Place next = n_sums;
+            sort_products(trial, order);
+            place_sums(trial, places, next);
+            if (long single = Batches(trial).n_single(); least < 0 || single < least)
+                least = single, best = order;
         }
-        is_busy.resize(n_sums, 0);
-        std::vector<Product> left;
+        std::vector<Place> places(edges.size(), NO_SUM_YET);
+        sort_products(summed, best);
+        place_sums(summed, places, n_sums);
+        for (size_t k = 0; k < edges.size(); k++)
+            if (places[k] != NO_SUM_YET) edges[k].place = places[k];
+        zero_sums.resize(n_sums, ~Zeros(0));
+        auto zero_under_of = [&](const Product &product) {
+            return Zeros(zero_under(product.a) | zero_under(product.b));
+        };
         for (const Product &product : summed)
-            if (!rests(product.a) && !rests(product.b)) left.push_back(product);
-        for (const Product &product : left) is_busy[product.target - SUMS] = 1;
-        add_phase(summed, all);
-        add_phase(left, busy);
+            zero_sums[product.target - SUMS] &= zero_under_of(product);
+        for (size_t resting = 0; resting < planned.size(); resting++) {
+            std::vector<Product> left;
+            for (const Product &product : summed)
+                if (!(zero_under_of(product) >> resting & 1)) left.push_back(product);
+            add_phase(left, planned[resting]);
+        }
     }
 
     /// Whether the product needs no sum of its own, being a number of the pool or a constant,
@@ -344,35 +435,20 @@ private:
 
     /// Group the products into batches and add them to those `planned`.
     static void add_phase(const std::vector<Product> &products, Planned &planned) {
-        enum Kind { SINGLE, IN_A_ROW, SHARING_B, SHARING_A };
-        auto step = [&](size_t k) {
-            if (k + 1 >= products.size()) return SINGLE;
-            const Product &one = products[k], &next = products[k + 1];
-            // constants are numbered downwards here but upwards in the pool
-            auto distance = [](Place from, Place to) { return from < 0 ? from - to : to - from; };
-            std::array steps{next.target - one.target, distance(one.a, next.a),
-                             distance(one.b, next.b)};
-            if (steps == std::array<Place, 3>{1, 1, 1}) return IN_A_ROW;
-            if (steps == std::array<Place, 3>{1, 1, 0}) return SHARING_B;
-            if (steps == std::array<Place, 3>{1, 0, 1}) return SHARING_A;
-            return SINGLE;
-        };
-        std::vector<Product> in_a_row, sharing, single;
-        for (size_t start = 0; start < products.size();) {
-            Kind kind = step(start);
-            size_t end = start + 1;
-            while (kind != SINGLE && step(end - 1) == kind) end++;
-            for (; kind != SINGLE && start + BATCH <= end; start += BATCH) {
-                Product lead = products[start];
-                if (kind == SHARING_A) std::swap(lead.a, lead.b);
-                (kind == IN_A_ROW ? in_a_row : sharing).push_back(lead);
-            }
-            single.insert(single.end(), products.begin() + start, products.begin() + end);
-            start = end;
+        Batches batches(products);
+        Program::Phase phase{{}, {}, batches.n_single()};
+        std::vector<const std::vector<Product> *> groups;
+        for (int kind = 0; kind < Program::N_KINDS; kind++) {
+            phase.fours[kind] = batches.fours[kind].size();
+            groups.push_back(&batches.fours[kind]);
         }
-        planned.phases.push_back(
-            {long(in_a_row.size()), long(sharing.size()), long(single.size())});
-        for (const auto *group : {&in_a_row, &sharing, &single})
+        for (int kind = 0; kind < Program::N_KINDS; kind++) {
+            phase.threes[kind] = batches.threes[kind].size();
+            groups.push_back(&batches.threes[kind]);
+        }
+        groups.push_back(&batches.single);
+        planned.phases.push_back(phase);
+        for (const auto *group : groups)
             for (const Product &product : *group) {
                 planned.target.push_back(product.target);
                 planned.a.push_back(product.a);
@@ -384,9 +460,13 @@ private:
     std::vector<char> starts, ends;
     std::vector<Edge> edges; ///< sorted by key
     std::unordered_map<double, int> constant_numbers = {{1.0, 0}};
-    Planned all, busy; ///< every product, and those left while the idle stages add nothing
-    std::vector<std::pair<Place, Place>> idle_derivatives; ///< of each idle stage, first and end
-    std::vector<char> is_busy; ///< each sum, by a product that is left then
+    struct IdleDerivatives {
+        Place first, end;
+        int kind;
+    };
+    std::vector<Planned> planned; ///< the products left under each set of resting kinds
+    std::vector<IdleDerivatives> idle_derivatives; ///< of each idle stage
+    std::vector<Zeros> zero_sums; ///< when each sum is zero
     Place n_derivatives = 0, n_sums = 0;
     Program program = [] {
         Program empty;
@@ -397,6 +477,16 @@ private:
 
 } // namespace
 
+long Program::Products::count() const {
+    long count = 0;
+    for (const Phase &phase : phases) {
+        count += phase.single;
+        for (int kind = 0; kind < N_KINDS; kind++)
+            count += BATCH * phase.fours[kind] + 3 * phase.threes[kind];
+    }
+    return count;
+}
+
 Program differentiate(const Network &network, const std::vector<std::string> &from,
                       const std::vector<std::string> &to) {
     Eliminator eliminator(network, from, to);
@@ -404,14 +494,18 @@ Program differentiate(const Network &network, const std::vector<std::string> &fr
     return eliminator.finish();
 }
 
+namespace {
+
+/// The stages that the fields `to` depend on, and whether each field is one of these or leads
+/// to them, `needed`.
 Indices stages_leading_to(const Network &network, const std::vector<std::string> &to,
-                          bool idle) {
-    std::vector<char> needed(network.fields.size(), 0), left_out(network.stages.size(), 0);
+                          Resting resting, std::vector<char> &needed) {
+    needed.assign(network.fields.size(), 0);
     for (const std::string &name : to) needed[network.index_of(name)] = 1;
-    if (idle) left_out = idle_stages_of(network);
+    std::vector<int> idle = idle_kinds(network);
     Indices leading;
     for (int k = network.stages.size(); k-- > 0;) {
-        if (left_out[k]) continue;
+        if (idle[k] >= 0 && (resting >> idle[k] & 1)) continue;
         bool writes = false;
         Indices reads;
         if (const auto *apply = std::get_if<Apply>(&network.stages[k])) {
@@ -434,6 +528,57 @@ Indices stages_leading_to(const Network &network, const std::vector<std::string>
     }
     std::ranges::reverse(leading);
     return leading;
+}
+
+} // namespace
+
+Indices stages_leading_to(const Network &network, const std::vector<std::string> &to,
+                          Resting resting) {
+    std::vector<char> needed;
+    return stages_leading_to(network, to, resting, needed);
+}
+
+Pass pass_to(const Network &network, const std::vector<std::string> &to, Resting resting) {
+    std::vector<char> needed, written(network.fields.size(), 0);
+    Pass pass{stages_leading_to(network, to, resting, needed), {}, {}};
+    for (int k : pass.stages) {
+        pass.targets.emplace_back();
+        if (const auto *apply = std::get_if<Apply>(&network.stages[k])) {
+            int slot = 0;
+            for (const auto &targets : apply->outputs)
+                for (const Target &target : targets) {
+                    int field = network.index_of(target.field);
+                    for (int i = 0; i < network.fields[field].size; i++, slot++)
+                        if (needed[field]) pass.targets.back().push_back(slot);
+                    written[field] |= needed[field];
+                }
+        } else if (const auto *combine = std::get_if<Combine>(&network.stages[k])) {
+            written[combine->target] = 1;
+        } else {
+            written[std::get<Lookup>(network.stages[k]).target] = 1;
+        }
+    }
+    // what a resting stage added before it came to rest
+    for (size_t kind = 0; kind < network.idle_stages.size(); kind++)
+        for (int k : network.idle_stages[kind])
+            if (const auto *apply = std::get_if<Apply>(&network.stages[k]); resting >> kind & 1)
+                for (const auto &targets : apply->outputs)
+                    for (const Target &target : targets)
+                        if (int field = network.index_of(target.field); needed[field])
+                            written[field] = 1;
+    // fields that follow each other lie in a row, but for the space left to fill a lane
+    for (size_t k = 0; k < network.fields.size(); k++) {
+        const Field &field = network.fields[k];
+        if (!written[k] || !field.extent()) continue;
+        bool zero = field.base.isZero(0);
+        int end = field.offset + field.extent();
+        if (k && written[k - 1] && !pass.written.empty() && pass.written.back().zero == zero)
+            pass.written.back().count = end - pass.written.back().first;
+        else
+            pass.written.push_back({field.offset, field.extent(), zero});
+    }
+    pass.written.push_back({network.size, 1, true}); // where the lanes left over write to
+    return pass;
 }
 
 std::vector<char> numbers_read(const Network &network) {
