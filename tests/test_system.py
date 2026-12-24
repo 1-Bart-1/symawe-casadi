@@ -62,3 +62,16 @@ def test_a_document_that_cannot_be_read_says_where(row, message):
     with pytest.raises(LibraryError, match=message):
         system_of(materials=[line], segments=[{**segment, **row}],
                   points=[dict(name=str(k), pos_ENU=[k, 0, 0]) for k in range(2)])
+
+
+def test_segments_and_tubes_name_what_they_join():
+    line = hanging_line(3)
+    model = Model(line)
+    found = model.evaluate(model.state(), model.parameters(), "pos", "length")
+    pos, length = found["pos"], found["length"]
+    first, second = line.ends("segments").T
+    assert np.allclose(np.linalg.norm(pos[first] - pos[second], axis=1), length[:, 0])
+    assert (model.system.ends("segments") == line.ends("segments")).all()
+    assert (cantilever(2).ends("tubes") == [[0, 1], [1, 2]]).all()
+    with pytest.raises(LibraryError, match="only segments and tubes have ends"):
+        line.ends("points")
