@@ -36,6 +36,19 @@ SYMAWE_API symawe_system *symawe_read_system(const char *structure, const char *
                                              const char *conditions, int strict);
 SYMAWE_API void symawe_free_system(symawe_system *system);
 
+/* Give the wing its aerodynamic mesh from files, unless it has one or flies without panels.
+ * `aero_geometry` is the path of an awesIO aerodynamic geometry or of an .obj file, or NULL for
+ * the one the settings name; `vsm_settings` that of a VortexStepMethod settings file, whose first
+ * wing says how panels are laid, or NULL for its defaults. `directory` holds the files of
+ * NeuralFoil's networks. An .obj file also gives a rigid wing the centre and inertia of its mass
+ * where the structure does not. */
+SYMAWE_API int symawe_add_mesh(symawe_system *system, const char *aero_geometry,
+                               const char *vsm_settings, const char *directory);
+/* The same with the `aero_geometry` and `vsm_settings` that the project file at the path `project`
+ * names, if any. */
+SYMAWE_API int symawe_add_project_mesh(symawe_system *system, const char *project,
+                                       const char *directory);
+
 /* The structure document of a system as it is placed, with all that others put in the one it was
  * read from; to be freed by `symawe_free_text`. */
 SYMAWE_API char *symawe_write_system(const symawe_system *system, const char *name);

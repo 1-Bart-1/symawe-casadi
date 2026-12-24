@@ -5,6 +5,7 @@
 
 #include "equilibrium.hpp"
 #include "run.hpp"
+#include "mesh.hpp"
 #include "model.hpp"
 #include "structure.hpp"
 #include "symawe_casadi.h"
@@ -93,6 +94,18 @@ char *symawe_write_system(const symawe_system *system, const char *name) {
 }
 
 void symawe_free_text(char *text) { free(text); }
+
+int symawe_add_mesh(symawe_system *system, const char *aero_geometry, const char *vsm_settings,
+                    const char *directory) {
+    return succeeds([&] {
+        add_mesh(system->system, aero_geometry ? aero_geometry : "",
+                 vsm_settings ? vsm_settings : "", directory);
+    });
+}
+
+int symawe_add_project_mesh(symawe_system *system, const char *project, const char *directory) {
+    return succeeds([&] { add_project_mesh(system->system, project, directory); });
+}
 
 int symawe_split_lines(symawe_system *system, int n_parts) {
     return succeeds([&] { split_lines(system->system, n_parts); });

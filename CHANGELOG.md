@@ -5,6 +5,9 @@
 ### Added
 
 - A C++ library with a C interface, `include/symawe_casadi.h`, and a Python (`symawe_casadi`) and a Julia (`SymAWECasADi`) package on it. The component equations are written in CasADi and compiled with their Jacobians when the library is built; opening a structure document then needs neither CasADi nor a compiler.
+- `read_system`, `System`: the awesIO structure document KiteGeometry.jl writes and SymbolicAWEModels.jl reads, rigid bodies, tubes and the points riding them included, with a run's wind, brakes and aerodynamic mesh; `split_lines` and `split_tubes` refine it, `remove_wing` and `write` give it back as a document.
+- `add_mesh`, `read_system` and `read_project`: the aerodynamic mesh of a wing from its aerodynamic geometry, polars and VortexStepMethod settings, or from an `.obj` file, so that no kite needs another package for it. A mesh in the conditions still wins.
+- A rigid wing's `com`, `unit_inertia`, reference points, `aero_z_offset` and `aero_scale_chord`, and its inertia from an `.obj` file or its points' masses where none is given.
 - `read_system`, `System`: the awesIO structure document KiteGeometry.jl writes and SymbolicAWEModels.jl reads, rigid bodies, tubes and the points riding them included, with a run's wind, brakes and aerodynamic mesh; `split_lines` and `split_tubes` refine it, `write` gives it back as a document, its wing and the columns of other packages included, and `remove_wing` takes the wing off.
 - `schema/`: awesIO's structure schema, the columns this library adds to it and the settings it reads. Every document is held to them, with all that is wrong with it in one message.
 - `Model.run`: tolerances, sample rate and duration from the settings, which `start`, `step`, `fly` and `simulate` take where a call gives none.
@@ -27,6 +30,7 @@
 - Segments that follow a table of force over strain.
 - `find_equilibrium`, with the kite's pose held, and `find_steady_state`.
 - `check_run`, `simulate`, `save_state`, `load_state`, `read_project`, `project_file`.
+- A wing without a `dynamics_type` is a rigid body, as in SymbolicAWEModels.jl. Without an `aero_mode` it flies `continuous`, the better model, and not `direct` or `linearized` as there.
 - `scripts/profile_v3.py`, `reference/julia/profile_v3.jl`, `scripts/plot_profile.py`: where the CPU time of a V3 step goes on each side.
 
 - `vsm/`: the Vortex-Step-Method as a package of its own, one compiled solver with directional derivatives behind the Python package `VSM` and the Julia package `VortexStepMethod`. They take the place of awegroup's Vortex-Step-Method 2.3.0 and of VortexStepMethod.jl 6.3.1 under the same names, calls and defaults; `vsm/README.md` lists the numbers that change.

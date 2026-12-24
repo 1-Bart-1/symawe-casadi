@@ -1,0 +1,5 @@
+system:
+    sim_settings: "v3_settings.yml"
+    structural_geometry: "v3_structure.yml"
+    aero_geometry: "cfd_aero_geometry.yaml"
+    vsm_settings: "vsm_settings.yaml"
