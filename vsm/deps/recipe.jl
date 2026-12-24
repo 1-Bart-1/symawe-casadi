@@ -1,6 +1,6 @@
 # What the BinaryBuilder recipes of both libraries share: `build_tarballs.jl` here and in
 # the package above. Run through `bin/build_libraries`.
-using BinaryBuilder
+using BinaryBuilder, Pkg
 
 "What the compiled solver is made from, in the folder of its package."
 const SOLVER_SOURCES = ["CMakeLists.txt", "cmake", "cpp", "engine", "include", "kernels",
@@ -36,23 +36,28 @@ function build_library(arguments, name, version, sources; target, component, lic
         aarch64-*) arch=armv8-a ;;
         *) echo "no processor is chosen for \$target" >&2; exit 1 ;;
     esac
-    cmake -S . -B host -DCMAKE_TOOLCHAIN_FILE=\${CMAKE_HOST_TOOLCHAIN} $options \\
-        -DCMAKE_BUILD_TYPE=Release -DVSM_ARCH=x86-64
-    cmake --build host --target kernel_sources -j \${nproc}
+    cmake=\${host_bindir}/cmake # the one of the build image is too old
+    \$cmake -S . -B host -DCMAKE_TOOLCHAIN_FILE=\${CMAKE_HOST_TOOLCHAIN} $options \\
+        -DCMAKE_BUILD_TYPE=Release -DVSM_ARCH=x86-64 \\
+        -Dcasadi_DIR=\${host_prefix}/lib/cmake/casadi \\
+        -DEigen3_DIR=\${host_prefix}/share/eigen3/cmake
+    \$cmake --build host --target kernel_sources -j \${nproc}
     mkdir kernel_sources
     find host -path '*/generated/*' -exec cp {} kernel_sources \\;
-    cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=\${CMAKE_TARGET_TOOLCHAIN} $options \\
+    \$cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=\${CMAKE_TARGET_TOOLCHAIN} $options \\
         -DCMAKE_BUILD_TYPE=Release -DVSM_ARCH=\$arch \\
-        -DVSM_KERNEL_SOURCES=\$PWD/kernel_sources
-    cmake --build build --target $target -j \${nproc}
-    cmake --install build --component $component --prefix \${prefix}
+        -DVSM_KERNEL_SOURCES=\$PWD/kernel_sources -DEigen3_DIR=\${prefix}/share/eigen3/cmake
+    \$cmake --build build --target $target -j \${nproc}
+    \$cmake --install build --strip --component $component --prefix \${prefix}
     install_license $licences
     """
     products = [LibraryProduct("lib$name", Symbol("lib$name"))]
-    dependencies = [HostBuildDependency("CasADi_jll"), HostBuildDependency("Eigen_jll"),
-        BuildDependency("Eigen_jll")]
+    eigen = PackageSpec(name="Eigen_jll", version=v"3.4.0+0")
+    dependencies = [HostBuildDependency("CMake_jll"), HostBuildDependency("CasADi_jll"),
+        HostBuildDependency(eigen), BuildDependency(eigen)]
     platforms = [Platform("x86_64", "linux"), Platform("aarch64", "linux")]
     build_tarballs(arguments, name, version, sources, script, platforms, products,
         dependencies; preferred_gcc_version=v"13", lock_microarchitecture=false,
+        allow_unsafe_flags=true,
         julia_compat="1.10")
 end
