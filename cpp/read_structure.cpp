@@ -230,8 +230,10 @@ public:
         system.environment = settings.environment;
         system.run = settings.run;
         for (int row = 0; row < stations.size(); row++)
-            for (int point : find_all(point_index, stations.at(row, "points")))
+            for (int point : find_all(point_index, stations.at(row, "points"))) {
                 station_points.push_back(point);
+                if (rigid(wing_of_station(row))) held_points.insert(point);
+            }
         read_segments();
         read_pulleys();
         read_tethers();
@@ -283,7 +285,9 @@ private:
                                 at("compression_damping_frac").number(),
                             .cd_tether = at("drag_coeff").number(),
                             .depower_lengths = {},
-                            .has_drag = !(on_wing.contains(src) && on_wing.contains(dst))};
+                            .has_drag = !(on_wing.contains(src) && on_wing.contains(dst)),
+                            .has_spring =
+                                !(held_points.contains(src) && held_points.contains(dst))};
             if (law.text() == "linear") {
                 segment.unit_stiffness =
                     material["youngs_modulus"].number() * segment.cross_section();
@@ -388,6 +392,7 @@ private:
                  .fix_sphere = at("fix_sphere").truth()});
             if (Value wing = at("wing"); wing.given())
                 system.bodies.back().wing = find(wing_index, wing);
+            if (at("angular_damping").given()) damped_bodies.insert(system.bodies.size() - 1);
         }
     }
 
@@ -629,7 +634,8 @@ private:
         Wing wing{.name = at("name").text()};
         if (rigid(row)) {
             wing.body = find(body_index, at("body"));
-            system.bodies[wing.body].angular_damping = per_axis(at("angular_damping"));
+            if (!damped_bodies.contains(wing.body))
+                system.bodies[wing.body].angular_damping = per_axis(at("angular_damping"));
             wing.turned_by_stations = at("group_points_moment").truth();
             complete_body(wing, row);
         } else {
@@ -757,6 +763,8 @@ private:
     Index body_index, tube_index;
     std::set<std::string> of_wings; ///< bodies that follow their wing's points
     std::vector<int> station_points;
+    std::set<int> held_points; ///< on the stations of rigid wings
+    std::set<int> damped_bodies; ///< whose rows give their angular damping
     std::map<int, Vector3d> tether_damping; ///< of the points between a tether's segments
     std::vector<TetherStart> tether_starts;
     KiteSystem system;

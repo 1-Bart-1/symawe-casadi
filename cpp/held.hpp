@@ -72,7 +72,8 @@ struct Parameters<Segment> {
         {"unit_damping", &Segment::unit_damping},
         {"compression_frac", &Segment::compression_frac},
         {"compression_damping_frac", &Segment::compression_damping_frac}};
-    static inline const HeldList<Segment> CONSTANTS = {{"has_drag", &Segment::has_drag}};
+    static inline const HeldList<Segment> CONSTANTS = {{"has_drag", &Segment::has_drag},
+                                                       {"has_spring", &Segment::has_spring}};
 };
 
 template <>

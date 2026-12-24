@@ -298,7 +298,7 @@ void remove_wing(KiteSystem &system) {
     system.stations.clear();
     system.flaps.clear();
     for (Point &point : system.points) point.station = -1;
-    for (Segment &segment : system.segments) segment.has_drag = true;
+    for (Segment &segment : system.segments) segment.has_drag = segment.has_spring = true;
 }
 
 } // namespace symawe
