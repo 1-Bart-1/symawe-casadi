@@ -87,6 +87,7 @@ struct FlightState {
     std::optional<VectorXd> given_aero;
     std::optional<VectorXd> last_solved;
     long steps_since_solve;
+    std::optional<VectorXd> holding; ///< of a simulation
 };
 
 /// The model of a system. Copies share what does not change, so that each thread can cheaply
@@ -174,6 +175,10 @@ public:
     /// The time [s] and the steps of the flight since its start.
     double time() const { return flown_time; }
     long steps_flown() const { return flown_steps; }
+    /// The torque [N m] that holds each winch as a simulation last filtered it, kept for the
+    /// flight to go on with; none in a flight that is not a simulation's.
+    const std::optional<VectorXd> &holding() const { return held_torque; }
+    void keep_holding(const VectorXd &torque) { held_torque = torque; }
     /// Keep from here on, in a log that starts empty, the time, the state and the `fields` after
     /// every step: each as it is at the new state with what the step held.
     void keep_log(const std::vector<std::string> &fields);
@@ -318,6 +323,7 @@ private:
     VectorXd state, step_start, flown_circulation;
     double flown_time = 0;
     long flown_steps = 0;
+    std::optional<VectorXd> held_torque;
     std::optional<VectorXd> last_solved; ///< the numbers of the last solve of what a step holds
     long steps_since_solve = 0;
     std::string warnings;

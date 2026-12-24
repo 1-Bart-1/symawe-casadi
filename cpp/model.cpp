@@ -12,6 +12,9 @@
 
 namespace symawe {
 
+/// The parameters that a wing's solved circulation gives, as its sensitivity has them in rows.
+const std::vector<std::string> SOLVED = {"p.induced_vel", "p.chord_weight", "p.induced_gap"};
+
 /// The share of its wake that a wing has in a mean inflow of `speed`, all of it from `min_wind`
 /// on and none up to half of that, and the slope of the share.
 std::pair<double, double> wake_share(double speed, double min_wind) {
@@ -57,7 +60,7 @@ Model::Plan::Plan(const KiteSystem &system, std::optional<VortexSettings> settin
     auto is_laid = [&](int wing) { return system.wings[wing].mesh->law.has_value(); };
     if (std::ranges::any_of(paneled, is_laid)) laid_parameters = {"p.le_offset", "p.te_offset"};
     solved_parameters = laid_parameters;
-    solved_parameters.insert(solved_parameters.end(), {"p.induced_vel", "p.chord_weight"});
+    solved_parameters.insert(solved_parameters.end(), SOLVED.begin(), SOLVED.end());
     for (const std::string &solved : solved_parameters)
         std::fill_n(has_effect.begin() + network.field(solved).offset,
                     network.field(solved).extent(), 0);
@@ -335,15 +338,18 @@ MatrixXd Model::offset_slopes() {
     return slopes;
 }
 
-/// Put the induced velocity and chord weights of the wings' flows in the parameters: of each
-/// wing the share of its wake, the weights for the rest those of its mesh. With them go the
-/// offsets of the sections they are solved on, where these are laid over the struts as they are.
+/// Put the induced velocity, its gap to the aerodynamic centres and the chord weights of the
+/// wings' flows in the parameters: of each wing the share of its wake, the weights for the rest
+/// those of its mesh. With them go the offsets of the sections they are solved on, where these
+/// are laid over the struts as they are.
 void Model::solve_circulation() {
     if (!plan->laid_parameters.empty()) lay_sections();
     double *values = flight.values();
     const Field &induced_vel = network().field("p.induced_vel");
     const Field &chord_weight = network().field("p.chord_weight");
+    const Field &induced_gap = network().field("p.induced_gap");
     MatrixXd induced = MatrixXd::Zero(3, induced_vel.count), weights = chord_weight.read(values);
+    MatrixXd gap = induced;
     for (size_t k = 0; k < vortex_wings.size(); k++) {
         int wing = plan->paneled[k];
         const Indices &panels = network().wings[wing].panels;
@@ -354,13 +360,17 @@ void Model::solve_circulation() {
         if (branch_circulation.size())
             vortex_wings[k].circulation =
                 flow.inflow.rowwise().mean().norm() * branch_circulation(panels);
+        else if (!vortex_wings[k].plan->settings.from_last)
+            vortex_wings[k].circulation.setZero();
         solve(k, flow);
         induced(Eigen::all, panels) = share * vortex_wings[k].induced_velocity();
         weights(Eigen::all, panels) +=
             share * (vortex_wings[k].chord_weights() - given_weights(wing));
+        gap(Eigen::all, panels) = share * vortex_wings[k].induced_gap();
     }
     induced_vel.write(induced, values);
     chord_weight.write(weights, values);
+    induced_gap.write(gap, values);
 }
 
 /// The places from `first` on of the `columns` of a field of `size` numbers each.
@@ -385,14 +395,13 @@ MatrixXd Model::wake_slopes() const {
     return slopes;
 }
 
-/// The derivative of the induced velocities and, below them, the chord weights of all wings to
-/// the section fields, each column by column: of each wing at the share of its wake, nothing of
-/// one to another.
+/// The derivative of what is `SOLVED` of all wings, one below the other, to the section fields,
+/// each column by column: of each wing at the share of its wake, nothing of one to another.
 MatrixXd Model::sensitivity() {
     int n_panels = network().field("p.induced_vel").count;
     int n_sections = network().field("le_b").count;
     MatrixXd by_share = wake_slopes();
-    MatrixXd of_all = MatrixXd::Zero(4 * n_panels, by_share.cols());
+    MatrixXd of_all = MatrixXd::Zero(7 * n_panels, by_share.cols());
     auto join = [](std::initializer_list<Indices> lists) {
         Indices joined;
         for (const Indices &list : lists) joined.insert(joined.end(), list.begin(), list.end());
@@ -402,7 +411,8 @@ MatrixXd Model::sensitivity() {
         int wing = plan->paneled[k];
         if (!wakes[wing].share) continue;
         const WingPart &part = network().wings[wing];
-        Indices rows = join({places(part.panels, 3, 0), places(part.panels, 1, 3 * n_panels)});
+        Indices rows = join({places(part.panels, 3, 0), places(part.panels, 1, 3 * n_panels),
+                             places(part.panels, 3, 4 * n_panels)});
         Indices columns = join({places(part.sections, 3, 0),
                                 places(part.sections, 3, 3 * n_sections),
                                 places(part.panels, 3, 6 * n_sections)});
@@ -411,7 +421,8 @@ MatrixXd Model::sensitivity() {
         of_all(rows, columns) = wakes[wing].share * vortex_wings[k].sensitivity();
         VectorXd of_whole(rows.size());
         of_whole << vortex_wings[k].induced_velocity().reshaped(),
-            (vortex_wings[k].chord_weights() - given_weights(wing)).transpose();
+            (vortex_wings[k].chord_weights() - given_weights(wing)).transpose(),
+            vortex_wings[k].induced_gap().reshaped();
         of_all(rows, Eigen::all) += of_whole * by_share.row(wing);
     }
     return of_all;
@@ -468,7 +479,7 @@ MatrixXd Model::coefficient_slopes() {
     const std::vector<std::string> coefficients = {"solved_coefficients"};
     MatrixXd by_cause = derivative(causes, coefficients);
     if (solves())
-        by_cause += derivative({"p.induced_vel", "p.chord_weight"}, coefficients)
+        by_cause += derivative(SOLVED, coefficients)
                     * (sensitivity() * derivative(causes, plan->section_fields));
     const KiteSystem &system = plan->system;
     int n_bodies = system.bodies.size(), twists = 6 * n_bodies;
@@ -719,6 +730,7 @@ void Model::start(const VectorXd &x, Tolerances tolerances, bool warm) {
     warned.clear();
     flown_time = 0;
     flown_steps = 0;
+    held_torque.reset();
     kept.time.clear();
     kept.numbers.clear();
 }
@@ -728,11 +740,13 @@ void Model::go_on_from(const VectorXd &x) {
     std::vector<std::string> told = std::move(warned);
     double time = flown_time;
     long steps = flown_steps;
+    std::optional<VectorXd> held = std::move(held_torque);
     start(x, flight.tolerances);
     kept = std::move(log);
     warned = std::move(told);
     flown_time = time;
     flown_steps = steps;
+    held_torque = std::move(held);
 }
 
 int FlightLog::first_of(const std::string &name) const {
@@ -780,7 +794,8 @@ FlightState Model::flight_state() const {
     int n_numbers = n_parameters() + plan->stepping->n_constants;
     return {flown_time, flown_steps, flight.tolerances, flight.step_size, when_solved, state,
             Eigen::Map<const VectorXd>(flight.own_numbers(), n_numbers), flown_circulation,
-            branch_circulation, awaited, given_aero, last_solved, steps_since_solve};
+            branch_circulation, awaited, given_aero, last_solved, steps_since_solve,
+            held_torque};
 }
 
 void Model::resume(const FlightState &from) {
@@ -797,6 +812,7 @@ void Model::resume(const FlightState &from) {
     if (from.branch.size()) check_size(from.branch, flown_circulation.size(), "circulations");
     for (const auto *solved : {&from.given_aero, &from.last_solved})
         if (*solved) check_size(**solved, n_solved(), "solved numbers");
+    if (from.holding) check_size(*from.holding, system().winches.size(), "winches");
     if (from.awaited) {
         check_size(from.awaited->state, n_states(), "states");
         check_size(from.awaited->numbers, n_numbers, "parameters and constants");
@@ -810,6 +826,7 @@ void Model::resume(const FlightState &from) {
     awaited = from.awaited;
     given_aero = from.given_aero;
     last_solved = from.last_solved;
+    held_torque = from.holding;
     steps_since_solve = from.steps_since_solve;
     flight.tolerances = from.tolerances;
     flight.step_size = from.step_size;

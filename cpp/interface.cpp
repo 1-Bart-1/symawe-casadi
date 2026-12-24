@@ -95,12 +95,20 @@ void store(const Matrix &matrix, double *to) {
 
 VortexSettings settings_of(const symawe_vortex_settings &given) {
     return {given.relaxation, given.rtol, given.max_iterations, given.core_fraction, given.loop,
-            given.viscosity, bool(given.elliptic_start), bool(given.lifting_line)};
+            given.viscosity, bool(given.elliptic_start), bool(given.lifting_line),
+            bool(given.correct_aoa), given.smallest_circulation, given.patience,
+            given.improvement, given.anderson_depth, given.anderson_mixing,
+            bool(given.anderson_falls_back), given.newton_iterations, given.pseudo_time_step,
+            bool(given.newton_falls_back), bool(given.from_last)};
 }
 
 symawe_vortex_settings given_as(const VortexSettings &settings) {
     return {settings.relaxation, settings.rtol, settings.max_iterations, settings.core_fraction,
-            settings.loop, settings.viscosity, settings.elliptic_start, settings.lifting_line};
+            settings.loop, settings.viscosity, settings.elliptic_start, settings.lifting_line,
+            settings.correct_aoa, settings.smallest_circulation, settings.patience,
+            settings.improvement, settings.anderson_depth, settings.anderson_mixing,
+            settings.anderson_falls_back, settings.newton_iterations, settings.pseudo_time_step,
+            settings.newton_falls_back, settings.from_last};
 }
 
 /// Call `with` the system's list of the components of a `kind`.
@@ -493,7 +501,7 @@ int symawe_reposition(symawe_model *model, const char *transforms, int update_ve
 
 int symawe_simulate(symawe_model *model, const double *x, const double *p, int n_steps, double dt,
                     const double *torque, double torque_damp, int reposition_every,
-                    const char *transforms, double *states) {
+                    const char *transforms, int go_on, double *states) {
     return succeeds([&] {
         Model &of = model->model;
         int n_winches = of.system().winches.size();
@@ -501,7 +509,8 @@ int symawe_simulate(symawe_model *model, const double *x, const double *p, int n
                               .torque = Map<const MatrixXd>(torque, n_winches, n_steps),
                               .torque_damp = torque_damp,
                               .reposition_every = reposition_every,
-                              .transforms = {}};
+                              .transforms = {},
+                              .goes_on = bool(go_on)};
         if (reposition_every) simulation.transforms = read_transforms(transforms, of.system());
         model->n_stored = 0;
         simulate(of, state_of(of, x), parameters_of(of, p), simulation,

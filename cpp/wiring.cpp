@@ -342,6 +342,7 @@ private:
                 net.add_field(name, size, count, {}, Order::COLUMNS);
         net.add_field("p.induced_vel", 3, n_panels, {}, Order::COLUMNS);
         net.add_field("p.chord_weight", 1, n_panels, {}, Order::COLUMNS);
+        net.add_field("p.induced_gap", 3, n_panels, {}, Order::COLUMNS);
     }
 
     /// The numbers that kernels take for constant and that yet may change between steps.
@@ -1131,6 +1132,7 @@ private:
         if (unsteady) add_unsteady(wing, spread);
         if (!mesh.deflections.empty() || flies_by(wing, AeroMode::PRESSURE)) deflect_panels(wing);
         look_up_polars(wing, unsteady ? "effective_alpha" : "alpha");
+        panel.insert({"induced_gap", {"p.induced_gap", panels}});
         panel.insert({"rho", {"panel_rho", panels}});
         panel.insert({"polar_lines", {"polar_lines", panels}});
         if (unsteady) {

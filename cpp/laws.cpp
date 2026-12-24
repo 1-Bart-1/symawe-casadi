@@ -48,8 +48,8 @@ const std::vector<LawKind> KINDS = {
      held_names<Wing>()},
     {"panel",
      {{"le_1", 3}, {"te_1", 3}, {"le_2", 3}, {"te_2", 3}, {"chord_weight", 1}, {"inflow", 3},
-      {"induced_vel", 3}, {"rho", 1}, {"polar_lines", 6}, {"alpha", 1}, {"deficiency", 1},
-      {"inflow_gap", 3}},
+      {"induced_vel", 3}, {"induced_gap", 3}, {"rho", 1}, {"polar_lines", 6}, {"alpha", 1},
+      {"deficiency", 1}, {"inflow_gap", 3}},
      {{"force_scale", 1}},
      {{"force_le", 3}, {"force_te", 3}},
      held_names<Wing>()}};

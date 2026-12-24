@@ -207,6 +207,8 @@ const std::map<std::string, Rows> &table() {
                {"p.chord_weight"}, "it is found with the circulation", &WingPart::panels},
               {"induced_vel", {}, {"p.induced_vel"}, "it is found with the circulation",
                &WingPart::panels},
+              {"induced_gap", {}, {"p.induced_gap"}, "it is found with the circulation",
+               &WingPart::panels},
               {"le_offset", {}, {"p.le_offset"}, "it is found with the circulation",
                &WingPart::sections},
               {"te_offset", {}, {"p.te_offset"}, "it is found with the circulation",

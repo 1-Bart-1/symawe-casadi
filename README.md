@@ -145,6 +145,7 @@ The Julia flight, structure documents and kernel-backend tables come from the sc
 - `scripts/profile_v3.py` and `reference/julia/profile_v3.jl`: the CPU time of a V3 step split by what it is spent on, on both sides. `scripts/plot_profile.py` draws them. `scripts/timing_table.py` prints both sides' times as one table.
 - `scripts/trim_v3_wing.py`: the V3 wing trimmed with the VSM inside the Newton solve, against a trim on frozen aerodynamics.
 - `scripts/count_lines.py`: lines of code here and in the packages with the same features.
+- `docs/features.md`: every feature of SymbolicAWEModels.jl, VortexStepMethod.jl and the Python VSM, what answers it here and the test that shows it, and what is still missing or weaker.
 - `docs/awetrim_shared_core.md`: what a core shared with AWETrim would look like.
 
 ## Licence

@@ -217,6 +217,9 @@ const HANGING_LINE = """
         @test from_file == VortexSettings().options
         @test (from_file.loop, from_file.viscosity, from_file.lifting_line) == (0, 0, 0)
         @test VortexSettings(v3_system(); viscosity=0.035).options.viscosity == 0.035
+        @test (from_file.from_last, from_file.newton_iterations, from_file.patience) ==
+              (1, 200, 0)
+        @test VortexSettings(; from_last=0, relaxation=0).options.from_last == 0
         @test Model(v3_system(); aero_solve=:threaded).aero_solve === :threaded
         @test_throws ArgumentError model.aero_solve = :later
 
@@ -241,6 +244,18 @@ const HANGING_LINE = """
                 v3_system(); vortex=VortexSettings(relaxation=0.01, rtol=1e-6)))
             @test resumed.aero_solve === :lagged && resumed.flight_time == first.flight_time
             @test fly!(resumed, 3, dt) == lagged[:, 6:8]
+
+            p = parameters(model)
+            torque = 0.1 * rand(length(part(model, p, "p.torque")), 6)
+            whole = simulate!(copy(model), x, p, torque, dt; torque_damp=0.5)
+            begun = copy(model)
+            simulate!(begun, x, p, torque[:, 1:4], dt; torque_damp=0.5)
+            file = save_flight(joinpath(directory, "simulation.json"), begun)
+            gone_on = load_flight!(file, copy(model))
+            @test simulate!(gone_on, nothing, p, torque[:, 5:6], dt; torque_damp=0.5,
+                            go_on=true) == whole[:, 5:6]
+            @test simulate!(load_flight!(file, copy(model)), nothing, p, torque[:, 5:6],
+                            dt; torque_damp=0.5) != whole[:, 5:6]
         end
     end
 
