@@ -74,6 +74,7 @@
 
 ### Fixed
 
+- A call gives the same bits in every process. Eigen cut its matrix products into blocks by the cache sizes of the core a process started on, so on a processor with performance and efficiency cores `linearize` and `find_equilibrium`, and the solver package's `anderson` loop on a wing of 300 panels, gave one of two results by chance: the V3's speed found flying crosswind differed by 5e-11 m/s, two kites found together by up to 2e-4 m/s. The blocks now have the same fixed sizes on every machine, which changes results in their last digits where the caches were larger.
 - A segment pulls and damps over its rest length, as SymbolicAWEModels.jl now has it, and no longer over its present length.
 - `scripts/convert_settings.py` writes `temp_ref: 0` for KiteUtils.jl settings that give no temperature, which is what KiteUtils.jl flies in; left out, this library's 15 degC made the air 5.2 % thinner and every air load that much smaller.
 - A panel's chordwise axis is the part of its chord square to its span, as its normal already was and as VortexStepMethod.jl has both. On a swept or billowed panel it leaned along the span, which moved the forces that `aero_mode: pressure` spreads over the chord (the wing's moment was 20 to 38 % from that of SymbolicAWEModels.jl on a kite of two plates, now the wing's force 1 mm along the chord) and turned the angle that Wagner's lag follows (the force 0.2 to 0.8 % off, now equal). The forces of the other modes do not use that axis.

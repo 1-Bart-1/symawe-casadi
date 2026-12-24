@@ -58,7 +58,8 @@ middles(edge) = (edge[:, 1:end-1] + edge[:, 2:end]) / 2
 
 wing_names(model) = [wing.name for wing in model.system.wings]
 
-"""The numbers of the wings that `wing` chooses: all for `nothing`, else that of this name."""
+"""The numbers of the wings that `wing` chooses: all for `nothing`, else that of this
+name."""
 function chosen_wings(model, wing)
     names = wing_names(model)
     isnothing(wing) && return collect(eachindex(names))

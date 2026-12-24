@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: MPL-2.0
-# States that the equilibrium finder of pull request 510 of SymbolicAWEModels.jl finds on this
-# repository's VortexStepMethod, for `tests/test_crosswind.py` and `tests/test_agreement.py`.
-# The project is this folder's with SymbolicAWEModels at the head of that pull request, commit
-# 2b18d38716c55d3b94f033f8311a6b5c83539ac6, in place of the commit pinned here.
+# States that the equilibrium finder of pull request 510 of SymbolicAWEModels.jl finds on
+# this repository's VortexStepMethod, for `tests/test_crosswind.py` and
+# `tests/test_agreement.py`. The project is this folder's with SymbolicAWEModels at the head
+# of that pull request, commit 2b18d38716c55d3b94f033f8311a6b5c83539ac6, in place of the
+# commit pinned here.
 #
 #   julia --project=<that project> reference/julia/agreement/record_predecessor.jl \
 #       <data folder of V3Kite.jl> [out_dir]
@@ -64,7 +65,8 @@ function place_at!(sam, elevation, wind; heading=0.0, azimuth_vel=0.0)
 end
 
 tether_force(sam) =
-    maximum(run_value(sam, :segments, i, :force) for i in eachindex(sam.definition.segments))
+    maximum(run_value(sam, :segments, i, :force)
+            for i in eachindex(sam.definition.segments))
 air_load(sam) = norm(run_value(sam, :wings, 1, :aero_force_b))
 
 "The tether force [N] the finder converges to at every pose and branch, printed as a table."
@@ -81,7 +83,8 @@ function past_stall(sam)
     elevation, wind, branch = PAST_STALL
     found = find_equilibrium!(place_at!(sam, elevation, wind); branch, max_rounds=40)
     found.converged || error("the search past stall did not converge")
-    return Dict("points" => names_of(sam, :points), "pos" => values_of(sam, :points, :pos_w),
+    return Dict("points" => names_of(sam, :points),
+        "pos" => values_of(sam, :points, :pos_w),
         "pulley_len" => values_of(sam, :pulleys, :len), "wind" => wind,
         "aero_force" => air_load(sam), "tether_force" => tether_force(sam))
 end
@@ -118,7 +121,8 @@ function plate_states(sam)
 end
 
 function main(v3kite_data, out_dir=OUT_DIR)
-    write_recording(joinpath(out_dir, "predecessor_direct.json.gz"), plate_states(plate_kite()))
+    write_recording(joinpath(out_dir, "predecessor_direct.json.gz"),
+                    plate_states(plate_kite()))
     v3 = v3_kite(v3kite_data)
     rest_table(v3)
     write_recording(joinpath(out_dir, "v3_past_stall.json.gz"), past_stall(v3))

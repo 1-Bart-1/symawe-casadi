@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: MPL-2.0
-# Flies the V3 kite of `tests/data/v3` on SymbolicAWEModels.jl through the steering ramp that
-# `reference/julia/fly_v3.jl` logged, from the state and on the tape lengths of that log, with
-# the circulation solved by this repository's VortexStepMethod, for `tests/test_agreement.py`.
+# Flies the V3 kite of `tests/data/v3` on SymbolicAWEModels.jl through the steering ramp
+# that `reference/julia/fly_v3.jl` logged, from the state and on the tape lengths of that
+# log, with the circulation solved by this repository's VortexStepMethod, for
+# `tests/test_agreement.py`.
 #
 #   julia --project=reference/julia/agreement reference/julia/agreement/record_v3.jl \
 #       <data folder of V3Kite.jl> [out_file]
@@ -11,21 +12,22 @@ include("../aero_mesh.jl")
 
 const RUN = joinpath(@__DIR__, "..", "..", "..", "tests", "data", "v3")
 const INPUT = joinpath(@__DIR__, "v3")
-const OUT_FILE = joinpath(@__DIR__, "..", "..", "..", "tests", "data", "agreement", "v3.json.gz")
+const OUT_FILE =
+    joinpath(@__DIR__, "..", "..", "..", "tests", "data", "agreement", "v3.json.gz")
 const DT = 0.05             # [s]
 const TOLERANCE = 1e-9      # of the integrator, absolute and relative
 const VSM_TOLERANCE = 1e-11 # of the circulation, relative
 const VSM_MIN_WIND = 0.5    # [m/s] below this apparent wind the circulation is kept
 const FRAME = 20            # steps between the states that are kept whole
 const RAMP = (60, 100)      # steps of the steering ramp, all kept
-const STATE = ((:points, :pos_w, "pos"), (:points, :vel_w, "vel"), (:pulleys, :len, "pulley_len"),
-               (:pulleys, :vel, "pulley_vel"), (:tethers, :len, "tether_len"),
-               (:winches, :vel, "winch_vel"))
+const STATE = ((:points, :pos_w, "pos"), (:points, :vel_w, "vel"),
+               (:pulleys, :len, "pulley_len"), (:pulleys, :vel, "pulley_vel"),
+               (:tethers, :len, "tether_len"), (:winches, :vel, "winch_vel"))
 
 read_json(path) = JSON.parse(read(pipeline(`gzip -dc $path`), String))
 
-"""The V3 kite of the run as `v3/` holds it for SymbolicAWEModels.jl, flying about its winch as
-V3Kite.jl places it, its aerodynamics read from the `v3kite_data` folder of V3Kite.jl."""
+"""The V3 kite of the run as `v3/` holds it for SymbolicAWEModels.jl, flying about its winch
+as V3Kite.jl places it, its aerodynamics read from the `v3kite_data` folder of V3Kite.jl."""
 function v3_kite(v3kite_data, conditions)
     data = mktempdir()
     cp(joinpath(INPUT, "settings.yaml"), joinpath(data, "settings.yaml"))
@@ -54,7 +56,8 @@ function fit_bodies!(sam)
     for wing in eachindex(sam.definition.wings)
         origin = SAM.wing_origin(sam, wing)
         isnothing(origin) || set_run_value!(sam, :bodies, wing_body(sam, wing), :vel_w,
-            sum(weight * run_value(sam, :points, point, :vel_w) for (point, weight) in origin))
+            sum(weight * run_value(sam, :points, point, :vel_w)
+                for (point, weight) in origin))
     end
 end
 
@@ -74,7 +77,8 @@ function put_state!(sam, entry, solver)
 end
 
 """What is kept of `sam` after `step`: the positions, the rest lengths and tensions of the
-segments and the wake, and where the step is one of `FRAME` the whole state and its response."""
+segments and the wake, and where the step is one of `FRAME` the whole state and its
+response."""
 function entry(sam, step)
     now = merge(wake(sam), Dict{String, Any}("step" => step,
         "pos" => values_of(sam, :points, :pos_w),
@@ -83,7 +87,8 @@ function entry(sam, step)
     return step % FRAME == 0 ? merge(now, state(sam), response(sam)) : now
 end
 
-"The segments of `sam` whose rest length is its own to set: of no tether and over no pulley."
+"""The segments of `sam` whose rest length is its own to set: of no tether and over no
+pulley."""
 free_segments(sam) = [i for i in eachindex(sam.definition.segments)
     if sam.topology.segment_tethers[i] == 0 && sam.topology.segment_pulleys[i][1] == 0]
 
@@ -92,7 +97,8 @@ adding the entry after each to `log`."""
 function fly!(log, sam, logged, steps)
     for step in steps
         for i in free_segments(sam)
-            set_run_value!(sam, :segments, i, :rest_length, logged[step+1]["rest_length"][i])
+            set_run_value!(sam, :segments, i, :rest_length,
+                           logged[step+1]["rest_length"][i])
         end
         next_step!(sam; set_values=[0.0], dt=DT, vsm_interval=1, vsm_min_wind=VSM_MIN_WIND)
         push!(log, entry(sam, step))
@@ -100,11 +106,13 @@ function fly!(log, sam, logged, steps)
     return log
 end
 
-"""The recording of the flight `log` of `sam`, which is back at its start: every step of `RAMP`,
-else every `FRAME`th, the lengths of its tapes after every step, and the sections that its
-VortexStepMethod wing has at the start, on which the wake logged there was solved."""
+"""The recording of the flight `log` of `sam`, which is back at its start: every step of
+`RAMP`, else every `FRAME`th, the lengths of its tapes after every step, and the sections
+that its VortexStepMethod wing has at the start, on which the wake logged there was
+solved."""
 function recording(sam, solver, log)
-    kept = [now for now in log if now["step"] % FRAME == 0 || RAMP[1] <= now["step"] <= RAMP[2]]
+    kept = [now for now in log
+            if now["step"] % FRAME == 0 || RAMP[1] <= now["step"] <= RAMP[2]]
     tapes = [i for i in free_segments(sam)
              if any(now -> now["rest_length"][i] != log[1]["rest_length"][i], log)]
     return Dict(

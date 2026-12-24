@@ -2,6 +2,8 @@
 
 The C header `include/symawe_casadi.h` is the reference; the Python and Julia packages call it and add nothing of their own but file reading and arrays. Python's arrays hold one row per point, segment or panel, Julia's one column.
 
+A call gives the same bits whenever it is repeated with the same build of the library: in another process and on another core of the machine, a processor with two kinds of cores included. Matrix products are summed in blocks of fixed sizes, not of the cache sizes of the core a process starts on.
+
 | what | C | Python | Julia |
 |---|---|---|---|
 | read a kite system | `symawe_read_system` | `read_system`, `System` | `read_system`, `System` |

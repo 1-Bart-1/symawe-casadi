@@ -13,15 +13,16 @@ function strut_points(sam, mode)
     return [[string(pick(rib)) for rib in ribs] for pick in (first, last)]
 end
 
-"""The mesh of the first wing: strut points, refined sections, and every panel's polars at the
-angles of attack `alpha` [rad], or at the knots of its own table."""
+"""The mesh of the first wing: strut points, refined sections, and every panel's polars at
+the angles of attack `alpha` [rad], or at the knots of its own table."""
 function aero_mesh(sam, alpha=nothing)
     mode = sam.aero[1]
     panels = mode.vsm_aero.panels
     maps = hasproperty(mode, :section_left_strut) ?
         (mode.section_left_strut, mode.section_left_weight, mode.section_le_offset,
          mode.section_te_offset) : SymbolicAWEModels.build_section_interp(mode.vsm_wing)
-    knots() = VortexStepMethod.polar_arrays!(VortexStepMethod.PolarArrays(), panels[1]).alpha
+    knots() =
+        VortexStepMethod.polar_arrays!(VortexStepMethod.PolarArrays(), panels[1]).alpha
     alpha = isnothing(alpha) ? knots() : alpha
     polar(coefficient) = [[coefficient(panel, a) for a in alpha] for panel in panels]
     strut_le, strut_te = strut_points(sam, mode)

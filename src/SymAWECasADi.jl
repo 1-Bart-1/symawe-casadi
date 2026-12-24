@@ -573,8 +573,8 @@ end
 """
     state(model; parts...)
 
-The state of the system as given but for the `parts` given by name, such as `vel`; one number
-fills its part.
+The state of the system as given but for the `parts` given by name, such as `vel`; one
+number fills its part.
 """
 function state(model::Model; parts...)
     x = zeros(model.n_states)
@@ -758,7 +758,8 @@ function jacobian_prototype(model::Model; solved=false)
         starts = one_based(pattern[].column_start, model.n_states + 1)
         rows = one_based(pattern[].row, last(starts) - 1)
     end
-    return SparseMatrixCSC(model.n_states, model.n_states, starts, rows, zeros(length(rows)))
+    return SparseMatrixCSC(model.n_states, model.n_states, starts, rows,
+                           zeros(length(rows)))
 end
 
 """
@@ -787,8 +788,8 @@ largest load left unbalanced, `residual` [N], [N m]; and what holds one kite the
 
 The pose is held against the `moment` [N m] about the base point, of which steering has to
 supply the `steering_moment` about the tether. The kite's centre of mass has the `velocity`
-[m/s], and the `sideslip` [rad] is from where a flying wing's nose points to its course, else
-`NaN`.
+[m/s], and the `sideslip` [rad] is from where a flying wing's nose points to its course,
+else `NaN`.
 """
 struct Equilibrium
     converged::Cint
@@ -821,15 +822,15 @@ The pose of every kite, its elevation, azimuth and heading, is held about the `b
 by default the one its wing flies about; without `hold_pose` everything is in balance. What
 moves belongs to the kite of the wing nearest to it along segments, bodies and tubes. A kite
 is at rest or, `flying`, moves as one piece at the velocity that keeps it from speeding up,
-starting from that in `x_guess`, while it turns about its tether at `turn_rate` [rad/s], 0 on
-a great circle. The tethers keep their lengths, so a held pose needs the winches' brakes on;
-damping against the ground and the wing's lag take no part.
+starting from that in `x_guess`, while it turns about its tether at `turn_rate` [rad/s], 0
+on a great circle. The tethers keep their lengths, so a held pose needs the winches' brakes
+on; damping against the ground and the wing's lag take no part.
 
 Where the wing's circulation has several solutions, `branch` `"attached"` or `"stalled"`
-starts the search from that of the wing as given at 5 or 20 degrees angle of attack, and again
-where it has found balance; each other solve follows on from the last, without a branch the
-first from what the model holds. It is converged where no load is left of more than `rtol`
-times the kite's weight, the air's load and the external loads.
+starts the search from that of the wing as given at 5 or 20 degrees angle of attack, and
+again where it has found balance; each other solve follows on from the last, without a
+branch the first from what the model holds. It is converged where no load is left of more
+than `rtol` times the kite's weight, the air's load and the external loads.
 """
 function find_equilibrium(model::Model, x_guess, p; base_point=nothing, hold_pose=true,
                           flying=false, turn_rate=0, branch=nothing, rtol=1e-4,
@@ -859,8 +860,8 @@ The parameters `p` with external loads added that turn the kite of the wing numb
 with the `moment` [N m] about the line from the `base_point`, by default the one the wing
 flies about, to its centre of mass in the state `x`, shared by inertia.
 
-The `steering_moment` of an [`Equilibrium`](@ref), applied anew at every step, flies the kite
-along its path.
+The `steering_moment` of an [`Equilibrium`](@ref), applied anew at every step, flies the
+kite along its path.
 """
 function steer(model::Model, x, p, moment; base_point=nothing, wing=1)
     steered = copy(given_parameters(model, p))
@@ -1070,10 +1071,10 @@ end
 """
     start!(model, x=nothing; abstol=model.run.abs_tol, reltol=model.run.rel_tol, warm=false)
 
-Begin a flight at the state `x`, by default the one the model is at; the tolerances bound the
-local error of every state. A `warm` one takes the wing's circulation from where the model
-was last evaluated, as at the state that [`find_equilibrium`](@ref) found; others solve it
-from none.
+Begin a flight at the state `x`, by default the one the model is at; the tolerances bound
+the local error of every state. A `warm` one takes the wing's circulation from where the
+model was last evaluated, as at the state that [`find_equilibrium`](@ref) found; others
+solve it from none.
 """
 function start!(model::Model, x=nothing; abstol=model.run.abs_tol,
                 reltol=model.run.rel_tol, warm=false)
@@ -1209,10 +1210,10 @@ end
 """
     keep_log!(model, fields...)
 
-Keep a [`Log`](@ref) of the flight from here on, empty at first and whenever a flight starts:
-the time, the state and the `fields` after every step, each as it is at the new state with
-what the step held; without `fields`, every property that a model works out. It stays when a
-step fails.
+Keep a [`Log`](@ref) of the flight from here on, empty at first and whenever a flight
+starts: the time, the state and the `fields` after every step, each as it is at the new
+state with what the step held; without `fields`, every property that a model works out. It
+stays when a step fails.
 """
 function keep_log!(model::Model, fields::AbstractString...)
     names = isempty(fields) ? C_NULL : collect(String, fields)

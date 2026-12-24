@@ -186,8 +186,9 @@ entries(fig) = [[entry.label[] for (_, group) in legend.entrygroups[] for entry 
         pair = Model(System(structure, settings; conditions); vortex=slow)
         y, q = state(pair), parameters(pair)
         names = ["wing", "wing_b"]
-        found = evaluate(pair, y, q, "wing_pos", "axes", "le_b", "te_b", "alpha", "strut_le",
-                         "panel_force_le", "panel_force_te", "aero_force_b", "elevation")
+        found = evaluate(pair, y, q, "wing_pos", "axes", "le_b", "te_b", "alpha",
+                         "strut_le", "panel_force_le", "panel_force_te", "aero_force_b",
+                         "elevation")
         sections, of_panels, struts =
             ([wing_columns(pair, wing, part) for wing in 1:2]
              for part in ("sections", "panels", "struts"))
@@ -200,7 +201,8 @@ entries(fig) = [[entry.label[] for (_, group) in legend.entrygroups[] for entry 
         ax = only(blocks(plot_geometry(pair, y, q; frames=true), Axis3))
         mesh = only(drawn(ax, Mesh))[1][]
         corners = [placed(edge, wing) for edge in ("le_b", "te_b") for wing in 1:2]
-        @test Vector.(Makie.GeometryBasics.coordinates(mesh)) ≈ columns(reduce(hcat, corners))
+        @test Vector.(Makie.GeometryBasics.coordinates(mesh)) ≈
+            columns(reduce(hcat, corners))
         @test length(Makie.GeometryBasics.faces(mesh)) == 2 * (6 + 4)
         edges = drawn(ax, Lines)
         @test [places(edge) for edge in edges] ≈ columns.(corners)

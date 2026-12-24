@@ -1,4 +1,5 @@
-# The components of a system, whose numbers are read and changed where the library holds them.
+# The components of a system, whose numbers are read and changed where the library holds
+# them.
 
 const KINDS = (:points, :segments, :pulleys, :tethers, :winches, :bodies, :tubes, :stations,
                :flaps)
@@ -145,7 +146,8 @@ function component_property(system, name)
     name in KINDS && return Components(system, name)
     name === :environment && return Component(system, name, 1)
     name === :wings && return Components(system, :wing)
-    name === :wing && return count_of(system, name) == 0 ? nothing : Component(system, name, 1)
+    name === :wing &&
+        return count_of(system, name) == 0 ? nothing : Component(system, name, 1)
     return getfield(system, name)
 end
 

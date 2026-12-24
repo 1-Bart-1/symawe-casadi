@@ -34,6 +34,9 @@ target_compile_definitions(vsm_core PRIVATE VSM_VERSION="${vortex_step_method_VE
 target_compile_features(vsm_core PUBLIC cxx_std_20 c_std_11)
 target_compile_options(vsm_core PUBLIC -march=${VSM_ARCH} -fopenmp-simd)
 target_link_libraries(vsm_core PUBLIC Eigen3::Eigen m)
+# Eigen sums a product in blocks of these cache sizes [bytes], not of those of the core it is on
+target_compile_definitions(vsm_core PUBLIC EIGEN_NO_CPUID EIGEN_DEFAULT_L1_CACHE_SIZE=32768
+  EIGEN_DEFAULT_L2_CACHE_SIZE=262144 EIGEN_DEFAULT_L3_CACHE_SIZE=2097152)
 add_compiled_kernels(vsm_core kernels/vortices.cpp)
 
 # the library the Python and Julia packages load
