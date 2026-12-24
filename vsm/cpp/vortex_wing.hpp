@@ -25,13 +25,12 @@ inline vsm_circulation_settings default_loop() {
     return loop;
 }
 
-/// How the circulation is solved, by default by relaxed fixed-point iteration.
-///
-/// A relaxed loop that does not converge runs once more from where it began, with half the
-/// relaxation or, where that is less, 0.8 of the largest that is stable in attached flow.
+/// How the circulation is solved, by default by relaxed fixed-point iteration: the loops follow
+/// one another as `LoopSequence` says, and a root counts only where every panel induces less
+/// than the inflow it meets.
 struct VortexSettings {
-    /// Under-relaxation factor of the circulation update [-], or 0 for 0.8 of the largest that
-    /// is stable in attached flow.
+    /// Under-relaxation factor of the relaxed loop's update [-], or 0 for 0.8 of the largest
+    /// that is stable in attached flow.
     double relaxation = 0.03;
     double rtol = 1e-5; ///< unrelaxed change over the largest circulation to stop at [-]
     int max_iterations = 5000; ///< of the relaxed and the accelerated loop
@@ -57,8 +56,17 @@ struct VortexSettings {
     int newton_iterations = 200;
     double pseudo_time_step = default_loop().pseudo_time_step; ///< of Newton's where it stalls
     bool newton_falls_back = true; ///< whether the relaxed loop follows where it fails
+    /// Change of the circulation [m^2/s] that Newton's method may stop at as well, on top of
+    /// `rtol` of the largest.
+    double atol = 1e-5;
     /// Whether a solve starts from the circulation of the last one, where it is handed none.
     bool from_last = true;
+    /// Whether the force on the vortices' legs from the bound vortex to the trailing edge is
+    /// found as well (Gaunaa, Li and Pirrung 2026).
+    bool leg_force = false;
+    /// Dynamic viscosity of the air [Pa s] with which the flow along the span adds to a
+    /// section's friction (Gaunaa et al. 2024), 0 for none: of the forces, not of the solve.
+    double span_friction = 0;
 };
 
 /// An entry of a `solver_settings` block that a wing flown by a model does not take.
@@ -70,8 +78,9 @@ struct RefusedSetting : std::invalid_argument {
 
 /// What the block `solver_settings` of the package's settings files says of a wing's solve: its
 /// entries by key, each value as it is written and `null` for none. Every key of the package's
-/// solver settings acts or is refused; `density`, `mu` and `n_panels`, which say nothing of a
-/// solve, are numbers left to the caller.
+/// solver settings acts or is refused; `density` and `n_panels`, which say nothing of a solve,
+/// are numbers left to the caller, and so is `mu` but for the friction of the flow along the
+/// span.
 VortexSettings solver_settings(const std::map<std::string, std::string> &block);
 
 /// Lift coefficient of every panel, (panels, angles), on angles of attack [rad]; level beyond
@@ -113,8 +122,8 @@ public:
     const CompiledNetwork compiled;
     const Indices geometry; ///< the stages the circulation does not enter
     const Indices response; ///< the stages it does
-    /// of the induced velocity, the chord weights and the circulation's balance to the
-    /// section edges, the inflow, the deflection and the circulation
+    /// of the induced velocity, the chord weights, the legs' force and the circulation's balance
+    /// to the section edges, the inflow, the deflection and the circulation
     const Derivative derivative;
     /// with an artificial viscosity, of the angle of attack, the width and the chord to the same
     std::vector<std::unique_ptr<const Derivative>> of_weights;
@@ -129,9 +138,9 @@ public:
     /// iterations run out. Where the plan has no
     /// table, `sample` gives the lift about the angles of attack at the circulation as it was.
     void solve(const WingFlow &flow, const LiftSampler &sample = {});
-    /// The derivative of the `induced_velocity`, below it the `chord_weights` and below them the
-    /// `induced_gap` last solved to the section edges, the inflow and any deflection, each column
-    /// by column.
+    /// The derivative of the `induced_velocity`, below it the `chord_weights`, below them the
+    /// `induced_gap` and below that the `leg_force` last solved to the section edges, the inflow
+    /// and any deflection, each column by column.
     MatrixXd sensitivity();
 
     /// The velocity [m/s] the wake induces at each panel's control point, (3, panels).
@@ -139,6 +148,10 @@ public:
     /// The velocity [m/s] the wake induces at each panel's aerodynamic centre less that at its
     /// control point, (3, panels); none where the angle of attack is not corrected.
     MatrixXd induced_gap() const { return read("solved.induced_gap"); }
+    /// The force over the air's density [m^4/s^2] on each section's leg from the bound vortex to
+    /// the trailing edge, which acts where the control points lie along it, (3, panels + 1); none
+    /// where it is not asked for.
+    MatrixXd leg_force() const { return read("solved.leg_force"); }
     /// The angle of attack [rad] of each panel in the wake.
     VectorXd angle_of_attack() const { return read("alpha").transpose(); }
     /// Share of each panel's first section in its chord line.
@@ -154,6 +167,7 @@ private:
     MatrixXd lift_at(const VectorXd &deflection, bool rate = false) const;
 
     Numbers values, pool;
+    Numbers tried; ///< the values with a circulation that is looked at
     /// The artificial viscosity where the circulation was last solved, empty where it is past
     /// no stall: its weight per panel and the derivatives of that to the panel's angle of attack,
     /// width and deflection and to the wing's area.
