@@ -1,0 +1,132 @@
+AbstractAirfoilSolver
+AeroModel
+AirfoilSettings alpha_range chord_ref delta_range live_offsets model_size n_crit solver table_format va xtr_lower xtr_upper
+BILLOWING
+BodyAerodynamics AIC AIC_aero_center c_ref cache has_distributed_va kite_body_origin omega panels pitch_rate_dist projected_area reference_point va_vec wings work_vectors
+COSINE
+DeformedSection kulfan x y
+ELLIPTIC
+FAILURE
+FEASIBLE
+INFEASIBLE
+INVISCID
+InitialGammaDistribution
+KulfanBasis n_stations n_weights projection ridge x
+KulfanFitMethod
+KulfanParameters TE_thickness leading_edge_weight lower_weights upper_weights
+LEI_AIRFOIL_BREUKELS
+LINEAR
+LLT
+LOOP
+LeastSquaresFit n_weights
+LivePolarSettings model_size n_crit offsets weights_dir
+LivePolars alpha_at alpha_ref arc base basis confidence deformed inputs knots model n_stations pressure_inputs pressure_scratch residual reynolds sample_cd sample_cl sample_cm sample_confidence settings ue_lower ue_upper weight_delta work
+MVec3
+MeshSettings clearance min_concave_radius n_bins n_sections obj_file rotation wingtip_distance
+Model
+NONLIN
+NeuralFoilModel biases inv_cov_inputs layer_indices mean_inputs n_inputs weights
+NeuralFoilResult CD CL CM alpha analysis_confidence
+NeuralFoilSolver model_size n_crit weights_dir xtr_lower xtr_upper
+ObjWing Re aero_solver alpha_range crease_frac delta_range n_panels n_sections output_dir remake remove_nan spanwise_direction spanwise_distribution verbose
+POLAR_MATRICES
+POLAR_VECTORS
+POLY
+PanelDistribution
+SPLIT_PROVIDED
+Section LE_point TE_point aero_data aero_model section_aero
+SectionAero alpha_range cf cf_interp cp cp_interp delta_range x x_interp y y_interp
+SectionSolution alpha cd cf cl cm confidence cp x y
+ShrinkWrap cell_size clearance curvature_weight min_clearance min_concave_radius n_points
+SolveFailure msg
+Solver aerodynamic_model_type artificial_viscosity_factor atol br cache cache_base cache_lin core_radius_fraction correct_aoa density flow_curvature is_only_f_and_gamma_output is_with_artificial_viscosity is_with_attached_trailed_force is_with_viscous_drag_correction lr max_iterations mu nonlin_gamma_perturbed nonlin_ipiv nonlin_jac nonlin_residual nonlin_residual_perturbed reference_point relaxation_factor rtol sol solver_type tol_reference_error type_initial_gamma_distribution use_gamma_prev viscosity
+SolverSettings aerodynamic_model_type artificial_viscosity_factor calc_only_f_and_gamma core_radius_fraction correct_aoa density flow_curvature is_with_artificial_viscosity is_with_attached_trailed_force is_with_viscous_drag_correction max_iterations mu n_panels relaxation_factor rtol solver_type tol_reference_error type_initial_gamma_distribution use_gamma_prev
+SolverStatus
+SolverType
+UNCHANGED
+VSM
+VSMSettings condition data_prefix solver_settings wings
+VSMSolution _chord_dist _y_airf_dist _z_airf_dist alpha_dist alpha_geometric_dist alpha_uncorrected alpha_unrefined_dist area_all_panels aspect_ratio_projected cd cd_dist cd_distribution cd_unrefined_dist center_of_pressure chord_unrefined_dist cl cl_dist cl_distribution cl_unrefined_dist cm_dist cm_unrefined_dist cs cs_distribution drag drag_dist f_body_3D force force_coeffs gamma_distribution lift lift_dist m_body_3D moment moment_coeff_dist moment_coeff_unrefined_dist moment_coeffs moment_dist moment_unrefined_dist panel_area_dist panel_cp_locations panel_moment_dist projected_area q_ref rey side solver_status unrefined_count_dist va_ref_vec va_vec_dist va_vec_unrefined_dist width_dist width_unrefined_dist wing_span x_airf_unrefined_dist y_airf_unrefined_dist z_airf_unrefined_dist
+Wing R_cad_body T_cad_body area_interp billowing_percentage cache crease_frac delta_dist gamma_tip inertia_tensor le_interp mass n_panels n_unrefined_sections non_deformed_sections panel_props prn radius refined_panel_mapping refined_section_left_idx refined_section_weight refined_sections remove_nan sort_sections spanwise_direction spanwise_distribution te_interp theta_dist unrefined_sections use_prior_polar
+WingSettings airfoil billowing_percentage crease_frac dat_file geometry_file mesh n_panels name obj_file remove_nan spanwise_direction spanwise_panel_distribution use_prior_polar
+XFoilSolver mach max_iter ncrit npan repanel xtrip
+ZEROS
+add_section!
+airfoil_solver
+airfoils_from_yaml
+alpha_range
+analyze_section
+analyze_sweep
+apparent_wind
+calc_forces! moment_frac reference_point
+calculate_projected_area
+calculate_span
+chord_line
+chord_residual
+compare_live_polar ramp_step solver
+contour_shape_matrix
+control_point_deflection
+create_2d_polars alpha_range area cd_polar_path cl_polar_path cm_polar_path crease_frac dat_path delta_range remove_nan solver width wind_vel
+deform_kulfan
+deform_section crease_frac flip_thickness_neg thickness_frac wrap_method
+delta_range
+fit_kulfan_parameters n_weights
+generate_aero_matrices Re alpha_range crease_frac delta_range on_deform remove_nan wrap_method
+generate_airfoil_aero alpha_range crease_frac delta_range remove_nan reynolds_number wrap_method
+generate_airfoils Re aero_solver alpha_range crease_frac delta_range reuse_valid_airfoils table_format verbose wrap_method
+generate_polar_from_coordinates Re alpha_range crease_frac dat_prefix delta_range solver wrap_method
+generate_polar_from_dat Re
+generate_section_aero
+get_lower_upper
+kulfan_to_coordinates n_points
+lei_poly_coeffs
+linearize aero_coeffs backend delta_idxs fd_absstep fd_relstep omega_idxs theta_idxs va_vec_idxs
+live_shape_offset!
+live_surface_friction!
+load_neuralfoil_model weights_dir
+load_polar_data
+neuralfoil_aero model_size n_crit weights_dir xtr_lower xtr_upper
+neuralfoil_section model_size n_crit weights_dir xtr_lower xtr_upper
+obj_to_yaml Re aero_solver alpha_range crease_frac delta_range force geometry_path max_thickness_ratio n_bins n_sections reuse_valid_airfoils rotation spanwise_direction table_format verbose wingtip_distance wrap_method
+panel_kulfan_parameters delta
+perpendicular_sections n_bins rotation wingtip_distance
+plot_airfoil_fit is_show show_title title
+plot_airfoils data_type idxs is_save is_show n_cols overlay save_path show_title symmetric
+plot_combined_analysis angle_of_attack angle_of_attack_for_spanwise_distribution angle_range angle_type cl_over_cd data_type is_save is_show labels literature_path_list save_path show_title side_slip solver_label title use_tex va view_azimuth view_elevation
+plot_distribution data_type is_save is_show save_path show_title title use_tex
+plot_geometry data_type is_save is_show save_path show_title use_tex view_azimuth view_elevation
+plot_polar_data alphas delta_tes is_show use_tex
+plot_section_polars alphas data_type delta is_save is_show panels save_path show_title
+plot_slices_3d crease_frac delta is_show n_bins n_slices obj_path rotation wingtip_distance wrap_method
+polar_drift
+preview_args
+read_dat_coordinates
+read_faces
+read_section_aero
+refine! recompute_mapping sort_sections
+refresh_live_polars! deflection
+refresh_live_pressure!
+reinit! flip init_aero omega remove_nan va_vec
+resolve_aero_geometry table_format verbose
+resolve_airfoil Re alpha_range table_format
+reynolds
+rotation_matrix
+save_plot data_type
+section_pitch_rate
+section_surface
+set_va! pitch_rate_dist reference_point
+show_plot dpi name
+shrink_wrap
+slice_args
+solve! log moment_frac reference_point throw_on_fail
+solve_base! log
+stability_derivatives
+surfplan_to_aero_yaml Re aero_solver alpha_range crease_frac delta_range force table_format verbose wrap_method
+trim_angle alpha_range alpha_tol backend
+turn_trailing_edge! thickness_frac
+write_dat
+write_geometry_yaml
+write_polar
+write_polar_matrix
+write_section_aero table_format table_prefix
+write_yaml
