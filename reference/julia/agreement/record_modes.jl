@@ -45,8 +45,9 @@ function two_plate_kite(aero; rigid=false, billowing=true, curvature=false, more
                             more...)
 end
 
-"""Move the two nodes of the contour at `path` that lie at mid-chord a hundredth of the chord
-forward: midway between the two points of a strut, rounding says which one such a node loads."""
+"""Move the two nodes of the contour at `path` that lie at mid-chord a hundredth of the
+chord forward: midway between the two points of a strut, rounding says which one such a
+node loads."""
 untie_contour(path) = write(path, replace(read(path, String), "\n0.5 " => "\n0.49 "))
 
 "Bring `sam` to a state in motion, at the tolerance of the recording."
