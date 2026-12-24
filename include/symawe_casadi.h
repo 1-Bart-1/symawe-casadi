@@ -144,19 +144,23 @@ typedef struct {
     int elliptic_start;   /* whether a solve from no circulation starts from an elliptic one */
     int lifting_line;     /* whether the panels see the flow at their aerodynamic centres, of the
                              trailed vortices alone (LLT), in place of at their control points */
+    int correct_aoa;      /* whether the forces turn by the angle of attack at the aerodynamic
+                             centres, in the flow of the curved bound vortex as well */
 } symawe_vortex_settings;
 
 SYMAWE_API symawe_vortex_settings symawe_default_vortex_settings(void);
 /* Those of the `solver_settings` of the VortexStepMethod settings that the system's wings got their
  * meshes with: `relaxation_factor`, `rtol`, `max_iterations`, `core_radius_fraction`, `solver_type`
  * LOOP, ANDERSON or NONLIN, `is_with_artificial_viscosity` and `artificial_viscosity_factor`,
- * `type_initial_gamma_distribution` ZEROS or ELLIPTIC and `aerodynamic_model_type` VSM or LLT.
+ * `type_initial_gamma_distribution` ZEROS or ELLIPTIC, `aerodynamic_model_type` VSM or LLT and
+ * `correct_aoa`.
  * The defaults where it got none. */
 SYMAWE_API symawe_vortex_settings symawe_vortex_settings_of(const symawe_system *system);
 
 /* The model of a system, which it does not refer to afterwards. With `vortex`, the wing's
  * circulation is solved wherever the model is evaluated and at the start of every step;
- * without it, NULL, the parameters `p.induced_vel` and `p.chord_weight` give its effect. */
+ * without it, NULL, the parameters `p.induced_vel`, `p.chord_weight` and `p.induced_gap` give its
+ * effect. */
 SYMAWE_API symawe_model *symawe_build_model(const symawe_system *system,
                                             const symawe_vortex_settings *vortex);
 /* Another model of the same system, sharing what does not change. */

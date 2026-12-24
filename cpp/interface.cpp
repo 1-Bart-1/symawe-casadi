@@ -95,12 +95,14 @@ void store(const Matrix &matrix, double *to) {
 
 VortexSettings settings_of(const symawe_vortex_settings &given) {
     return {given.relaxation, given.rtol, given.max_iterations, given.core_fraction, given.loop,
-            given.viscosity, bool(given.elliptic_start), bool(given.lifting_line)};
+            given.viscosity, bool(given.elliptic_start), bool(given.lifting_line),
+            bool(given.correct_aoa)};
 }
 
 symawe_vortex_settings given_as(const VortexSettings &settings) {
     return {settings.relaxation, settings.rtol, settings.max_iterations, settings.core_fraction,
-            settings.loop, settings.viscosity, settings.elliptic_start, settings.lifting_line};
+            settings.loop, settings.viscosity, settings.elliptic_start, settings.lifting_line,
+            settings.correct_aoa};
 }
 
 /// Call `with` the system's list of the components of a `kind`.

@@ -14,7 +14,7 @@ namespace {
 constexpr double AERO_CENTRE = 0.25, CONTROL_POINT = 0.75; ///< shares of the chord
 
 const std::vector<std::string> SOLVED = {"solved.induced_vel", "solved.chord_weight",
-                                         "balance"};
+                                         "solved.induced_gap", "balance"};
 /// What the weights of the artificial viscosity follow.
 const std::vector<std::string> WEIGHED = {"alpha", "width", "chord"};
 
@@ -97,6 +97,52 @@ void sum_rings(Network &net, const std::string &field, int n_points, int n_rings
               {}, {{"induced", {{field, pairs.point, once}}}});
 }
 
+/// Add what the rings induce at the aerodynamic centres, where a panel sees the trailed vortices
+/// and what the bound ones' being curved, swept or cut by oblique ribs adds, less what they
+/// induce at the control points, to `solved.induced_gap`.
+void add_centre_gap(Network &net, int n, double core_fraction) {
+    add_induced(net, "centre", kernel_trailed_velocity, "aero_centre", n, n, {});
+    Pairs pairs(n, n);
+    Indices all = range(pairs.count()), next_point = pairs.point, next_ring = pairs.ring;
+    for (Indices *sections : {&next_point, &next_ring})
+        for (int &section : *sections) section++;
+    net.add_field("arc", 1, n + 1);
+    Combination lengths;
+    for (int section = 1; section <= n; section++)
+        for (int panel = 0; panel < section; panel++) lengths.push_back({panel, section, 1.0});
+    net.combine("arc", "width", lengths);
+    net.add_field("core_fraction", 1, 1, MatrixXd::Constant(1, 1, core_fraction));
+    const char *corners[] = {"unrolled.bound_1", "unrolled.bound_2", "unrolled.te_1",
+                             "unrolled.te_2"};
+    for (const char *corner : corners) net.add_field(corner, 3, pairs.count());
+    net.apply(kernel_unrolled_ring, pairs.count(),
+              {{"point", {"aero_centre", pairs.point}}, {"x", {"x", pairs.point}},
+               {"y", {"y", pairs.point}}, {"arc_own_1", {"arc", pairs.point}},
+               {"arc_own_2", {"arc", next_point}}, {"arc_1", {"arc", pairs.ring}},
+               {"arc_2", {"arc", next_ring}}, {"chord", {"chord", pairs.ring}}},
+              {{"centre_at", AERO_CENTRE}},
+              {{"bound_1", {corners[0]}}, {"bound_2", {corners[1]}}, {"te_1", {corners[2]}},
+               {"te_2", {corners[3]}}});
+    for (const ChordStrip &strip : chord_strips()) {
+        auto add_spread = [&](const Source &bound_1, const Source &bound_2, const Source &te_1,
+                              const Source &te_2, double sign) {
+            net.apply(kernel_spread_ring, pairs.count(),
+                      {{"point", {"aero_centre", pairs.point}}, {"bound_1", bound_1},
+                       {"bound_2", bound_2}, {"te_1", te_1}, {"te_2", te_2},
+                       {"speed", {"wake_speed", pairs.point}},
+                       {"core_fraction", {"core_fraction", Indices(pairs.count(), 0)}}},
+                      {{"centre_at", AERO_CENTRE}, {"chordwise", strip.chordwise}},
+                      {{"velocity", {{"centre.per_ring", all, sign * strip.share}}}});
+        };
+        add_spread({"bound_1", pairs.ring}, {"bound_2", pairs.ring}, {"te", pairs.ring},
+                   {"te", next_ring}, 1);
+        add_spread(corners[0], corners[1], corners[2], corners[3], -1);
+    }
+    sum_rings(net, "centre", n, n);
+    net.copy("solved.induced_gap", range(n), "centre");
+    net.copy("solved.induced_gap", range(n), "induced", -1);
+}
+
 /// The panels' geometry and flow in the wake of their circulation, up to its balance.
 Network wire(int n, const LiftTable &lift, const VortexSettings &settings) {
     Network net;
@@ -120,6 +166,7 @@ Network wire(int n, const LiftTable &lift, const VortexSettings &settings) {
         net.add_field(scalar, 1, n);
     if (!lift.is_sampled()) net.add_field("lift_line", 2, n);
     net.add_field("solved.induced_vel", 3, n);
+    net.add_field("solved.induced_gap", 3, n);
 
     std::map<std::string, Source> edges = {{"le_1", {"le", left}}, {"te_1", {"te", left}},
                                            {"le_2", {"le", right}}, {"te_2", {"te", right}}};
@@ -188,6 +235,10 @@ Network wire(int n, const LiftTable &lift, const VortexSettings &settings) {
     net.copy("solved.induced_vel", range(n), "induced");
     net.copy("solved.chord_weight", range(n), "chord_weight");
     net.eliminate_first = {"induced.per_ring"};
+    if (settings.correct_aoa && !settings.lifting_line) {
+        add_centre_gap(net, n, settings.core_fraction);
+        net.eliminate_first.push_back("centre.per_ring");
+    }
     return net;
 }
 
@@ -351,7 +402,7 @@ MatrixXd VortexWing::sensitivity() {
     plan->derivative.evaluate(plan->compiled, values.data(), pool.data());
     MatrixXd all = plan->derivative.matrix(pool.data());
     int n = plan->n_panels();
-    long n_solved = 4 * n, n_given = all.cols() - n;
+    long n_solved = 7 * n, n_given = all.cols() - n;
     MatrixXd balance = all.middleRows(n_solved, n);
     if (weight.size()) {
         // past stall, what stays in balance is the lift's circulation less

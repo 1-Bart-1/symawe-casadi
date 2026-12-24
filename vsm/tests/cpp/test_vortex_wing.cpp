@@ -45,8 +45,11 @@ WingFlow curved_wing_in(double incidence) {
     return flow;
 }
 
+/// The circulation that the C functions find, and with a `centre_velocity` to fill what it
+/// induces at the aerodynamic centres, the bound vortex curved as it is.
 VectorXd by_the_c_functions(const WingFlow &flow, const Tabulated &polar,
-                            bool lifting_line = false, double viscosity = 0) {
+                            bool lifting_line = false, double viscosity = 0,
+                            MatrixXd *centre_velocity = nullptr) {
     std::vector<MatrixXd> arrays(11, MatrixXd(3, N));
     vsm_panels panels;
     double **places[] = {&panels.x, &panels.y, &panels.z, &panels.chord, &panels.width,
@@ -73,14 +76,26 @@ VectorXd by_the_c_functions(const WingFlow &flow, const Tabulated &polar,
                                     speed.data(), &report);
     if (failed) throw std::runtime_error(vsm_last_error());
     if (!report.converged) throw std::runtime_error("the circulation did not converge");
+    if (centre_velocity) {
+        std::vector<double> curved(3 * N * N);
+        failed = vsm_induction(VSM_WITHOUT_BOUND, N, N, {}, panels.aero_centre, &panels,
+                               flow.inflow.data(), &core, induction.data());
+        failed |= vsm_curved_bound_induction(N, {}, &panels, flow.inflow.data(), 0.25, &core,
+                                             curved.data());
+        *centre_velocity = MatrixXd::Zero(3, N);
+        for (const std::vector<double> *part : {&induction, &curved})
+            failed |= vsm_add_induced(N, N, {}, part->data(), circulation.data(),
+                                      centre_velocity->data());
+        if (failed) throw std::runtime_error(vsm_last_error());
+    }
     return circulation;
 }
 
 VectorXd solved(VortexWing &wing, const WingFlow &flow, const LiftSampler &sample = {}) {
     wing.solve(flow, sample);
     MatrixXd velocity = wing.induced_velocity(), weights = wing.chord_weights();
-    VectorXd all(4 * N);
-    all << velocity.reshaped(), weights.reshaped();
+    VectorXd all(7 * N);
+    all << velocity.reshaped(), weights.reshaped(), wing.induced_gap().reshaped();
     return all;
 }
 
@@ -197,6 +212,21 @@ int main() {
     expect_below("circulation before stall with artificial viscosity",
                  (attached.circulation - by_the_c_functions(flow, stalling)).cwiseAbs().maxCoeff(),
                  1e-10);
+
+    VortexSettings at_the_centres = settings;
+    at_the_centres.correct_aoa = true;
+    VortexWing corrected(std::make_shared<const VortexPlan>(plan->lift, at_the_centres));
+    solved(corrected, flow);
+    MatrixXd at_centres;
+    by_the_c_functions(flow, polar, false, 0, &at_centres);
+    MatrixXd found = corrected.induced_velocity() + corrected.induced_gap();
+    expect_below("velocity induced at the aerodynamic centres",
+                 (found - at_centres).cwiseAbs().maxCoeff(), 1e-9);
+    expect_below("0.05 m/s less the gap from the control points to the aerodynamic centres",
+                 0.05 - corrected.induced_gap().cwiseAbs().maxCoeff(), 0);
+    expect_below("gap of a wing that is not corrected",
+                 wing.induced_gap().cwiseAbs().maxCoeff(), 1e-300);
+    check_derivatives("the flow at the aerodynamic centres", corrected, flow);
 
     VortexSettings from_an_ellipse{.relaxation = 1e-9, .rtol = 1e9, .elliptic_start = true};
     VortexWing started(std::make_shared<const VortexPlan>(plan->lift, from_an_ellipse));

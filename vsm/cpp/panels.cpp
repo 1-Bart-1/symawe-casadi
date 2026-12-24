@@ -4,6 +4,7 @@
 #include <cmath>
 #include <stdexcept>
 
+#include "circulation.hpp"
 #include "errors.hpp"
 #include "instances.hpp"
 #include "vortex_step_method.h"
@@ -302,11 +303,6 @@ int vsm_curved_bound_induction(int n, vsm_directions directions, const vsm_panel
                                const double *inflow, double aero_centre,
                                const double *core_fraction, double *induction) {
     return guarded([&] {
-        // the bound vorticity of a thin airfoil, in strips over the chord
-        constexpr int STRIPS = 24;
-        double shares = 0;
-        for (int strip = 0; strip < STRIPS; strip++)
-            shares += std::pow(std::cos((strip + 0.5) * M_PI / 2 / STRIPS), 2);
         Wakes wakes(n, directions, inflow);
         auto arc = arc_of(n, directions, panels->width);
         auto next = [](Indices sections) {
@@ -331,9 +327,7 @@ int vsm_curved_bound_induction(int n, vsm_directions directions, const vsm_panel
                     {"te_2", {corners[3].data(), 3, n * n, {}}}});
 
         auto velocity = slabs(3, n * n, directions);
-        for (int strip = 0; strip < STRIPS; strip++) {
-            double phi = (strip + 0.5) * M_PI / 2 / STRIPS;
-            double weight = std::pow(std::cos(phi), 2) / shares;
+        for (const ChordStrip &strip : chord_strips()) {
             auto add_spread = [&](const Given &bound_1, const Given &bound_2, const Given &te_1,
                                   const Given &te_2, double sign) {
                 add_kernel({kernel_spread_ring, kernel_spread_ring_tangent}, n * n, directions,
@@ -341,9 +335,8 @@ int vsm_curved_bound_induction(int n, vsm_directions directions, const vsm_panel
                             {"bound_2", bound_2}, {"te_1", te_1}, {"te_2", te_2},
                             {"speed", {wakes.speed.data(), 1, n, own}},
                             {"core_fraction", {core_fraction, 1, 1, Indices(n * n, 0)}}},
-                           {{"centre_at", aero_centre},
-                            {"chordwise", std::pow(std::sin(phi), 2)}},
-                           {{"velocity", {velocity.data(), 3, n * n, {}, {sign * weight}}}});
+                           {{"centre_at", aero_centre}, {"chordwise", strip.chordwise}},
+                           {{"velocity", {velocity.data(), 3, n * n, {}, {sign * strip.share}}}});
             };
             add_spread({panels->bound_1, 3, n, ring}, {panels->bound_2, 3, n, ring},
                        {panels->te_1, 3, n, ring}, {panels->te_2, 3, n, ring}, 1);

@@ -313,11 +313,12 @@ struct VortexOptions
     viscosity::Cdouble
     elliptic_start::Cint
     lifting_line::Cint
+    correct_aoa::Cint
 end
 
 """
     VortexSettings(system=nothing; relaxation, rtol, max_iterations, core_fraction, loop,
-                   viscosity, elliptic_start, lifting_line)
+                   viscosity, elliptic_start, lifting_line, correct_aoa)
 
 How a wing's circulation is solved: the factor of each update, the unrelaxed change to stop
 at over the largest circulation, the iterations allowed and the core radius of a bound
@@ -325,7 +326,9 @@ vortex over its length; the `loop`, 0 for relaxed fixed-point iteration, 1 for t
 accelerated (Anderson) and 2 for Newton's method; the factor `viscosity` of the artificial
 viscosity along the span where a panel is past stall, 0 for none; whether a solve from no
 circulation starts from an elliptic one; and whether the panels see the flow at their
-aerodynamic centres, of the trailed vortices alone (`lifting_line`). What is not given takes
+aerodynamic centres, of the trailed vortices alone (`lifting_line`); and whether the forces
+turn by the angle of attack at the aerodynamic centres, in the flow of the curved bound
+vortex as well (`correct_aoa`). What is not given takes
 the library's default, or with a `system` what the `solver_settings` of its wing's
 VortexStepMethod settings say.
 """
@@ -348,8 +351,8 @@ The model x' = f(x, p) of a [`System`](@ref), which later changes of the system 
 reach.
 
 With [`VortexSettings`](@ref) as `vortex` the wing's circulation is solved wherever the
-model is evaluated and at the start of every step; without, the parameters `p.induced_vel`
-and `p.chord_weight` give its effect.
+model is evaluated and at the start of every step; without, the parameters `p.induced_vel`,
+`p.chord_weight` and `p.induced_gap` give its effect.
 
 The model's quantities are [`fields`](@ref) by name: `x.*` make up the state, `p.*` the
 parameters, `c.*` further constants and `d.*` the state's rate. A model is used by one task

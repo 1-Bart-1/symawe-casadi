@@ -24,8 +24,8 @@ class Model:
     """The model of a `System`, which later changes of the system do not reach.
 
     With `VortexSettings` the wing's circulation is solved wherever the model is evaluated and
-    at the start of every step; without, the parameters `p.induced_vel` and `p.chord_weight`
-    give its effect.
+    at the start of every step; without, the parameters `p.induced_vel`, `p.chord_weight` and
+    `p.induced_gap` give its effect.
 
     The model's quantities are fields by name, listed in `fields`: `x.*` make up the state, `p.*`
     the parameters, `c.*` further constants and `d.*` the state's rate. A model is used by one

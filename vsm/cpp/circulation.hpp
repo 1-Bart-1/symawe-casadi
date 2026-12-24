@@ -88,4 +88,23 @@ Eigen::MatrixXd balance_jacobian(const WingInFlow &wing, const double *circulati
 /// for control points on the bound vortex or, half of it, well behind.
 double relaxation_limit(const WingInFlow &wing, bool at_aero_centre);
 
+/// A strip of the bound vorticity of a thin airfoil: where along the chord it lies, as a share
+/// of it, and its share of the whole.
+struct ChordStrip {
+    double chordwise, share;
+};
+/// The strips that a curved bound vortex is spread over.
+inline std::vector<ChordStrip> chord_strips() {
+    constexpr int STRIPS = 24;
+    std::vector<ChordStrip> strips;
+    double whole = 0;
+    for (int strip = 0; strip < STRIPS; strip++) {
+        double phi = (strip + 0.5) * M_PI / 2 / STRIPS;
+        strips.push_back({std::pow(std::sin(phi), 2), std::pow(std::cos(phi), 2)});
+        whole += strips.back().share;
+    }
+    for (ChordStrip &strip : strips) strip.share /= whole;
+    return strips;
+}
+
 } // namespace vsm

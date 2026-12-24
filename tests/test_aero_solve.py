@@ -18,7 +18,7 @@ TURNED = Rotation.from_euler("xyz", [0.2, -0.1, 0.6])
 EXACT = VortexSettings(relaxation=0.1, rtol=1e-12, max_iterations=20000)
 "A circulation that does not depend on the one it is solved from"
 DT = 0.01
-WAKE = ("p.induced_vel", "p.chord_weight")
+WAKE = ("p.induced_vel", "p.chord_weight", "p.induced_gap")
 
 
 def wing(vortex=EXACT, **options):
@@ -176,23 +176,68 @@ def test_a_kite_solves_its_circulation_as_its_vsm_settings_say(tmp_path):
     solver = dict(aerodynamic_model_type="LLT", solver_type="ANDERSON", max_iterations=77,
                   rtol=1e-7, relaxation_factor=0.2, core_radius_fraction=0.1,
                   is_with_artificial_viscosity=True, artificial_viscosity_factor=0.05,
-                  type_initial_gamma_distribution="ELLIPTIC")
+                  type_initial_gamma_distribution="ELLIPTIC", correct_aoa=True)
     settings = (RUN / "vsm_settings.yaml").read_text()
     (tmp_path / "vsm_settings.yaml").write_text(
         settings + "solver_settings: " + json.dumps(solver) + "\n")
     given = VortexSettings(of=read_project(tmp_path / "system.yaml"))
     assert (given.lifting_line, given.loop, given.max_iterations, given.rtol, given.relaxation,
-            given.core_fraction, given.viscosity, given.elliptic_start) == (
-                1, 1, 77, 1e-7, 0.2, 0.1, 0.05, 1)
+            given.core_fraction, given.viscosity, given.elliptic_start, given.correct_aoa) == (
+                1, 1, 77, 1e-7, 0.2, 0.1, 0.05, 1, 1)
     plain = VortexSettings(of=read_project(RUN / "system.yaml"))
     default = VortexSettings()
     assert all(getattr(plain, name) == getattr(default, name) for name, _ in default._fields_)
     assert VortexSettings(of=read_project(tmp_path / "system.yaml"), viscosity=0).viscosity == 0
-    for block, refusal in (("{solver_type: FAST}", "is FAST, none of LOOP, ANDERSON, NONLIN"),
-                           ("{correct_aoa: true}", "correct_aoa is true, but a kite's forces")):
-        (tmp_path / "vsm_settings.yaml").write_text(settings + "solver_settings: " + block)
-        with pytest.raises(LibraryError, match=refusal):
-            read_project(tmp_path / "system.yaml")
+    (tmp_path / "vsm_settings.yaml").write_text(settings + "solver_settings: {solver_type: FAST}")
+    with pytest.raises(LibraryError, match="is FAST, none of LOOP, ANDERSON, NONLIN"):
+        read_project(tmp_path / "system.yaml")
+
+
+def unit(vectors):
+    return vectors / np.linalg.norm(vectors, axis=1, keepdims=True)
+
+
+def force_directions(out, flow):
+    """The unit vectors of each panel's lift and drag where the `flow` turns them."""
+    le_1, le_2, te_1, te_2 = (out[edge][side] for edge in ("le_b", "te_b")
+                              for side in (slice(None, -1), slice(1, None)))
+    span = (0.75 * le_1 + 0.25 * te_1) - (0.75 * le_2 + 0.25 * te_2)
+    chord = (0.5 * (te_1 + te_2) - 0.5 * (le_1 + le_2)
+             + (out["p.chord_weight"] - 0.5) * ((te_1 - te_2) - (le_1 - le_2)))
+    y, z = unit(span), unit(np.cross(chord, span))
+    forward = np.cross(y, z)
+    along = np.sum(flow * forward, axis=1, keepdims=True)
+    across = np.sum(flow * z, axis=1, keepdims=True)
+    lift = unit(np.cross(unit(along * forward + across * z), y))
+    return lift, unit(np.cross([0, 1, 0], lift))
+
+
+def test_with_correct_aoa_the_forces_turn_by_the_angle_at_the_aerodynamic_centres():
+    settings = dict(relaxation=0.1, rtol=1e-12, max_iterations=20000)
+    plain, corrected = wing(), wing(VortexSettings(correct_aoa=1, **settings))
+    fields = ("le_b", "te_b", "inflow_b", "panel_force_le", "panel_force_te", *WAKE)
+    x, p = plain.state(), plain.parameters()
+    at_control, at_centre = (model.evaluate(x, p, *fields) for model in (plain, corrected))
+    gap = at_centre["p.induced_gap"]
+    assert not at_control["p.induced_gap"].any() and np.abs(gap).min(axis=0).max() > 0.01
+    np.testing.assert_allclose(at_centre["p.induced_vel"], at_control["p.induced_vel"], atol=1e-9)
+
+    flow = at_control["inflow_b"] + at_control["p.induced_vel"]
+    force = at_control["panel_force_le"] + at_control["panel_force_te"]
+    expected = np.zeros_like(force)
+    for panel, (lift, drag) in enumerate(zip(*force_directions(at_control, flow))):
+        parts = np.linalg.lstsq(np.array([lift, drag]).T, force[panel])[0]
+        turned = [directions[panel] for directions in force_directions(at_control, flow + gap)]
+        expected[panel] = parts @ turned
+    found = at_centre["panel_force_le"] + at_centre["panel_force_te"]
+    assert np.abs(expected - force).max() > 1e-3 * np.abs(force).max()
+    np.testing.assert_allclose(found, expected, rtol=1e-9, atol=1e-9 * np.abs(force).max())
+
+    dx = np.zeros_like(x)
+    corrected.part(dx, "x.vel")[:] = np.random.default_rng(1).standard_normal((1, 3))
+    ahead, behind = (corrected.rate(x + sign * dx, p) for sign in (1e-6, -1e-6))
+    slope = (ahead - behind) / 2e-6
+    assert np.abs(corrected.linearize(x, p)[0] @ dx - slope).max() < 1e-5 * np.abs(slope).max()
 
 
 @pytest.mark.parametrize("which", ["lagged", "threaded"])

@@ -29,14 +29,16 @@ class VortexSettings(ctypes.Structure):
     for Newton's method. `viscosity` is the factor of the artificial viscosity along the span
     where a panel is past stall, 0 for none. With `elliptic_start` a solve from no circulation
     starts from an elliptic one, and with `lifting_line` the panels see the flow at their
-    aerodynamic centres, of the trailed vortices alone. What is not given takes the library's
+    aerodynamic centres, of the trailed vortices alone. With `correct_aoa` the forces turn by
+    the angle of attack at the aerodynamic centres, in the flow of the curved bound vortex as
+    well. What is not given takes the library's
     default, or with `of` a system what the `solver_settings` of its wing's VortexStepMethod
     settings say.
     """
 
     _fields_ = [("relaxation", c_double), ("rtol", c_double), ("max_iterations", c_int),
                 ("core_fraction", c_double), ("loop", c_int), ("viscosity", c_double),
-                ("elliptic_start", c_int), ("lifting_line", c_int)]
+                ("elliptic_start", c_int), ("lifting_line", c_int), ("correct_aoa", c_int)]
 
     def __init__(self, of=None, **given):
         defaults = (library.symawe_vortex_settings_of(of.handle) if of

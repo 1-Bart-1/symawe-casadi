@@ -278,14 +278,14 @@ inline SX panel_angle_of_attack(const PanelAxes &panel, const SX &inflow) {
 
 /// Aerodynamic forces [N] on the leading and trailing edge of a wing panel, body frame.
 ///
-/// The lift and drag act on the quarter chord, and the pitching moment `cm` is a couple
-/// between the two edges. `spanwise` is the wing's span direction, `force_scale` scales all
+/// The lift and drag act on the quarter chord, the drag at the angle `direction` [rad] to the
+/// chord, and the pitching moment `cm` is a couple between the two edges. `spanwise` is the wing's span direction, `force_scale` scales all
 /// forces.
 inline std::array<SX, 2> panel_forces(const PanelAxes &panel, const SX &inflow, const SX &rho,
-                                      const SX &alpha, const SX &cl, const SX &cd, const SX &cm,
-                                      const SX &spanwise, const SX &force_scale) {
+                                      const SX &direction, const SX &cl, const SX &cd,
+                                      const SX &cm, const SX &spanwise, const SX &force_scale) {
     SX dynamic_pressure = 0.5 * rho * sumsqr(cross(inflow, panel.y));
-    SX inflow_dir = cos(alpha) * cross(panel.y, panel.z) + sin(alpha) * panel.z;
+    SX inflow_dir = cos(direction) * cross(panel.y, panel.z) + sin(direction) * panel.z;
     SX lift_dir = unit(cross(inflow_dir, panel.y));
     SX drag_dir = unit(cross(spanwise, lift_dir));
     SX load = force_scale * panel.width * dynamic_pressure * panel.chord;

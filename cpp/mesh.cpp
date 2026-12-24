@@ -132,9 +132,7 @@ VortexSettings read_solver(const Value &solver) {
     settings.elliptic_start =
         choice_of(solver["type_initial_gamma_distribution"], {"ZEROS", "ELLIPTIC"});
     settings.lifting_line = choice_of(solver["aerodynamic_model_type"], {"VSM", "LLT"});
-    if (solver["correct_aoa"].truth(false))
-        solver["correct_aoa"].refuse("is true, but a kite's forces turn by the angle of attack "
-                                     "at the control points");
+    settings.correct_aoa = solver["correct_aoa"].truth(false);
     return settings;
 }
 

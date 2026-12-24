@@ -29,6 +29,10 @@ struct VortexSettings {
     /// Whether the panels see the flow at their aerodynamic centres, of the trailed vortices
     /// alone: the lifting line theory, in place of the flow at their control points.
     bool lifting_line = false;
+    /// Whether the wake's velocity at the aerodynamic centres is found as well, with what the
+    /// bound vortex being curved, swept or cut by oblique ribs induces there, for forces that
+    /// turn by the angle of attack there; not on a lifting line, which is solved there.
+    bool correct_aoa = false;
 };
 
 /// Lift coefficient of every panel, (panels, angles), on angles of attack [rad]; level beyond
@@ -85,12 +89,16 @@ public:
     /// Find the circulation in `flow`; throws where the iterations run out. Where the plan has no
     /// table, `sample` gives the lift about the angles of attack at the circulation as it was.
     void solve(const WingFlow &flow, const LiftSampler &sample = {});
-    /// The derivative of the `induced_velocity` and, below it, the `chord_weights` last solved
-    /// to the section edges, the inflow and any deflection, each column by column.
+    /// The derivative of the `induced_velocity`, below it the `chord_weights` and below them the
+    /// `induced_gap` last solved to the section edges, the inflow and any deflection, each column
+    /// by column.
     MatrixXd sensitivity();
 
     /// The velocity [m/s] the wake induces at each panel's control point, (3, panels).
     MatrixXd induced_velocity() const { return read("solved.induced_vel"); }
+    /// The velocity [m/s] the wake induces at each panel's aerodynamic centre less that at its
+    /// control point, (3, panels); none where the angle of attack is not corrected.
+    MatrixXd induced_gap() const { return read("solved.induced_gap"); }
     /// The angle of attack [rad] of each panel in the wake.
     VectorXd angle_of_attack() const { return read("alpha").transpose(); }
     /// Share of each panel's first section in its chord line.

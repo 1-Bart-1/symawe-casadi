@@ -10,6 +10,9 @@
 
 namespace symawe {
 
+/// The parameters that a wing's solved circulation gives, as its sensitivity has them in rows.
+const std::vector<std::string> SOLVED = {"p.induced_vel", "p.chord_weight", "p.induced_gap"};
+
 const Derivative &Model::Derivatives::get(const Network &network,
                                           const std::vector<std::string> &from,
                                           const std::vector<std::string> &to) const {
@@ -43,7 +46,7 @@ Model::Plan::Plan(const KiteSystem &system, std::optional<VortexSettings> settin
     if (is_live && !settings)
         throw std::invalid_argument("live polars need the wing's circulation to be solved");
     if (!settings) return;
-    for (const char *solved : {"p.induced_vel", "p.chord_weight"})
+    for (const std::string &solved : SOLVED)
         std::fill_n(has_effect.begin() + network.field(solved).offset,
                     network.field(solved).extent(), 0);
     if (is_live) live.emplace(system);
@@ -143,7 +146,7 @@ Model::Model(const KiteSystem &system, std::optional<VortexSettings> vortex)
     flown_circulation = circulation();
     if (plan->live) live.emplace(*plan->live);
     std::vector<std::string> found = plan->holding_parameters;
-    if (solves()) found.insert(found.end(), {"p.induced_vel", "p.chord_weight"});
+    if (solves()) found.insert(found.end(), SOLVED.begin(), SOLVED.end());
     for (const Field &field : network().fields)
         if (field.name.starts_with("p.live_") || field.name == "p.aero_jacobian"
             || std::ranges::find(found, field.name) != found.end())
@@ -252,13 +255,15 @@ void Model::solve_from(std::optional<Branch> branch) {
     branch_circulation = circulation();
 }
 
-/// Put the induced velocity, none in a calm, and chord weights of the wings' flows in the
-/// parameters.
+/// Put the induced velocity and its gap to the aerodynamic centres, none in a calm, and the chord
+/// weights of the wings' flows in the parameters.
 void Model::solve_circulation() {
     double *values = flight.values();
     const Field &induced_vel = network().field("p.induced_vel");
     const Field &chord_weight = network().field("p.chord_weight");
+    const Field &induced_gap = network().field("p.induced_gap");
     MatrixXd induced = MatrixXd::Zero(3, induced_vel.count), weights = chord_weight.read(values);
+    MatrixXd gap = induced;
     for (size_t k = 0; k < vortex_wings.size(); k++) {
         int wing = plan->paneled[k];
         if (becalmed[wing]) continue;
@@ -270,18 +275,19 @@ void Model::solve_circulation() {
         solve(vortex_wings[k], flow);
         induced(Eigen::all, panels) = vortex_wings[k].induced_velocity();
         weights(Eigen::all, panels) = vortex_wings[k].chord_weights();
+        gap(Eigen::all, panels) = vortex_wings[k].induced_gap();
     }
     induced_vel.write(induced, values);
     chord_weight.write(weights, values);
+    induced_gap.write(gap, values);
 }
 
-/// The derivative of the induced velocities and, below them, the chord weights of all wings to
-/// the section fields, each column by column: nothing of a wing in a calm, or of one to another.
+/// The derivative of what is `SOLVED` of all wings, one below the other, to the section fields, each column by column: nothing of a wing in a calm, or of one to another.
 MatrixXd Model::sensitivity() {
     int n_panels = network().field("p.induced_vel").count;
     int n_sections = network().field("le_b").count;
     bool deflected = plan->section_fields.size() > 3;
-    MatrixXd of_all = MatrixXd::Zero(4 * n_panels, 6 * n_sections + (deflected ? 4 : 3) * n_panels);
+    MatrixXd of_all = MatrixXd::Zero(7 * n_panels, 6 * n_sections + (deflected ? 4 : 3) * n_panels);
     auto places = [](const Indices &columns, int size, int first) {
         Indices found;
         for (int column : columns)
@@ -297,7 +303,8 @@ MatrixXd Model::sensitivity() {
         int wing = plan->paneled[k];
         if (becalmed[wing]) continue;
         const WingPart &part = network().wings[wing];
-        Indices rows = join({places(part.panels, 3, 0), places(part.panels, 1, 3 * n_panels)});
+        Indices rows = join({places(part.panels, 3, 0), places(part.panels, 1, 3 * n_panels),
+                             places(part.panels, 3, 4 * n_panels)});
         Indices columns = join({places(part.sections, 3, 0),
                                 places(part.sections, 3, 3 * n_sections),
                                 places(part.panels, 3, 6 * n_sections)});
@@ -350,7 +357,7 @@ MatrixXd Model::coefficient_slopes() {
     const std::vector<std::string> coefficients = {"solved_coefficients"};
     MatrixXd by_cause = derivative(causes, coefficients);
     if (solves())
-        by_cause += derivative({"p.induced_vel", "p.chord_weight"}, coefficients)
+        by_cause += derivative(SOLVED, coefficients)
                     * (sensitivity() * derivative(causes, plan->section_fields));
     const KiteSystem &system = plan->system;
     int n_bodies = system.bodies.size(), twists = 6 * n_bodies;
@@ -919,7 +926,7 @@ const JacobianPattern &Model::jacobian_pattern(bool solved) {
                 causes.insert(cause.columns.begin(), cause.columns.end());
             }
         std::vector<std::string> following = plan->holding_parameters;
-        following.insert(following.end(), {"p.induced_vel", "p.chord_weight"});
+        following.insert(following.end(), SOLVED.begin(), SOLVED.end());
         const Derivative &effect =
             plan->derivatives.get(network(), following, network().names_of("d."));
         effects.insert(effect.rows.begin(), effect.rows.end());
