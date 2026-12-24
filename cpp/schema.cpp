@@ -250,8 +250,19 @@ private:
             if (!entry(known, key_of(one)).invalid()) continue;
             Value other(one, value.place() + " " + key_of(one));
             if (argument.is_map()) check(other, argument);
+            else if (std::string home = section_of(argument.parent(), key_of(one)); !home.empty())
+                add(other.place(), "belongs to " + home);
             else tell_of(other, entry(moved, key_of(one)));
         }
+    }
+
+    /// The property beside the one that `rule` is of that has the `key`, if any.
+    static std::string section_of(Node rule, const std::string &key) {
+        if (rule.is_root() || !rule.parent().has_key() || key_of(rule.parent()) != "properties")
+            return "";
+        for (Node section : rule.parent().children())
+            if (!entry(entry(section, "properties"), key).invalid()) return key_of(section);
+        return "";
     }
 
     /// Refuse a value that is not known where it stands, with where it `moved`, if anywhere.
@@ -473,6 +484,14 @@ private:
     std::map<std::string, std::set<std::string>> names; ///< of the rows of each block
 };
 
+/// Where a column belongs that its block does not have.
+std::string home_of(const std::string &header) {
+    std::string homes;
+    for (const Block &block : structure_blocks())
+        if (block.columns.contains(header)) homes += (homes.empty() ? "" : ", ") + block.name;
+    return homes.empty() ? "is not known" : "belongs to " + homes;
+}
+
 } // namespace
 
 const std::vector<Block> &structure_blocks() {
@@ -549,8 +568,8 @@ Document read_structure_document(std::string_view text, bool strict) {
                 bool filled = false;
                 for (int row = 0; row < table.size(); row++) filled |= table.cell(row, k).given();
                 if (filled && !block.columns.contains(table.headers[k]))
-                    checker.add(block.name, "has the column " + table.headers[k]
-                                                + ", which is not known");
+                    checker.add(block.name, "has the column " + table.headers[k] + ", which "
+                                                + home_of(table.headers[k]));
             }
         }
     Consistency(document, checker).check();

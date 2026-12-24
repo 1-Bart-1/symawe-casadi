@@ -8,7 +8,6 @@ from pathlib import Path
 import yaml
 
 SCHEMAS = Path(__file__).parents[1] / "schema"
-VERSION = "0.1.0"
 
 
 class Loader(yaml.CSafeLoader):
@@ -73,7 +72,8 @@ def connectivity(document):
 def with_metadata(document, name="structure"):
     """The `document` with the metadata of its blocks, first."""
     given = document.get("metadata", {"name": name, "description": "", "note": ""})
-    metadata = {**given, "awesIO_version": VERSION, "schema": "structure_schema.yml",
+    version = definition("structure_columns")["awesIO"]["version"]
+    metadata = {**given, "awesIO_version": version, "schema": "structure_schema.yml",
                 "n_points": len(rows(document, "points")),
                 "connectivity_sha": hashlib.sha256(connectivity(document).encode()).hexdigest()}
     return {**document, "metadata": metadata}
