@@ -20,6 +20,7 @@ export evaluate, rate, linearize, find_equilibrium, steer, find_steady_state, Eq
 export rate!, jacobian!, jacobian_prototype, refresh!, holds_anything
 export snapshot_aero!, solve_aero!, use_aero!
 export check_run, simulate!, save_state, load_state
+export FlightFailed, Log, keep_log!, save_log, load_log, save_flight, load_flight!
 
 const library = libsymawe_casadi
 const networks = joinpath(dirname(@__DIR__), "vsm", "data", "neuralfoil")
@@ -302,6 +303,9 @@ They are read and changed where they are through its `system`, as in
 `model.system.segments[1].unit_stiffness = 5e4`, which the next step goes by. Wherever a
 state `x` or parameters `p` are taken, `nothing` stands for the model's own; others that are
 given leave the model's own alone.
+
+`model.flight_time` is the time [s] of its flight since [`start!`](@ref) and `model.log` the
+[`Log`](@ref) it keeps. A flight of several steps that fails throws [`FlightFailed`](@ref).
 """
 mutable struct Model <: Handle
     handle::Ptr{Cvoid}
@@ -331,9 +335,13 @@ function Base.getproperty(model::Model, name::Symbol)
     name === :run && return RunSettings(model)
     name === :aero_solve &&
         return AERO_SOLVES[1 + @ccall library.symawe_aero_solve_of(model::Ptr{Cvoid})::Cint]
+    name === :log && return Log(model)
+    name === :flight_time &&
+        return @ccall library.symawe_flight_time(model::Ptr{Cvoid})::Cdouble
     return getfield(model, name)
 end
-Base.propertynames(::Model) = (:system, :run, :aero_solve, :n_states, :n_parameters)
+Base.propertynames(::Model) =
+    (:system, :run, :aero_solve, :log, :flight_time, :n_states, :n_parameters)
 
 function Base.setproperty!(model::Model, name::Symbol, value)
     name === :aero_solve || return setfield!(model, name, value)
@@ -799,12 +807,31 @@ function simulate!(model::Model, x, p, torque=nothing, dt=1 / model.run.sample_f
     n_steps = size(torque, 2)
     torque = doubles(torque, (n_winches, n_steps), "torques")
     states = zeros(model.n_states, n_steps)
-    checked(@ccall library.symawe_simulate(
+    return flown(model, states, @ccall library.symawe_simulate(
         model::Ptr{Cvoid}, given_state(model, x)::Ptr{Cdouble},
         given_parameters(model, p)::Ptr{Cdouble}, n_steps::Cint, dt::Cdouble,
         torque::Ptr{Cdouble}, torque_damp::Cdouble, reposition_every::Cint,
         transform_text(transforms)::Cstring, states::Ptr{Cdouble})::Cint)
-    return states
+end
+
+"""
+    FlightFailed
+
+A step of a flight failed, for the reason `message` gives. `states` holds the states after
+the steps before it, a column each; the model is where that step began.
+"""
+struct FlightFailed <: Exception
+    message::String
+    states::Matrix{Float64}
+end
+Base.showerror(io::IO, failure::FlightFailed) = print(
+    io, "FlightFailed after ", size(failure.states, 2), " steps: ", failure.message)
+
+"""The `states` that a flight stored, those of one that failed thrown with why it did."""
+function flown(model, states, result)
+    result == -1 || return states
+    stored = @ccall library.symawe_n_stored(model::Ptr{Cvoid})::Cint
+    throw(FlightFailed(last_error(), states[:, 1:stored]))
 end
 
 """
@@ -890,10 +917,132 @@ end
 
 function fly_with!(model, p, n_steps, duration)
     states = zeros(model.n_states, n_steps)
-    checked(@ccall library.symawe_fly(model::Ptr{Cvoid}, n_steps::Cint, duration::Cdouble,
-                                      p::Ptr{Cdouble}, states::Ptr{Cdouble})::Cint)
-    return states
+    return flown(model, states, @ccall library.symawe_fly(
+        model::Ptr{Cvoid}, n_steps::Cint, duration::Cdouble, p::Ptr{Cdouble},
+        states::Ptr{Cdouble})::Cint)
 end
+
+"""
+    save_flight(path, model)
+
+Write where the flight is as a JSON file: a file of [`save_state`](@ref) that also holds the
+constants, the time, the wing's circulation and whatever else going on depends on.
+"""
+function save_flight(path, model::Model)
+    write(path, taken(@ccall library.symawe_write_flight(model::Ptr{Cvoid})::Ptr{UInt8}))
+    return path
+end
+
+"""
+    load_flight!(path, model)
+
+Put the model where a file of [`save_flight`](@ref) says, refused unless it is of the same
+fields and components. It flies on as the model that wrote it would have, to the last bit;
+its log stays as it is.
+"""
+function load_flight!(path, model::Model)
+    text = read(path, String)
+    checked(@ccall library.symawe_read_flight(model::Ptr{Cvoid}, text::Cstring)::Cint)
+    return model
+end
+
+"""
+    Log
+
+The time [s] of a flight and some of its fields after each of its steps: the one a model
+keeps, `model.log`, which grows as it flies, or one of a file. `log.time` is the time after
+each step, `log.fields` the names of its fields, `log[field]` a field after every step,
+(numbers, components, steps), and `log.states` the states, a column each.
+"""
+mutable struct Log <: Handle
+    handle::Ptr{Cvoid}
+    model::Union{Model,Nothing} # whose log it is, which lasts as long as the model
+    Log(model::Model) =
+        new((@ccall library.symawe_log_of(model::Ptr{Cvoid})::Ptr{Cvoid}), model)
+    Log(handle::Ptr{Cvoid}) = finalizer(new(checked(handle), nothing)) do log
+        @ccall library.symawe_free_log(log::Ptr{Cvoid})::Cvoid
+    end
+end
+
+Base.length(log::Log) = Int(@ccall library.symawe_log_n_steps(log::Ptr{Cvoid})::Cint)
+Base.propertynames(::Log) = (:time, :fields, :states)
+
+function Base.getproperty(log::Log, name::Symbol)
+    name === :time && return log_time(log)
+    name === :fields && return log_fields(log)
+    name === :states &&
+        return reduce(vcat, (reshape(log[field], :, length(log)) for field in log.fields
+                             if startswith(field, "x.")))
+    return getfield(log, name)
+end
+
+function log_time(log)
+    time = zeros(length(log))
+    checked(@ccall library.symawe_log_time(log::Ptr{Cvoid}, time::Ptr{Cdouble})::Cint)
+    return time
+end
+
+function log_fields(log)
+    count = @ccall library.symawe_log_n_fields(log::Ptr{Cvoid})::Cint
+    name(k) = @ccall library.symawe_log_field_name(log::Ptr{Cvoid}, k::Cint)::Cstring
+    return [unsafe_string(name(k)) for k in 0:count-1]
+end
+
+function Base.getindex(log::Log, field::AbstractString)
+    size, count = Ref{Cint}(), Ref{Cint}()
+    checked(@ccall library.symawe_log_field_shape(log::Ptr{Cvoid}, field::Cstring,
+                                                  size::Ref{Cint}, count::Ref{Cint})::Cint)
+    numbers = zeros(size[], count[], length(log))
+    checked(@ccall library.symawe_log_read(log::Ptr{Cvoid}, field::Cstring,
+                                           numbers::Ptr{Cdouble})::Cint)
+    return numbers
+end
+
+"""
+    column_names(log, field)
+
+The names of the components that the columns of a `field` of a [`Log`](@ref) belong to,
+none where they have no names.
+"""
+function column_names(log::Log, field)
+    name(k) = @ccall library.symawe_log_column_name(log::Ptr{Cvoid}, field::Cstring,
+                                                    k::Cint)::Cstring
+    names = [name(k) for k in 0:size(log[field], 2)-1]
+    return any(==(C_NULL), names) ? String[] : unsafe_string.(names)
+end
+
+"""
+    keep_log!(model, fields...)
+
+Keep a [`Log`](@ref) of the flight from here on, empty at first and whenever a flight starts:
+the time, the state and the `fields` after every step, each as it is at the new state with
+what the step held; without `fields`, every property that a model works out. It stays when a
+step fails.
+"""
+function keep_log!(model::Model, fields::AbstractString...)
+    names = isempty(fields) ? C_NULL : collect(String, fields)
+    checked(@ccall library.symawe_keep_log(model::Ptr{Cvoid}, names::Ptr{Cstring},
+                                           length(fields)::Cint)::Cint)
+    return model.log
+end
+
+"""
+    save_log(path, log)
+
+Write a [`Log`](@ref) as a JSON file that holds every number as it is.
+"""
+function save_log(path, log::Log)
+    write(path, taken(@ccall library.symawe_write_log(log::Ptr{Cvoid})::Ptr{UInt8}))
+    return path
+end
+
+"""
+    load_log(path)
+
+The [`Log`](@ref) of a file that [`save_log`](@ref) wrote.
+"""
+load_log(path) =
+    Log(@ccall library.symawe_read_log(read(path, String)::Cstring)::Ptr{Cvoid})
 
 """
     set_timed!(model, timed=true)

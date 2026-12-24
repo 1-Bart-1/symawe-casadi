@@ -291,6 +291,20 @@ std::vector<std::string> property_names(const std::string &kind) {
     return names;
 }
 
+std::vector<std::string> worked_out_fields(const KiteNetwork &network) {
+    std::vector<std::string> fields;
+    for (const auto &[kind, rows] : table())
+        for (const Row &row : rows)
+            for (const std::string &name : row.fields) {
+                bool is_given = name.starts_with("x.") || name.starts_with("p.")
+                                || name.starts_with("c.");
+                if (!is_given && std::ranges::count(network.fields, name, &Field::name)
+                    && !std::ranges::count(fields, name))
+                    fields.push_back(name);
+            }
+    return fields;
+}
+
 Property system_property(KiteSystem &system, const KiteNetwork &network, const std::string &kind,
                          int index, const std::string &name) {
     const Row &row = row_of(kind, name);

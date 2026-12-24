@@ -32,6 +32,9 @@ The C header `include/symawe_casadi.h` is the reference; the Python and Julia pa
 | fly under the winches' holding torque, put back at intervals | `symawe_simulate` | `Model.simulate` | `simulate!` |
 | keep a state and parameters on file | `symawe_write_state`, `symawe_read_state` | `Model.save_state`, `load_state` | `save_state`, `load_state` |
 | fly | `symawe_start`, `symawe_fly` | `Model.start`, `step`, `fly` | `start!`, `step!`, `fly!` |
+| the time of a flight, and the steps of one that failed | `symawe_flight_time`, `symawe_steps_flown`, `symawe_n_stored` | `Model.flight_time`, `FlightFailed.states` | `model.flight_time`, `FlightFailed` |
+| keep a log of a flight, on file too | `symawe_keep_log`, `symawe_log_of`, `symawe_log_*`, `symawe_write_log`, `symawe_read_log`, `symawe_free_log` | `Model.keep_log`, `Model.log`, `Log`, `Log.save`, `load_log` | `keep_log!`, `model.log`, `Log`, `save_log`, `load_log` |
+| go on with a flight from a file | `symawe_write_flight`, `symawe_read_flight` | `Model.save_flight`, `load_flight` | `save_flight`, `load_flight!` |
 | its rate and sparse Jacobian for a solver of others | `symawe_rate`, `symawe_refresh`, `symawe_jacobian_pattern`, `symawe_jacobian` | `Model.right_hand_side` | `ODEProblem`, `rate!`, `refresh!`, `jacobian_prototype`, `jacobian!` |
 | what a flight took | `symawe_flight_statistics`, `symawe_set_timed` | `Model.statistics`, `time` | `statistics`, `set_timed!` |
 | what went wrong | `symawe_last_error` | raises `LibraryError` | throws |
@@ -319,5 +322,24 @@ for _ in range(100):
 A pose need not have a state that keeps the kite loaded: beyond some elevation a kite at rest overflies its lift and collapses, and the search ends without having `converged`. A wing in no airflow at all has no derivative of its load, and the search refuses a state where it meets one: give still air a wind of 1e-9 m/s. Near stall one shape in one wind can have several circulations. Each solve of the search follows on from the last, the first from the circulation the model holds. With `branch` the first starts from the circulation of the wing as given, at 5 degrees angle of attack for `attached` and 20 for `stalled`, and so does one more where the search has found balance, from which it goes on to the state it returns, so that this depends little on where the search began. A circulation solved anew from the branch in every state would jump between two solutions near stall, and no search settles on a jump.
 
 `simulate` puts every winch under the torque that holds it plus the one given, for the `sim_time` of `run` where none is. `check_run` refuses numbers that are not finite and masses, inertias, lengths and radii that are not positive, all in one message, and returns what is only suspicious: a negative extra mass or damping, a very small inertia, a drag-carrying line of an odd diameter, no stiffness.
+
+## Keeping a flight
+
+`keep_log` begins a log that the model keeps as it flies, whoever steps it: after every step the time, the state and the fields named, or without names every property that a model works out, the forces, tensions, angles and loads of `model.system`. Each is as it is at the new state with what the step held, the circulation above all, so a log costs one pass over the model's equations per step and no solve. `start` and `simulate` begin a flight at time 0 with an empty log.
+
+```python
+log = model.keep_log("tension", "angle_of_attack")
+model.start(x)
+model.fly(500)
+log.time, log.states, log["tension"]  # (steps,), (steps, states), (steps, segments, 1)
+log.save("flight.json")
+load_log("flight.json")["tension"]
+```
+
+A log file is JSON that holds every number as it is, with the names of the components of each field, written and read by the library, so that neither Python nor Julia needs a package for it and both read the same file. The viewers of KiteUtils.jl read its Arrow `SysLog` only; writing that takes a Julia extension that fills a `SysState` per step from the log's fields, and pyarrow in Python, and is not part of this package.
+
+A step that fails, because no step size meets the tolerances or a solve of the circulation does not converge, leaves the flight where that step began, and the log with the steps before it. `fly` and `simulate` raise `FlightFailed`, which says why and holds the states flown until then.
+
+`save_flight` writes where a flight is: the file of `save_state`, which `load_state` reads too, with the constants, the time, the size of the next step, the tolerances, the wing's circulation, and the solve that a lagged step awaits. A model of the same system that loads it, in another process or on another day, flies on to the last bit as the one that wrote it would have. `simulate` is one flight from its start: the holding torque it filters is its own, and it is not gone on with.
 
 A project file names a system's files relative to itself: `sim_settings` and `structural_geometry`, and `aero_geometry` and `vsm_settings` for its aerodynamic mesh, all of which `read_project` reads. `project_file` finds these and any others.

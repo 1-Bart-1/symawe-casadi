@@ -487,6 +487,100 @@ void Model::start(const VectorXd &x, Tolerances tolerances, bool warm) {
     given_aero.reset();
     if (warm && vortex_wing) flown_circulation = vortex_wing->circulation;
     flight.start(tolerances);
+    flown_time = 0;
+    flown_steps = 0;
+    kept.time.clear();
+    kept.numbers.clear();
+}
+
+void Model::go_on_from(const VectorXd &x) {
+    FlightLog log = std::move(kept);
+    double time = flown_time;
+    long steps = flown_steps;
+    start(x, flight.tolerances);
+    kept = std::move(log);
+    flown_time = time;
+    flown_steps = steps;
+}
+
+int FlightLog::first_of(const std::string &name) const {
+    int first = 0;
+    for (const Kept &kept : fields) {
+        if (kept.name == name) return first;
+        first += kept.size * kept.count;
+    }
+    throw std::invalid_argument("the log has no field " + name);
+}
+
+const FlightLog::Kept &FlightLog::field(const std::string &name) const {
+    first_of(name);
+    return *std::ranges::find(fields, name, &Kept::name);
+}
+
+void Model::keep_log(const std::vector<std::string> &fields) {
+    std::vector<std::string> all = network().names_of("x.");
+    for (const std::string &name : fields)
+        if (std::ranges::find(all, name) == all.end()) all.push_back(name);
+    FlightLog log;
+    for (const std::string &name : all) {
+        const Field &field = network().field(name);
+        auto names = network().names.find(name);
+        log.fields.push_back({name, field.size, field.count,
+                              names == network().names.end() ? std::vector<std::string>()
+                                                             : names->second});
+    }
+    kept_stages = stages_leading_to(network(), all);
+    kept = std::move(log);
+}
+
+/// Add the time and the log's fields, as they are at the state with what the last step held.
+void Model::record() {
+    run(kept_stages, state.data());
+    read_at.clear();
+    kept.time.push_back(flown_time);
+    for (const FlightLog::Kept &field : kept.fields) {
+        MatrixXd columns = read(field.name);
+        kept.numbers.insert(kept.numbers.end(), columns.data(), columns.data() + columns.size());
+    }
+}
+
+FlightState Model::flight_state() const {
+    int n_numbers = n_parameters() + plan->stepping->n_constants;
+    return {flown_time, flown_steps, flight.tolerances, flight.step_size, when_solved, state,
+            Eigen::Map<const VectorXd>(flight.own_numbers(), n_numbers), flown_circulation,
+            branch_circulation, awaited, given_aero};
+}
+
+void Model::resume(const FlightState &from) {
+    check_state(from.state);
+    auto check_size = [](const VectorXd &numbers, long size, const char *what) {
+        if (numbers.size() != size)
+            throw std::invalid_argument(std::string("the flight is of another model: its ")
+                                        + what + " are " + std::to_string(numbers.size())
+                                        + ", not " + std::to_string(size));
+    };
+    long n_numbers = n_parameters() + plan->stepping->n_constants;
+    check_size(from.numbers, n_numbers, "parameters and constants");
+    check_size(from.circulation, flown_circulation.size(), "circulations");
+    if (from.branch.size()) check_size(from.branch, flown_circulation.size(), "circulations");
+    if (from.given_aero) check_size(*from.given_aero, n_solved(), "solved numbers");
+    if (from.awaited) {
+        check_size(from.awaited->state, n_states(), "states");
+        check_size(from.awaited->numbers, n_numbers, "parameters and constants");
+    }
+    set_aero_solve(from.aero_solve);
+    solver.reset();
+    state = from.state;
+    std::ranges::copy(from.numbers, flight.own_numbers());
+    flown_circulation = from.circulation;
+    branch_circulation = from.branch;
+    awaited = from.awaited;
+    given_aero = from.given_aero;
+    flight.tolerances = from.tolerances;
+    flight.step_size = from.step_size;
+    flown_time = from.time;
+    flown_steps = from.steps;
+    read_at.clear();
 }
 
 const VectorXd &Model::step(const VectorXd &p, double duration) {
@@ -507,7 +601,16 @@ const VectorXd &Model::step_with(const double *p, double duration) {
         set(state, p);
         if (vortex_wing) flown_circulation = vortex_wing->circulation;
     }
-    flight.advance(state.data(), duration);
+    step_start = state;
+    try {
+        flight.advance(state.data(), duration);
+    } catch (...) {
+        state = step_start;
+        throw;
+    }
+    flown_time += duration;
+    flown_steps++;
+    if (!kept.fields.empty()) record();
     flight.add_time(Part::FLIGHT, since);
     return state;
 }

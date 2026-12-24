@@ -8,7 +8,9 @@ from pathlib import Path
 import numpy as np
 import scipy.sparse as sp
 
-from .library import Equilibrium, EquilibriumSettings, SparseMatrix, library, taken
+from .library import (Equilibrium, EquilibriumSettings, FlightFailed, LibraryError, SparseMatrix,
+                      library, taken)
+from .log import Log
 from .system import System, transform_text
 
 
@@ -33,6 +35,8 @@ class Model:
     above all: "now", at its start; "lagged", at the start of the step before it; or "threaded",
     the same on another core while that step is flown, with the same flight to the last bit. It
     is an attribute that can be set between steps.
+
+    A flight of several steps that fails raises `FlightFailed` with the states flown until then.
     """
 
     AERO_SOLVES = ("now", "lagged", "threaded")
@@ -215,7 +219,7 @@ class Model:
         torque that holds it, of which the share `torque_damp` is that of the step before, and
         its number of the step's row of `torque` [N m]. After every `reposition_every` steps,
         unless that is 0, the kite is put back where the `transforms` say, as by
-        `reposition`.
+        `reposition`. It is a flight begun at `x`, with a log of its own where one is kept.
 
         By default `dt` is that of the `sample_freq` of `run` and `torque` nothing for its
         `sim_time`."""
@@ -227,9 +231,18 @@ class Model:
         if torque.ndim != 2 or torque.shape[1] != n_winches:
             raise ValueError(f"each step takes {n_winches} torques")
         states = np.zeros((len(torque), self.n_states))
-        library.symawe_simulate(self.handle, self.checked_state(x), self.checked_parameters(p),
-                                len(torque), dt, torque, torque_damp, reposition_every,
-                                transform_text(transforms), states)
+        return self.flown(states, library.symawe_simulate, self.checked_state(x),
+                          self.checked_parameters(p), len(torque), dt, torque, torque_damp,
+                          reposition_every, transform_text(transforms), states)
+
+    def flown(self, states, fly, *arguments):
+        """The `states` that the library's `fly` stores, those of a flight that fails raised
+        with why it did."""
+        try:
+            fly(self.handle, *arguments)
+        except LibraryError as failure:
+            flown = states[:library.symawe_n_stored(self.handle)]
+            raise FlightFailed(str(failure), flown) from None
         return states
 
     def check_run(self, x, p):
@@ -279,8 +292,37 @@ class Model:
             if parameters.ndim != 2 or parameters.shape[1] != self.n_parameters:
                 raise ValueError(f"each step takes {self.n_parameters} parameters")
         states = np.zeros((n_steps, self.n_states))
-        library.symawe_fly(self.handle, n_steps, duration, parameters, states)
-        return states
+        return self.flown(states, library.symawe_fly, n_steps, duration, parameters, states)
+
+    @property
+    def flight_time(self):
+        """The time [s] of the flight since its start."""
+        return library.symawe_flight_time(self.handle)
+
+    def keep_log(self, *fields):
+        """Keep a `Log` of the flight from here on, empty at first and whenever a flight starts:
+        the time, the state and the `fields` after every step, each as it is at the new state
+        with what the step held; without `fields`, every property that a model works out. It
+        stays when a step fails."""
+        names = (c_char_p * len(fields))(*(field.encode() for field in fields))
+        library.symawe_keep_log(self.handle, names if fields else None, len(fields))
+        return self.log
+
+    @property
+    def log(self):
+        """The `Log` that the model keeps, without steps unless `keep_log` began one."""
+        return Log(library.symawe_log_of(self.handle), self)
+
+    def save_flight(self, path):
+        """Write where the flight is as a JSON file: a file of `save_state` that also holds the
+        constants, the time, the wing's circulation and whatever else going on depends on."""
+        Path(path).write_text(taken(library.symawe_write_flight(self.handle)))
+
+    def load_flight(self, path):
+        """Put the model where a file of `save_flight` says, refused unless it is of the same
+        fields and components. It flies on as the model that wrote it would have, to the last
+        bit; its log stays as it is."""
+        library.symawe_read_flight(self.handle, Path(path).read_bytes())
 
     @property
     def aero_solve(self):

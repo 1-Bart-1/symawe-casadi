@@ -131,13 +131,12 @@ std::string check_run(Model &model, const VectorXd &x, const VectorXd &p) {
     return inspection.warnings;
 }
 
-MatrixXd simulate(Model &model, const VectorXd &x_start, VectorXd p, const Simulation &simulation) {
+void simulate(Model &model, const VectorXd &x_start, VectorXd p, const Simulation &simulation,
+              const std::function<void(const VectorXd &)> &keep) {
     const Field &torque = model.network().field("p.torque");
     if (simulation.torque.rows() != torque.count)
         throw std::invalid_argument("a simulation needs a torque for every winch");
     if (!(simulation.dt > 0)) throw std::invalid_argument("a simulation needs a positive step");
-    int n_steps = simulation.torque.cols();
-    MatrixXd states(model.n_states(), n_steps);
     VectorXd x = x_start;
     auto holding = [&]() -> VectorXd {
         model.evaluate(x, p);
@@ -145,64 +144,184 @@ MatrixXd simulate(Model &model, const VectorXd &x_start, VectorXd p, const Simul
     };
     model.start(x);
     VectorXd held = holding();
-    for (int step = 0; step < n_steps; step++) {
+    for (int step = 0; step < simulation.torque.cols(); step++) {
         if (simulation.reposition_every && step && step % simulation.reposition_every == 0) {
             x = model.reposition(x, simulation.transforms, false);
-            model.start(x);
+            model.go_on_from(x);
         }
         held = simulation.torque_damp * held + (1 - simulation.torque_damp) * holding();
         for (int k = 0; k < torque.count; k++)
             p[torque.at(0, k) - model.n_states()] = held[k] + simulation.torque(k, step);
         x = model.step(p, simulation.dt);
-        states.col(step) = x;
+        keep(x);
     }
-    return states;
 }
+
+namespace {
+
+std::string list_of(const double *numbers, long count) {
+    std::string list = "[";
+    for (long k = 0; k < count; k++) list += (k ? ", " : "") + text_of(numbers[k]);
+    return list + "]";
+}
+std::string list_of(const VectorXd &numbers) { return list_of(numbers.data(), numbers.size()); }
+
+std::string list_of(const std::vector<std::string> &names) {
+    std::string list = "[";
+    for (const std::string &name : names) list += (list.size() > 1 ? ", " : "") + quoted(name);
+    return list + "]";
+}
+
+/// The fields `prefix`* of a model as entries of a JSON map, their numbers from `first` of the
+/// network's on in `vector`.
+std::string fields_text(const Model &model, const char *prefix, const VectorXd &vector,
+                        int first) {
+    std::string text;
+    for (const Field *field : model.network().fields_of(prefix)) {
+        std::string columns;
+        for (int k = 0; k < field->count; k++) {
+            columns += k ? ", [" : "[";
+            for (int row = 0; row < field->size; row++)
+                columns += (row ? ", " : "") + text_of(vector[field->at(row, k) - first]);
+            columns += "]";
+        }
+        text += (text.empty() ? "" : ",\n ") + quoted(field->name) + ": {\"names\": "
+                + list_of(names_in(model, field->name)) + ", \"numbers\": [" + columns + "]}";
+    }
+    return text;
+}
+
+/// Those fields read back from a `document` into `vector`, refused unless they are of the same
+/// components.
+void read_fields(const Model &model, const Document &document, const char *prefix,
+                 VectorXd &vector, int first) {
+    for (const Field *field : model.network().fields_of(prefix)) {
+        Value given = document[field->name];
+        if (given["names"].texts() != names_in(model, field->name))
+            given.refuse("is of other components than the model's");
+        std::vector<Value> columns = given["numbers"].items();
+        if (int(columns.size()) != field->count) given.refuse("has another number of columns");
+        for (int k = 0; k < field->count; k++) {
+            std::vector<double> numbers = columns[k].numbers();
+            if (int(numbers.size()) != field->size) columns[k].refuse("has another length");
+            for (int row = 0; row < field->size; row++)
+                vector[field->at(row, k) - first] = numbers[row];
+        }
+    }
+}
+
+VectorXd vector_of(const Value &list) {
+    std::vector<double> numbers = list.numbers();
+    return Eigen::Map<const VectorXd>(numbers.data(), numbers.size());
+}
+
+const char *const AERO_SOLVES[] = {"now", "lagged", "threaded"};
+
+} // namespace
 
 std::string write_state(const Model &model, const VectorXd &x, const VectorXd &p) {
     model.check(x, p);
-    std::string text;
-    for (const char *prefix : {"x.", "p."})
-        for (const Field *field : model.network().fields_of(prefix)) {
-            bool of_state = prefix[0] == 'x';
-            const VectorXd &vector = of_state ? x : p;
-            int first = of_state ? 0 : model.n_states();
-            std::string names, columns;
-            for (const std::string &name : names_in(model, field->name))
-                names += (names.empty() ? "" : ", ") + quoted(name);
-            for (int k = 0; k < field->count; k++) {
-                columns += k ? ", [" : "[";
-                for (int row = 0; row < field->size; row++)
-                    columns += (row ? ", " : "") + text_of(vector[field->at(row, k) - first]);
-                columns += "]";
-            }
-            text += (text.empty() ? "{" : ",\n ") + quoted(field->name) + ": {\"names\": ["
-                    + names + "], \"numbers\": [" + columns + "]}";
-        }
-    return text + "}\n";
+    return "{" + fields_text(model, "x.", x, 0) + ",\n "
+           + fields_text(model, "p.", p, model.n_states()) + "}\n";
 }
 
 std::pair<VectorXd, VectorXd> read_state(const Model &model, std::string_view text) {
     Document document(text, "the state");
     VectorXd x(model.n_states()), p(model.n_parameters());
-    for (const char *prefix : {"x.", "p."})
-        for (const Field *field : model.network().fields_of(prefix)) {
-            bool of_state = prefix[0] == 'x';
-            VectorXd &vector = of_state ? x : p;
-            int first = of_state ? 0 : model.n_states();
-            Value given = document[field->name];
-            if (given["names"].texts() != names_in(model, field->name))
-                given.refuse("is of other components than the model's");
-            std::vector<Value> columns = given["numbers"].items();
-            if (int(columns.size()) != field->count) given.refuse("has another number of columns");
-            for (int k = 0; k < field->count; k++) {
-                std::vector<double> numbers = columns[k].numbers();
-                if (int(numbers.size()) != field->size) columns[k].refuse("has another length");
-                for (int row = 0; row < field->size; row++)
-                    vector[field->at(row, k) - first] = numbers[row];
-            }
-        }
+    read_fields(model, document, "x.", x, 0);
+    read_fields(model, document, "p.", p, model.n_states());
     return {x, p};
+}
+
+std::string write_flight(const Model &model) {
+    FlightState at = model.flight_state();
+    int n_states = model.n_states();
+    std::string text = "{" + fields_text(model, "x.", at.state, 0);
+    for (const char *prefix : {"p.", "c."})
+        if (std::string fields = fields_text(model, prefix, at.numbers, n_states); !fields.empty())
+            text += ",\n " + fields;
+    text += ",\n \"flight\": {\"time\": " + text_of(at.time) + ", \"steps\": "
+            + std::to_string(at.steps) + ", \"abs_tol\": " + text_of(at.tolerances.absolute)
+            + ", \"rel_tol\": " + text_of(at.tolerances.relative) + ", \"step_size\": "
+            + text_of(at.step_size) + ", \"aero_solve\": "
+            + quoted(AERO_SOLVES[int(at.aero_solve)]) + ",\n  \"circulation\": "
+            + list_of(at.circulation) + ",\n  \"branch\": " + list_of(at.branch);
+    if (at.given_aero) text += ",\n  \"given_aero\": " + list_of(*at.given_aero);
+    if (at.awaited)
+        text += ",\n  \"awaited\": {\"state\": " + list_of(at.awaited->state) + ", \"numbers\": "
+                + list_of(at.awaited->numbers) + ", \"circulation\": "
+                + list_of(at.awaited->circulation) + ", \"branch\": "
+                + list_of(at.awaited->branch) + "}";
+    return text + "}}\n";
+}
+
+void read_flight(Model &model, std::string_view text) {
+    Document document(text, "the flight");
+    int n_states = model.n_states();
+    FlightState at = model.flight_state();
+    read_fields(model, document, "x.", at.state, 0);
+    for (const char *prefix : {"p.", "c."})
+        read_fields(model, document, prefix, at.numbers, n_states);
+    Value flight = document["flight"];
+    at.time = flight["time"].number();
+    at.steps = flight["steps"].number();
+    at.tolerances = {flight["abs_tol"].number(), flight["rel_tol"].number()};
+    at.step_size = flight["step_size"].number();
+    std::string when = flight["aero_solve"].text();
+    auto solve = std::ranges::find(AERO_SOLVES, when);
+    if (solve == std::end(AERO_SOLVES)) flight["aero_solve"].refuse("is no time of a solve");
+    at.aero_solve = AeroSolve(solve - AERO_SOLVES);
+    at.circulation = vector_of(flight["circulation"]);
+    at.branch = vector_of(flight["branch"]);
+    at.given_aero.reset();
+    at.awaited.reset();
+    if (Value given = flight["given_aero"]; given.given()) at.given_aero = vector_of(given);
+    if (Value awaited = flight["awaited"]; awaited.given())
+        at.awaited = {vector_of(awaited["state"]), vector_of(awaited["numbers"]),
+                      vector_of(awaited["circulation"]), vector_of(awaited["branch"])};
+    model.resume(at);
+}
+
+std::string write_log(const FlightLog &log) {
+    std::string text = "{\"time\": " + list_of(log.time.data(), log.time.size())
+                       + ",\n \"fields\": [";
+    long width = log.n_steps() ? log.numbers.size() / log.n_steps() : 0;
+    int first = 0;
+    for (const FlightLog::Kept &field : log.fields) {
+        int extent = field.size * field.count;
+        text += (first ? ",\n  {" : "\n  {") + std::string("\"name\": ") + quoted(field.name)
+                + ", \"size\": " + std::to_string(field.size) + ", \"count\": "
+                + std::to_string(field.count) + ", \"names\": " + list_of(field.names)
+                + ", \"numbers\": [";
+        for (int step = 0; step < log.n_steps(); step++)
+            text += (step ? ",\n   " : "\n   ")
+                    + list_of(log.numbers.data() + step * width + first, extent);
+        text += "]}";
+        first += extent;
+    }
+    return text + "]}\n";
+}
+
+FlightLog read_log(std::string_view text) {
+    Document document(text, "the log");
+    FlightLog log;
+    log.time = document["time"].numbers();
+    std::vector<std::vector<Value>> steps;
+    for (const Value &field : document["fields"].items()) {
+        log.fields.push_back({field["name"].text(), field["size"].integer(),
+                              field["count"].integer(), field["names"].texts()});
+        steps.push_back(field["numbers"].items());
+        if (steps.back().size() != log.time.size())
+            field["numbers"].refuse("is not of as many steps as the time");
+    }
+    for (size_t step = 0; step < log.time.size(); step++)
+        for (size_t k = 0; k < log.fields.size(); k++) {
+            std::vector<double> numbers = steps[k][step].numbers();
+            if (int(numbers.size()) != log.fields[k].size * log.fields[k].count)
+                steps[k][step].refuse("is not of the field's size");
+            log.numbers.insert(log.numbers.end(), numbers.begin(), numbers.end());
+        }
+    return log;
 }
 
 std::string project_file(std::string_view text, const std::string &entry) {

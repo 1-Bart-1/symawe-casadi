@@ -1,7 +1,8 @@
-/// Running a model: whether it can, with its winches held and its kite put back, and its state
-/// on file.
+/// Running a model: whether it can, with its winches held and its kite put back, and its state,
+/// flight and log on file.
 #pragma once
 
+#include <functional>
 #include <string>
 #include <string_view>
 
@@ -21,14 +22,24 @@ struct Simulation {
     std::vector<Transform> transforms; ///< where to
 };
 
-/// The states after each step of a flight from `x`, a column each, every winch under the torque
-/// that holds it and the simulation's own.
-MatrixXd simulate(Model &model, const VectorXd &x, VectorXd p, const Simulation &simulation);
+/// Fly from `x`, every winch under the torque that holds it and the simulation's own, and `keep`
+/// the state after each step as it is flown.
+void simulate(Model &model, const VectorXd &x, VectorXd p, const Simulation &simulation,
+              const std::function<void(const VectorXd &)> &keep);
 
 /// A state and parameters as a JSON document that names whose each number is, and the numbers
 /// of one read back, refused unless it is of the same fields and components.
 std::string write_state(const Model &model, const VectorXd &x, const VectorXd &p);
 std::pair<VectorXd, VectorXd> read_state(const Model &model, std::string_view text);
+
+/// Where the model's flight is as a JSON document, a state's with the constants and what going on
+/// depends on; and a model put there, to fly on as the one that wrote it would have.
+std::string write_flight(const Model &model);
+void read_flight(Model &model, std::string_view text);
+
+/// A log as a JSON document, every number as it is, and read back.
+std::string write_log(const FlightLog &log);
+FlightLog read_log(std::string_view text);
 
 /// The file that a project document names under `system` `entry`.
 std::string project_file(std::string_view text, const std::string &entry);

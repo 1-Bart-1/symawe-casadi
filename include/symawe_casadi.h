@@ -265,18 +265,62 @@ SYMAWE_API int symawe_start(symawe_model *model, const double *x, double abstol,
                             int warm);
 /* Fly on for `n_steps` steps of `duration` [s], step k with column k of `parameters` held over
  * it, or with the model's own where that is NULL, and store the state after each in the columns
- * of `states`. */
+ * of `states`. Where a step fails, the states of those before it are stored, the flight is where
+ * that step began, and `symawe_n_stored` says how many there were. */
 SYMAWE_API int symawe_fly(symawe_model *model, int n_steps, double duration,
                           const double *parameters, double *states);
 
-/* Fly for `n_steps` steps of `dt` [s] from the state `x` and store the state after each in the
- * columns of `states`. Every winch gets the torque that holds it, of which the share
+/* Fly for `n_steps` steps of `dt` [s] from the state `x`, as a flight begun there, and store the
+ * state after each in the columns of `states`, as `symawe_fly` does. Every winch gets the torque that holds it, of which the share
  * `torque_damp` is that of the step before, and its row of `torque` [N m], (winches, steps).
  * After every `reposition_every` steps, unless that is 0, the kite is put back where the
  * document `transforms` says, as by `symawe_reposition`. */
 SYMAWE_API int symawe_simulate(symawe_model *model, const double *x, const double *p,
                                int n_steps, double dt, const double *torque, double torque_damp,
                                int reposition_every, const char *transforms, double *states);
+
+/* How many states the last call of `symawe_fly` or `symawe_simulate` stored. */
+SYMAWE_API int symawe_n_stored(const symawe_model *model);
+
+/* The steps and the time [s] of the model's flight since `symawe_start`. */
+SYMAWE_API long symawe_steps_flown(const symawe_model *model);
+SYMAWE_API double symawe_flight_time(const symawe_model *model);
+
+/* Where the model's flight is, as a JSON document: its state, parameters and constants as
+ * `symawe_write_state` gives them, which reads it too, and under `flight` the time, the size of
+ * the next step, the tolerances, the wing's circulation and whatever else going on depends on.
+ * A model of the same system that reads it flies on as the one that wrote it would have, to the
+ * last bit. Its log stays as it is. */
+SYMAWE_API char *symawe_write_flight(const symawe_model *model);
+SYMAWE_API int symawe_read_flight(symawe_model *model, const char *text);
+
+/* The time [s] of a flight and some of its fields after each of its steps. */
+typedef struct symawe_log symawe_log;
+
+/* Keep a log of the model's flight from here on, empty at first and whenever a flight starts: the
+ * time, the state `x.*` and the `n_fields` `fields` after every step, each as it is at the new
+ * state with what the step held; where `fields` is NULL, every property that a model works out.
+ * It stays when a step fails. */
+SYMAWE_API int symawe_keep_log(symawe_model *model, const char *const *fields, int n_fields);
+/* The model's log, as it grows; not to be freed. */
+SYMAWE_API symawe_log *symawe_log_of(symawe_model *model);
+SYMAWE_API int symawe_log_n_steps(const symawe_log *log);
+SYMAWE_API int symawe_log_n_fields(const symawe_log *log);
+SYMAWE_API const char *symawe_log_field_name(const symawe_log *log, int index);
+/* The `count` columns of `size` numbers that a step has of the field `name`, and the name of the
+ * component of a column, NULL where it has none. */
+SYMAWE_API int symawe_log_field_shape(const symawe_log *log, const char *name, int *size,
+                                      int *count);
+SYMAWE_API const char *symawe_log_column_name(const symawe_log *log, const char *name,
+                                              int column);
+/* The time after each step, and the field `name` after each, step by step. */
+SYMAWE_API int symawe_log_time(const symawe_log *log, double *time);
+SYMAWE_API int symawe_log_read(const symawe_log *log, const char *name, double *numbers);
+/* A log as a JSON document that holds every number as it is, to be freed by `symawe_free_text`;
+ * and the log of such a document, to be freed by `symawe_free_log`. */
+SYMAWE_API char *symawe_write_log(const symawe_log *log);
+SYMAWE_API symawe_log *symawe_read_log(const char *text);
+SYMAWE_API void symawe_free_log(symawe_log *log);
 
 /* Refuse a state and parameters that would break a run, all that is wrong with them in one
  * message: numbers that are not finite, and masses, inertias, lengths and radii that are not

@@ -29,6 +29,9 @@
 - Segments that follow a table of force over strain.
 - `find_equilibrium` with the kite's pose held, at rest or flying crosswind on a great circle or in a turn, its speed, course, sideslip and steering moment found with the shape; `steer`, which applies that moment; `start(warm=True)`; and `find_steady_state`.
 - `check_run`, `simulate`, `save_state`, `load_state`, `read_project`, `project_file`.
+- `keep_log`: a model keeps the time, the state and any fields after every step of its flight, in a `Log` that `save` and `load_log` keep as a JSON file both packages read. `Model.flight_time` is the time of the flight.
+- `save_flight`, `load_flight`: a flight goes on from a file as it would have without it, to the last bit, the wing's circulation and a lagged solve included.
+- A step that fails leaves the flight where it began; `fly` and `simulate` raise `FlightFailed` with the states flown until then, and the log keeps them.
 - Numbers in place: `model.system.segments[1].unit_stiffness = 5e4` changes the number that the next step reads, for every state, parameter and constant of every component, and reads what the model works out; on a system it is the number the next model is built from. `step(dt)` and `fly(n, dt)` go by the model's own numbers.
 - `ODEProblem(model, tspan)`, a package extension for the solvers of OrdinaryDiffEq, and `Model.right_hand_side` for those of scipy: the rate and its Jacobian on a fixed sparse pattern, the circulation held between refreshes or solved at every call.
 - `aero_solve`: a model solves what a step holds of the aerodynamics at the start of the step before it (`lagged`) and on a thread of its own while that step is flown (`threaded`), with the same flight to the last bit either way; `snapshot_aero`, `solve_aero` and `use_aero` do the same by a worker of the caller.

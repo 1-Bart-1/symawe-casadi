@@ -11,6 +11,15 @@ class LibraryError(RuntimeError):
     """What the library reports of a call that failed."""
 
 
+class FlightFailed(LibraryError):
+    """A step of a flight failed, for the reason the library gives. `states` holds the states
+    after the steps before it, a row each; the model is where that step began."""
+
+    def __init__(self, message, states):
+        super().__init__(message)
+        self.states = states
+
+
 class VortexSettings(ctypes.Structure):
     """How a wing's circulation is solved, by relaxed fixed-point iteration.
 
@@ -171,6 +180,23 @@ def load():
         "run": (POINTER(RunSettings), handle),
         "start": (c_int, handle, doubles, c_double, c_double, c_int),
         "fly": (c_int, handle, c_int, c_double, doubles, doubles),
+        "n_stored": (c_int, handle),
+        "steps_flown": (c_long, handle),
+        "flight_time": (c_double, handle),
+        "write_flight": (c_void_p, handle),
+        "read_flight": (c_int, handle, c_char_p),
+        "keep_log": (c_int, handle, POINTER(c_char_p), c_int),
+        "log_of": (handle, handle),
+        "log_n_steps": (c_int, handle),
+        "log_n_fields": (c_int, handle),
+        "log_field_name": (c_char_p, handle, c_int),
+        "log_field_shape": (c_int, handle, c_char_p, *[POINTER(c_int)] * 2),
+        "log_column_name": (c_char_p, handle, c_char_p, c_int),
+        "log_time": (c_int, handle, doubles),
+        "log_read": (c_int, handle, c_char_p, doubles),
+        "write_log": (c_void_p, handle),
+        "read_log": (handle, c_char_p),
+        "free_log": (None, handle),
         "set_aero_solve": (c_int, handle, c_int),
         "aero_solve_of": (c_int, handle),
         "n_solved": (c_int, handle),
@@ -183,7 +209,7 @@ def load():
     for name, (result, *arguments) in signatures.items():
         function = getattr(loaded, f"symawe_{name}")
         function.restype, function.argtypes = result, arguments
-        if name not in ("last_error", "default_vortex_settings") and result is not None \
+        if name not in ("last_error", "default_vortex_settings", "flight_time") and result is not None \
                 and result is not Statistics:
             function.errcheck = checked
     return loaded

@@ -164,6 +164,17 @@ const HANGING_LINE = """
             return state
         end
         @test reduce(hcat, states) == lagged
+
+        mktempdir() do directory
+            first = copy(model)
+            first.aero_solve = :lagged
+            fly!(start!(first, x), 5, dt)
+            file = save_flight(joinpath(directory, "flight.json"), first)
+            resumed = load_flight!(file, Model(
+                v3_system(); vortex=VortexSettings(relaxation=0.01, rtol=1e-6)))
+            @test resumed.aero_solve === :lagged && resumed.flight_time == first.flight_time
+            @test fly!(resumed, 3, dt) == lagged[:, 6:8]
+        end
     end
 
     @testset "the solvers of SciML fly the V3 as the library does" begin
@@ -300,6 +311,23 @@ const HANGING_LINE = """
         mktempdir() do directory
             file = save_state(joinpath(directory, "state.json"), model, x, parameters(model))
             @test load_state(file, model) == (x, parameters(model))
+            log = keep_log!(model, "tension")
+            p = parameters(model)
+            flown = fly!(start!(model, x), 3, 0.05)
+            @test log.states == flown && log.time ≈ 0.05 * (1:3)
+            @test model.flight_time == log.time[end] && column_names(log, "tension") == ["line"]
+            @test vec(log["tension"]) ==
+                  [only(evaluate(model, flown[:, k], p, "tension")["tension"]) for k in 1:3]
+            kept = load_log(save_log(joinpath(directory, "log.json"), log))
+            @test (kept.fields, kept.time, kept["tension"]) ==
+                  (log.fields, log.time, log["tension"])
+            failure = try
+                fly!(start!(model, x), [p p NaN * p], 0.05)
+            catch thrown
+                thrown
+            end
+            @test failure isa FlightFailed && failure.states == flown[:, 1:2]
+            @test model.log.states == flown[:, 1:2] && present_state(model) == flown[:, 2]
             write(joinpath(directory, "line.yaml"), HANGING_LINE)
             write(joinpath(directory, "settings.yaml"), settings)
             project = joinpath(directory, "system.yaml")

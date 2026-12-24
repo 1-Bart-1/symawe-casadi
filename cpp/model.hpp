@@ -51,6 +51,41 @@ struct Unshared : std::shared_ptr<Value> {
 /// that of the wing as given in a uniform wind at a normal angle of attack, or at one past stall.
 enum class Branch { ATTACHED, STALLED };
 
+/// The time [s] of a flight and some of its fields after each of its steps.
+struct FlightLog {
+    struct Kept {
+        std::string name;
+        int size, count;
+        std::vector<std::string> names; ///< of the components of its columns, where they have any
+    };
+    std::vector<Kept> fields;
+    std::vector<double> time;
+    std::vector<double> numbers; ///< step by step, field by field, column by column
+
+    int n_steps() const { return time.size(); }
+    /// How many numbers a step has before those of the field `name`; throws where there is none.
+    int first_of(const std::string &name) const;
+    const Kept &field(const std::string &name) const;
+};
+
+/// What a solve of what a step holds starts from: a state, the parameters and constants, the
+/// circulation before and that of a branch, if any.
+struct AeroSnapshot {
+    VectorXd state, numbers, circulation, branch;
+};
+
+/// Where a flight is: all that going on with it depends on.
+struct FlightState {
+    double time;
+    long steps;
+    Tolerances tolerances;
+    double step_size;
+    AeroSolve aero_solve;
+    VectorXd state, numbers, circulation, branch; ///< the numbers are the model's own
+    std::optional<AeroSnapshot> awaited;
+    std::optional<VectorXd> given_aero;
+};
+
 /// The model of a system. Copies share what does not change, so that each thread can cheaply
 /// have its own.
 ///
@@ -120,15 +155,28 @@ public:
 
     /// How the model is flown, as the system's settings have it until it is changed.
     RunSettings run_settings;
-    /// Begin a flight at the state `x`, with the tolerances of `run_settings` or others. A `warm`
-    /// one takes the wing's circulation from where the model was last evaluated, others solve it
-    /// from none.
+    /// Begin a flight at the state `x` and the time 0, with the tolerances of `run_settings` or
+    /// others, and empty the log. A `warm` one takes the wing's circulation from where the model
+    /// was last evaluated, others solve it from none.
     void start(const VectorXd &x) { start(x, {run_settings.abs_tol, run_settings.rel_tol}); }
     void start(const VectorXd &x, Tolerances tolerances, bool warm = false);
+    /// Go on with the flight from the state `x`, as from a start.
+    void go_on_from(const VectorXd &x);
     /// Fly on for `duration` [s] with the parameters `p` held, by default the model's own, and
     /// return the state.
     const VectorXd &step(const VectorXd &p, double duration);
     const VectorXd &step(double duration) { return step_with(nullptr, duration); }
+
+    /// The time [s] and the steps of the flight since its start.
+    double time() const { return flown_time; }
+    long steps_flown() const { return flown_steps; }
+    /// Keep from here on, in a log that starts empty, the time, the state and the `fields` after
+    /// every step: each as it is at the new state with what the step held.
+    void keep_log(const std::vector<std::string> &fields);
+    const FlightLog &log() const { return kept; }
+    /// Where the flight is, and going on from there as the flight that was there would.
+    FlightState flight_state() const;
+    void resume(const FlightState &from);
 
     /// The rate of the state at `x` with the model's own parameters, for a solver of others.
     /// Where it is `solved`, what the model holds over a step, the circulation above all, is
@@ -196,11 +244,7 @@ private:
         Derivatives derivatives;
     };
 
-    /// What a solve of what a step holds starts from: a state, the parameters and constants, the
-    /// circulation before and that of a branch, if any.
-    struct Snapshot {
-        VectorXd state, numbers, circulation, branch;
-    };
+    using Snapshot = AeroSnapshot;
     class Solver;
 
     Snapshot snapshot();
@@ -220,6 +264,7 @@ private:
     void solve(const WingFlow &flow);
     void solve_live(const WingFlow &flow);
     void hold(const double *x);
+    void record();
     MatrixXd coefficient_slopes();
     SparseMatrix derivative(const std::vector<std::string> &from,
                             const std::vector<std::string> &to);
@@ -232,7 +277,11 @@ private:
     std::optional<VortexWing> vortex_wing;
     std::optional<LiveSections> live;
     bool becalmed = false; ///< a wing that holds forces, in too little wind to have any
-    VectorXd state, flown_circulation;
+    VectorXd state, step_start, flown_circulation;
+    double flown_time = 0;
+    long flown_steps = 0;
+    FlightLog kept;
+    Indices kept_stages; ///< those the log's fields depend on
     AeroSolve when_solved = AeroSolve::NOW;
     std::optional<Snapshot> awaited; ///< what the solve that the next step goes by starts from
     std::optional<VectorXd> given_aero; ///< what the next step goes by, where it was handed in

@@ -76,6 +76,8 @@ public:
     double now() const;
     void add_time(Part part, double since) { seconds[int(part)] += now() - since; }
 
+    Tolerances tolerances;
+    double step_size = 0; ///< [s] that the next step tries
     bool timed = false;
     std::array<double, int(Part::COUNT)> seconds{};
     Evaluations evaluations;
@@ -87,8 +89,6 @@ private:
     void solve(double *b);
     double try_step(double h, const double *x);
 
-    Tolerances tolerances;
-    double step_size = 0;
     bool given = false;
     std::array<Numbers, 2> network_values; ///< with the flight's own parameters, and with others
     Numbers pool, jacobian_blocks, factors, at_start, next, stages;

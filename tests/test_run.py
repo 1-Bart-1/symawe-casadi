@@ -4,9 +4,13 @@ import json
 
 import numpy as np
 import pytest
+from scipy.spatial.transform import Rotation
 
-from conftest import SETTINGS, at_rest, hanging_line
-from symawe_casadi import LibraryError, Model, project_file, read_project
+from conftest import SETTINGS, at_rest, hanging_line, ribbed_mesh, ribbed_wing
+from symawe_casadi import (FlightFailed, LibraryError, Model, VortexSettings, load_log,
+                           project_file, read_project)
+
+TURNED = Rotation.from_euler("xyz", [0.2, -0.1, 0.6])
 
 HOLDING = dict(tethers=["line"], winch_point="0", drum_radius=0.1, gear_ratio=1.0,
                inertia_total=0.05)
@@ -97,3 +101,87 @@ def test_a_project_names_the_files_of_its_system(tmp_path):
     assert np.array_equal(Model(read_project(project)).state(), Model(system).state())
     with pytest.raises(LibraryError, match="system.yaml: .*vsm_settings is missing"):
         project_file(project, "vsm_settings")
+
+
+def test_a_log_keeps_the_time_the_state_and_the_fields_named_after_every_step(tmp_path):
+    model = Model(reeled_line())
+    p = model.parameters(torque=0.3)
+    log = model.keep_log("tension", "p.torque")
+    model.start(at_rest(model, p))
+    states = model.fly([p] * 6, 0.05)
+    assert len(log) == 6 and log.fields[-2:] == ["tension", "p.torque"]
+    assert log.time == pytest.approx(0.05 * np.arange(1, 7), abs=1e-15)
+    assert model.flight_time == log.time[-1]
+    assert np.array_equal(log.states, states)
+    assert log.names("tension") == model.names("tension")
+    assert np.all(log["p.torque"] == 0.3)
+    for step in range(6):
+        assert np.array_equal(log["tension"][step],
+                              model.evaluate(states[step], p, "tension")["tension"])
+    log.save(tmp_path / "log.json")
+    read = load_log(tmp_path / "log.json")
+    assert read.fields == log.fields and np.array_equal(read.time, log.time)
+    assert all(np.array_equal(read[field], log[field]) and read.names(field) == log.names(field)
+               for field in log.fields)
+    model.start()
+    assert len(model.log) == 0
+
+
+def test_a_log_of_no_fields_named_keeps_what_the_model_works_out():
+    model = Model(reeled_line())
+    log = model.keep_log()
+    states = model.fly(2, 0.05)
+    for field in ("tension", "force", "winch_force"):
+        assert np.array_equal(log[field][1],
+                              model.evaluate(states[1], model.parameters(), field)[field])
+
+
+@pytest.mark.parametrize("aero_solve", Model.AERO_SOLVES)
+def test_a_flight_resumed_from_a_file_equals_the_uninterrupted_one_to_the_last_bit(
+        tmp_path, aero_solve):
+    def kite():
+        model = Model(ribbed_wing(TURNED, ribbed_mesh()), VortexSettings(), aero_solve=aero_solve)
+        model.keep_log("p.induced_vel")
+        return model
+
+    whole, first = kite(), kite()
+    states = whole.fly(8, 0.01)
+    first.fly(5, 0.01)
+    first.save_flight(tmp_path / "flight.json")
+    resumed = kite()
+    resumed.load_flight(tmp_path / "flight.json")
+    assert resumed.aero_solve == aero_solve and resumed.flight_time == first.flight_time
+    assert np.array_equal(resumed.fly(3, 0.01), states[5:])
+    assert np.array_equal(resumed.log["p.induced_vel"], whole.log["p.induced_vel"][5:])
+    assert np.array_equal(resumed.log.time, whole.log.time[5:])
+    x, p = resumed.load_state(tmp_path / "flight.json")
+    assert np.array_equal(x, states[4])
+    cold = kite()
+    cold.start(x)
+    assert not np.array_equal(cold.step(p, 0.01), states[5])
+    with pytest.raises(LibraryError, match="is of other components"):
+        Model(hanging_line(5)).load_flight(tmp_path / "flight.json")
+
+
+@pytest.mark.parametrize("simulated", [False, True])
+def test_the_steps_flown_before_one_fails_are_kept_and_the_failure_raised(simulated):
+    model = Model(reeled_line())
+    p = model.parameters()
+    x = at_rest(model, p)
+
+    def flown(torque):
+        if simulated:
+            return model.simulate(x, p, torque, 0.05)
+        model.start(x)
+        return model.fly([model.parameters(torque=moment) for moment in torque], 0.05)
+
+    torque = np.zeros((6, 1))
+    whole = flown(torque)
+    model.keep_log("tension")
+    torque[4] = np.nan
+    with pytest.raises(FlightFailed, match="no step size meets the tolerance") as failed:
+        flown(torque)
+    assert np.array_equal(failed.value.states, whole[:4])
+    assert np.array_equal(model.log.states, whole[:4])
+    assert np.array_equal(model.present_state(), whole[3])
+    assert model.flight_time == pytest.approx(0.2)
