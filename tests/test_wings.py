@@ -596,7 +596,7 @@ def test_two_kites_are_found_flying_crosswind_each_about_its_own_base(v3_pair):
     whole, states, x, equilibria, found = found_in_balance(
         v3_pair, [8.0, 0, 0], circles, rtol=1e-6, flying=True, turn_rate=0.144)
     alones = v3_pair[1]
-    assert_alike(whole, alones, x, states, state_fields(whole), rtol=1e-6, atol=1e-3)
+    assert_alike(whole, alones, x, states, state_fields(whole), rtol=1e-6, atol=1e-4)
     p = whole.parameters(wind_ground=[[8.0, 0, 0]])
     for k, (alone, together) in enumerate(zip(equilibria, found)):
         speed = np.linalg.norm(alone.velocity)
