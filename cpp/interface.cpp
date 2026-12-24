@@ -5,6 +5,7 @@
 
 #include "equilibrium.hpp"
 #include "run.hpp"
+#include "mesh.hpp"
 #include "model.hpp"
 #include "structure.hpp"
 #include "symawe_casadi.h"
@@ -79,9 +80,10 @@ symawe_sparse_matrix view(SparseMatrix &matrix) {
 const char *symawe_last_error(void) { return last_error.c_str(); }
 
 symawe_system *symawe_read_system(const char *structure, const char *settings,
-                                  const char *conditions) {
+                                  const char *conditions, int strict) {
     return guarded([&] {
-        return new symawe_system{read_system(structure, settings, conditions ? conditions : "")};
+        return new symawe_system{
+            read_system(structure, settings, conditions ? conditions : "", strict)};
     }, nullptr);
 }
 
@@ -92,6 +94,18 @@ char *symawe_write_system(const symawe_system *system, const char *name) {
 }
 
 void symawe_free_text(char *text) { free(text); }
+
+int symawe_add_mesh(symawe_system *system, const char *aero_geometry, const char *vsm_settings,
+                    const char *directory) {
+    return succeeds([&] {
+        add_mesh(system->system, aero_geometry ? aero_geometry : "",
+                 vsm_settings ? vsm_settings : "", directory);
+    });
+}
+
+int symawe_add_project_mesh(symawe_system *system, const char *project, const char *directory) {
+    return succeeds([&] { add_project_mesh(system->system, project, directory); });
+}
 
 int symawe_split_lines(symawe_system *system, int n_parts) {
     return succeeds([&] { split_lines(system->system, n_parts); });
@@ -308,6 +322,11 @@ int symawe_read_state(const symawe_model *model, const char *text, double *x, do
 
 char *symawe_project_file(const char *text, const char *entry) {
     return guarded([&] { return strdup(project_file(text, entry).c_str()); }, nullptr);
+}
+
+symawe_run_settings *symawe_run(symawe_model *model) {
+    static_assert(sizeof(RunSettings) == sizeof(symawe_run_settings));
+    return reinterpret_cast<symawe_run_settings *>(&model->model.run_settings);
 }
 
 int symawe_start(symawe_model *model, const double *x, double abstol, double reltol) {

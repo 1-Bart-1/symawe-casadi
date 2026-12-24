@@ -97,12 +97,22 @@ end
     @testset "a trimmed state is at rest" begin
         settings = document("v3_settings.yml")
         hanging_text = """
-            materials: {headers: [name, law, parameters],
-                        data: [[line, linear, {density: 724.0, youngs_modulus: 8.0e+9}]]}
-            points: {headers: [name, fixed, pos_ENU, extra_mass],
-                     data: [[top, true, [0, 0, 10], 0], [end, false, [0, 0, 8.99], 5]]}
-            segments: {headers: [name, points, rest_length, diameter, material],
-                       data: [[line, [top, end], 1.0, 0.004, line]]}
+            metadata:
+              {name: line, description: "", note: "", awesIO_version: 0.1.0,
+               schema: structure_schema.yml, n_points: 2, connectivity_sha:
+               d515a8af37debb0d04e7718442eac3160b21b2aac4546bba68e5aefcab5c68da}
+            materials:
+              headers: [name, law, parameters]
+              units: ["-", "-", "-"]
+              data: [[line, linear, {density: 724.0, youngs_modulus: 8.0e+9}]]
+            points:
+              headers: [name, fixed, body, pos_ENU, extra_mass]
+              units: ["-", "-", "-", m, kg]
+              data: [[top, true, null, [0, 0, 10], 0], [end, false, null, [0, 0, 8.99], 5]]
+            segments:
+              headers: [name, points, rest_length, diameter, material]
+              units: ["-", "-", m, m, "-"]
+              data: [[line, [top, end], 1.0, 0.004, line]]
             """
         model = Model(System(hanging_text, settings))
         x = find_trim(model, state(model), parameters(model))
@@ -122,6 +132,11 @@ end
         @test settled ≈ x atol = 1e-5
         states = simulate!(model, x, parameters(model), zeros(0, 4), 0.05)
         @test states[:, end] ≈ settled atol = 1e-5
+        @test (model.run.abs_tol, model.run.sample_freq) == (1e-6, 20)
+        model.run.sample_freq, model.run.sim_time = 10, 0.4
+        @test simulate!(model, x, parameters(model)) ==
+              simulate!(model, x, parameters(model), zeros(0, 4), 0.1)
+        @test copy(model).run.sim_time == 0.4
         by_state, _ = linearize(model, x, parameters(model), "tension", "pos")
         @test size(by_state) == (1 + 3 * 2, length(x))
 
@@ -130,7 +145,10 @@ end
         turned = part(model, reposition(model, x, aside), "x.pos")
         length_hung = hypot((part(model, x, "x.pos") - [0, 0, 10])...)
         @test turned ≈ [0, cosd(60) * length_hung, 10 - sind(60) * length_hung] atol = 1e-9
-        placed = place!(System(hanging_text, settings), aside)
+        colourful = replace(hanging_text, "diameter, material" => "diameter, material, dye",
+                            "m, m, \"-\"" => "m, m, \"-\", \"-\"", "0.004, line" => "0.004, line, red")
+        @test_throws "segments has the column dye" System(colourful, settings)
+        placed = place!(System(colourful, settings; strict=false), aside)
         @test part(model, state(Model(placed)), "x.pos")[2] ≈ cosd(60) * 1.01
 
         mktempdir() do directory
@@ -143,6 +161,21 @@ end
                            "structural_geometry: line.yaml}")
             @test state(Model(read_project(project))) == state(model)
             @test_throws "vsm_settings is missing" project_file(project, "vsm_settings")
+        end
+    end
+
+    @testset "a wing gets its aerodynamic mesh from its files" begin
+        recorded = Model(v3_system())
+        structure, settings = (joinpath(V3, name) for name in ("v3_structure.yml",
+                                                               "v3_settings.yml"))
+        named = read_system(structure, settings;
+                            aero_geometry=joinpath(V3, "cfd_aero_geometry.yaml"),
+                            vsm_settings=joinpath(V3, "vsm_settings.yaml"))
+        edges(model) = evaluate(model, state(model), parameters(model), "le_b", "te_b")
+        for system in (named, read_project(joinpath(V3, "system.yaml")))
+            found, given = edges(Model(system)), edges(recorded)
+            @test found["le_b"] ≈ given["le_b"] atol = 1e-9
+            @test found["te_b"] ≈ given["te_b"] atol = 1e-9
         end
     end
 

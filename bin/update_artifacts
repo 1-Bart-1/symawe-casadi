@@ -1,0 +1,10 @@
+#!/bin/bash -eu
+
+usage="Usage: ./bin/update_artifacts <tag> [folder]
+Write the archives of bin/build_libraries in the folder, dist by default, into the
+Artifacts.toml of the Julia packages, as files of the release <tag>."
+
+[[ $# -lt 1 || $1 == -* ]] && { echo "$usage"; exit 1; }
+cd "$(dirname "$0")/.."
+julia --startup-file=no --project=deps -e 'using Pkg; Pkg.instantiate()'
+exec julia --startup-file=no --project=deps bin/update_artifacts.jl "$1" "${2:-dist}"

@@ -49,6 +49,47 @@ enum vsm_spacing {
 VSM_API int vsm_refine(int n_given, const double *le, const double *te, int n_panels, int spacing,
                        double billowing, double *le_out, double *te_out, int *left, double *weight);
 
+/* Between which two of `n_given` sections each of `n` others lies, by the nearest point of the
+ * line through the given quarter chords: `left`[k] and the next, at the shares `weight`[k] and
+ * 1 - `weight`[k]. The first and the last are those of the given ones. */
+VSM_API int vsm_follow_sections(int n_given, const double *le_given, const double *te_given,
+                                int n, const double *le, const double *te, int *left,
+                                double *weight);
+
+/* ---- Slices of a wing's surface ---- */
+
+/* Triangles between vertices [m], x from the leading to the trailing edge, y along the span and z
+ * up. */
+struct vsm_surface_mesh {
+    int n_vertices, n_faces;
+    const double *vertices; /* (3, n_vertices) */
+    const int *faces;       /* (3, n_faces) vertices of each, from 0 */
+};
+
+/* March the leading edge from the middle of the span to both tips in steps of the arc length
+ * `step`. Receives the `count` of stations along y and, of each, both edges, a `point` in the
+ * plane of its cut and the `tangent` of the leading edge, all (3, `capacity`). */
+VSM_API int vsm_march_edges(const struct vsm_surface_mesh *mesh, double step, int capacity,
+                            int *count, double *le, double *te, double *point, double *tangent);
+
+/* Which of `n_stations` marched ones are nearest to `n` spread evenly along the quarter-chord line,
+ * seen along the chord. Those with a chord below `least_chord` of the longest are left out, and
+ * the outermost lie `wingtip_distance` further inboard. */
+VSM_API int vsm_spread_stations(int n_stations, const double *le, const double *te, int n,
+                                double wingtip_distance, double least_chord, int *stations);
+
+/* The `axes` (3, 3) of the slice through a chord across a leading edge along `tangent`: along the
+ * chord, along the span and up. All 0 where the leading edge runs along x. */
+VSM_API int vsm_slice_axes(const double *le, const double *te, const double *tangent,
+                           double *axes);
+
+/* The slice at one station: its outline (3, n_outline) [m] and, over the chord and in Selig order,
+ * its contour of `n_contour` nodes. Both numbers are 0 where it closes to no airfoil. The arrays,
+ * of `capacity` points, are filled only if they hold them all. */
+VSM_API int vsm_slice(const struct vsm_surface_mesh *mesh, const double *le, const double *te,
+                      const double *point, const double *tangent, int capacity, int *n_outline,
+                      double *outline, int *n_contour, double *x, double *y);
+
 /* Turn the chords of `n_sections` about the local span through their leading edge by `angle`
  * [rad], nose up. */
 VSM_API int vsm_twist(int n_sections, vsm_directions directions, const double *le, const double *te,

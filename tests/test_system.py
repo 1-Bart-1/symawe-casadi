@@ -45,15 +45,11 @@ def test_bodies_tubes_and_riding_points_read_back_as_written(tmp_path):
 
 def test_placed_v3_beam_kite_reads_back_as_written(tmp_path):
     settings = V3 / "v3_settings.yml"
-    system = read_system(V3 / "v3_beam_structure.yml", settings)
-    system.remove_wing()
-    assert_reads_back_as_written(system, tmp_path, settings.read_bytes())
-
-
-def test_segment_without_line_drag_is_refused_by_a_document_without_a_wing(tmp_path):
-    system = hanging_line(2, spanwise_stations=[dict(name="strut", points=["0", "1"])])
-    with pytest.raises(LibraryError, match="line drag"):
-        system.write(tmp_path / "line.yml", "line")
+    for keep_wing in (True, False):
+        system = read_system(V3 / "v3_beam_structure.yml", settings)
+        if not keep_wing:
+            system.remove_wing()
+        assert_reads_back_as_written(system, tmp_path, settings.read_bytes())
 
 
 @pytest.mark.parametrize("row, message", [

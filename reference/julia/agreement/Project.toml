@@ -1,0 +1,16 @@
+[deps]
+JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
+KiteGeometry = "941ca69c-4b42-4a27-9601-abc4d37bf99e"
+KiteUtils = "90980105-b163-44e5-ba9f-8b1c83bb0533"
+LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
+ModelingToolkit = "961ee093-0014-501f-94e3-6117800e7a78"
+SymbolicAWEModels = "9c9a347c-5289-41db-a9b9-25ccc76c3360"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+VortexStepMethod = "ed3cd733-9f0f-46a9-93e0-89b8d4998dd9"
+
+[sources]
+SymbolicAWEModels = {url = "https://github.com/OpenSourceAWE/SymbolicAWEModels.jl", rev = "92fa5bdb45bd31685d34020c2fc25dfc9bce00b4"}
+VortexStepMethod = {path = "../../../vsm"}
+
+[compat]
+julia = "1.13"

@@ -162,4 +162,13 @@ std::vector<Number> resampled_deflection(const std::vector<Number> &fractions,
     return resampled;
 }
 
+inline VectorXd resampled_deflection(const VectorXd &fractions, const VectorXd &deflections,
+                                     const VectorXd &x) {
+    auto listed = [](const VectorXd &values) {
+        return std::vector<double>(values.begin(), values.end());
+    };
+    std::vector<double> resampled = resampled_deflection(listed(fractions), listed(deflections), x);
+    return Eigen::Map<VectorXd>(resampled.data(), resampled.size());
+}
+
 } // namespace vsm

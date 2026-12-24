@@ -3,29 +3,45 @@ import json
 import numpy as np
 import pytest
 
+from documents import table, with_metadata
 from symawe_casadi import Model, System
 
-SETTINGS = {
-    "system": {"g_earth": 9.81}, "tether": {"cd_tether": 0.958},
-    "environment": {"wind_vec": [0, 0, 0], "profile_law": 0, "h_ref": 6.0, "alpha": 0.08,
-                    "z0": 0.0002, "rho_0": 1.225, "temp_ref": 15.0, "height_gnd": 0.0},
-    "kite": {"mass": 1.0},
-    "winch": {"drum_radius": 0.1, "gear_ratio": 1.0, "inertia_total": 0.05, "f_coulomb": 0.0,
-              "c_vf": 0.0},
+SETTINGS = {"system": {"g_earth": 9.81},
+            "environment": {"wind_vec": [0, 0, 0], "alpha": 0.08, "rho_0": 1.225}}
+GIVEN = {
+    "points": {"fixed": False, "body": None},
+    "segments": {"drag_coeff": 0.958},
+    "winches": {"drum_radius": 0.1, "gear_ratio": 1.0, "inertia_total": 0.05,
+                "coulomb_friction": 0.0, "viscous_coefficient": 0.0},
+    "wings": {"pos_ENU": [0, 0, 0], "Q_KA2ENU": [1, 0, 0, 0]},
 }
+"What the rows of a block have unless they say otherwise"
 
 
-def system_of(wind=(0, 0, 0), conditions=None, settings=None, **blocks):
-    """The system of a structure document whose `blocks` are lists of rows by header, in the
-    run's `conditions`, with `SETTINGS` or others."""
-    settings = settings or SETTINGS
-    document = {}
-    for block, rows in blocks.items():
-        headers = list(dict.fromkeys(header for row in rows for header in row))
-        document[block] = {"headers": headers,
-                           "data": [[row.get(header) for header in headers] for row in rows]}
+def ends_of(tether, segments):
+    """The points at the ends of a row of `tethers`, whose segments follow each other."""
+    points = [name for segment in segments if segment["name"] in tether["segments"]
+              for name in segment["points"]]
+    ends = [name for name in points if points.count(name) == 1] or [None] * 2
+    return dict(start_point=ends[0], end_point=ends[-1])
+
+
+def structure_of(points=(), segments=(), tethers=(), **blocks):
+    """The structure document whose blocks are lists of rows by header, of a point that is held
+    where none is given."""
+    blocks = dict(points=points or [dict(name="origin", fixed=True, pos_ENU=[0, 0, 0])],
+                  segments=segments,
+                  tethers=[ends_of(row, segments) | row for row in tethers], **blocks)
+    return with_metadata({block: table(block, [GIVEN.get(block, {}) | row for row in rows])
+                          for block, rows in blocks.items()})
+
+
+def system_of(wind=(0, 0, 0), conditions=None, settings=SETTINGS, **blocks):
+    """The system of a `structure_of` the `blocks`, in the run's `conditions`, with
+    `settings`."""
     environment = {**settings["environment"], "wind_vec": list(wind)}
-    return System(json.dumps(document), json.dumps({**settings, "environment": environment}),
+    return System(json.dumps(structure_of(**blocks)),
+                  json.dumps({**settings, "environment": environment}),
                   conditions and json.dumps(conditions))
 
 
@@ -105,6 +121,7 @@ def ribbed_wing(turned, mesh, fractions=(0.0, 0.6), heights=(0.0, 0.0), wind=(12
                        material="line")],
         tethers=[dict(name="line", segments=["line"])],
         winches=[dict(name="winch", tethers=["line"], winch_point="ground", brake=True)],
-        wings=[dict(name="wing", origin_idx="rib1_0", z_ref_points=["rib1_0", "mast"],
-                    y_ref_points=["rib2_0", "rib0_0"], **wing)],
+        wings=[{**dict(name="wing", dynamics_type="PARTICLE_DYNAMICS", origin_idx="rib1_0",
+                       z_ref_points=["rib1_0", "mast"], y_ref_points=["rib2_0", "rib0_0"]),
+                **wing}],
         **{name: rows for name, rows in blocks.items() if rows})
