@@ -28,7 +28,8 @@
 
 - `vsm/`: the Vortex-Step-Method as a package of its own, one compiled solver with directional derivatives behind the Python package `VSM` and the Julia package `VortexStepMethod`. They take the place of awegroup's Vortex-Step-Method 2.3.0 and of VortexStepMethod.jl 6.3.1 under the same names, calls and defaults; `vsm/README.md` lists the numbers that change.
 - In that library: NeuralFoil, class-shape fits, shrink-wrapped contours and section pressures, which need none of the Python packages they came from.
-- Workflows that test the C++, Python and Julia sides, check the licence of every file, and build wheels for a fixed processor baseline, with checksums, for a release.
+- Workflows that test the C++, Python and Julia sides and check the licence of every file.
+- Releases with one compiled library per processor family, the same bytes from the same sources (`bin/build_libraries`), inside the Python wheels and downloaded by the Julia packages through `Artifacts.toml` (`bin/update_artifacts`), so that installing a release compiles nothing.
 - `uv.lock` and `Manifest-v<version>.toml.default` pin every dependency; `bin/install` installs from the latter.
 
 ### Changed

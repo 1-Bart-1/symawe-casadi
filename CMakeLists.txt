@@ -10,6 +10,14 @@ set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
 set(VSM_ARCH native CACHE STRING "Processor to compile for, as the compiler's -march takes it")
 
+set(SYMAWE_CASADI_LIBRARY "" CACHE FILEPATH "The library compiled before, to package as it is")
+if(SYMAWE_CASADI_LIBRARY)
+  add_custom_target(symawe_casadi)
+  install(FILES ${SYMAWE_CASADI_LIBRARY} DESTINATION symawe_casadi COMPONENT python)
+  install(DIRECTORY vsm/data/neuralfoil DESTINATION symawe_casadi COMPONENT python)
+  return()
+endif()
+
 include(cmake/dependencies.cmake)
 add_subdirectory(vsm)
 
@@ -25,7 +33,8 @@ add_compiled_kernels(symawe_core kernels/lines.cpp kernels/wing.cpp kernels/bodi
 add_library(symawe_casadi SHARED cpp/interface.cpp)
 target_include_directories(symawe_casadi PUBLIC include)
 target_link_libraries(symawe_casadi PRIVATE symawe_core)
-target_link_options(symawe_casadi PRIVATE LINKER:--exclude-libs,ALL LINKER:--no-undefined)
+target_link_options(symawe_casadi PRIVATE
+  -static-libstdc++ -static-libgcc LINKER:--exclude-libs,ALL LINKER:--no-undefined)
 
 install(TARGETS symawe_casadi LIBRARY DESTINATION symawe_casadi COMPONENT python)
 install(TARGETS symawe_casadi LIBRARY DESTINATION lib COMPONENT library)

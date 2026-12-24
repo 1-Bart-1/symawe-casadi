@@ -15,8 +15,7 @@ export evaluate, rate, linearize, find_trim, find_equilibrium, find_steady_state
     Equilibrium, reposition, start!, step!, fly!, set_timed!, statistics
 export check_run, simulate!, save_state, load_state
 
-const installed = joinpath(dirname(@__DIR__), "deps", "usr")
-const library = joinpath(installed, "lib", "libsymawe_casadi.so")
+const library = joinpath(dirname(@__DIR__), "deps", "usr", "lib", "libsymawe_casadi.so")
 
 last_error() = unsafe_string(@ccall library.symawe_last_error()::Cstring)
 
@@ -170,7 +169,7 @@ of `model_size`, "xxsmall" to "xxxlarge", gives as its ribs bend, in place of th
 tables.
 """
 function use_live_polars!(system::System; model_size="xlarge")
-    directory = joinpath(installed, "share", "symawe_casadi", "neuralfoil")
+    directory = joinpath(dirname(@__DIR__), "vsm", "data", "neuralfoil")
     checked(@ccall library.symawe_use_live_polars(system::Ptr{Cvoid}, directory::Cstring,
                                                   model_size::Cstring)::Cint)
     return system
