@@ -2,7 +2,7 @@
 
 julia_version = "1.12.7"
 manifest_format = "2.0"
-project_hash = "7af099035de6a5e08feb6797d9df2ffd250233c4"
+project_hash = "68154e25b7008f5e324ecf281bac4dbdf773122a"
 
 [[deps.Artifacts]]
 uuid = "56f22d72-fd6d-98f1-02f0-08ddc0907c33"

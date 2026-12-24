@@ -12,3 +12,4 @@ results/
 /Manifest*.toml
 /binaries/
 /jll/
+LocalPreferences.toml
