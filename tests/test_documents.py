@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import yaml
+from awesio import schemas, validator
 
 from conftest import SETTINGS, hanging_line, structure_of, system_of
 from convert_settings import convert
@@ -39,7 +40,7 @@ def kite():
         tethers=[dict(name="tether", segments=["first", "second"])],
         winches=[dict(name="winch", tethers=["tether"], winch_point="ground")],
         wings=[dict(name="wing", canopy_material="fabric", body=None, aero_mode="none",
-                    origin_idx="high", z_ref_points=["high", [["le", 0.5], ["te", 0.5]]],
+                    dynamics_type="PARTICLE_DYNAMICS", origin_idx="high", z_ref_points=["high", [["le", 0.5], ["te", 0.5]]],
                     y_ref_points=["right", "left"])],
         canopy_faces=[dict(name="face", wing="wing", points=["le", "te", "left"])],
         bodies=[dict(name=name, pos_ENU=[x, 0.0, 12.0], Q_KA2ENU=LEVEL, extra_mass=1.0,
@@ -180,7 +181,6 @@ def changed(change):
 
 
 def is_valid_to_awesio(document):
-    validator = pytest.importorskip("awesio.validator")
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         validator.validate(document)
@@ -213,7 +213,6 @@ def test_a_document_that_contradicts_itself_or_the_library_is_refused(case):
 
 
 def test_the_schema_is_awesios_own_of_the_version_it_is_said_to_be():
-    schemas = pytest.importorskip("awesio.schemas")
     ours = Path(__file__).parents[1] / "schema" / "structure_schema.yml"
     assert ours.read_bytes() == (schemas.schemaPath / ours.name).read_bytes()
 

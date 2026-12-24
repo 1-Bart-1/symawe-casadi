@@ -9,6 +9,7 @@ import YAML
 using StaticArrays
 using ..AirfoilAero
 import ..VortexStepMethod
+using ..VortexStepMethod: checked, library
 
 include("obj_geometry.jl")
 include("obj_slice.jl")

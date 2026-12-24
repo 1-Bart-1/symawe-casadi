@@ -259,9 +259,10 @@ columns:
   wings:
     dynamics_type:
       description: >
-        `PARTICLE_DYNAMICS` for a wing of points, `RIGID_DYNAMICS` for one that is its `body`.
+        `PARTICLE_DYNAMICS` for a wing of points, `RIGID_DYNAMICS` for one that is its `body`, as
+        in SymbolicAWEModels.jl where it is left out.
       unit: "-"
-      value: {enum: [PARTICLE_DYNAMICS, RIGID_DYNAMICS], default: PARTICLE_DYNAMICS}
+      value: {enum: [PARTICLE_DYNAMICS, RIGID_DYNAMICS], default: RIGID_DYNAMICS}
     aero_mode:
       description: >
         How the air loads the wing: none, continuous, direct, pressure, linearized or plate, or
@@ -312,30 +313,42 @@ columns:
           cd: {$ref: "#/definitions/numbers"}
         additionalProperties: false
     aero_scale_chord:
-      description: Scale on the panels' forces, which the aerodynamic mesh gives here.
+      description: The panels' forces are 1 plus this times as large.
       unit: "-"
-      value: {type: number}
-      read: false
+      value: {type: number, default: 0}
     aero_z_offset:
-      description: Shift of the panels along the wing's z axis, which the aerodynamic mesh has.
+      description: >
+        How far the panels of a rigid wing lie above its aerodynamic geometry, along the z axis
+        of its body.
       unit: m
-      value: {type: number}
-      read: false
+      value: {type: number, default: 0}
     principal_frame_method:
       description: How principal axes are found, which this library does not need.
       unit: "-"
-      value: {type: string}
+      value: {enum: [EIGEN_DECOMP, Y_ROTATION]}
       read: false
     com:
-      description: Centre of the wing's own mass, which its body's row gives.
+      description: >
+        Centre of a rigid wing's mass in the frame of its `pos_ENU` and `Q_KA2ENU`, by default
+        that of its body's row.
       unit: m
       value: {$ref: "#/definitions/vec3"}
-      read: false
     unit_inertia:
-      description: Inertia of the wing per mass, which its body's row gives.
+      description: >
+        Inertia of a rigid wing about that centre for each kilogram of its mass, in the same
+        frame, as three rows or as xx, yy, zz, xy, xz and yz. By default that of its body's row,
+        then of the surface of an .obj file, then of the masses of its points.
       unit: m^2
-      value: {type: array}
-      read: false
+      value:
+        anyOf:
+          - type: array
+            items: {$ref: "#/definitions/vec3"}
+            minItems: 3
+            maxItems: 3
+          - type: array
+            items: {type: number}
+            minItems: 6
+            maxItems: 6
 
   canopy_faces: {}
 

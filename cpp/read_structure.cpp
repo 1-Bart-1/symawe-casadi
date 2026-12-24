@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include <tuple>
 
+#include "mesh.hpp"
 #include "place_tethers.hpp"
 #include "schema.hpp"
 #include "settings.hpp"
@@ -65,7 +66,14 @@ std::optional<double> number_if_given(const Value &value) {
 Symmetric symmetric_of(const Value &value) {
     Eigen::Matrix3d rows = rows_of(value, 3);
     if (!rows.isApprox(rows.transpose())) value.refuse("must be symmetric");
-    return {rows(0, 0), rows(1, 1), rows(2, 2), rows(0, 1), rows(0, 2), rows(1, 2)};
+    return symmetric(rows);
+}
+
+/// A symmetric matrix given by its three rows or by its xx, yy, zz, xy, xz and yz.
+Symmetric symmetric_or_numbers(const Value &value) {
+    std::vector<Value> entries = value.items();
+    return !entries.empty() && entries.front().is_list() ? symmetric_of(value)
+                                                         : Symmetric(vector_of<6>(value));
 }
 
 /// The entry of `choices` under `key`, what `name` names; refuses one that is not there.
@@ -511,6 +519,12 @@ private:
         }
     }
 
+    /// The entries under `header` of a station, none where it has none.
+    std::vector<Value> of_station(int row, const char *header) const {
+        Value list = stations.at(row, header);
+        return list.given() ? list.items() : std::vector<Value>();
+    }
+
     void read_chords() {
         for (int row = 0; row < stations.size(); row++) {
             auto at = [&](const char *header) { return stations.at(row, header); };
@@ -554,30 +568,108 @@ private:
         station.spanwise = vector_of<3>(spanwise).normalized();
     }
 
-    /// The first wing: its frame and how the air loads it.
+    /// The one wing of a model: its frame and how the air loads it.
     void read_wing() {
         if (wings.size() > 1) wings.at(1, "name").refuse("is of a second wing; a model has one");
         auto at = [&](const char *header) { return wings.at(0, header); };
-        auto two = [&](const char *header) {
-            std::vector<Value> ends = at(header).items();
-            if (ends.size() != 2) at(header).refuse("must name two references");
-            return std::pair(weighted(ends[0]), weighted(ends[1]));
-        };
         if (system.winches.empty()) at("name").refuse("needs a winch, whose point it flies about");
         Wing wing{.name = at("name").text(), .base_point = system.winches[0].point};
         if (rigid(0)) {
             wing.body = find(body_index, at("body"));
             system.bodies[wing.body].angular_damping = per_axis(at("angular_damping"));
             wing.turned_by_stations = at("group_points_moment").truth();
+            complete_body(wing);
         } else {
-            wing.origin = weighted(at("origin_idx"));
-            std::tie(wing.z_from, wing.z_to) = two("z_ref_points");
-            std::tie(wing.y_from, wing.y_to) = two("y_ref_points");
+            read_frame(wing);
         }
         wing.aero_mode = aero_mode(at("aero_mode"));
         wing.drag_corr = at("drag_corr").number();
+        wing.force_scale = 1 + at("aero_scale_chord").number();
+        wing.aero_z_offset = at("aero_z_offset").number();
+        if (wing.aero_z_offset && wing.body < 0)
+            at("aero_z_offset").refuse("moves the panels of a rigid wing, not of one of points");
         system.wing = std::move(wing);
         read_stations();
+    }
+
+    /// The reference points of the wing's frame.
+    void read_frame(Wing &wing) const {
+        auto two = [&](const char *header) {
+            Value given = wings.at(0, header);
+            std::vector<Value> ends = given.items();
+            if (ends.size() != 2) given.refuse("must name two references");
+            return std::pair(weighted(ends[0]), weighted(ends[1]));
+        };
+        wing.origin = weighted(wings.at(0, "origin_idx"));
+        std::tie(wing.z_from, wing.z_to) = two("z_ref_points");
+        std::tie(wing.y_from, wing.y_to) = two("y_ref_points");
+    }
+
+    /// Give the body of a rigid wing the frame of the reference points in the wing's row, where it
+    /// has them, and the centre and inertia of mass given there, else those of the body's row,
+    /// else the inertia of the masses of its points.
+    void complete_body(Wing &wing) {
+        auto at = [&](const char *header) { return wings.at(0, header); };
+        Body &body = system.bodies[wing.body];
+        Eigen::Matrix3d axes = quaternion_of(body.quat).toRotationMatrix();
+        Vector3d centre = body.pos + axes * body.com_offset;
+        Eigen::Matrix3d inertia = axes * matrix_of(body.inertia) * axes.transpose();
+
+        Vector3d geometry_pos = body.pos;
+        Eigen::Matrix3d geometry_axes = axes;
+        if (Value pos = at("pos_ENU"); pos.given()) geometry_pos = vector_of<3>(pos);
+        if (Value quat = at("Q_KA2ENU"); quat.given())
+            geometry_axes = quaternion_of(vector_of<4>(quat)).toRotationMatrix();
+        if (Value given = at("com"); given.given())
+            centre = geometry_pos + geometry_axes * vector_of<3>(given);
+        wing.has_inertia = at("unit_inertia").given() || !matrix_of(body.inertia).isZero();
+        wing.has_centre = at("com").given() || wing.has_inertia;
+        if (Value unit = at("unit_inertia"); unit.given())
+            inertia = body.mass * geometry_axes * matrix_of(symmetric_or_numbers(unit))
+                      * geometry_axes.transpose();
+        else if (!wing.has_inertia)
+            inertia = body.mass * unit_inertia_of_points(wing.body, centre);
+
+        if (at("origin_idx").given() && at("z_ref_points").given() && at("y_ref_points").given()) {
+            std::vector<Vector3d> pos = column(system.points, &Point::pos);
+            Wing framed;
+            read_frame(framed);
+            Vector3d origin = Vector3d::Zero();
+            for (auto [point, weight] : framed.origin) origin += weight * pos[point];
+            Eigen::Matrix3d before = axes;
+            axes = fitted_axes(framed, pos);
+            auto seen = [&](const Vector3d &anchor) -> Vector3d {
+                return axes.transpose() * (body.pos + before * anchor - origin);
+            };
+            for (Tube &tube : system.tubes) {
+                if (tube.body_a == wing.body) tube.anchor_a = seen(tube.anchor_a);
+                if (tube.body_b == wing.body) tube.anchor_b = seen(tube.anchor_b);
+            }
+            body.pos = origin;
+            body.quat = scalar_first(Eigen::Quaterniond(axes));
+        }
+        body.com_offset = axes.transpose() * (centre - body.pos);
+        body.inertia = symmetric(axes.transpose() * inertia * axes);
+        wing.geometry_axes_b = axes.transpose() * geometry_axes;
+        wing.geometry_pos_b = axes.transpose() * (geometry_pos - body.pos);
+    }
+
+    /// The inertia [m^2] about `centre`, for each kilogram, of the masses of the points on a wing's
+    /// `body` and stations, in the world's axes.
+    Eigen::Matrix3d unit_inertia_of_points(int body, const Vector3d &centre) const {
+        std::set<int> members(wing_points.begin(), wing_points.end());
+        for (size_t k = 0; k < system.points.size(); k++)
+            if (system.points[k].body == body) members.insert(k);
+        Eigen::Matrix3d inertia = Eigen::Matrix3d::Zero();
+        double total = 0;
+        for (int k : members) {
+            double mass = system.points[k].extra_mass;
+            Vector3d arm = system.points[k].pos - centre;
+            inertia += mass * (arm.squaredNorm() * Eigen::Matrix3d::Identity()
+                               - arm * arm.transpose());
+            total += mass;
+        }
+        return total > 0 ? Eigen::Matrix3d(inertia / total) : inertia;
     }
 
     /// A reference: a point, a list of them, or of [point, weight] pairs.
@@ -746,10 +838,7 @@ void apply_conditions(KiteSystem &system, const Document &conditions) {
         if (!system.wing) mesh.refuse("is given for a structure without a wing");
         system.wing->mesh = read_mesh(mesh, system.points);
     }
-    if (system.wing && system.wing->aero_mode == AeroMode::PRESSURE && system.wing->mesh
-        && (system.wing->body >= 0 || system.wing->mesh->surfaces.empty()))
-        conditions["mesh"].refuse("needs a wing of points and the surface of its struts' sections "
-                                  "for the aero mode pressure");
+    if (system.wing) check_mesh(*system.wing);
 }
 
 } // namespace

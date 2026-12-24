@@ -128,6 +128,7 @@ def ribbed_wing(turned, mesh, fractions=(0.0, 0.6), heights=(0.0, 0.0), wind=(12
                        material="line")],
         tethers=[dict(name="line", segments=["line"])],
         winches=[dict(name="winch", tethers=["line"], winch_point="ground", brake=True)],
-        wings=[dict(name="wing", origin_idx="rib1_0", z_ref_points=["rib1_0", "mast"],
-                    y_ref_points=["rib2_0", "rib0_0"], **wing)],
+        wings=[{**dict(name="wing", dynamics_type="PARTICLE_DYNAMICS", origin_idx="rib1_0",
+                       z_ref_points=["rib1_0", "mast"], y_ref_points=["rib2_0", "rib0_0"]),
+                **wing}],
         **{name: rows for name, rows in blocks.items() if rows})

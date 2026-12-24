@@ -23,10 +23,11 @@ include(cmake/kernels.cmake)
 
 add_library(vsm_core STATIC
   engine/compiled_network.cpp engine/elimination.cpp engine/network.cpp cpp/circulation.cpp
-  cpp/instances.cpp cpp/loads.cpp cpp/panels.cpp cpp/sections.cpp cpp/vortex_wing.cpp
-  cpp/airfoil/interface.cpp cpp/airfoil/kulfan.cpp cpp/airfoil/live_polars.cpp
-  cpp/airfoil/neuralfoil.cpp cpp/airfoil/npz.cpp cpp/airfoil/section_aero.cpp
-  cpp/airfoil/shrink_wrap.cpp cpp/airfoil/surface_pressure.cpp)
+  cpp/instances.cpp cpp/loads.cpp cpp/panels.cpp cpp/sections.cpp cpp/surface_mesh.cpp
+  cpp/vortex_wing.cpp cpp/airfoil/arrow.cpp cpp/airfoil/interface.cpp cpp/airfoil/kulfan.cpp
+  cpp/airfoil/live_polars.cpp cpp/airfoil/neuralfoil.cpp cpp/airfoil/npz.cpp
+  cpp/airfoil/polar_files.cpp cpp/airfoil/section_aero.cpp cpp/airfoil/shrink_wrap.cpp
+  cpp/airfoil/surface_pressure.cpp)
 target_include_directories(vsm_core PUBLIC engine cpp include)
 target_compile_definitions(vsm_core PRIVATE VSM_VERSION="${vortex_step_method_VERSION}")
 target_compile_features(vsm_core PUBLIC cxx_std_20 c_std_11)

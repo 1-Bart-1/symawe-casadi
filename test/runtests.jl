@@ -166,6 +166,21 @@ end
         end
     end
 
+    @testset "a wing gets its aerodynamic mesh from its files" begin
+        recorded = Model(v3_system())
+        structure, settings = (joinpath(V3, name) for name in ("v3_structure.yml",
+                                                               "v3_settings.yml"))
+        named = read_system(structure, settings;
+                            aero_geometry=joinpath(V3, "cfd_aero_geometry.yaml"),
+                            vsm_settings=joinpath(V3, "vsm_settings.yaml"))
+        edges(model) = evaluate(model, state(model), parameters(model), "le_b", "te_b")
+        for system in (named, read_project(joinpath(V3, "system.yaml")))
+            found, given = edges(Model(system)), edges(recorded)
+            @test found["le_b"] ≈ given["le_b"] atol = 1e-9
+            @test found["te_b"] ≈ given["te_b"] atol = 1e-9
+        end
+    end
+
     if VERSION >= v"1.11"
         @testset "every export is documented" begin
             @test isempty(Docs.undocumented_names(SymAWECasADi))
