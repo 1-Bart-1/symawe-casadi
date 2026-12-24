@@ -9,7 +9,7 @@ module SymAWECasADi
 using SparseArrays
 
 export System, read_system, read_project, project_file, write_system, component_names,
-    split_lines!, split_tubes!, remove_wing!, use_live_polars!, place!
+    add_mesh!, split_lines!, split_tubes!, remove_wing!, use_live_polars!, place!
 export Model, VortexSettings, fields, free_points, state, parameters, part, column_names
 export evaluate, rate, linearize, find_trim, find_equilibrium, find_steady_state,
     Equilibrium, reposition, start!, step!, fly!, set_timed!, statistics
@@ -17,6 +17,7 @@ export check_run, simulate!, save_state, load_state
 
 const installed = joinpath(dirname(@__DIR__), "deps", "usr")
 const library = joinpath(installed, "lib", "libsymawe_casadi.so")
+const networks = joinpath(installed, "share", "symawe_casadi", "neuralfoil")
 
 last_error() = unsafe_string(@ccall library.symawe_last_error()::Cstring)
 
@@ -71,13 +72,35 @@ mutable struct System <: Handle
 end
 
 """
-    read_system(structure, settings; conditions=nothing)
+    read_system(structure, settings; conditions=nothing, aero_geometry=nothing,
+                vsm_settings=nothing)
 
-The [`System`](@ref) of the files at these paths.
+The [`System`](@ref) of the files at these paths, with the aerodynamic mesh of the last two
+([`add_mesh!`](@ref)) if the conditions give none.
 """
-function read_system(structure, settings; conditions=nothing)
+function read_system(structure, settings; conditions=nothing, aero_geometry=nothing,
+                     vsm_settings=nothing)
     text = isnothing(conditions) ? nothing : read(conditions, String)
-    return System(read(structure, String), read(settings, String); conditions=text)
+    system = System(read(structure, String), read(settings, String); conditions=text)
+    isnothing(aero_geometry) && isnothing(vsm_settings) && return system
+    return add_mesh!(system; aero_geometry, vsm_settings)
+end
+
+"""
+    add_mesh!(system; aero_geometry=nothing, vsm_settings=nothing)
+
+Give the wing its aerodynamic mesh from files, unless it has one or flies without panels.
+
+`aero_geometry` is an awesIO aerodynamic geometry or an .obj file, by default the one the
+settings name; `vsm_settings` a VortexStepMethod settings file, whose first wing says how
+panels are laid. An .obj file also gives a rigid wing the centre and inertia of its mass
+where the structure does not.
+"""
+function add_mesh!(system::System; aero_geometry=nothing, vsm_settings=nothing)
+    checked(@ccall library.symawe_add_mesh(
+        system::Ptr{Cvoid}, something(aero_geometry, "")::Cstring,
+        something(vsm_settings, "")::Cstring, networks::Cstring)::Cint)
+    return system
 end
 
 """
@@ -100,11 +123,16 @@ end
     read_project(project; conditions=nothing)
 
 The [`System`](@ref) of the `structural_geometry` and `sim_settings` that a project file
-names, with the `conditions` at a path.
+names, with the `conditions` at a path and, if these give no aerodynamic mesh, that of the
+`aero_geometry` and `vsm_settings` it names, if any.
 """
-read_project(project; conditions=nothing) =
-    read_system(project_file(project, "structural_geometry"),
-                project_file(project, "sim_settings"); conditions)
+function read_project(project; conditions=nothing)
+    system = read_system(project_file(project, "structural_geometry"),
+                         project_file(project, "sim_settings"); conditions)
+    checked(@ccall library.symawe_add_project_mesh(
+        system::Ptr{Cvoid}, project::Cstring, networks::Cstring)::Cint)
+    return system
+end
 
 """
     write_system(path, system, name)
@@ -170,8 +198,7 @@ of `model_size`, "xxsmall" to "xxxlarge", gives as its ribs bend, in place of th
 tables.
 """
 function use_live_polars!(system::System; model_size="xlarge")
-    directory = joinpath(installed, "share", "symawe_casadi", "neuralfoil")
-    checked(@ccall library.symawe_use_live_polars(system::Ptr{Cvoid}, directory::Cstring,
+    checked(@ccall library.symawe_use_live_polars(system::Ptr{Cvoid}, networks::Cstring,
                                                   model_size::Cstring)::Cint)
     return system
 end

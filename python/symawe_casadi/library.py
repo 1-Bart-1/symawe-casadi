@@ -94,6 +94,8 @@ def load():
         "free_system": (None, handle),
         "write_system": (c_void_p, handle, c_char_p),
         "free_text": (None, c_void_p),
+        "add_mesh": (c_int, handle, c_char_p, c_char_p, c_char_p),
+        "add_project_mesh": (c_int, handle, c_char_p, c_char_p),
         "split_lines": (c_int, handle, c_int),
         "split_tubes": (c_int, handle, c_int),
         "remove_wing": (c_int, handle),

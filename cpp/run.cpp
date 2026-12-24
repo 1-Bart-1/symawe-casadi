@@ -50,8 +50,7 @@ public:
                 add(errors, "body_mass", k, "must be positive");
                 continue;
             }
-            Eigen::Vector<double, 6> i = model.read("body_inertia").col(k);
-            Eigen::Matrix3d tensor{{i[0], i[3], i[4]}, {i[3], i[1], i[5]}, {i[4], i[5], i[2]}};
+            Eigen::Matrix3d tensor = matrix_of(model.read("body_inertia").col(k));
             double least =
                 Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d>(tensor).eigenvalues()[0];
             if (!(least > 0))

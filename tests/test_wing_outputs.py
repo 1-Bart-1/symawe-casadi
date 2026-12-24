@@ -27,8 +27,8 @@ def wing_on_a_body(pos=(30.0, 10.0, 40.0), turned=Rotation.identity(), wind=(8.0
         winches=[dict(name="drum", tethers=["tether"], winch_point="ground")],
         bodies=[dict(name="body", pos_ENU=list(pos), Q_KA2ENU=np.roll(turned.as_quat(), 1).tolist(),
                      extra_mass=2.0, extra_inertia_KA=np.diag([1.0, 2.0, 3.0]).tolist())],
-        wings=[dict(name="kite", origin_idx="tail", z_ref_points=["tail", "top"],
-                    y_ref_points=["right", "left"])])
+        wings=[dict(name="kite", dynamics_type="PARTICLE_DYNAMICS", origin_idx="tail",
+                    z_ref_points=["tail", "top"], y_ref_points=["right", "left"])])
 
 
 def tangential(radial):

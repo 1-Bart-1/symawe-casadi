@@ -147,7 +147,8 @@ struct AeroMesh {
     Eigen::MatrixXd cl, cd, cm;       ///< (panels, angles), all angles per deflection in turn
     Vector3d spanwise_b;
     double force_scale;
-    /// of the section of each strut, where the wing flies by the pressure on them
+    /// of the section of each strut or of each refined one, where the wing flies by the pressure
+    /// on them
     std::vector<std::shared_ptr<const vsm::SectionAero>> surfaces;
     /// that gives the polars as the wing flies, in place of tables, where they are live
     std::shared_ptr<const vsm::NeuralFoil> network;
@@ -212,6 +213,13 @@ struct Wing {
     std::optional<PlatePolar> plate;
     double drag_corr = 1; ///< factor on the drag of its plates
     double drag_frac = 1; ///< factor on its drag where that is linearized
+    double force_scale = 1;   ///< on the forces of panels laid from its aerodynamic geometry
+    double aero_z_offset = 0; ///< [m] of those panels up from there, of a rigid wing
+    Eigen::Matrix3d geometry_axes_b = Eigen::Matrix3d::Identity(); ///< of the frame that geometry
+    Vector3d geometry_pos_b = Vector3d::Zero(); ///< is drawn in, in the frame of a rigid wing's
+                                                ///< body, and its origin [m]
+    bool has_centre = true;  ///< whether the structure gives the centre of a rigid wing's mass
+    bool has_inertia = true; ///< and its inertia
     bool turned_by_stations = true; ///< whether the loads on its stations' points turn it
     bool wagner = false; ///< whether its circulation lags its angle of attack, by Wagner's law
     Vector2d wagner_gains{0.165, 0.335}, wagner_rates{0.0455, 0.3};
@@ -219,10 +227,12 @@ struct Wing {
                                     ///< that its points do
     bool flow_curvature = false; ///< whether a pitching section has the moment of a curved flow
 
+    bool flies_by_panels() const {
+        return aero_mode != AeroMode::NONE && aero_mode != AeroMode::PLATE;
+    }
     /// The mesh where the wing flies by its panels, else null.
     const AeroMesh *panels() const {
-        bool by_panels = aero_mode != AeroMode::NONE && aero_mode != AeroMode::PLATE;
-        return mesh && by_panels ? &*mesh : nullptr;
+        return mesh && flies_by_panels() ? &*mesh : nullptr;
     }
 };
 
@@ -316,6 +326,14 @@ auto column(const std::vector<Component> &list, Value Component::*member) {
 /// The unit quaternion along the scalar-first `quat`, and back.
 Eigen::Quaterniond quaternion_of(const Vector4d &quat);
 Vector4d scalar_first(const Eigen::Quaterniond &quat);
+
+/// The numbers of a symmetric matrix, and back.
+inline Symmetric symmetric(const Eigen::Matrix3d &matrix) {
+    return {matrix(0, 0), matrix(1, 1), matrix(2, 2), matrix(0, 1), matrix(0, 2), matrix(1, 2)};
+}
+inline Eigen::Matrix3d matrix_of(const Symmetric &i) {
+    return Eigen::Matrix3d{{i[0], i[3], i[4]}, {i[3], i[1], i[5]}, {i[4], i[5], i[2]}};
+}
 
 /// `vector` turned by the scalar-first quaternion `quat`.
 Vector3d rotated(const Vector4d &quat, const Vector3d &vector);

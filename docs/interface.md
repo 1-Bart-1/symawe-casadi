@@ -6,6 +6,7 @@ The C header `include/symawe_casadi.h` is the reference; the Python and Julia pa
 |---|---|---|---|
 | read a kite system | `symawe_read_system` | `read_system`, `System` | `read_system`, `System` |
 | read the one a project file names, or another of its files | `symawe_project_file` | `read_project`, `project_file` | `read_project`, `project_file` |
+| give its wing an aerodynamic mesh from files | `symawe_add_mesh`, `symawe_add_project_mesh` | `System.add_mesh`, `read_system`, `read_project` | `add_mesh!`, `read_system`, `read_project` |
 | refine it | `symawe_split_lines`, `symawe_split_tubes` | `System.split_lines`, `split_tubes` | `split_lines!`, `split_tubes!` |
 | fly its wing by live polars | `symawe_use_live_polars` | `System.use_live_polars` | `use_live_polars!` |
 | turn it to an elevation, azimuth and heading | `symawe_place` | `System.place` | `place!` |
@@ -88,7 +89,18 @@ A segment's `material` gives its `density` and either a `youngs_modulus` or a la
 
 ## Rigid wings, stations and plates
 
-A wing of `dynamics_type: RIGID_DYNAMICS` is the `body` it names, and its points ride on that body. `angular_damping` [1/s] damps the body per axis, `[0, 150, 0]` unless given.
+A wing is a rigid body unless its `dynamics_type` is `PARTICLE_DYNAMICS`, as in SymbolicAWEModels.jl. It is the `body` it names, and its points ride on that body. `angular_damping` [1/s] damps the body per axis, `[0, 150, 0]` unless given.
+
+The wing's row may say more of that body, in the frame of its `pos_ENU` and `Q_KA2ENU`, by default the body's, which the wing's aerodynamic geometry is drawn in too:
+
+| column | meaning |
+|---|---|
+| `com` | centre of mass [m]; without it that of the body's row |
+| `unit_inertia` | inertia [m²] about that centre for each kilogram of the body's mass, three rows or the numbers xx, yy, zz, xy, xz, yz. Without it the body's `extra_inertia_KA` counts, then that of the surface of an `.obj` file, which gives the centre too, then that of the masses of the points on the wing |
+| `origin_idx`, `z_ref_points`, `y_ref_points` | where all three are given, the points whose places give the body's frame, in which its state is; its mass stays where it is |
+| `aero_scale_chord` | the panels' forces are 1 plus this times as large; of a wing of points too |
+| `aero_z_offset` | how far [m] the panels lie above the geometry, along the body's z; their forces act on points of no mass added that far above the stations' (`<point>_aero`) |
+| `principal_frame_method` | `EIGEN_DECOMP` or `Y_ROTATION`, without effect: the equations take the whole inertia and need no principal axes |
 
 A row of the table `spanwise_stations` is a section of such a wing: its `points` turn about its leading edge as one, `STATIC` at its `twist` or `DYNAMIC` by the loads on them, with the `moment_frac`, `damping` and `stiffness` it gives. `chord` and `y_airf` give its chord and span, else the line through its points does. With `group_points_moment: false` the points' twist does not add to the moment on the body.
 
@@ -101,6 +113,29 @@ With `aero_mode: linearized` a rigid wing is loaded as a whole. Its lift, drag, 
 A row of `spanwise_stations` of `type: KINEMATIC` on a wing of points is a flap. Its angle is that at the middle one of the three points `flap_points`, about the `flap_axis` in the wing's frame, or that between the two bodies `flap_bodies`, about the `flap_axis` in the first one's frame and between the `flap_chord_refs` in each one's own. The deflection is this angle less the one at rest, positive where the trailing edge turns right-handed about the axis: down, for an axis along +y.
 
 A mesh with a list `delta` [rad] has polars over the angle of attack and the deflection: `cl`, `cd` and `cm` then hold, for every panel and angle of attack, a list over `delta`. Each panel reads them at the deflection of the flap nearest to it along the span.
+
+## The mesh of a wing from its files
+
+Where the conditions give no `mesh`, a wing that flies by panels gets one from an `aero_geometry` and `vsm_settings`: those named to `read_system` or `add_mesh`, or in the project file. A given mesh wins, so a recorded flight is replayed on its own. The `aero_geometry` wins over the `geometry_file` or `obj_file` of the settings, which is looked for relative to these and then beside them.
+
+An aerodynamic geometry in YAML has a table `wing_sections`, with `airfoil_id` and the edges `LE_x` to `TE_z` [m], and a table `wing_airfoils`, whose rows give the `type` of an airfoil and, in `info_dict`, the first of these that is there:
+
+| in `info_dict` or `type` | polars |
+|---|---|
+| `cl_coeffs`, `cd_coeffs`, `cm_coeffs` | polynomials in the angle of attack in degrees, up to stall at 20 degrees |
+| `breukels_regression` with `t`, `kappa` | the same, from the tube's diameter and the camber over the chord |
+| `neuralfoil` with `dat_file_path` | NeuralFoil's, and the pressure, over the `alpha_range` [first, last, step] at the `reynolds` of the table; `model_size` and `n_crit` choose the network |
+| `inviscid` | a lift of 2π per radian and no drag |
+| `cl_file_path`, `cd_file_path`, `cm_file_path` | three matrices over angle of attack and deflection |
+| `polar_file_path` or `csv_file_path` | a table with the columns `alpha`, `cl`, `cd`, `cm` and any `delta`, in degrees, as CSV or uncompressed Arrow |
+
+With `dat_file`, `cp_file` and `cf_file` an airfoil also has the pressure and friction that `aero_mode: pressure` spreads and that `use_live_polars` starts from. `masure_regression` is refused, since its models can be read by Python only.
+
+Of the settings the first of `wings` counts: `n_panels`, `spanwise_panel_distribution` (`LINEAR`, `COSINE`, `SPLIT_PROVIDED`, `BILLOWING` with `billowing_percentage`, or `UNCHANGED`), `use_prior_polar`, `crease_frac`, and the blocks `airfoil` and `mesh`.
+
+A wing of points has a strut at each station, from its foremost to its rearmost point, and stations run from +y to -y. The panels are laid between the struts as the structure places them, and each edge of a panel moves with the two struts beside it. If the geometry has as many sections as there are struts, each strut has the airfoil of its section. If it has others, or with `use_prior_polar: true`, the airfoils are laid over the span as the geometry has them; without that setting other numbers are refused. A rigid wing has its panels where the geometry has them.
+
+An `.obj` file, with x aft, y along the span and z up unless `mesh` gives a `rotation`, is cut into a section at every edge of a panel, or into `n_sections` that panels are laid between. NeuralFoil gives each its polars, over the angles of `airfoil`, and its pressure.
 
 ## Pressure on a wing's surface
 
@@ -132,7 +167,7 @@ The third document of `read_system` holds what belongs to a run instead of the s
 | `g` | gravity [m/s²] |
 | `winch_brake` | whether each winch is held |
 | `mesh` | the wing's aerodynamic mesh, with `delta` its polars over the flaps' deflection, with `surface` the pressure on its struts' sections |
-| `aero_mode` | `continuous`: the panels' forces follow the motion; `direct`: they are held in the wing's frame over each step; `pressure`: each is spread over the chord as the pressure is; `linearized`: a rigid wing's coefficients are linear over each step; `plate`: a plate at every station; `none`. A wing may give its own in a column of this name |
+| `aero_mode` | `continuous`: the panels' forces follow the motion; `direct`: they are held in the wing's frame over each step; `pressure`: each is spread over the chord as the pressure is; `linearized`: a rigid wing's coefficients are linear over each step; `plate`: a plate at every station; `none`. A wing may give its own in a column of this name. Without either it is `continuous`, the better model, where SymbolicAWEModels.jl has `direct` for a wing of points and `linearized` for a rigid one |
 | `unsteady` | a map of what the wing's motion adds: `wagner`, whether its circulation lags its angle of attack, with `wagner_gains` and `wagner_rates`; `apparent_mass`, the share of the air its panels carry along as flat plates that is added to its points; `flow_curvature`, whether a pitching section has the moment of a curved flow |
 
 Where a wing lags, a state starts in the steady flow of the system's own wind. For another wind or motion, evaluate `steady_lag` there and put it in `x.wake_lag`.
@@ -143,4 +178,4 @@ Where a wing lags, a state starts in the steady flow of the system's own wind. F
 
 `simulate` puts every winch under the torque that holds it plus the one given. `check_run` refuses numbers that are not finite and masses, inertias, lengths and radii that are not positive, all in one message, and returns what is only suspicious: a negative extra mass or damping, a very small inertia, a drag-carrying line of an odd diameter, no stiffness.
 
-A project file names a system's files relative to itself: `sim_settings` and `structural_geometry`, which `read_project` reads, and others such as `vsm_settings` and `aero_geometry`, which `project_file` finds.
+A project file names a system's files relative to itself: `sim_settings` and `structural_geometry`, and `aero_geometry` and `vsm_settings` for its aerodynamic mesh, all of which `read_project` reads. `project_file` finds these and any others.
