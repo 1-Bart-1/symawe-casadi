@@ -56,6 +56,13 @@ const GEOMETRY_FIELDS = ["pos", "tension", "wing_pos", "axes", "le_b", "te_b",
 
 middles(edge) = (edge[:, 1:end-1] + edge[:, 2:end]) / 2
 
+"""The `model`, refused where its system has more wings than the one that is drawn."""
+function of_one_wing(model)
+    n_wings = length(model.system.wings)
+    n_wings > 1 && throw(ArgumentError("one wing is drawn, and the system has $n_wings"))
+    return model
+end
+
 """
 What is drawn of a kite at a state, in the world's frame: its `points`; the two ends of
 every segment and of every tube, one after the other; the `tension` of every segment; the
@@ -65,7 +72,7 @@ every body, as long; and the `centre` of the panels, else the wing's origin, els
 the points.
 """
 function geometry(model::Model, x, p)
-    found = evaluate(model, x, p, intersect(GEOMETRY_FIELDS, fields(model))...)
+    found = evaluate(of_one_wing(model), x, p, intersect(GEOMETRY_FIELDS, fields(model))...)
     pos, system = found["pos"], model.system
     origins = [Vector(origin) for origin in eachcol(found["x.body_pos"])]
     turns = [rotation(quat) for quat in eachcol(found["x.body_quat"])]
@@ -189,7 +196,8 @@ held(p, k) = p isa AbstractMatrix ? p[:, k] : p
 
 """The fields of these `names` in each of the `states`, as arrays whose last index is it."""
 function along(model, states, p, names)
-    found = [evaluate(model, states[:, k], held(p, k), names...) for k in axes(states, 2)]
+    found = [evaluate(of_one_wing(model), states[:, k], held(p, k), names...)
+             for k in axes(states, 2)]
     return Dict(name => stack(at[name] for at in found) for name in names)
 end
 
@@ -358,7 +366,7 @@ end
 """The fields of the wing's panels, refused where it has none."""
 function panel_fields(model, x, p, names...)
     "le_b" in fields(model) || throw(ArgumentError("the wing has no panels"))
-    return evaluate(model, x, p, "le_b", "te_b", names...)
+    return evaluate(of_one_wing(model), x, p, "le_b", "te_b", names...)
 end
 
 const WING_LABELS = (angle_of_attack="angle of attack [deg]",

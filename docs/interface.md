@@ -139,7 +139,7 @@ On the V3 kite over 2 s of the logged flight, the circulation refreshed every 0.
 
 ## Plots
 
-The Julia package draws a kite, its flights and its wing's solution once MakieControlPlots is loaded, with a backend of Makie: GLMakie for a window, CairoMakie for files. Without it the package loads no plotting library, and the functions have no methods. Each returns a figure of Makie, which `save("kite.png", figure)` writes.
+The Julia package draws a kite, its flights and its wing's solution once MakieControlPlots is loaded, with a backend of Makie: GLMakie for a window, CairoMakie for files. Without it the package loads no plotting library, and the functions have no methods. Each returns a figure of Makie, which `save("kite.png", figure)` writes. They draw a system of one wing, and refuse one of several.
 
 ```julia
 using CairoMakie, MakieControlPlots, SymAWECasADi
