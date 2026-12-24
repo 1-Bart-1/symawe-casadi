@@ -1,0 +1,9 @@
+solver_settings:
+  aerodynamic_model_type: VSM
+  density: 1.225
+  type_initial_gamma_distribution: UNIFORM
+
+condition:
+  alpha: 10.0
+  beta: 5.0
+  va: 15.0

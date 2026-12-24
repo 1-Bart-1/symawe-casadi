@@ -1,0 +1,453 @@
+module VortexStepMethod
+
+using Arrow
+using LinearAlgebra
+using StaticArrays
+using Statistics
+using DelimitedFiles
+using DefaultApplication
+import CommonSolve: solve!
+using Interpolations
+using Parameters
+using Printf: @sprintf
+using PrecompileTools
+using Pkg
+using DifferentiationInterface
+using FiniteDiff: FiniteDiff
+using ForwardDiff
+import YAML
+using StructMapping
+
+# Export public interface
+export SolverSettings, VSMSettings, WingSettings, MeshSettings, AirfoilSettings
+export airfoil_solver, alpha_range, delta_range, reynolds, rotation_matrix
+export slice_args, preview_args
+export ObjWing, Section, Wing, refine!, reinit!
+export BodyAerodynamics
+export Solver, VSMSolution, linearize, solve!, solve_base!, calc_forces!
+export stability_derivatives, trim_angle
+export SolveFailure
+export add_section!, apparent_wind, rotate!, set_va!, section_pitch_rate
+export calculate_projected_area, calculate_span
+export MVec3
+
+export LLT, Model, VSM
+export AeroModel, INVISCID, POLY, LEI_AIRFOIL_BREUKELS, POLAR_MATRICES, POLAR_VECTORS
+export KulfanParameters
+export BILLOWING, COSINE, LINEAR, PanelDistribution, SPLIT_PROVIDED, UNCHANGED
+export ELLIPTIC, InitialGammaDistribution, ZEROS
+export FAILURE, FEASIBLE, INFEASIBLE, SolverStatus
+export ANDERSON, LOOP, NONLIN, SolverType
+export LegDirection, PERPENDICULAR, RIB, STREAMWISE
+export load_polar_data
+
+# Per-section surface aero (contour + Cp + cf). Human-readable CSV/dat IO: reading here,
+# writing in AirfoilAero.
+export SectionAero, section_surface, read_section_aero
+
+export plot_combined_analysis, plot_distribution, plot_geometry, plot_polar_data,
+    plot_section_polars, save_plot, show_plot
+
+# Plotting functions live in the `VortexStepMethodMakieExt` extension, loaded once a
+# Makie backend (`GLMakie` or `CairoMakie`) and `MakieControlPlots` are available. The
+# declarations below carry the public docstrings; the extension provides the methods.
+
+"""
+    plot_geometry(body_aero::BodyAerodynamics, title; kwargs...)
+
+Plot wing geometry from different viewpoints and optionally save/show plots.
+
+# Arguments
+- `body_aero`: the [`BodyAerodynamics`](@ref) to plot
+- `title`: plot title
+
+# Keyword arguments
+- `data_type`: file extension for saving (default: `".png"`)
+- `save_path`: path for saving the graphic (default: `nothing`)
+- `is_save`: whether to save the graphic (default: `false`)
+- `is_show`: whether to display the graphic (default: `false`)
+- `view_elevation`: initial view elevation angle in degrees (default: `15`)
+- `view_azimuth`: initial view azimuth angle in degrees (default: `-120`)
+- `use_tex`: use external `pdflatex` for rendering (default: `false`; ignored by Makie)
+- `show_title`: draw the title; it names the saved files either way (default: `true`)
+"""
+function plot_geometry end
+
+"""
+    plot_distribution(y_coordinates_list, results_list, label_list; kwargs...)
+
+Plot spanwise distributions of aerodynamic properties.
+
+# Arguments
+- `y_coordinates_list`: list of spanwise coordinate arrays
+- `results_list`: list of [`VSMSolution`](@ref)s from [`solve!`](@ref), each from a solver
+  of its own that does not set `calc_only_f_and_gamma`, which would leave CL and CD out of
+  date
+- `label_list`: list of labels for each result
+
+# Keyword arguments
+- `title`: plot title (default: `"spanwise_distribution"`)
+- `data_type`: file extension for saving (default: `".png"`)
+- `save_path`: path to save plots (default: `nothing`)
+- `is_save`: whether to save (default: `false`)
+- `is_show`: whether to display (default: `true`)
+- `use_tex`: use external `pdflatex` for rendering (default: `false`; ignored by Makie)
+- `show_title`: draw the title; it names the saved file either way (default: `true`)
+"""
+function plot_distribution end
+
+"""
+    plot_polar_data(body_aero::BodyAerodynamics; kwargs...)
+
+Plot polar data (Cl, Cd, Cm) as 3-D surfaces against angle of attack and trailing edge
+deflection.
+
+# Arguments
+- `body_aero`: the [`BodyAerodynamics`](@ref) to plot (must use `POLAR_MATRICES` aero model)
+
+# Keyword arguments
+- `alphas`: AoA values in radians (default: `deg2rad.(-5:0.3:25)`)
+- `delta_tes`: trailing edge deflection angles in radians (default: `deg2rad.(-5:0.3:25)`)
+- `is_show`: whether to display (default: `true`)
+- `use_tex`: use external `pdflatex` for rendering (default: `false`; ignored by Makie)
+"""
+function plot_polar_data end
+
+"""
+    plot_combined_analysis(solver, body_aero, results; kwargs...)
+
+Draw the geometry, the spanwise distributions and the polars in one figure.
+
+# Arguments
+- `solver`: solver or vector of solvers
+- `body_aero`: [`BodyAerodynamics`](@ref) object or vector thereof
+- `results`: [`VSMSolution`](@ref) (or vector of them) from [`solve!`](@ref), used for the
+  spanwise plots when `angle_of_attack_for_spanwise_distribution` is `nothing`. A solver
+  returns the same solution from every solve, so each result then needs a solver of its own.
+
+# Keyword arguments
+- `solver_label`: label string for the solver (backward-compatible alias for `labels`)
+- `labels`: optional label string or vector
+- `angle_range`: range of angles for polar plots (default: `range(0, 20, length=20)`)
+- `angle_type`: `"angle_of_attack"` or `"side_slip"` (default: `"angle_of_attack"`)
+- `angle_of_attack`: AoA in degrees (default: `0.0`)
+- `side_slip`: side slip angle in degrees (default: `0.0`)
+- `va`: apparent wind speed (default: `10.0`) [m/s]
+- `title`: overall figure title (default: `"Combined Analysis"`)
+- `view_elevation`: geometry view elevation in degrees (default: `15`)
+- `view_azimuth`: geometry view azimuth in degrees (default: `-120`)
+- `is_show`: whether to display (default: `true`)
+- `use_tex`: use external `pdflatex` for rendering (default: `false`; ignored by Makie)
+- `literature_path_list`: paths to literature CSV files (default: `String[]`)
+- `data_type`: file extension for saving (default: `".png"`)
+- `save_path`: directory to save files (default: `nothing`)
+- `is_save`: whether to save (default: `false`)
+- `cl_over_cd`: plot CL/CD vs angle (default: `true`)
+- `angle_of_attack_for_spanwise_distribution`: AoA in degrees to solve the spanwise plots
+  at, or `nothing` to draw `results` (default: `5.0`)
+- `show_title`: draw the overall title (default: `true`)
+"""
+function plot_combined_analysis end
+
+"""
+    plot_section_polars(body_aero::BodyAerodynamics; panels=eachindex(body_aero.panels),
+                        alphas=deg2rad.(-20:0.5:30), delta=nothing, kwargs...)
+
+Plot the lift, drag and moment coefficients against angle of attack for the chosen
+`panels`, one curve per panel, as each panel's [`calculate_cl`](@ref),
+[`calculate_cd`](@ref) and [`calculate_cm`](@ref) evaluate them for its aero model.
+Rendered through `MakieControlPlots`; returns its plot object.
+
+# Arguments
+- `body_aero`: the [`BodyAerodynamics`](@ref) to plot
+
+# Keyword arguments
+- `panels`: index or indices into `body_aero.panels` (default: all panels)
+- `alphas`: angles of attack [rad] (default: `deg2rad.(-20:0.5:30)`)
+- `delta`: flap deflection [rad] a `POLAR_MATRICES` panel is evaluated at
+  (default: `nothing`, each panel's own `delta`)
+- `is_show`: whether to display (default: `true`)
+- `is_save`: whether to save (default: `false`)
+- `save_path`: directory to save the figure (default: `nothing`)
+- `data_type`: file extension for saving (default: `".png"`)
+- `show_title`: draw the title (default: `true`)
+"""
+function plot_section_polars end
+
+function save_plot end
+function show_plot end
+
+"""
+   const MVec3    = MVector{3, Float64}
+
+Basic 3-dimensional vector, stack allocated, mutable.
+"""
+const MVec3    = MVector{3, Float64}
+const MMat3    = MMatrix{3, 3, Float64, 9}
+
+"""
+   const PosVector=Union{MVec3, Vector}
+
+Position vector, either a `MVec3` or a `Vector` for use in function signatures.
+"""
+const PosVector=Union{MVec3, Vector}
+
+"""
+   const VelVector=Union{MVec3, Vector}
+
+Velocity vector, either a `MVec3` or a `Vector` for use in function signatures.
+"""
+const VelVector=Union{MVec3, Vector}
+
+"""
+   Model `VSM` `LLT`
+
+Enumeration of the implemented model types.
+
+# Elements
+- VSM: Vortex Step Method
+- LLT: Lifting Line Theory
+"""
+@enum Model VSM LLT
+
+"""
+    WingType `RECTANGULAR` `CURVED` `ELLIPTICAL`
+
+Enumeration of the implemented wing types.
+
+# Elements:
+- RECTANGULAR
+- CURVED
+- ELLIPTICAL
+"""
+@enum WingType  RECTANGULAR CURVED ELLIPTICAL
+
+"""
+   AeroModel `POLY` `POLAR_VECTORS` `POLAR_MATRICES` `INVISCID`
+
+Enumeration of the implemented aerodynamic models. See also: [`AeroData`](@ref)
+
+# Elements
+- `POLY`: α-polynomial coefficients for cl/cd/cm (e.g. Breukels LEI coeffs, generated
+  by the `AirfoilAero` package). Core only evaluates the polynomial.
+- `POLAR_VECTORS`: Polar vectors as function of alpha (lookup tables with interpolation).
+  A panel's table may be rewritten at run time by [`set_polar!`](@ref
+  VortexStepMethod.set_polar!), which is how a live polar source regenerates it from the
+  panel's deformed shape each solve.
+- `POLAR_MATRICES`: Polar matrices as function of alpha and delta (lookup tables with
+  interpolation)
+- INVISCID
+
+`LEI_AIRFOIL_BREUKELS` is a deprecated alias of `POLY`.
+
+where `alpha` is the angle of attack, `delta` is trailing edge angle.
+"""
+@enum AeroModel begin
+   POLY
+   POLAR_VECTORS
+   POLAR_MATRICES
+   INVISCID
+end
+
+"""
+    LEI_AIRFOIL_BREUKELS
+
+Deprecated alias of `POLY` (see [`AeroModel`](@ref)). The Breukels `(tube_diameter, camber)`
+→ coeff derivation now lives in `AirfoilAero.lei_poly_coeffs`; sections carry the resulting
+`(cl_coeffs, cd_coeffs, cm_coeffs)`.
+"""
+const LEI_AIRFOIL_BREUKELS = POLY
+
+"""
+   PanelDistribution `LINEAR` `COSINE` `SPLIT_PROVIDED` `UNCHANGED` `BILLOWING`
+
+Enumeration of the implemented panel distributions.
+
+# Elements
+- LINEAR               # Linear distribution
+- COSINE               # Cosine distribution
+- `SPLIT_PROVIDED`     # Split provided sections
+- `UNCHANGED`          # 1:1 copy of unrefined to refined sections (no interpolation)
+- `BILLOWING`          # Split provided + sinusoidal TE billowing between ribs
+"""
+@enum PanelDistribution begin
+   LINEAR             # Linear distribution
+   COSINE             # Cosine distribution
+   SPLIT_PROVIDED     # Split provided sections
+   UNCHANGED          # 1:1 copy of unrefined to refined sections
+   BILLOWING          # Split provided + sinusoidal TE billowing
+end
+
+"""
+   InitialGammaDistribution ELLIPTIC ZEROS
+
+Enumeration of the implemented initial gamma distributions.
+
+# Elements
+- ELLIPTIC
+- ZEROS
+"""
+@enum InitialGammaDistribution ELLIPTIC ZEROS
+
+"""
+   SolverStatus FEASIBLE INFEASIBLE FAILURE
+
+Enumeration to report back the validity of the result of the solve! function.
+Used in the [`VSMSolution`](@ref) struct.
+
+# Elements
+- FEASIBLE: The gamma distribution is physically feasible
+- INFEASIBLE: The circulation equations converged, but the induced speed exceeds the onset
+  speed at some panel, so the gamma distribution is physically infeasible
+- FAILURE: The result did not converge within the maximal number of iterations
+"""
+@enum SolverStatus FEASIBLE INFEASIBLE FAILURE
+
+"""
+    SolverType
+
+Enumeration specifying the method used to solve for circulation distribution.
+
+# Values
+- `LOOP`: relaxed fixed-point iteration
+- `NONLIN`: Newton's method with the exact Jacobian
+- `ANDERSON`: fixed-point iteration that combines its last steps (Anderson acceleration)
+"""
+@enum SolverType LOOP NONLIN ANDERSON
+
+"""
+    LegDirection
+
+The way the legs of the horseshoe vortices take over the wing, from the bound vortex to the
+trailing edge, with the control points between them.
+
+# Values
+- `RIB`: along the ribs
+- `PERPENDICULAR`: square to the bound vortex
+- `STREAMWISE`: along the mean apparent wind, where that leads to the trailing edge
+"""
+@enum LegDirection RIB PERPENDICULAR STREAMWISE
+
+abstract type AbstractWing{T} end
+
+"""
+    AeroData= Union{
+        Nothing,
+        Tuple{Vector{Float64}, Vector{Float64}, Vector{Float64}},
+        Tuple{Vector{Float64}, Vector{Float64}, Vector{Float64}, Vector{Float64}},
+        Tuple{Vector{Float64}, Vector{Float64}, Matrix{Float64}, Matrix{Float64},
+        Matrix{Float64}}
+    }
+
+Union of different definitions of the aerodynamic properties of a wing section. See also:
+[`AeroModel`](@ref)
+  - nothing for INVISCID
+  - (`cl_coeffs`, `cd_coeffs`, `cm_coeffs`) α-polynomial coefficients for `POLY`
+  - (`alpha_range`, `cl_vector`, `cd_vector`, `cm_vector`) for `POLAR_VECTORS`
+  - (`alpha_range`, `delta_range`, `cl_matrix`, `cd_matrix`, `cm_matrix`) for
+    `POLAR_MATRICES`
+
+where `alpha` is the angle of attack [rad], `delta` is trailing edge angle [rad], `cl` the
+lift coefficient, `cd` the drag coefficient and `cm` the pitching moment coefficient. The
+camber of a kite refers to the curvature of its airfoil shape. The camber is typically
+measured as the maximum distance
+
+between the mean camber line (the line equidistant from the upper and lower surfaces) 
+and the chord line of the airfoil.
+"""
+const AeroData = Union{
+        Nothing,
+        Tuple{Vector{Float64}, Vector{Float64}, Vector{Float64}},
+        Tuple{Vector{Float64}, Vector{Float64}, Vector{Float64}, Vector{Float64}},
+        Tuple{Vector{Float64}, Vector{Float64}, Matrix{Float64}, Matrix{Float64},
+            Matrix{Float64}}
+    }
+
+const PACKAGE_ROOT = normpath(joinpath(@__DIR__, ".."))
+
+function menu()
+   # Load the examples menu using a portable path
+    ex = joinpath(PACKAGE_ROOT, "examples", "menu.jl")
+   Base.include(Main, normpath(ex))
+end
+
+"""
+    copy_examples()
+
+Copy all example scripts to the folder "examples"
+(it will be created if it doesn't exist).
+"""
+function copy_examples()
+    PATH = "examples"
+    if ! isdir(PATH)
+        mkdir(PATH)
+    end
+    src_path = joinpath(PACKAGE_ROOT, PATH)
+    copy_files(PATH, readdir(src_path))
+end
+
+function install_examples(add_packages=true)
+    copy_examples()
+    pkg_root = PACKAGE_ROOT
+    src = joinpath(pkg_root, "data")
+    isdir(src) && cp(src, "data"; force=true)
+    if add_packages
+        for pkg in ("GLMakie", "LaTeXStrings", "Xfoil", "CSV", "DataFrames")
+            if !(pkg ∈ keys(Pkg.project().dependencies))
+                Pkg.add(pkg)
+            end
+        end
+    end
+end
+
+function copy_files(relpath, files)
+    if ! isdir(relpath) 
+        mkdir(relpath)
+    end
+    src_path = joinpath(PACKAGE_ROOT, relpath)
+    for file in files
+        cp(joinpath(src_path, file), joinpath(relpath, file), force=true)
+        chmod(joinpath(relpath, file), 0o774)
+    end
+    files
+end
+
+function help(url) 
+    if Sys.islinux()
+        io = IOBuffer()
+        run(pipeline(`xdg-open $url`, stderr = io))
+        # ignore any error messages
+        _ = take!(io)
+    else
+        DefaultApplication.open(url)
+    end
+    nothing
+end
+
+# Include core functionality
+include("library.jl")
+include("panel_aerodynamics.jl")
+include("settings.jl")
+include("section_aero.jl")
+include("wing_geometry.jl")
+include("polars.jl")
+include("yaml_geometry.jl")
+include("panel.jl")
+include("body_aerodynamics.jl")
+include("solver.jl")
+include("stability.jl")
+
+include("plotting_helpers.jl")
+
+# Airfoil-polar generation and OBJ-mesh conversion, folded in as internal submodules
+# (formerly the AirfoilAero and ObjAdapter packages). Access as
+# `VortexStepMethod.AirfoilAero` / `.ObjAdapter`, or `using VortexStepMethod.AirfoilAero`.
+include("airfoil_aero/AirfoilAero.jl")
+include("obj_adapter/ObjAdapter.jl")
+include("surfplan_adapter/SurfplanAdapter.jl")
+include("settings_adapters.jl")
+
+include("precompile.jl")
+
+
+end # module
