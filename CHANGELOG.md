@@ -86,6 +86,7 @@
 
 ### Fixed
 
+- A `linearized` wing is solved as if its stations did not turn, as in SymbolicAWEModels.jl, whose inputs of the linearization have no twist rate: the held coefficients were 0.9 to 2.2 % of the force off while the stations of the kite of two plates turned at 0.1 to 0.25 rad/s, and are within 2e-4 now.
 - A step ends: after 100000 step sizes tried it fails as one that meets no tolerance does, the flight left where the step began. The rigid kite of two plates, tumbling until the air met its linearized wing from behind, where the wing's force jumps with the angle, was stepped at 5e-8 s without end.
 - A segment between two points of the stations of a rigid wing bore a spring's force and so turned the stations; it is a part of the wing and bears none, as in SymbolicAWEModels.jl (`c.has_spring`).
 - A rigid wing spins against the `angular_damping` of its body's row, where that row gives none against that of its own, and with neither against 150 1/s about the span, as in SymbolicAWEModels.jl. A body's row overruled by the wing's default, and then a row that gave none taken for one that gave zero, left the rigid kite of two plates of the examples without damping of its pitch, in which it tumbled. A body's damping is written back also where it is zero.

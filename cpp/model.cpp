@@ -44,6 +44,12 @@ Model::Plan::Plan(const KiteSystem &system, std::optional<VortexSettings> settin
         held_fields.push_back(field);
         holding_parameters.push_back(parameter);
     }
+    for (int turning = 0; const Station &station : system.stations) {
+        if (!station.turns) continue;
+        if (system.wings[station.wing].aero_mode == AeroMode::LINEARIZED)
+            still_places.push_back(network.field("x.station_twist_vel").at(0, turning));
+        turning++;
+    }
     if (settings && paneled.empty())
         throw std::invalid_argument("a system without an aerodynamic mesh has no circulation");
     if (paneled.empty()) return;
@@ -202,13 +208,21 @@ void Model::use(const double *p) {
     flight.use(p);
 }
 
+/// The state `x` with the stations of linearized wings still, as their wings are solved.
+VectorXd Model::solved_at(const VectorXd &x) const {
+    VectorXd still = x;
+    still(plan->still_places).setZero();
+    return still;
+}
+
 /// Take `x` and `p`, or where that is null the model's own, with the circulation and the held
 /// forces that belong to them.
-void Model::set(const VectorXd &x, const double *p) {
+void Model::set(const VectorXd &flown, const double *p) {
     use(p);
     bool holds = !plan->held_fields.empty();
     if (!solves() && !holds) return;
     double since = flight.now();
+    VectorXd x = solved_at(flown);
     run(plan->section_stages, x.data());
     MatrixXd inflow = read("inflow_b");
     wakes.assign(system().wings.size(), {});
@@ -650,9 +664,17 @@ Linearization Model::linearize(const VectorXd &x, const VectorXd &p,
     Linearization linear{to_all(network().names_of("x.")), to_all(network().names_of("p."))};
     const std::vector<std::string> &holding = plan->holding_parameters;
     if (!solves() && holding.empty()) return linear;
-    linear.by_state += linear.by_parameters * response(network().names_of("x."));
-    linear.by_parameters +=
-        SparseMatrix(linear.by_parameters * response(network().names_of("p.")));
+    Indices all = range(network().stages.size());
+    VectorXd still = solved_at(x);
+    std::vector<char> is_still(n_states(), 0);
+    for (int place : plan->still_places) is_still[place] = 1;
+    run(all, still.data());
+    SparseMatrix by_state = response(network().names_of("x."));
+    by_state.prune([&](int, int state, double) { return !is_still[state]; });
+    SparseMatrix by_parameters = response(network().names_of("p."));
+    run(all, x.data());
+    linear.by_state += linear.by_parameters * by_state;
+    linear.by_parameters += SparseMatrix(linear.by_parameters * by_parameters);
     // the parameters that follow lie at the end of them, the circulation's last, but for the
     // offsets of sections that are laid with it
     int solved = network().field("p.induced_vel").offset - n_states();

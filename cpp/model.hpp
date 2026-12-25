@@ -103,7 +103,7 @@ struct FlightState {
 /// `induced_vel` and `chord_weight` then have no effect. The forces a wing of `AeroMode::DIRECT`
 /// holds are likewise those of the state wherever the model is evaluated or linearized, and of
 /// the start of every step; so are the coefficients of a wing of `AeroMode::LINEARIZED` and
-/// their derivatives.
+/// their derivatives, solved as if its stations did not turn.
 ///
 /// Live polars are sampled with the circulation: about the angles of attack of the step before,
 /// or anew wherever the model is evaluated. A linearization leaves them as they are.
@@ -259,6 +259,7 @@ private:
         std::vector<std::string> solved_parameters; ///< those and what the circulation gives
         Indices section_stages; ///< those the wing's flow depends on
         Indices held_stages;    ///< those that what it holds depends on
+        Indices still_places;   ///< in the state, of the twist rates of linearized wings
         Initial initial;
         std::vector<char> has_effect; ///< of the numbers of the network
         int profile_law;              ///< its place among them
@@ -280,6 +281,7 @@ private:
     Pose pose_at(const VectorXd &x);
     void check_state(const VectorXd &x) const;
     void use(const double *p);
+    VectorXd solved_at(const VectorXd &x) const;
     void set(const VectorXd &x, const double *p);
     const VectorXd &step_with(const double *p, double duration);
     void run(const Indices &stages, const double *x);

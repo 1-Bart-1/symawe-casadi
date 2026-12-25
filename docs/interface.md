@@ -326,7 +326,7 @@ A row of the table `spanwise_stations` is a section of such a wing: its `points`
 
 With `aero_mode: plate` every station is a flat plate at its one point, with a `chord` and an `area` [m²]. Its coefficients come from the wing's `plate_polar`, a map of the lists `cl` over `alpha_cl` [deg] and `cd` over `alpha_cd`, and the wing's `drag_corr` scales its drag. The wing's `aero_force_b` and `aero_moment_b` are the plates' loads, as of a wing of any other mode.
 
-With `aero_mode: linearized` a rigid wing is loaded as a whole. Its lift, drag, side force and moment coefficients, and the moment coefficient of every station, are linear in the angle of attack, the side slip, the turn rates and the stations' twists about the state each step starts at. The loads follow these and the dynamic pressure within the step.
+With `aero_mode: linearized` a rigid wing is loaded as a whole. Its lift, drag, side force and moment coefficients, and the moment coefficient of every station, are linear in the angle of attack, the side slip, the turn rates and the stations' twists about the state each step starts at, where the wing is solved as if its stations did not turn, as in SymbolicAWEModels.jl. The loads follow these and the dynamic pressure within the step.
 
 ## Flaps
 

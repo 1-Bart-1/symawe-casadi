@@ -84,9 +84,24 @@ def test_the_slopes_of_the_coefficients_are_their_finite_differences(vortex):
         np.testing.assert_allclose(slope, expected, atol=2e-5 * np.abs(slopes).max())
 
 
-def test_a_linearized_wing_is_linearized_through_all_it_holds():
+def test_a_linearized_wing_is_solved_as_if_its_stations_stood_still():
+    """As `AeroLinearized` of SymbolicAWEModels.jl, whose inputs are the flow's angles, the
+    wing's turning and the twists."""
+    model = rigid_model()
+    still, p = moving_state(model), model.parameters()
+    turning = model.state(station_twist_vel=[[0.8], [-0.5]]) - model.state() + still
+    held = [model.evaluate(x, p, "p.aero_coefficients", "p.aero_jacobian")
+            for x in (still, turning)]
+    for field, coefficients in held[0].items():
+        assert np.abs(coefficients).max() > 0.1
+        np.testing.assert_allclose(held[1][field], coefficients, rtol=1e-9, atol=1e-11)
+
+
+@pytest.mark.parametrize("twist_rates", [(0.0, 0.0), (0.8, -0.5)])
+def test_a_linearized_wing_is_linearized_through_all_it_holds(twist_rates):
     model = rigid_model()
     x, p = moving_state(model), model.parameters()
+    model.part(x, "x.station_twist_vel")[:, 0] = twist_rates
     noise = np.random.default_rng(3)
     dx, dp = np.zeros_like(x), np.zeros_like(p)
     for part in ("x.body_vel", "x.body_omega", "x.station_twist", "x.station_twist_vel"):

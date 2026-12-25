@@ -401,23 +401,21 @@ def test_a_rigid_wing_is_linearized_as_symbolicawemodels_does_but_for_its_statio
 
 def test_a_rigid_wing_that_twists_is_borne_by_its_lines_alone():
     """Stations that turn under the bridle: the segments between the points of a rigid wing
-    bear nothing and the lines agree to rounding. With the stations still the coefficients are
-    those of SymbolicAWEModels.jl to 2e-4; turning at 0.1 to 0.25 rad/s the sections here move
-    with them and the force differs by 1 to 2.5 %. At rest the twist accelerates within 16 %,
-    as the stations' moments differ."""
+    bear nothing and the lines agree to rounding. The force coefficients are those of
+    SymbolicAWEModels.jl to 2e-4 also while the stations turn at 0.1 to 0.25 rad/s, the wing
+    being solved as if they stood still. At rest the twist accelerates within 16 %, as the
+    stations' moments differ."""
     recording = read_recording("rigid_twisting")
     model = recorded_model(recording)
     for entry in responses(recording):
         found = response_gap(model, recording, entry)
         assert found["tension"] < 1e-11 and found["d.vel"] < 1e-9
         x = recorded_state(model, recording, entry)
-        still = x.copy()
-        model.part(still, "x.station_twist_vel")[:] = 0
-        assert linearization_gap(model, recording, entry, still)[0][0] < 3e-4
+        assert linearization_gap(model, recording, entry, x)[0][0] < 3e-4
         if entry is recording["halted"]:
             assert 0.05 < found["d.station_twist_vel"] < 0.2
-        else:
-            assert 5e-3 < linearization_gap(model, recording, entry, x)[0][0] < 0.03
+    turning = np.abs(recording["log"][0]["station_twist_vel"]).max()
+    assert turning > 0.2
 
 
 def test_a_line_with_a_law_of_strain_pulls_as_symbolicawemodels_has_it():
