@@ -10,7 +10,7 @@ if(NOT VSM_KERNEL_SOURCES)
   set(beside_casadi)
   if(WIN32) # a program finds CasADi's libraries by the path
     set(beside_casadi ${CMAKE_COMMAND} -E env
-      --modify PATH=path_list_prepend:$<TARGET_FILE_DIR:casadi::casadi>)
+      --modify PATH=path_list_append:$<TARGET_FILE_DIR:casadi::casadi>)
   endif()
 endif()
 

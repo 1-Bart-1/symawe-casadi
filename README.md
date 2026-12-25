@@ -6,7 +6,7 @@ It reads the awesIO structure document KiteGeometry.jl writes and SymbolicAWEMod
 
 ## Install
 
-Installing the Python package from source builds the library, which takes one to three minutes and needs a C++20 compiler; it is tested with GCC 12 to 14 on x86_64 Linux, the only system it is known to run on. Red Hat's GCC 14.2.1 crashes on it; take their GCC 13 there. CMake downloads everything else on x86_64 and aarch64 Linux; on another processor, install CasADi's C++ library first. CasADi is only used during this build.
+Installing the Python package from source builds the library, which takes one to three minutes and needs a C++20 compiler; it is tested with GCC 12 to 14 on x86_64 Linux. Red Hat's GCC 14.2.1 crashes on it; take their GCC 13 there. On macOS and Windows the source build needs GCC too, so take a release there, which compiles nothing. CMake downloads everything else on x86_64 and aarch64 Linux, on macOS and on x86_64 Windows; on another system, install CasADi's C++ library first. CasADi is only used during this build.
 
 ```bash
 pip install git+https://github.com/1-Bart-1/symawe-casadi
@@ -16,9 +16,9 @@ pip install git+https://github.com/1-Bart-1/symawe-casadi
 using Pkg; Pkg.add(url="https://github.com/1-Bart-1/symawe-casadi")
 ```
 
-A release carries the library already compiled by [BinaryBuilder.jl](https://binarybuilder.org), one file per platform (x86_64 and aarch64 Linux with glibc 2.17 or newer; the x86_64 one needs a processor of the level x86-64-v3, that is Haswell or newer, and stops with an illegal instruction on an older one), and every package of that release runs that same file: the Python wheels contain it, and the Julia packages load it through their binary packages `symawe_casadi_jll` and `vortex_step_method_jll`. Then nothing is compiled on installing.
+A release carries the library already compiled by [BinaryBuilder.jl](https://binarybuilder.org), one file per platform (x86_64 and aarch64 Linux with glibc 2.17 or newer, x86_64 and Apple silicon macOS, x86_64 Windows; the x86_64 ones need a processor of the level x86-64-v3, that is Haswell or newer, and stop with an illegal instruction on an older one), and every package of that release runs that same file: the Python wheels contain it, and the Julia packages load it through their binary packages `symawe_casadi_jll` and `vortex_step_method_jll`. Then nothing is compiled on installing.
 
-The Python packages installed from source compile the library for the processor they are installed on; for one that runs elsewhere, set the environment variable `VSM_ARCH` to what GCC's `-march` should be, such as `x86-64-v3`. The Julia packages never compile: they take the library from their binary package, which for a checkout `./bin/build_libraries` builds from the checkout's sources into `jll/` and `vsm/jll/`, where `Project.toml` looks for it. That needs Julia 1.12 for BinaryBuilder, and Linux with user namespaces, or Docker; the first run downloads about 8 GB of compilers. Until the binary packages are registered, `Pkg.add` above needs them added first, from such a build. A library compiled otherwise, such as CMake's `build/libsymawe_casadi.so`, is loaded in place of the binary package's where `LocalPreferences.toml` beside the active `Project.toml` names it:
+The Python packages installed from source compile the library for the processor they are installed on; for one that runs elsewhere, set the environment variable `VSM_ARCH` to what GCC's `-march` should be, such as `x86-64-v3`. The Julia packages never compile: they take the library from their binary package, which for a checkout `./bin/build_libraries` builds from the checkout's sources into `jll/` and `vsm/jll/`, where `Project.toml` looks for it. That needs Julia 1.12 for BinaryBuilder, and Linux with user namespaces, or Docker; the first run downloads about 8 GB of compilers. A build for macOS takes Apple's SDK, which BinaryBuilder asks you to accept the licence of; the workflow accepts it with `BINARYBUILDER_AUTOMATIC_APPLE`. Until the binary packages are registered, `Pkg.add` above needs them added first, from such a build. A library compiled otherwise, such as CMake's `build/libsymawe_casadi.so`, is loaded in place of the binary package's where `LocalPreferences.toml` beside the active `Project.toml` names it:
 
 ```toml
 [symawe_casadi_jll]
@@ -32,11 +32,11 @@ For the exact versions this repository is tested with, install from a checkout: 
 
 ### Releasing
 
-The recipes `deps/build_tarballs.jl` and `vsm/deps/build_tarballs.jl` build the two libraries in BinaryBuilder's sandbox with GCC 13, from the files of the checkout; CasADi runs on the build machine to write the kernels' C code, which is then compiled for each platform. `vsm/deps/Manifest.toml` pins BinaryBuilder, which runs on Julia 1.12. `./bin/build_libraries` runs both recipes; the same sources give the same bytes.
+The recipes `deps/build_tarballs.jl` and `vsm/deps/build_tarballs.jl` build the two libraries in BinaryBuilder's sandbox with GCC 13 for every platform, from the files of the checkout, each with the compiler's own libraries inside and only its own functions exported; CasADi runs on the build machine to write the kernels' C code, which is then compiled for each platform. `vsm/deps/Manifest.toml` pins BinaryBuilder, which runs on Julia 1.12. `./bin/build_libraries` runs both recipes; the same sources give the same bytes.
 
 A release is made in this order:
 
-1. Set the versions in `Project.toml`, `pyproject.toml` and `vsm/CMakeLists.txt`, and push a tag. `.github/workflows/binaries.yml` then builds the archives of both libraries for both platforms, wraps the libraries out of them into the wheels without compiling again, and attaches archives, wheels and their checksums to the release of that tag.
+1. Set the versions in `Project.toml`, `pyproject.toml` and `vsm/CMakeLists.txt`, and push a tag. `.github/workflows/CI.yml`, which on every pull request builds the archives of both libraries for the five platforms and runs the Julia and Python tests on each against them, then also wraps the libraries out of them into the wheels without compiling again, and attaches archives, wheels and their checksums to the release of that tag.
 2. The same workflow runs `./bin/build_libraries --publish <owner>`, which uploads the archives to a release of `<owner>/symawe_casadi_jll.jl` and `<owner>/vortex_step_method_jll.jl` and pushes the generated binary packages there. It needs the secret `JLL_TOKEN`, a token that may create and write those two repositories.
 3. Register the two binary packages in the General registry, from their repositories.
 4. Register `VortexStepMethod` and `SymAWECasADi`, from the tagged commit, and upload the wheels to PyPI.

@@ -261,7 +261,6 @@ The wing's solve in a kite:
 
 Files and installing:
 
-- Binaries are built for Linux on x86_64 and aarch64 only; the predecessors, being Julia and Python alone, also ran on macOS and Windows.
 - The files that KiteGeometry.jl places a kite from (`variables`, `n_segments`, `transforms` in the file) are not read: KiteGeometry.jl stays the tool for them, and the document it writes is what is read here.
 - A `SysLog` of KiteUtils.jl is written from Julia only, by an extension; Python writes the library's JSON log. In it the circulation of the panels, the set torque of the winches and the fields of a controller stay zero, and a wing that is not a rigid body has a frame of its own after the corners of the panels, where SAM has one per body.
 - `get_data_path`, `set_data_path` and `init_module` of SAM have no counterpart: files are named by their paths, and there is no folder of data and examples to copy.
