@@ -73,6 +73,8 @@
 - `uv.lock` and `Manifest-v<version>.toml.default` pin every dependency; `bin/install` installs from the latter.
 - Plots in the Julia package, in an extension that loads with MakieControlPlots: `plot_geometry` of a system or a state, `plot_flight` and `plot_flight!` of a flight's path and outputs over time, `plot_wing` of the wing's solution along its span, `plot_sphere_trajectory`, `plot_body_frame`, `replay` and `record_flight`. With several wings every wing is drawn, and `plot_wing` and `plot_body_frame` take the `wing`. The package itself loads no plotting library.
 - `ends`, `System.ends` in Python and `symawe_ends` in C: the points that each segment joins and the bodies of each tube.
+- Plots in Julia: the segment or body under the mouse is named and a click keeps it in view; `follow` draws a kite in the frame of a wing; `plot!(model)` draws a figure again as the model flies; `plot_geometry`, `replay` and `record_flight` take several models, the others pale; a replay has buttons to step, play and pause it and the keywords `speed`, `autoplay` and `loop`; tubes are drawn along their centre lines and bodies at their origins; `MakieControlPlots.plot` of a model, or of several, is `plot_geometry`, and with a flight `plot_flight`.
+- `tube_lines`, `System.tube_lines` in Python and `symawe_tube_lines` in C: the centre line of every tube as its bodies stand, the places of a point riding it at equal parts of its chord.
 
 ### Changed
 

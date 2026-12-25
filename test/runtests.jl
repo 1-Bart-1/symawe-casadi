@@ -44,6 +44,44 @@ const HANGING_LINE = """
       data: [[line, [top, end], 1.0, 0.004, line]]
     """
 
+"""The rotation of a unit quaternion, scalar first."""
+function rotation(quat)
+    w, x, y, z = quat
+    return [1-2(y^2+z^2) 2(x*y-w*z) 2(x*z+w*y)
+            2(x*y+w*z) 1-2(x^2+z^2) 2(y*z-w*x)
+            2(x*z-w*y) 2(y*z+w*x) 1-2(x^2+y^2)]
+end
+
+"""The quaternion of the rotation `by` after the one of `quat`."""
+turned_by(by, quat) =
+    [by[1] * quat[1] - dot(by[2:4], quat[2:4]);
+     by[1] * quat[2:4] + quat[1] * by[2:4] + cross(by[2:4], quat[2:4])]
+
+"""
+The centre line of a tube at `parts` equal parts of its chord as `beam_centerline` of
+SymbolicAWEModels.jl's Makie extension has it, with `timoshenko_element_frame`: `now` and
+`rest` each hold the place and the rotation of its first end and those of its second.
+"""
+function beam_centerline(now, rest, parts)
+    function element_frame((from, turn, to, _))
+        e1 = normalize(to - from)
+        e2 = normalize(turn[:, 2] - dot(turn[:, 2], e1) * e1)
+        return [e1 e2 cross(e1, e2)]
+    end
+    frame, at_rest = element_frame(now), element_frame(rest)
+    small(turn) = [turn[3, 2] - turn[2, 3], turn[1, 3] - turn[3, 1],
+                   turn[2, 1] - turn[1, 2]] / 2
+    theta_a = small(frame' * now[2] * (at_rest' * rest[2])')
+    theta_b = small(frame' * now[4] * (at_rest' * rest[4])')
+    len = norm(now[3] - now[1])
+    return map(0:parts) do k
+        frac = k / parts
+        n2, n4 = len * (frac - 2frac^2 + frac^3), len * (frac^3 - frac^2)
+        now[1] + frame * [frac * len, n2 * theta_a[3] + n4 * theta_b[3],
+                          -(n2 * theta_a[2] + n4 * theta_b[2])]
+    end
+end
+
 @testset "SymAWECasADi" begin
     flight = JSON.parse(unzipped("v3_flight.json.gz"))
 
@@ -632,6 +670,33 @@ const HANGING_LINE = """
                      for (from, to) in eachcol(ends(model.system, "segments"))]
         @test distances ≈ vec(found["length"])
         @test_throws "only segments and tubes have ends" ends(model.system, "points")
+    end
+
+    @testset "a tube's centre line is the one SymbolicAWEModels.jl draws" begin
+        beam = Model(read_system(joinpath(V3, "v3_beam_structure.yml"),
+                                 joinpath(V3, "v3_settings.yml")))
+        tube, parts = 3, 8
+        from, to = ends(beam.system, "tubes")[:, tube]
+        rest = evaluate(beam, nothing, nothing, "x.body_pos", "x.body_quat",
+                        "c.tube_anchor_a", "c.tube_anchor_b")
+        pos, quat = copy(rest["x.body_pos"]), copy(rest["x.body_quat"])
+        pos[:, to] += [0.02, -0.03, 0.05]
+        quat[:, to] = turned_by([cos(0.1); sin(0.1) * normalize([3, 5, 8])], quat[:, to])
+        anchored(pos, quat, body, side) =
+            (pos[:, body] + rotation(quat[:, body]) * rest["c.tube_anchor_$side"][:, tube],
+             rotation(quat[:, body]))
+        ends_of(pos, quat) =
+            (anchored(pos, quat, from, "a")..., anchored(pos, quat, to, "b")...)
+        lines = tube_lines(beam.system, pos, quat; parts)
+        @test eachcol(lines[:, :, tube]) ≈
+              beam_centerline(ends_of(pos, quat),
+                              ends_of(rest["x.body_pos"], rest["x.body_quat"]), parts)
+        @test norm(lines[:, 5, tube] - (lines[:, 1, tube] + lines[:, 9, tube]) / 2) > 0.03
+        straight = tube_lines(beam.system, rest["x.body_pos"], rest["x.body_quat"]; parts=2)
+        @test straight[:, 2, :] ≈ (straight[:, 1, :] + straight[:, 3, :]) / 2
+        @test size(straight) == (3, 3, length(beam.system.tubes))
+        @test_throws "at least one part" tube_lines(beam.system, pos, quat; parts=0)
+        @test_throws DimensionMismatch tube_lines(beam.system, pos[:, 1:2], quat)
     end
 
     @testset "the package loads without a plotting library" begin

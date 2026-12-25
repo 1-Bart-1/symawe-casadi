@@ -1785,6 +1785,29 @@ const Indices &WingPart::held(const std::string &field) const {
                                                     : panels;
 }
 
+Eigen::Matrix3Xd tube_lines(const KiteSystem &system, const MatrixXd &body_pos,
+                            const MatrixXd &body_quat, int n_parts) {
+    const std::vector<Tube> &tubes = system.tubes;
+    int n_places = n_parts + 1;
+    Indices tube, body_a, body_b;
+    for (int k = 0; k < int(tubes.size()); k++) {
+        tube.insert(tube.end(), n_places, k);
+        body_a.insert(body_a.end(), n_places, tubes[k].body_a);
+        body_b.insert(body_b.end(), n_places, tubes[k].body_b);
+    }
+    MatrixXd still = MatrixXd::Zero(3, tube.size());
+    MatrixXd frac = Eigen::RowVectorXd::LinSpaced(n_places, 0, 1).replicate(1, tubes.size());
+    TubeConstants rest(system);
+    MatrixXd places = evaluate(
+        kernel_tube_point,
+        {columns_at(body_pos, body_a), still, columns_at(body_quat, body_a), still,
+         columns_at(body_pos, body_b), still, columns_at(body_quat, body_b), still,
+         columns_at(columns(tubes, &Tube::anchor_a), tube),
+         columns_at(columns(tubes, &Tube::anchor_b), tube), rest.of("rest_rot_a", tube),
+         rest.of("rest_rot_b", tube), frac, still});
+    return rows_of(places, kernel_tube_point, "pos");
+}
+
 Indices free_points(const KiteSystem &system) {
     return indices_where(system.points, [](const Point &point) { return point.free(); });
 }

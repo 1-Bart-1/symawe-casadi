@@ -3,9 +3,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 import yaml
+from scipy.spatial.transform import Rotation
 
 from conftest import SETTINGS, hanging_line, system_of
 from symawe_casadi import LibraryError, Model, System, read_system
+from test_model import resting
 from test_tubes import LENGTH, cantilever
 
 V3 = Path(__file__).parent / "data" / "v3"
@@ -97,3 +99,20 @@ def test_segments_and_tubes_name_what_they_join():
     assert (cantilever(2).ends("tubes") == [[0, 1], [1, 2]]).all()
     with pytest.raises(LibraryError, match="only segments and tubes have ends"):
         line.ends("points")
+
+
+def test_a_bent_tubes_line_leaves_each_body_along_its_axis():
+    system = cantilever(2)
+    found = resting(system, "x.body_pos", "x.body_quat")
+    pos, quat = found["x.body_pos"], found["x.body_quat"]
+    lines = system.tube_lines(pos, quat, parts=1000)
+    assert lines.shape == (2, 1001, 3)
+    assert np.allclose(lines[:, [0, -1]], pos[system.ends("tubes")], atol=1e-12)
+    along = Rotation.from_quat(np.roll(quat, -1, axis=1)).apply([1.0, 0, 0])
+    for tube, (first, second) in enumerate(system.ends("tubes")):
+        leaves, arrives = lines[tube, 1] - lines[tube, 0], lines[tube, -1] - lines[tube, -2]
+        assert np.linalg.norm(np.cross(leaves, arrives)) > 5e-3 * np.linalg.norm(leaves) ** 2
+        assert np.allclose(leaves / np.linalg.norm(leaves), along[first], atol=1e-3)
+        assert np.allclose(arrives / np.linalg.norm(arrives), along[second], atol=1e-3)
+    with pytest.raises(LibraryError, match="at least one part"):
+        system.tube_lines(pos, quat, parts=0)

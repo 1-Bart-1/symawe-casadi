@@ -104,6 +104,15 @@ class System:
             library.symawe_ends(self.handle, kind.encode(), index, pair)
         return ends
 
+    def tube_lines(self, body_pos, body_quat, parts=12):
+        """The centre line of every tube where the bodies are at `body_pos` [m] and `body_quat`,
+        a row per body: where a point riding the tube is at each of `parts` equal parts of its
+        chord, their ends included, as (tubes, `parts` + 1, 3)."""
+        places = np.zeros((len(self.names("tubes")), parts + 1, 3))
+        library.symawe_tube_lines(self.handle, np.ascontiguousarray(body_pos, float),
+                                  np.ascontiguousarray(body_quat, float), parts, places)
+        return places
+
     def add_mesh(self, aero_geometry=None, vsm_settings=None):
         """Give the wing its aerodynamic mesh from files, unless it has one or flies without
         panels.
