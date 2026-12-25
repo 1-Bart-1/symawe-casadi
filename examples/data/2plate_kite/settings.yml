@@ -13,3 +13,4 @@ environment:
   wind_vec: [15.51, 0.0, 0.0] # at the reference height, east, north and up [m/s]
   profile_law: 0 # constant
   rho_0: 1.225 # density of the air at sea level [kg/m^3]
+  temp_ref: 0.0 # temperature at the reference height [degC]

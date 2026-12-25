@@ -418,6 +418,29 @@ def test_a_rigid_wing_that_twists_is_borne_by_its_lines_alone():
     assert turning > 0.2
 
 
+def test_the_rigid_kite_of_two_plates_settles_where_symbolicawemodels_has_it():
+    """The kite as the data of SymbolicAWEModels.jl has it, damped and twisting, flown by
+    `find_steady_state` as there for 2 s and for 18 s more, by when it rests: its points
+    within 5 mm and 4 mm, the tether's force within 1.8 % and then 3e-4, the bridle's within
+    0.4 N of 3 to 6 N, as the stations' moments differ."""
+    recording = read_recording("rigid_steady")
+    model = recorded_model(recording)
+    p = given_parameters(model, recording)
+    x = recorded_state(model, recording, recording["log"][0])
+    bounds = [(6e-3, 2.0, 0.02), (5e-3, 0.5, 5e-4)]
+    for duration, entry, (place, tension, pull) in zip(recording["settling"],
+                                                       recording["log"][1:], bounds):
+        x = model.find_steady_state(x, p, duration, dt=recording["dt"])
+        found = model.evaluate(x, p, "pos", "tension", "winch_force")
+        logged = entry["outputs"]
+        assert np.abs(found["pos"] - entry["pos"]).max() < place
+        assert np.abs(found["tension"][:, 0] - logged["tension"]).max() < tension
+        assert found["winch_force"].item() == pytest.approx(logged["winch_force"][0], rel=pull)
+    held = model.parameters(winch_brake=1.0, body_fix_sphere=1.0)
+    assert np.abs(model.rate(x, held)).max() < 1e-3
+    assert np.abs(recording["log"][-1]["rates"]["vel"]).max() < 1e-3
+
+
 def test_a_line_with_a_law_of_strain_pulls_as_symbolicawemodels_has_it():
     """A table of force over strain, read between its rows: the rates to rounding and 20 steps
     of 0.05 s, in which the points move 0.4 m, to 1e-8 m."""

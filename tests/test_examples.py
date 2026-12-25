@@ -7,6 +7,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from agreement import read_recording
+
 EXAMPLES = Path(__file__).parents[1] / "examples"
 
 
@@ -51,6 +53,12 @@ def test_the_matrices_of_the_rigid_kite_are_the_derivatives_of_its_rate(capsys):
     direction /= np.linalg.norm(direction)
     slope = (model.rate(x + 1e-6 * direction, p) - model.rate(x - 1e-6 * direction, p)) / 2e-6
     assert found["A"] @ direction == pytest.approx(slope, rel=1e-4, abs=1e-4 * abs(slope).max())
+    # SymbolicAWEModels.jl after `find_steady_state!` of its examples/coupled_linearize.jl
+    settled = read_recording("rigid_steady")["log"][1]
+    flown = model.evaluate(x, p, "pos", "winch_force")
+    assert np.abs(flown["pos"] - settled["pos"]).max() < 6e-3
+    assert flown["winch_force"].item() == pytest.approx(settled["outputs"]["winch_force"][0],
+                                                        rel=0.02)
 
 
 def test_the_winch_goes_to_the_length_set_without_overshoot(capsys):

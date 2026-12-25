@@ -86,6 +86,7 @@
 
 ### Fixed
 
+- The kite of two plates of the examples flies in the air of SymbolicAWEModels.jl's, whose settings leave the temperature at the 0 °C of KiteUtils.jl (`temp_ref`, 5.5 % denser than at this library's 15 °C), and its rigid wing names the chord and span of its stations as SymbolicAWEModels.jl takes them from its mesh. `find_steady_state` then leaves the rigid kite within 5 mm and 1.8 % of the tether's force of where `find_steady_state!` leaves it there, and at rest within 4 mm and 2e-4: `tests/data/agreement/rigid_steady.json.gz`.
 - A `linearized` wing is solved as if its stations did not turn, as in SymbolicAWEModels.jl, whose inputs of the linearization have no twist rate: the held coefficients were 0.9 to 2.2 % of the force off while the stations of the kite of two plates turned at 0.1 to 0.25 rad/s, and are within 2e-4 now.
 - A step ends: after 100000 step sizes tried it fails as one that meets no tolerance does, the flight left where the step began. The rigid kite of two plates, tumbling until the air met its linearized wing from behind, where the wing's force jumps with the angle, was stepped at 5e-8 s without end.
 - A segment between two points of the stations of a rigid wing bore a spring's force and so turned the stations; it is a part of the wing and bears none, as in SymbolicAWEModels.jl (`c.has_spring`).

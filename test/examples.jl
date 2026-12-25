@@ -88,6 +88,14 @@ const EXAMPLE_CHECKS = Dict(
         direction = normalize(sin.(1:67))
         moved(step) = rate(example.model, example.x + step * direction, example.p)
         @test example.A * direction ≈ (moved(1e-6) - moved(-1e-6)) / 2e-6 rtol = 1e-4
+        # SymbolicAWEModels.jl after `find_steady_state!` of its coupled_linearize.jl
+        archive = joinpath(EXAMPLES, "..", "tests", "data", "agreement",
+                           "rigid_steady.json.gz")
+        settled = JSON.parse(read(`gzip -dc $archive`, String))["log"][2]
+        pull = only(settled["outputs"]["winch_force"])
+        flown = evaluate(example.model, example.x, example.p, "pos", "winch_force")
+        @test maximum(abs, flown["pos"] - reduce(hcat, settled["pos"])) < 6e-3
+        @test only(flown["winch_force"]) ≈ pull rtol = 0.02
     end,
     "vsm_linearization" => function (example)
         @test size(example.jacobian) == (9, 8)

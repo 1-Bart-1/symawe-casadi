@@ -67,12 +67,12 @@ segments:
     - [main_tether_seg_6, [main_tether_point_5, ground], 3.3333333333333335, 0.001, dyneema, 0.00077, null, 0.958]
 
 spanwise_stations:
-  headers: [name, wing, points, type, moment_frac, damping]
-  units: ['-', '-', '-', '-', '-', N*m*s/rad]
+  headers: [name, wing, points, type, moment_frac, damping, chord, y_airf]
+  units: ['-', '-', '-', '-', '-', N*m*s/rad, m, '-']
   data:
-    - [left, main_wing, [le_left, te_left], DYNAMIC, 0.25, 100.0]
-    - [center, main_wing, [le_center, te_center], DYNAMIC, 0.25, 100.0]
-    - [right, main_wing, [le_right, te_right], DYNAMIC, 0.25, 100.0]
+    - [left, main_wing, [le_left, te_left], DYNAMIC, 0.25, 100.0, [1.0394155162323753, 0.0, 0.09805806756909208], [-0.08770580193070326, 0.8944271909999141, -0.4385290096535181]]
+    - [center, main_wing, [le_center, te_center], DYNAMIC, 0.25, 100.0, [1.0394155162323753, 0.0, 0.09805806756909163], [0.0, 1.0, 0.0]]
+    - [right, main_wing, [le_right, te_right], DYNAMIC, 0.25, 100.0, [1.0394155162323753, 0.0, 0.09805806756909208], [0.08770580193070326, 0.8944271909999141, 0.4385290096535181]]
 
 pulleys:
   headers: [name, segments, type]
