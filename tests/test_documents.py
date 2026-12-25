@@ -1,4 +1,5 @@
 import copy
+import gzip
 import importlib
 import json
 import os
@@ -412,13 +413,20 @@ environment: {v_wind: 8.0, upwind_dir: -90.0, use_wind_vec: false, wind_vec: [0,
 """
 
 
+def converted(settings, document, tape=("left", 0.2, 5.2)):
+    """The settings and the structure that the library makes of those of KiteUtils.jl, as
+    documents, and what it tells."""
+    new_settings, new_structure, told = convert(settings, json.dumps(document), tape)
+    return load(new_settings), load(new_structure), told
+
+
 def test_settings_of_kiteutils_are_converted_without_a_loss_untold():
     document, old = kite(), load(OLD_SETTINGS)
     for block, header in (("segments", "drag_coeff"), ("winches", "drum_radius"),
                           ("points", "extra_mass")):
         for row in range(len(document[block]["data"])):
             cell(block, header, None, row)(document)
-    settings, structure, told = convert(old, document, ("left", 0.2, 5.2))
+    settings, structure, told = converted(OLD_SETTINGS, document)
     # KiteUtils.jl flies in air of 0 degC unless the settings say otherwise
     assert settings["environment"].pop("temp_ref") == 0.0
     assert settings["environment"] == dict(wind_vec=[8.0, 0.0, 0.0])
@@ -436,7 +444,7 @@ def test_settings_of_kiteutils_are_converted_without_a_loss_untold():
     System(json.dumps(structure), yaml.safe_dump(settings))
     # the bodies of the tube that a point of the wing rides are the wing's own mass
     cell("spanwise_stations", "points", ["le", "te", "rider"])(document)
-    _, structure, told = convert(old, document, ("left", 0.2, 5.2))
+    _, structure, told = converted(OLD_SETTINGS, document)
     assert "dropped" in told["kite", "mass"]
     assert {row["extra_mass"] for row in rows(structure, "points")} == {None}
 
@@ -448,7 +456,7 @@ def test_the_command_of_the_package_converts_files_as_the_function_does(tmp_path
     (tmp_path / "old.yaml").write_text(OLD_SETTINGS)
     (tmp_path / "old.yml").write_text(json.dumps(document))
     paths = [str(tmp_path / name) for name in ("old.yaml", "old.yml", "new.yaml", "new.yml")]
-    settings, structure, told = convert(load(OLD_SETTINGS), document, ("left", "0.2", "5.2"))
+    settings, structure, told = converted(OLD_SETTINGS, document, ("left", "0.2", "5.2"))
     entry = tomllib.loads((REPOSITORY / "pyproject.toml").read_text())["project"]["scripts"]
     assert list(entry) == ["symawe-convert-settings"]
     module, function = entry["symawe-convert-settings"].split(":")
@@ -467,9 +475,34 @@ def test_the_command_of_the_package_converts_files_as_the_function_does(tmp_path
     assert len(as_module.stdout.splitlines()) == len(told)
     for name in ("new.yaml", "new.yml"):
         assert (tmp_path / name).read_text() == (tmp_path / f"first_{name}").read_text()
+    without_yaml = "import sys; sys.modules['yaml'] = None; " \
+        f"from {module} import {function}; {function}()"
+    subprocess.run([sys.executable, "-c", without_yaml, *paths, "left", "0.2", "5.2"],
+                   env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}, check=True,
+                   capture_output=True)
     monkeypatch.setattr(sys, "argv", ["symawe-convert-settings", *paths[:3]])
     with pytest.raises(SystemExit, match="symawe-convert-settings <settings.yaml>"):
         getattr(importlib.import_module(module), function)()
+
+
+CONVERTED = sorted((REPOSITORY / "tests" / "data" / "convert_settings").glob("*.json.gz"))
+
+
+@pytest.mark.parametrize("path", CONVERTED, ids=[path.name.split(".")[0] for path in CONVERTED])
+def test_settings_are_converted_as_the_python_converter_did(path):
+    case = json.loads(gzip.decompress(path.read_bytes()))
+    settings, structure, told = convert(case["settings"], case["structure"], case["tape"])
+    assert (settings, structure) == (case["new_settings"], case["new_structure"])
+    assert load(settings) == case["expected"]["settings"]
+    assert load(structure) == case["expected"]["structure"]
+    assert [[*key, what] for key, what in told.items()] == case["expected"]["told"]
+    assert yaml.safe_load(settings) == case["expected"]["settings"]
+    System(structure, settings)
+
+
+def test_a_tape_that_the_structure_has_not_is_refused():
+    with pytest.raises(LibraryError, match="no segment middle without depower_lengths"):
+        convert(OLD_SETTINGS, json.dumps(kite()), ("middle", 0.2, 5.2))
 
 
 @pytest.mark.parametrize("name", ["structure_schema", "structure_columns", "settings_schema"])

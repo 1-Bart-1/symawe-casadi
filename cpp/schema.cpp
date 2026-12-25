@@ -22,17 +22,21 @@ const Document &structure_columns() {
     return columns;
 }
 
-const Document &settings_schema() {
-    static const Document schema(SETTINGS_SCHEMA, "settings_schema.yml");
-    return schema;
-}
-
 std::vector<Node> children(Node node) {
     std::vector<Node> found;
     if (!node.invalid() && node.is_container())
         for (Node child : node.children()) found.push_back(child);
     return found;
 }
+
+} // namespace
+
+const Document &settings_schema() {
+    static const Document schema(SETTINGS_SCHEMA, "settings_schema.yml");
+    return schema;
+}
+
+namespace {
 
 /// A scalar as it is told of in a message.
 std::string told(Node node) {

@@ -1,5 +1,6 @@
 #include "document.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <charconv>
 #include <cmath>
@@ -50,6 +51,15 @@ bool is_one_of(ryml::csubstr text, std::initializer_list<const char *> words) {
     for (const char *word : words)
         if (text == ryml::to_csubstr(word)) return true;
     return false;
+}
+
+/// A number of a document with a point and a signed exponent, as YAML 1.1 reads a float.
+std::string in_both_yamls(std::string text) {
+    size_t exponent = text.find_first_of("eE");
+    if (exponent == std::string::npos || exponent + 1 == text.size()) return text;
+    if (text[exponent + 1] != '+' && text[exponent + 1] != '-') text.insert(exponent + 1, "+");
+    if (text.find('.') == std::string::npos) text.insert(exponent, ".0");
+    return text;
 }
 
 } // namespace
@@ -120,8 +130,17 @@ std::string flow_text(Node node) {
     case Kind::STRING: return quoted(string_of(node.val()));
     case Kind::LIST: return joined('[', ']');
     case Kind::MAP: return joined('{', '}');
+    case Kind::NUMBER: return in_both_yamls(string_of(node.val()));
     default: return string_of(node.val());
     }
+}
+
+std::string yaml(double number) {
+    char buffer[32];
+    std::string text(buffer, std::to_chars(buffer, buffer + sizeof buffer, number).ptr);
+    if (text.find_first_of(".n") == std::string::npos)
+        text.insert(std::min(text.find('e'), text.size()), ".0");
+    return text;
 }
 
 std::string quoted(const std::string &text) {

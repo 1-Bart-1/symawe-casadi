@@ -523,6 +523,18 @@ SYMAWE_API int symawe_frame_quaternion(const double *x_dir, const double *ref, i
  * "structure_schema", "structure_columns" or "settings_schema" of schema/. */
 SYMAWE_API const char *symawe_definition(const char *name);
 
+/* The settings and the structure document that this library reads, from the YAML or JSON texts
+ * of a settings file of KiteUtils.jl and of a structure document. What the settings say of the
+ * structure goes into the cells it leaves empty: the kite's mass, spread over the points of a
+ * wing that has no mass of its own, the drag coefficient and damping of its lines, the drum and
+ * drive of its winches, the polar of a wing of flat plates; and into the segment `tape`, unless
+ * that is null, the `tape_lengths` (2) [m] that it has at a depower of 0 % and of 100 %.
+ * `told` has a line `section key: what` for each key that was moved or dropped. The three texts
+ * are to be freed with `symawe_free_text`. */
+SYMAWE_API int symawe_convert_settings(const char *settings, const char *structure,
+                                       const char *tape, const double *tape_lengths,
+                                       char **new_settings, char **new_structure, char **told);
+
 /* The file that the text of a project document names under `system` `entry`, such as
  * `structural_geometry`. */
 SYMAWE_API char *symawe_project_file(const char *text, const char *entry);
