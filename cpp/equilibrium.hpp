@@ -58,7 +58,8 @@ VectorXd steer(Model &model, const VectorXd &x, VectorXd p, const Indices &bases
                double moment);
 
 /// The state after flying for `duration` [s] in steps of `dt` from `x` with every winch braked and
-/// a rigid wing held on its sphere about the world's origin.
+/// a rigid wing held on its sphere about the world's origin, the aerodynamics solved at every
+/// step.
 VectorXd find_steady_state(Model &model, const VectorXd &x, const VectorXd &p, double duration,
                            double dt);
 

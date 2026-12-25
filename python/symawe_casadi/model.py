@@ -215,7 +215,8 @@ class Model:
 
     def find_steady_state(self, x, p, duration=2.0, dt=None):
         """The state after flying for `duration` [s] in steps of `dt`, by default a tenth of it,
-        with every winch braked and a rigid wing held on its sphere about the world's origin."""
+        with every winch braked and a rigid wing held on its sphere about the world's origin, the
+        aerodynamics solved at every step."""
         after = np.zeros(self.n_states)
         library.symawe_find_steady_state(self.handle, self.checked_state(x),
                                          self.checked_parameters(p), duration,

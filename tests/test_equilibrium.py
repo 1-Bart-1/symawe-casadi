@@ -1,14 +1,17 @@
+from pathlib import Path
+
 import numpy as np
 import pytest
 from scipy.spatial.distance import pdist
 from scipy.spatial.transform import Rotation
 
 from conftest import at_rest, system_of
-from symawe_casadi import LibraryError, Model, VortexSettings
+from symawe_casadi import LibraryError, Model, VortexSettings, read_project
 from test_aerodynamics import at_step, flight, v3_with  # noqa: F401
 from test_tube_models import TIMOSHENKO, two_bodies
 
 G = 9.81
+EXAMPLES = Path(__file__).parents[1] / "examples"
 
 
 def tied_kite():
@@ -115,6 +118,21 @@ def test_a_steady_state_is_flown_to_with_the_winches_braked(flight):  # noqa: F8
     for _ in range(4):
         flown = model.step(p, 0.05)
     np.testing.assert_allclose(found, flown, rtol=1e-9)
+
+
+def test_a_steady_state_is_flown_to_with_the_wing_solved_at_every_step():
+    """As `find_steady_state!` of SymbolicAWEModels.jl, whose `vsm_interval` is 1 unless given."""
+    system = read_project(EXAMPLES / "data" / "2plate_kite" / "rigid_system.yaml")
+    model = Model(system, VortexSettings(of=system))
+    x, p = model.state(), model.parameters()
+    found = model.find_steady_state(x, p)
+    model.run.aero_interval = 200
+    np.testing.assert_array_equal(model.find_steady_state(x, p), found)
+    assert model.run.aero_interval == 200
+    held = model.parameters(winch_brake=1.0, body_fix_sphere=1.0)
+    model.start(x)
+    seldom = model.fly([held] * 10, 0.2)[-1]
+    assert abs(model.part(seldom - found, "x.body_quat")).max() > 0.01
 
 
 def test_an_equilibrium_without_a_base_is_refused():

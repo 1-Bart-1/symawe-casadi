@@ -1076,7 +1076,8 @@ end
     find_steady_state(model, x, p; duration=2.0, dt=duration / 10)
 
 The state after flying for `duration` [s] in steps of `dt` with every winch braked and a
-rigid wing held on its sphere about the world's origin.
+rigid wing held on its sphere about the world's origin, the aerodynamics solved at every
+step.
 """
 function find_steady_state(model::Model, x, p; duration=2.0, dt=duration / 10)
     after = similar(given_state(model, x))

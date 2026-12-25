@@ -32,7 +32,7 @@ A call gives the same bits whenever it is repeated with the same build of the li
 | linearize its rate, or other quantities | `symawe_linearize` | `Model.linearize` | `linearize` |
 | quasi-steady state, at rest or flying crosswind | `symawe_find_equilibrium`, `symawe_default_equilibrium_settings` | `Model.find_equilibrium` | `find_equilibrium`, `Equilibrium` |
 | external loads that steer the kite | `symawe_steer` | `Model.steer` | `steer` |
-| state after flying with the winches braked | `symawe_find_steady_state` | `Model.find_steady_state` | `find_steady_state` |
+| state after flying with the winches braked, the aerodynamics solved at every step | `symawe_find_steady_state` | `Model.find_steady_state` | `find_steady_state` |
 | turn a state as a system | `symawe_reposition` | `Model.reposition` | `reposition` |
 | the frame of a body along a line | `symawe_frame_quaternion` | `frame_quaternion`, `frame_quaternion_xy` | `frame_quaternion`, `frame_quaternion_xy` |
 | rigidities and softening of an inflated tube | `symawe_tube_stiffness`, `symawe_tube_law`, `symawe_tube_law_moment`, `symawe_breukels_tip_force`, `symawe_breukels_collapse` | `tube_rigidities`, `tube_torsion_law`, `tube_bending_law`, `TubeLaw`, `breukels_tip_force`, `breukels_collapse_deflection` | the same, `law_moment`, `law_map` |
@@ -231,7 +231,7 @@ A worker of the caller does the same where the library is to start no thread: `s
 
 | `run.` | | default |
 |---|---|---|
-| `aero_interval` | steps from one solve to the next, as `vsm_interval` of SymbolicAWEModels.jl; 0 solves no more, so that the flight goes on in the wake and with the held forces of the last solve | 1 |
+| `aero_interval` | steps from one solve to the next, as `vsm_interval` of SymbolicAWEModels.jl; 0 solves no more, so that the flight goes on in the wake and with the held forces of the last solve; `find_steady_state` solves at every step whatever it is, as `find_steady_state!` there | 1 |
 | `aero_keep_last` | a step whose solve fails goes by the last solve that did not, and the flight warns of it once, as `vsm_warn_on_fail`; without, the step fails | off |
 | `min_wind` | mean apparent wind [m/s] from which on a wing has all of its wake; below half of it the wing has none, and no forces where it holds them over a step, and in between a share that rises smoothly | 0.5 |
 

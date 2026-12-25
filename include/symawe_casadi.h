@@ -301,7 +301,8 @@ SYMAWE_API int symawe_steer(symawe_model *model, const double *x, const char *ba
                             int wing, double moment, double *p);
 
 /* The state `x` after flying `duration` [s] in steps of `dt` from `x_start`, every winch braked
- * and a rigid wing held on its sphere about the world's origin. */
+ * and a rigid wing held on its sphere about the world's origin, the aerodynamics solved at every
+ * step. */
 SYMAWE_API int symawe_find_steady_state(symawe_model *model, const double *x_start,
                                         const double *p, double duration, double dt, double *x);
 

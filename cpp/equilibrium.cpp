@@ -797,6 +797,7 @@ VectorXd find_steady_state(Model &model, const VectorXd &x, const VectorXd &p, d
     for (const Wing &wing : model.system().wings)
         if (wing.body >= 0) held[field_place(model, "p.body_fix_sphere", 0, wing.body)] = 1;
     Model flying = model;
+    flying.run_settings.aero_interval = 1;
     flying.start(x);
     VectorXd state = x;
     for (int k = 0; k < std::lround(duration / dt); k++) state = flying.step(held, dt);
