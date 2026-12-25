@@ -405,12 +405,14 @@ void VortexWing::solve(const WingFlow &flow, const LiftSampler &sample) {
     loop.anderson_depth = settings.anderson_depth;
     loop.anderson_mixing = settings.anderson_mixing;
     loop.pseudo_time_step = settings.pseudo_time_step;
+    const Field &bound = net.field("circulation"), &wake = net.field(SOLVED.front());
+    induced.resize(3, n);
     auto is_physical = [&](const double *found) {
         tried = values;
-        net.field("circulation").write(Eigen::Map<const Eigen::RowVectorXd>(found, n),
-                                       tried.data());
+        for (int panel = 0; panel < n; panel++) tried[bound.at(0, panel)] = found[panel];
         plan->compiled.run(plan->response, tried.data());
-        MatrixXd induced = net.field("solved.induced_vel").read(tried.data());
+        for (int panel = 0; panel < n; panel++)
+            for (int axis = 0; axis < 3; axis++) induced(axis, panel) = tried[wake.at(axis, panel)];
         return below_onset(n, induced.data(), flow.inflow.data());
     };
     bool falls_back = settings.loop == VSM_NEWTON ? settings.newton_falls_back
@@ -419,7 +421,7 @@ void VortexWing::solve(const WingFlow &flow, const LiftSampler &sample) {
         wing, loop,
         {settings.loop, settings.max_iterations, settings.newton_iterations, settings.relaxation,
          falls_back, settings.atol, settings.lifting_line},
-        gamma.data(), panels, is_physical);
+        gamma.data(), panels, std::cref(is_physical));
     if (!report.converged) {
         bool ran_out = report.loop == VSM_NEWTON ? report.iterations == settings.newton_iterations
                                                  : report.iterations == settings.max_iterations;

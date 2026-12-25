@@ -68,7 +68,7 @@ void Network::add_field(const std::string &name, int size, int count, const Matr
 
 int Network::index_of(const std::string &name) const {
     auto found = by_name.find(name);
-    require(found != by_name.end(), "the model has no field " + name);
+    if (found == by_name.end()) throw std::invalid_argument("the model has no field " + name);
     return found->second;
 }
 

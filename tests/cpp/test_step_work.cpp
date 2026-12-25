@@ -22,7 +22,7 @@ using namespace symawe;
 namespace {
 
 constexpr long MAX_STAGES = 47, MAX_INSTANCES = 459, MAX_RESET = 4209, MAX_TARGETS = 71;
-constexpr long MAX_PRODUCTS = 118537, MAX_SINGLE = 36943, MAX_SOLVING = 140;
+constexpr long MAX_PRODUCTS = 118537, MAX_SINGLE = 36943, MAX_SOLVING = 118;
 /// The V3 flies in a uniform wind with no point confined.
 constexpr Resting RESTING = 1 << WIND_PROFILE | 1 << CONFINEMENT;
 std::atomic<long> n_allocations = 0;

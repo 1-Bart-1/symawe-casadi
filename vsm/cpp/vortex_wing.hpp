@@ -168,6 +168,7 @@ private:
 
     Numbers values, pool;
     Numbers tried; ///< the values with a circulation that is looked at
+    Eigen::Matrix3Xd induced; ///< what the rings induce at the panels with that circulation
     /// The artificial viscosity where the circulation was last solved, empty where it is past
     /// no stall: its weight per panel and the derivatives of that to the panel's angle of attack,
     /// width and deflection and to the wing's area.

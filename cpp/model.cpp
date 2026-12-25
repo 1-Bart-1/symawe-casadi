@@ -389,7 +389,9 @@ void Model::solve_circulation() {
     const Field &induced_gap = network().field("p.induced_gap");
     const Field &leg_force = network().field("p.leg_force");
     MatrixXd induced = MatrixXd::Zero(3, induced_vel.count), weights = chord_weight.read(values);
-    MatrixXd gap = induced, on_legs = MatrixXd::Zero(3, leg_force.count);
+    bool has_legs = std::ranges::any_of(
+        vortex_wings, [](const VortexWing &wing) { return wing.plan->settings.leg_force; });
+    MatrixXd gap = induced, on_legs = MatrixXd::Zero(3, has_legs ? leg_force.count : 0);
     for (size_t k = 0; k < vortex_wings.size(); k++) {
         int wing = plan->paneled[k];
         const Indices &panels = network().wings[wing].panels;
@@ -408,12 +410,12 @@ void Model::solve_circulation() {
         weights(Eigen::all, panels) +=
             share * (vortex_wings[k].chord_weights() - given_weights(wing));
         gap(Eigen::all, panels) = share * vortex_wings[k].induced_gap();
-        on_legs(Eigen::all, sections) = share * vortex_wings[k].leg_force();
+        if (has_legs) on_legs(Eigen::all, sections) = share * vortex_wings[k].leg_force();
     }
     induced_vel.write(induced, values);
     chord_weight.write(weights, values);
     induced_gap.write(gap, values);
-    leg_force.write(on_legs, values);
+    if (has_legs) leg_force.write(on_legs, values);
 }
 
 /// The places from `first` on of the `columns` of a field of `size` numbers each.
