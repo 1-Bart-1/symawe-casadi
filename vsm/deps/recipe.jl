@@ -3,8 +3,7 @@
 using BinaryBuilder, Pkg, TOML
 
 "What the compiled solver is made from, in the folder of its package."
-const SOLVER_SOURCES = ["CMakeLists.txt", "cmake", "cpp", "engine", "include", "kernels",
-    "data/neuralfoil", "LICENSE", "LICENSE-MIT", "NOTICE"]
+const SOLVER_SOURCES = readlines(joinpath(@__DIR__, "sources.txt"))
 
 """
     checked_out(root, parts) -> DirectorySource
