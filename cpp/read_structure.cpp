@@ -230,8 +230,10 @@ public:
         system.environment = settings.environment;
         system.run = settings.run;
         for (int row = 0; row < stations.size(); row++)
-            for (int point : find_all(point_index, stations.at(row, "points")))
+            for (int point : find_all(point_index, stations.at(row, "points"))) {
                 station_points.push_back(point);
+                if (rigid(wing_of_station(row))) held_points.insert(point);
+            }
         read_segments();
         read_pulleys();
         read_tethers();
@@ -283,7 +285,9 @@ private:
                                 at("compression_damping_frac").number(),
                             .cd_tether = at("drag_coeff").number(),
                             .depower_lengths = {},
-                            .has_drag = !(on_wing.contains(src) && on_wing.contains(dst))};
+                            .has_drag = !(on_wing.contains(src) && on_wing.contains(dst)),
+                            .has_spring =
+                                !(held_points.contains(src) && held_points.contains(dst))};
             if (law.text() == "linear") {
                 segment.unit_stiffness =
                     material["youngs_modulus"].number() * segment.cross_section();
@@ -388,6 +392,7 @@ private:
                  .fix_sphere = at("fix_sphere").truth()});
             if (Value wing = at("wing"); wing.given())
                 system.bodies.back().wing = find(wing_index, wing);
+            if (at("angular_damping").given()) damped_bodies.insert(system.bodies.size() - 1);
         }
     }
 
@@ -416,8 +421,11 @@ private:
                 tube.torsion_stiffness = at("stiffness_torsion").number();
                 tube.bending_stiffness_y = tube.bending_stiffness_z =
                     at("stiffness_bending").number();
-                tube.torsion_law = read_law(at("torsion_law"), {}, {});
-                tube.bending_law = read_law(at("bending_law"), {}, {});
+                // springs soften by a map of numbers only
+                const std::map<std::string, LawOf> named = {
+                    {"linear", torsion_laws().at("linear")}};
+                tube.torsion_law = read_law(at("torsion_law"), named, {});
+                tube.bending_law = read_law(at("bending_law"), named, {});
             } else {
                 read_rigidities(tubes, row, tube);
             }
@@ -447,26 +455,17 @@ private:
                                 tube.bending_stiffness_y, tube.bending_stiffness_z})
             if (!(rigidity > 0) || !std::isfinite(rigidity))
                 at("name").refuse("has rigidities unset or outside its law's fitted range");
-        const std::map<std::string, LawOf> torsion = {{"breukels", breukels_torsion_law}};
-        const std::map<std::string, LawOf> bending = {
-            {"breukels", breukels_bending_law},
-            {"saturating", saturating_bending_law},
-            {"comer_levy", [&](const InflatedTube &of) {
-                 return comer_levy_bending_law(of, tube.bending_stiffness_y);
-             }}};
-        tube.torsion_law = read_law(at("torsion_law"), torsion, inflated);
-        tube.bending_law = read_law(at("bending_law"), bending, inflated);
+        tube.torsion_law = read_law(at("torsion_law"), torsion_laws(), inflated);
+        tube.bending_law =
+            read_law(at("bending_law"), bending_laws(tube.bending_stiffness_y), inflated);
     }
 
-    using LawOf = std::function<SofteningLaw(const InflatedTube &)>;
-
-    /// A softening law: one of those `by_name`, or `linear`, or a map of its numbers.
-    static SofteningLaw read_law(const Value &law, std::map<std::string, LawOf> by_name,
+    /// A softening law: one of those `by_name`, or a map of its numbers.
+    static SofteningLaw read_law(const Value &law, const std::map<std::string, LawOf> &by_name,
                                  const InflatedTube &tube) {
         if (law.is_map())
             return {choose(SOFTENINGS, law["softening"]), law["limit"].number(),
                     law["knee"].number(), law["exponent"].number(), law["knee_slope"].number()};
-        by_name["linear"] = [](const InflatedTube &) { return SofteningLaw{}; };
         const LawOf &law_of = choose(by_name, law);
         if (law.text() != "linear" && tube.constants.empty())
             law.refuse("needs the material, diameter and pressure of the tube");
@@ -629,7 +628,8 @@ private:
         Wing wing{.name = at("name").text()};
         if (rigid(row)) {
             wing.body = find(body_index, at("body"));
-            system.bodies[wing.body].angular_damping = per_axis(at("angular_damping"));
+            if (!damped_bodies.contains(wing.body))
+                system.bodies[wing.body].angular_damping = per_axis(at("angular_damping"));
             wing.turned_by_stations = at("group_points_moment").truth();
             complete_body(wing, row);
         } else {
@@ -757,6 +757,8 @@ private:
     Index body_index, tube_index;
     std::set<std::string> of_wings; ///< bodies that follow their wing's points
     std::vector<int> station_points;
+    std::set<int> held_points; ///< on the stations of rigid wings
+    std::set<int> damped_bodies; ///< whose rows give their angular damping
     std::map<int, Vector3d> tether_damping; ///< of the points between a tether's segments
     std::vector<TetherStart> tether_starts;
     KiteSystem system;
@@ -911,6 +913,10 @@ void apply_conditions(KiteSystem &system, const Document &conditions) {
 }
 
 } // namespace
+
+PlatePolar plate_polar(std::string_view text) {
+    return read_plate_polar(Document(text, "the plate polar").root());
+}
 
 KiteSystem read_system(std::string_view structure, std::string_view settings,
                        std::string_view conditions, bool strict) {

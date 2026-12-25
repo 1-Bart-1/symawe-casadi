@@ -2,6 +2,7 @@ using JSON, LinearAlgebra, OrdinaryDiffEqRosenbrock, SparseArrays, SymAWECasADi,
 
 const V3 = joinpath(@__DIR__, "..", "tests", "data", "v3")
 const TWO_KITES = joinpath(@__DIR__, "..", "tests", "data", "two_kites")
+const EXAMPLES = joinpath(@__DIR__, "..", "examples")
 unzipped(name) = read(`gzip -dc $(joinpath(V3, name))`, String)
 document(name) = read(joinpath(V3, name), String)
 
@@ -42,6 +43,44 @@ const HANGING_LINE = """
       units: ["-", "-", m, m, "-"]
       data: [[line, [top, end], 1.0, 0.004, line]]
     """
+
+"""The rotation of a unit quaternion, scalar first."""
+function rotation(quat)
+    w, x, y, z = quat
+    return [1-2(y^2+z^2) 2(x*y-w*z) 2(x*z+w*y)
+            2(x*y+w*z) 1-2(x^2+z^2) 2(y*z-w*x)
+            2(x*z-w*y) 2(y*z+w*x) 1-2(x^2+y^2)]
+end
+
+"""The quaternion of the rotation `by` after the one of `quat`."""
+turned_by(by, quat) =
+    [by[1] * quat[1] - dot(by[2:4], quat[2:4]);
+     by[1] * quat[2:4] + quat[1] * by[2:4] + cross(by[2:4], quat[2:4])]
+
+"""
+The centre line of a tube at `parts` equal parts of its chord as `beam_centerline` of
+SymbolicAWEModels.jl's Makie extension has it, with `timoshenko_element_frame`: `now` and
+`rest` each hold the place and the rotation of its first end and those of its second.
+"""
+function beam_centerline(now, rest, parts)
+    function element_frame((from, turn, to, _))
+        e1 = normalize(to - from)
+        e2 = normalize(turn[:, 2] - dot(turn[:, 2], e1) * e1)
+        return [e1 e2 cross(e1, e2)]
+    end
+    frame, at_rest = element_frame(now), element_frame(rest)
+    small(turn) = [turn[3, 2] - turn[2, 3], turn[1, 3] - turn[3, 1],
+                   turn[2, 1] - turn[1, 2]] / 2
+    theta_a = small(frame' * now[2] * (at_rest' * rest[2])')
+    theta_b = small(frame' * now[4] * (at_rest' * rest[4])')
+    len = norm(now[3] - now[1])
+    return map(0:parts) do k
+        frac = k / parts
+        n2, n4 = len * (frac - 2frac^2 + frac^3), len * (frac^3 - frac^2)
+        now[1] + frame * [frac * len, n2 * theta_a[3] + n4 * theta_b[3],
+                          -(n2 * theta_a[2] + n4 * theta_b[2])]
+    end
+end
 
 @testset "SymAWECasADi" begin
     flight = JSON.parse(unzipped("v3_flight.json.gz"))
@@ -451,6 +490,71 @@ const HANGING_LINE = """
         end
     end
 
+    @testset "the laws of tubes and plates and the frame of a body are functions" begin
+        rows = readlines(joinpath(V3, "v3_beam_structure.yml"))
+        row = only(filter(contains("{C1:"), rows))
+        constants = Dict("C$(found[1])" => parse(Float64, found[2])
+                         for found in eachmatch(r"C(\d+): ([-+.e\d]+)", row))
+        c(number) = constants["C$number"]
+        radius, pressure, bar = 0.1, 4e4, 0.4
+        limit = (c(1) * radius + c(2)) * bar^2 + c(3) * radius^3 + c(4)
+        slope = (c(5) * radius^5 + c(6)) * bar + c(7) * radius + c(8)
+        c1 = (c(13) * radius + c(14)) * bar + c(15) * radius + c(16)
+        c2 = c(17) * radius^4 * log(bar) + c(18) * radius^3 + c(19)
+        shear = c1 * c2 / (pi * radius^4 / 2) * pi * radius^2
+        bending = slope / (3 * (1 - slope / (8 / 9 * shear)))
+        rigidities = tube_rigidities(radius, pressure, constants)
+        @test collect(rigidities) ≈ [4bending / radius^2, shear, c1 * c2, bending]
+        @test rigidities.EI ≈ bending && rigidities.GJ ≈ c1 * c2
+        @test tube_rigidities(radius, pressure, constants; membrane_stiffness=5e4).EA ≈
+              5e4 * 2pi * radius
+
+        torsion = tube_torsion_law(radius, pressure, constants)
+        @test torsion.softening === :arctangent && torsion.rigidity ≈ c1 * c2
+        @test law_moment(torsion, 0.5) ≈ c1 * atan(c2 * 0.5)
+        @test torsion(0.5) ≈ c1 * atan(c2 * 0.5) / 0.5 && torsion(0.0) == torsion.rigidity
+        @test law_moment(torsion, [0.1 0.5]) ≈ c1 .* atan.(c2 .* [0.1 0.5])
+        saturating = tube_bending_law(radius, pressure, constants; law="saturating")
+        @test law_moment(saturating, 0.2) ≈ limit * (1 - exp(-bending * 0.2 / limit))
+        @test breukels_tip_force(0.05, radius, pressure, constants) ≈
+              limit * (1 - exp(-slope / limit * 0.05))
+        collapse = breukels_collapse_deflection(radius, pressure, constants)
+        @test collapse ≈ (c(9) * radius^4 + c(10)) * bar + c(11) * radius^2 + c(12)
+        breukels = tube_bending_law(radius, pressure, constants)
+        @test [breukels.limit] ≈ breukels_tip_force([collapse], radius, pressure, constants)
+        @test breukels.limit ≈ 2breukels.knee && law_map(breukels)["softening"] == "power"
+        @test law_map(breukels)["exponent"] == breukels.exponent == breukels.knee_slope
+        by_symbol = (; (Symbol(name) => value for (name, value) in constants)...)
+        @test tube_bending_law(radius, pressure, by_symbol) == breukels
+        @test tube_bending_law(radius, pressure, [c(k) for k in 1:19]) == breukels
+        wrinkling = tube_bending_law(radius, pressure; law="comer_levy",
+                                     membrane_stiffness=5e4)
+        @test wrinkling.rigidity ≈ 5e4 * pi * radius^3
+        @test wrinkling.limit ≈ pressure * pi * radius^3 ≈ 2wrinkling.knee
+        @test_throws "no law cubic" tube_bending_law(radius, pressure, constants;
+                                                     law="cubic")
+        @test_throws "C1 to C19" tube_bending_law(radius, pressure)
+
+        cl_of, cd_of = create_plate_interpolations([-10, 0, 10, 20], [-0.5, 0.2, 1.0, 1.1],
+                                                   [0.1, 0.05, 0.08, 0.2])
+        @test cl_of(10) ≈ 1.0 && cd_of(0.0) ≈ 0.05 && cl_of(40) == cl_of(20)
+        # the natural spline through the four has the second derivatives 0.0044 and -0.0116
+        @test cl_of(5) ≈ 0.6 + 100 / 6 * (0.5^3 - 0.5) * (0.0044 - 0.0116) atol = 1e-6
+        _, shifted = create_plate_interpolations([-10, 0, 10, 20], [-0.5, 0.2, 1.0, 1.1],
+                                                 [0.1, 0.05, 0.2]; alpha_cd=[-10, 5, 20])
+        @test shifted(5) ≈ 0.05 && shifted(-20) == shifted(-10)
+
+        quat = frame_quaternion([0, 2, 0], [0, 5, 1])
+        @test quat ≈ [sqrt(0.5), 0, 0, sqrt(0.5)]
+        @test frame_quaternion_xy([0, 2, 0], [-1, 3, 0]) ≈ quat
+        @test_throws "not along it" frame_quaternion([0, 2, 0], [0, -1, 0])
+
+        model = Model(System(HANGING_LINE, document("v3_settings.yml")))
+        reposition(model, state(model), (; elevation=0, azimuth=0, base_point="end",
+                                         rot_point="top", points=["top"]))
+        @test model.system.points["top"].pos ≈ [1.01, 0, 8.99]
+    end
+
     @testset "a file is refused with what is wrong with it and where that belongs" begin
         settings = document("v3_settings.yml")
         refused(message, changes...; settings=settings) =
@@ -558,6 +662,33 @@ const HANGING_LINE = """
         @test_throws "only segments and tubes have ends" ends(model.system, "points")
     end
 
+    @testset "a tube's centre line is the one SymbolicAWEModels.jl draws" begin
+        beam = Model(read_system(joinpath(V3, "v3_beam_structure.yml"),
+                                 joinpath(V3, "v3_settings.yml")))
+        tube, parts = 3, 8
+        from, to = ends(beam.system, "tubes")[:, tube]
+        rest = evaluate(beam, nothing, nothing, "x.body_pos", "x.body_quat",
+                        "c.tube_anchor_a", "c.tube_anchor_b")
+        pos, quat = copy(rest["x.body_pos"]), copy(rest["x.body_quat"])
+        pos[:, to] += [0.02, -0.03, 0.05]
+        quat[:, to] = turned_by([cos(0.1); sin(0.1) * normalize([3, 5, 8])], quat[:, to])
+        anchored(pos, quat, body, side) =
+            (pos[:, body] + rotation(quat[:, body]) * rest["c.tube_anchor_$side"][:, tube],
+             rotation(quat[:, body]))
+        ends_of(pos, quat) =
+            (anchored(pos, quat, from, "a")..., anchored(pos, quat, to, "b")...)
+        lines = tube_lines(beam.system, pos, quat; parts)
+        @test eachcol(lines[:, :, tube]) ≈
+              beam_centerline(ends_of(pos, quat),
+                              ends_of(rest["x.body_pos"], rest["x.body_quat"]), parts)
+        @test norm(lines[:, 5, tube] - (lines[:, 1, tube] + lines[:, 9, tube]) / 2) > 0.03
+        straight = tube_lines(beam.system, rest["x.body_pos"], rest["x.body_quat"]; parts=2)
+        @test straight[:, 2, :] ≈ (straight[:, 1, :] + straight[:, 3, :]) / 2
+        @test size(straight) == (3, 3, length(beam.system.tubes))
+        @test_throws "at least one part" tube_lines(beam.system, pos, quat; parts=0)
+        @test_throws DimensionMismatch tube_lines(beam.system, pos[:, 1:2], quat)
+    end
+
     @testset "the package loads without a plotting library" begin
         @test isnothing(Base.get_extension(SymAWECasADi, :SymAWECasADiMakieExt))
         @test !any(package -> endswith(package.name, "Makie"), keys(Base.loaded_modules))
@@ -565,6 +696,8 @@ const HANGING_LINE = """
     end
 
     include("plots.jl")
+    include("syslog.jl")
+    include("examples.jl")
 
     if VERSION >= v"1.11"
         @testset "every export is documented" begin

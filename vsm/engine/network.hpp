@@ -197,7 +197,7 @@ constexpr int MAX_IDLE_KINDS = 3;
 std::vector<int> idle_kinds(const Network &network);
 
 /// The outputs of `kernel` stacked, (numbers, instances), at the columns of its stacked
-/// `inputs`; the kernel has no constants.
+/// `inputs`, after whose rows come those of its constants.
 MatrixXd evaluate(const compiled_kernel &kernel, const std::vector<MatrixXd> &inputs);
 
 /// Rows of the output `name` in the stacked outputs of `kernel`: the first and how many.

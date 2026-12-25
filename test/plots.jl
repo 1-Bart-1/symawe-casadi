@@ -59,9 +59,10 @@ entries(fig) = [[entry.label[] for (_, group) in legend.entrygroups[] for entry 
         beam = read_system(joinpath(V3, "v3_beam_structure.yml"),
                            joinpath(V3, "v3_settings.yml"))
         ax = only(blocks(plot_geometry(beam), Axis3))
-        tubes = places(drawn(ax, LineSegments)[2])
+        tubes = Iterators.partition(places(drawn(ax, LineSegments)[2]), 2 * 12)
         rest = evaluate(Model(beam), nothing, nothing, "c.tube_rest_length")
-        @test norm.(tubes[2:2:end] - tubes[1:2:end]) ≈ vec(rest["c.tube_rest_length"])
+        @test [norm(last(tube) - first(tube)) for tube in tubes] ≈
+              vec(rest["c.tube_rest_length"])
         @test_throws ArgumentError plot_wing(Model(beam))
     end
 
@@ -176,6 +177,202 @@ entries(fig) = [[entry.label[] for (_, group) in legend.entrygroups[] for entry 
             film = record_flight(joinpath(directory, "flight.gif"), model, states, p)
             @test filesize(film) > 0
         end
+    end
+
+    line = Model(System(HANGING_LINE, document("v3_settings.yml")))
+    swung = fly!(start!(line), 3, 0.01)
+    beam = Model(read_system(joinpath(V3, "v3_beam_structure.yml"),
+                             joinpath(V3, "v3_settings.yml")))
+
+    """The axis of a figure, and what moves the mouse over a place in it and clicks it."""
+    function mouse_in(fig)
+        ax = only(blocks(fig, Axis3))
+        function over(place)
+            colorbuffer(fig)
+            events(fig).mouseposition[] = Tuple(Makie.project(ax.scene, Point3d(place)) +
+                                                minimum(viewport(ax.scene)[]))
+        end
+        click() = for action in (Mouse.press, Mouse.release)
+            events(fig).mousebutton[] = Makie.MouseButtonEvent(Mouse.left, action)
+        end
+        return ax, over, click
+    end
+    middle_of(limits) = collect(limits.origin + limits.widths / 2)
+
+    @testset "what the mouse is over is named, and a click keeps it in view" begin
+        ax, over, click = mouse_in(plot_geometry(model, x, p))
+        name, end_names = drawn(ax, Makie.Text)
+        @test isempty(name.text[]) && isempty(end_names.text[])
+        found = at(x, "pos", "length")
+        tether = argmax(vec(found["length"]))
+        joined = ends(model.system, "segments")[:, tether]
+        from, to = columns(found["pos"][:, joined])
+        whole = ax.finallimits[]
+        over((from + to) / 2)
+        @test name.text[] == [component_names(model.system, "segments")[tether]]
+        @test end_names.text[] == component_names(model.system, "points")[joined]
+        @test places(name) ≈ [(from + to) / 2]
+        @test places(end_names) ≈ [from, to]
+        click()
+        @test middle_of(ax.finallimits[]) ≈ (from + to) / 2 atol = 1e-5
+        @test collect(ax.finallimits[].widths) ≈
+              fill(2 * 1.05 * (0.75 * found["length"][tether] + 1), 3) rtol = 1e-6
+        over((from + to) / 2 + [0, 10, 0])
+        @test isempty(name.text[]) && isempty(end_names.text[])
+        click()
+        @test ax.finallimits[] == whole
+
+        ax, over, click = mouse_in(plot_geometry(beam))
+        name, end_names = drawn(ax, Makie.Text)
+        origins = evaluate(beam, nothing, nothing, "x.body_pos")["x.body_pos"]
+        for body in axes(origins, 2)
+            over(origins[:, body])
+            @test name.text[] == [component_names(beam.system, "bodies")[body]]
+            @test places(name) ≈ [origins[:, body]]
+            @test isempty(end_names.text[])
+        end
+        click()
+        @test middle_of(ax.finallimits[]) ≈ origins[:, end] atol = 1e-5
+        @test collect(ax.finallimits[].widths) ≈ fill(2 * 1.05, 3) rtol = 1e-5
+    end
+
+    @testset "a kite that is followed is drawn as its wing sees it" begin
+        name = model.system.wing.name
+        for follow in (1, name)
+            fig = plot_geometry(model, turned, p; follow, radius=5, frames=true)
+            ax = only(blocks(fig, Axis3))
+            found = at(turned, "pos", "le_b", "te_b")
+            origin, turn = wing_frame(turned)
+            @test places(only(drawn(ax, Scatter))) ≈
+                  columns(turn' * (found["pos"] .- origin))
+            edges = [found["le_b"] found["te_b"]]
+            corners = Makie.GeometryBasics.coordinates(only(drawn(ax, Mesh))[1][])
+            @test Vector.(corners) ≈ columns(edges)
+            for (axis, frame) in enumerate(drawn(ax, LineSegments)[end-2:end])
+                @test places(frame)[1] ≈ zeros(3) atol = 1e-12
+                @test normalize(places(frame)[2]) ≈ (1:3 .== axis)
+            end
+            @test (ax.xlabel[], ax.ylabel[], ax.zlabel[]) == ("x [m]", "y [m]", "z [m]")
+            @test middle_of(ax.finallimits[]) ≈
+                  vec(sum(edges; dims=2)) / size(edges, 2) atol = 1e-5
+            @test collect(ax.finallimits[].widths) ≈ fill(10.5, 3)
+        end
+        world = only(blocks(plot_geometry(model, turned, p), Axis3))
+        @test (world.xlabel[], world.zlabel[]) == ("east [m]", "up [m]")
+        @test_throws KeyError plot_geometry(model, x, p; follow=2)
+    end
+
+    @testset "a figure is drawn again as its model flies" begin
+        fig = MakieControlPlots.plot(line)
+        ax = only(blocks(fig, Axis3))
+        segment = only(drawn(ax, LineSegments))
+        end_of_line = vec(part(line, present_state(line), "x.pos"))
+        @test end_of_line != [0, 0, 8.99]
+        @test places(segment) ≈ [[0, 0, 10], end_of_line]
+        fly!(line, 3, 0.01)
+        @test places(segment) ≈ [[0, 0, 10], end_of_line]
+        plot!(line)
+        @test places(segment) ≈
+              [[0, 0, 10], vec(part(line, present_state(line), "x.pos"))]
+        @test !(places(segment) ≈ [[0, 0, 10], end_of_line])
+        there = [1.0, 2.0, 9.0]
+        plot!(line, state(line; pos=there))
+        @test places(segment) == [[0, 0, 10], there]
+        @test middle_of(ax.finallimits[]) ≈ ([0, 0, 10] + there) / 2 atol = 1e-5
+        @test_throws ArgumentError plot!(copy(line))
+    end
+
+    @testset "plot draws a model, or its flight with others to compare" begin
+        fig = MakieControlPlots.plot(model, states, p; outputs=["elevation"], dt=0.05)
+        height = only(drawn(only(blocks(fig, Axis)), Lines))
+        @test heights(height) ≈ [rad2deg(only(at(state, "elevation")["elevation"]))
+                                 for state in eachcol(states)]
+        both = MakieControlPlots.plot([model, model], [states, states[:, 1:3]];
+                                      labels=["long", "short"], outputs=["elevation"])
+        @test only(entries(both)) == ["long", "short"]
+        @test length.(heights.(drawn(only(blocks(both, Axis)), Lines))) == [5, 3]
+        @test length(drawn(only(blocks(both, Axis3)), Lines)) == 2
+        pair = MakieControlPlots.plot([beam, line])
+        @test only(entries(pair)) == ["segments", "tubes", "points", "bodies",
+                                      "other models"]
+    end
+
+    @testset "several models are drawn together, the others pale" begin
+        fig = plot_geometry([model, line], [x, swung[:, 1]], [p, nothing])
+        ax = only(blocks(fig, Axis3))
+        hung(k) = [[0, 0, 10], vec(part(line, swung[:, k], "x.pos"))]
+        @test places(last(drawn(ax, LineSegments))) ≈ hung(1)
+        @test places(first(drawn(ax, Scatter))) ≈ columns(at(x, "pos")["pos"])
+        @test places(last(drawn(ax, Scatter))) ≈ hung(1)
+        @test last(only(entries(fig))) == "other models"
+        plot!([model, line], [turned, swung[:, 2]], [p, nothing])
+        @test places(first(drawn(ax, Scatter))) ≈ columns(at(turned, "pos")["pos"])
+        @test places(last(drawn(ax, LineSegments))) ≈ hung(2)
+
+        fig = replay([model, line], [states, swung], [p, nothing]; dt=0.05)
+        ax, slider = only(blocks(fig, Axis3)), only(blocks(fig, Slider))
+        @test slider.range[] == 1:3
+        set_close_to!(slider, 3)
+        @test places(first(drawn(ax, Scatter))) ≈ columns(at(states[:, 3], "pos")["pos"])
+        @test places(last(drawn(ax, LineSegments))) ≈ hung(3)
+        mktempdir() do directory
+            film = record_flight(joinpath(directory, "two.gif"), [model, line],
+                                 [states, swung], [p, nothing])
+            @test filesize(film) > 0
+        end
+    end
+
+    @testset "a replay is stepped, played at a speed and paused by its buttons" begin
+        click(button) = button.clicks[] += 1
+        closed = replay(model, states, p; dt=0.05, autoplay=true, loop=true)
+        events(closed).window_open[] = false
+        @test only(blocks(closed, Button)[2:2]).label[] == "play"
+        fig = replay(model, states, p; dt=0.05, speed=0.5, tension=true)
+        (back, play, forth), slider = blocks(fig, Button), only(blocks(fig, Slider))
+        tensions = [at(state, "tension")["tension"] for state in eachcol(states)]
+        @test collect(first(drawn(only(blocks(fig, Axis3)), LineSegments)).colorrange[]) ≈
+              collect(extrema(reduce(hcat, tensions)))
+        @test [button.label[] for button in (back, play, forth)] == ["<", "play", ">"]
+        click(back)
+        @test slider.value[] == 1
+        click(forth), click(forth), click(forth), click(back)
+        @test slider.value[] == 3
+        @test only(blocks(fig, Label)).text[] == "0.15 s"
+        began = time()
+        click(play)
+        @test play.label[] == "pause"
+        @test timedwait(() -> play.label[] == "play", 60) == :ok
+        @test slider.value[] == 5
+        @test time() - began >= 2 * 0.05 / 0.5
+        click(forth)
+        @test slider.value[] == 5
+
+        fig = replay(model, states, p; dt=0.05, speed=10, autoplay=true, loop=true)
+        (_, play, _), slider = blocks(fig, Button), only(blocks(fig, Slider))
+        @test timedwait(() -> slider.value[] > 1, 60) == :ok
+        @test play.label[] == "pause"
+        click(play)
+        held = slider.value[]
+        sleep(0.1)
+        @test (play.label[], slider.value[]) == ("play", held)
+    end
+
+    @testset "a tube is drawn along its centre line as its bodies turn" begin
+        rest = evaluate(beam, nothing, nothing, "x.body_pos", "x.body_quat")
+        tube, last_body = 3, ends(beam.system, "tubes")[2, 3]
+        quat = copy(rest["x.body_quat"])
+        quat[:, last_body] = turned_by([cos(0.1); sin(0.1) * normalize([3, 5, 8])],
+                                       quat[:, last_body])
+        ax = only(blocks(plot_geometry(beam, state(beam; body_quat=quat)), Axis3))
+        parts = collect(Iterators.partition(places(drawn(ax, LineSegments)[2]), 2))
+        of_tube = 12*(tube-1)+1:12*tube
+        line = [first.(parts[of_tube]); [last(parts[last(of_tube)])]]
+        @test line ≈
+              columns(tube_lines(beam.system, rest["x.body_pos"], quat)[:, :, tube])
+        @test norm(line[7] - (line[1] + line[13]) / 2) > 0.01
+        @test last.(parts[of_tube[1:end-1]]) == first.(parts[of_tube[2:end]])
+        @test places(last(drawn(ax, Scatter))) ≈ columns(rest["x.body_pos"])
+        @test only(entries(plot_geometry(beam)))[2:4] == ["tubes", "points", "bodies"]
     end
 
     @testset "every wing of two kites is drawn, each where and as it flies" begin

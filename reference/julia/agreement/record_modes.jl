@@ -20,8 +20,9 @@ const WIND = [15.0, 2.0, 1.0]
 const WARM_UP = 10          # steps from rest to the state that is compared
 
 """The two-plate kite of SymbolicAWEModels.jl as `aero` flies it: a kite of points, or a
-`rigid` one with twisting stations."""
-function two_plate_kite(aero; rigid=false, billowing=true, curvature=false, more...)
+`rigid` one whose stations twist unless `held`."""
+function two_plate_kite(aero; rigid=false, held=false, billowing=true, curvature=false,
+                        more...)
     data = joinpath(mktempdir(), "2plate_kite")
     cp(joinpath(pkgdir(SymbolicAWEModels), "data", "2plate_kite"), data)
     chmod(data, 0o755; recursive=true)
@@ -44,9 +45,40 @@ function two_plate_kite(aero; rigid=false, billowing=true, curvature=false, more
     system, transforms =
         load_authoring(joinpath(data, "$(layout)_structural_geometry.yaml");
                        name="agreement_$layout", set)
+    rigid && undamp!(system, set)
+    held && foreach(station -> station.model.type = "STATIC", system.spanwise_stations)
     return SymbolicAWEModel(set, system; transforms, vsm_set, aero=Dict(:main_wing => aero),
                             more...)
 end
+
+"""Take from `system` and its settings `set` the damping and drag in which a rigid wing here
+and in SymbolicAWEModels.jl differ. There a point of a rigid wing has no velocity, so a
+line that ends on a station is damped and dragged as if that end stood still, and the
+points damped against the wing's frame are slowed otherwise than its equation gives."""
+function undamp!(system, set)
+    on_stations = Set(point for station in system.spanwise_stations
+                      for point in station.points)
+    for segment in system.segments
+        any(in(on_stations), segment.points) && (segment.model.damping_per_stiffness = 0.0)
+    end
+    set.cd_tether = 0.0
+    foreach(point -> point.model.body_frame_damping = 0.0, system.points)
+    foreach(body -> body.model.angular_damping = 0.0, system.bodies)
+end
+
+"""Write into the rows of the stations of `sam` the chord and the span axis that it takes
+from the sections of its wing, where a row gives none."""
+function author_station_axes!(sam)
+    for (i, station) in enumerate(sam.definition.spanwise_stations)
+        chord = run_value(sam, :spanwise_stations, i, :chord)
+        (isnothing(station.model.chord) && !iszero(chord)) || continue
+        station.model.chord = collect(chord)
+        station.model.y_airf = collect(run_value(sam, :spanwise_stations, i, :y_airf))
+    end
+end
+
+"Whether the first wing of `sam` is a rigid body."
+is_rigid(sam) = sam.definition.wings[1].model.dynamics_type == "RIGID_DYNAMICS"
 
 """Move the two nodes of the contour at `path` that lie at mid-chord a hundredth of the
 chord forward: midway between the two points of a strut, rounding says which one such a
@@ -164,11 +196,13 @@ const KITES = Dict(
     "apparent_mass" => () -> unsteady_kite(; apparent_mass=0.7),
     "flow_curvature" => () -> (two_plate_kite(ContinuousAero(); curvature=true),
         Dict("aero_mode" => "continuous", "unsteady" => Dict("flow_curvature" => true))),
-    "rigid_none" => () -> (two_plate_kite(AeroNone(); rigid=true),
+    "rigid_none" => () -> (two_plate_kite(AeroNone(); rigid=true, held=true),
                            Dict("aero_mode" => "none")),
-    "rigid_direct" => () -> (two_plate_kite(AeroDirect(); rigid=true, billowing=false),
-                             Dict("aero_mode" => "direct")),
-    "rigid_linearized" => () -> (two_plate_kite(AeroLinearized(); rigid=true,
+    "rigid_direct" => () -> (two_plate_kite(AeroDirect(); rigid=true, held=true,
+        billowing=false), Dict("aero_mode" => "direct")),
+    "rigid_linearized" => () -> (two_plate_kite(AeroLinearized(); rigid=true, held=true,
+        billowing=false), Dict("aero_mode" => "linearized")),
+    "rigid_twisting" => () -> (two_plate_kite(AeroLinearized(); rigid=true,
         billowing=false), Dict("aero_mode" => "linearized")),
     "plate" => () -> (plate_kite(), Dict("aero_mode" => "plate")))
 
@@ -211,10 +245,11 @@ function record_kite(case)
             "max_iterations" => solver.max_iterations)
     end
     started(sam) # the mesh above is the one of the kite as built, as its structure is
-    log = recorded_flight(sam, N_STEPS, DT)
+    log = recorded_flight(sam, N_STEPS, DT; solved=is_rigid(sam))
     # what is held follows the motion at the last solve only: at rest it is the panels' own
-    sam.aero[1] isa Union{AeroDirect, AeroPressure} &&
+    (is_rigid(sam) || sam.aero[1] isa Union{AeroDirect, AeroPressure}) &&
         (more[:halted] = merge(state(halt!(sam)), response(sam)))
+    is_rigid(sam) && author_station_axes!(sam)
     return recording_of(sam, log, conditions; more...)
 end
 
@@ -225,11 +260,29 @@ function record_tube(case)
     set_run_value!(sam, :bodies, :tip, :ext_force_w, TIP_FORCE)
     set_run_value!(sam, :bodies, :tip, :ext_moment_b, TIP_MOMENT)
     foreach(_ -> next_step!(sam; dt=DT, vsm_interval=0), 1:2)
+    log = recorded_flight(sam, N_STEPS, DT)
     softens = case in ("breukels", "saturating")
-    recorded = recording_of(sam, recorded_flight(sam, N_STEPS, DT), Dict{String, Any}();
-        tip_force=TIP_FORCE, tip_moment=TIP_MOMENT)
-    softens && (recorded["laws"] = Dict("torsion_law" => "breukels", "bending_law" => case))
+    softens && foreach(unset_rigidity_laws!, sam.definition.tubes)
+    recorded = recording_of(sam, log, Dict{String, Any}(); tip_force=TIP_FORCE,
+                            tip_moment=TIP_MOMENT)
+    softens && name_tube_laws!(recorded["structure"]["tubes"], "breukels", case)
     return recorded
+end
+
+"Leave unset the rigidities of `tube` that are laws, which a document cannot hold."
+function unset_rigidity_laws!(tube)
+    for rigidity in (:GJ, :EIy, :EIz)
+        getproperty(tube.model, rigidity) isa SAM.TubeRigidityLaw &&
+            setproperty!(tube.model, rigidity, nothing)
+    end
+end
+
+"""Name in the table `tubes` of a document the laws that the tubes soften by in `torsion`
+and in `bending`, as this library reads them."""
+function name_tube_laws!(tubes, torsion, bending)
+    append!(tubes["headers"], ["torsion_law", "bending_law"])
+    append!(tubes["units"], ["-", "-"])
+    foreach(row -> append!(row, [torsion, bending]), tubes["data"])
 end
 
 const WINCHES = Dict("torque_winch" => (() -> TorqueWinch(), [3.0]),
@@ -250,7 +303,18 @@ function record_segment()
     sam = hung_mass()
     sam.set.abs_tol = sam.set.rel_tol = TOLERANCE
     init!(sam; prn=false)
-    return recording_of(sam, recorded_flight(sam, N_STEPS, DT), Dict{String, Any}())
+    log = recorded_flight(sam, N_STEPS, DT)
+    foreach(tabulate_strain_law!, sam.definition.materials)
+    return recording_of(sam, log, Dict{String, Any}())
+end
+
+"""Give a `material` whose stiffness is an interpolation of force over strain those numbers
+under the law that this library reads them by, which a document can hold."""
+function tabulate_strain_law!(material)
+    haskey(material.parameters, "unit_stiffness") || return
+    law = pop!(material.parameters, "unit_stiffness")
+    material.law = "force_over_strain"
+    merge!(material.parameters, Dict("strain" => collect(law.t), "force" => collect(law.u)))
 end
 
 "The two-plate kite at rest under its own wind, its pose held."

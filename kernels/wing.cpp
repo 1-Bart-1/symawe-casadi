@@ -59,9 +59,9 @@ const Define plate_load{{
     [](const Symbols &q) -> std::vector<Output> {
         SX lines = q["polar_lines"], alpha = q["alpha"];
         SX cl = lines(0) + lines(1) * alpha, cd = lines(2) + lines(3) * alpha;
-        return {{"force", mtimes(q.square("axes"),
-                                 plate_force(q["chordwise"], q["spanwise"], q["inflow"],
-                                             q["rho"], q["area"], cl, q["drag_corr"] * cd))}};
+        SX force_b = plate_force(q["chordwise"], q["spanwise"], q["inflow"], q["rho"], q["area"],
+                                 cl, q["drag_corr"] * cd);
+        return {{"force", mtimes(q.square("axes"), force_b)}, {"force_b", force_b}};
     }}};
 
 const Define heading{{

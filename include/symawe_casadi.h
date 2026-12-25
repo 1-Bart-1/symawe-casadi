@@ -307,7 +307,8 @@ SYMAWE_API int symawe_find_steady_state(symawe_model *model, const double *x_sta
 
 /* Turn the state `x` as `symawe_place` does the system, each transform about its base where it
  * stands. The velocities turn along or, with `update_vel`, are those of turning at the rates
- * `elevation_vel`, `azimuth_vel` and `turn_rate` [deg/s] of the transforms. */
+ * `elevation_vel`, `azimuth_vel` and `turn_rate` [deg/s] of the transforms. A fixed point among
+ * the `points` of a transform moves where the model holds it, in the model's own numbers. */
 SYMAWE_API int symawe_reposition(symawe_model *model, const char *transforms, int update_vel,
                                  double *x);
 
@@ -442,9 +443,69 @@ SYMAWE_API char *symawe_write_state(const symawe_model *model, const double *x, 
 SYMAWE_API int symawe_read_state(const symawe_model *model, const char *text, double *x,
                                  double *p);
 
+/* The centre line of every tube of a system whose bodies are at `body_pos` [m] and `body_quat`,
+ * three and four numbers per body: into `places`, three numbers each, where a point riding the
+ * tube is at each of `n_parts` equal parts of its chord, their ends included, tube after tube. */
+SYMAWE_API int symawe_tube_lines(const symawe_system *system, const double *body_pos,
+                                 const double *body_quat, int n_parts, double *places);
+
 /* Mass [kg] of the fabric of an inflated tube of a `radius` and `length` [m], of `areal_density`
  * [kg/m^2], to give to the bodies at its ends; -1 where a number is negative. */
 SYMAWE_API double symawe_tube_mass(double radius, double length, double areal_density);
+
+/* How one mode of an inflated tube, its torsion or its bending, resists its strain [1/m]: with
+ * the `rigidity` [N m^2] as it begins to deform, and softening as the map of a tube's
+ * `torsion_law` or `bending_law` says with these numbers: `softening` 0 for none, 1 for a moment
+ * that follows an arctangent of the strain, 2 an exponential, 3 a power law beyond the moment
+ * `knee`; the `limit` [N m] that the moment nears, and of a power law the `exponent` and the
+ * `knee_slope`. */
+struct symawe_tube_law {
+    double rigidity;
+    int softening;
+    double limit, knee, exponent, knee_slope;
+};
+
+/* The stiffnesses EA, GA [N], GJ and EI [N m^2] of an inflated tube of a `radius` [m] at a
+ * `pressure` [Pa] as it begins to deform, into `stiffness` (4): by Breukels' fits with their
+ * `constants` C1 to C19 (19), or, with a `membrane_stiffness` [N/m] that is not NaN, by that of
+ * its fabric, and in torsion by the fits. */
+SYMAWE_API int symawe_tube_stiffness(double radius, double pressure, const double *constants,
+                                     double membrane_stiffness, double *stiffness);
+
+/* The law of such a tube that a structure document names `name` as its `torsion_law`
+ * (`linear`, `breukels`) or, with `torsion` 0, as its `bending_law` (`linear`, `breukels`,
+ * `saturating`, `comer_levy`). The bending laws of a fabric of a `membrane_stiffness` that is
+ * not NaN need no `constants`, which may then be NULL. */
+SYMAWE_API int symawe_tube_law(const char *name, int torsion, double radius, double pressure,
+                               const double *constants, double membrane_stiffness,
+                               struct symawe_tube_law *law);
+
+/* The moment [N m] of a mode that follows `law` at each of `n` values of its `strain` [1/m]. */
+SYMAWE_API int symawe_tube_law_moment(const struct symawe_tube_law *law, int n,
+                                      const double *strain, double *moment);
+
+/* The tip `force` [N] of Breukels' cantilever of 1 m of such a tube at each of `n` values of
+ * its tip's `deflection` [m], and the deflection at which it collapses, -1 where it fails. */
+SYMAWE_API int symawe_breukels_tip_force(double radius, double pressure, const double *constants,
+                                         int n, const double *deflection, double *force);
+SYMAWE_API double symawe_breukels_collapse(double radius, double pressure,
+                                           const double *constants);
+
+/* The lift and drag coefficients at `n` angles of attack `alpha` [deg] of the flat plates of a
+ * wing whose `plate_polar` is the YAML or JSON map `polar`, as that wing has them: the splines
+ * through its lists, level beyond the angles that both have. */
+SYMAWE_API int symawe_plate_polar(const char *polar, int n, const double *alpha, double *cl,
+                                  double *cd);
+
+/* The rotation `quat` (4), scalar first, of the frame whose x axis is along `x_dir` (3) and
+ * whose z axis, or with `ref_is_y` not 0 its y axis, is along the part of `ref` (3) square to
+ * it: the `Q_b_to_w` of a body that lies along a line. */
+SYMAWE_API int symawe_frame_quaternion(const double *x_dir, const double *ref, int ref_is_y,
+                                       double *quat);
+
+/* The text of a definition of the documents, as the library is built with it:
+ * "structure_schema", "structure_columns" or "settings_schema" of schema/. */
+SYMAWE_API const char *symawe_definition(const char *name);
 
 /* The file that the text of a project document names under `system` `entry`, such as
  * `structural_geometry`. */

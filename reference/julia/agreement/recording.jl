@@ -105,21 +105,30 @@ function response(sam)
         any(!iszero, air) && (found["carried_air"] = air)
         lags(sam) && (rates["wake_lag"] = rates_of(sam, string(WAKE_LAG)))
     end
-    return found
+    return merge(found, linearization(sam))
+end
+
+"""What the first wing of `sam` is linearized about and to, where it is: its inputs, its
+coefficients there, and their derivatives to each input in turn."""
+function linearization(sam)
+    (isempty(sam.aero) || !(sam.aero[1] isa AeroLinearized)) && return Dict{String, Any}()
+    mode = sam.aero[1]
+    return Dict{String, Any}("aero_inputs" => copy(mode.aero_y),
+        "aero_coefficients" => copy(mode.aero_x),
+        "aero_jacobian" => collect.(eachcol(mode.aero_jac)))
 end
 
 "Bring `sam` to rest in the shape it has, and solve its aerodynamics there."
 function halt!(sam)
-    for (collection, quantity) in ((:points, :vel_w), (:pulleys, :vel), (:winches, :vel))
+    still!(collection, quantity) =
         for i in eachindex(getproperty(sam.definition, collection))
             still = zero(run_value(sam, collection, i, quantity))
             set_run_value!(sam, collection, i, quantity, still)
         end
-    end
+    foreach(splat(still!), ((:points, :vel_w), (:pulleys, :vel), (:winches, :vel)))
     SAM.fit_body_frames!(sam)
-    for wing in eachindex(sam.definition.wings)
-        set_run_value!(sam, :bodies, wing_body(sam, wing), :vel_w, zeros(3))
-    end
+    foreach(splat(still!), ((:bodies, :vel_w), (:bodies, :ω_b),
+                            (:spanwise_stations, :twist_ω)))
     SAM.reinit!(sam, sam.prob, sam.integrator.alg; prn=false)
     return solve!(sam)
 end
@@ -133,12 +142,14 @@ function solve!(sam)
 end
 
 """Step `sam` `n_steps` times by `dt` [s] under the winch set values `control`; return the
-state at the start and after every step, with the response at both ends."""
-function recorded_flight(sam, n_steps, dt, control=nothing)
-    log = [merge(state(sam), response(sam))]
+state at the start and after every step, with the response at both ends, with `solved` on
+aerodynamics solved there."""
+function recorded_flight(sam, n_steps, dt, control=nothing; solved=false)
+    at_end() = merge(state(sam), response(solved ? solve!(sam) : sam))
+    log = [at_end()]
     for step in 1:n_steps
         next_step!(sam; set_values=control, dt, vsm_interval=1)
-        push!(log, step == n_steps ? merge(state(sam), response(sam)) : state(sam))
+        push!(log, step == n_steps ? at_end() : state(sam))
     end
     return log
 end
@@ -148,7 +159,7 @@ function settings(sam)
     set = sam.set
     return Dict(
         "system" => Dict("g_earth" => set.g_earth),
-        "tether" => Dict("cd_tether" => set.cd_tether, "rel_damping" => 0.0),
+        "tether" => Dict("cd_tether" => set.cd_tether, "rel_damping" => set.rel_damping),
         "environment" => Dict("wind_vec" => collect(set.wind_vec),
             "profile_law" => Int(set.profile_law), "h_ref" => set.h_ref,
             "alpha" => set.alpha, "z0" => set.z0, "rho_0" => set.rho_0,

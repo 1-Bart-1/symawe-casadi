@@ -274,3 +274,187 @@ def test_the_predecessors_kite_of_two_plates_bears_the_air_load_found_here():
     wind = dict(wind_ground=flying["wind_ground"])
     assert force_gap(with_inflow_at(recording, 0.5, **wind), recording, flying) < 0.015
     assert 0.1 < force_gap(recorded_model(recording, **wind), recording, flying) < 0.18
+
+
+def flight_gaps(model, recording, *fields):
+    """The largest difference of each of the state's `fields` between a recorded flight and
+    the model's from its first entry."""
+    found = dict.fromkeys(fields, 0.0)
+    for state, entry in zip(flown_states(model, recording), recording["log"][1:]):
+        for field in fields:
+            flown_part = model.part(state, field)
+            logged = rows_of(model, recording, field, entry[field[2:]])
+            found[field] = max(found[field], np.abs(flown_part - logged.reshape(
+                flown_part.shape)).max())
+    return found
+
+
+def responses(recording):
+    """The entries of a recording that hold the response: the ends of its log and, where it
+    has one, the state brought to rest."""
+    return (*ends(recording), *([recording["halted"]] if "halted" in recording else []))
+
+
+def response_gap(model, recording, entry, *outputs):
+    """The `gap` of the rates, the tensions and the `outputs` logged at an `entry`."""
+    expected = recorded_rates(model, recording, entry)
+    expected["tension"] = np.reshape(entry["outputs"]["tension"], (-1, 1))
+    expected.update({name: np.array(entry["outputs"][name]) for name in outputs})
+    return gap(model, recorded_state(model, recording, entry),
+               given_parameters(model, recording, entry), expected)
+
+
+def test_a_wing_of_plates_bears_the_loads_of_symbolicawemodels():
+    """`aero_mode: plate`: the lines and the winch to rounding, the wing's force to 1e-5 and
+    its moment and the accelerations of its points to 5e-4, the polar here read off a table
+    of every quarter degree; 20 steps of 0.05 s to 0.04 mm."""
+    recording = read_recording("plate")
+    model = recorded_model(recording)
+    for entry in ends(recording):
+        found = response_gap(model, recording, entry, "aero_force_b", "aero_moment_b")
+        assert found["tension"] < 1e-12 and found["d.winch_vel"] < 1e-12
+        assert found["aero_force_b"] < 2e-5 and found["aero_moment_b"] < 1e-3
+        assert found["d.vel"] < 1e-3
+    assert flight_gaps(model, recording, "x.pos")["x.pos"] < 1e-4
+
+
+def test_a_rigid_wing_without_air_moves_as_symbolicawemodels_has_it():
+    """A rigid wing on a bridle, a pulley and a winch, its stations held and nothing damped
+    against its frame: at rest every rate to 1e-9, in motion the wing's to 2e-4, and 20 steps
+    of 0.05 s to 0.03 mm."""
+    recording = read_recording("rigid_none")
+    model = recorded_model(recording)
+    for entry in responses(recording):
+        found = response_gap(model, recording, entry)
+        at_rest = entry is recording["halted"]
+        assert found.pop("d.pulley_vel") < (1e-9 if at_rest else 1e-6)
+        assert found.pop("d.body_omega") < (1e-9 if at_rest else 3e-4)
+        assert found.pop("d.body_vel") < (1e-9 if at_rest else 3e-5)
+        assert max(found.values()) < 1e-9
+    found = flight_gaps(model, recording, "x.pos", "x.body_pos", "x.body_quat", "x.tether_len")
+    assert found["x.pos"] < 3e-5 and found["x.body_pos"] < 2e-5
+    assert found["x.body_quat"] < 5e-5 and found["x.tether_len"] < 1e-6
+
+
+def thinner_air(recording, entry):
+    """The density at the mean height of the wing's points over that at its origin, where
+    SymbolicAWEModels.jl takes it."""
+    height = dict(zip(recording["names"]["points"], np.array(entry["pos"])[:, 2]))
+    wing = np.mean([z for name, z in height.items() if name[:3] in ("le_", "te_")])
+    return np.exp((height["kcu"] - wing) / 8550)
+
+
+@pytest.mark.parametrize("case", ["rigid_direct", "rigid_linearized"])
+def test_a_rigid_wing_held_in_shape_bears_the_force_of_symbolicawemodels(case):
+    """In flight and brought to rest, each on its own circulation: the lines to rounding, the
+    wing's force to 3e-5 at the density of its own height, its moment as that force 6 mm
+    along a chord of 1 m would make it."""
+    recording = read_recording(case)
+    model = recorded_model(recording)
+    for entry in responses(recording):
+        found = response_gap(model, recording, entry)
+        assert found["tension"] < 1e-11 and found["d.vel"] < 1e-9
+        assert found["d.body_vel"] < 0.02 and found["d.body_omega"] < 0.05
+        loads = model.evaluate(recorded_state(model, recording, entry),
+                               given_parameters(model, recording, entry),
+                               "aero_force_b", "aero_moment_b")
+        force, moment = (np.ravel(entry["outputs"][name])
+                         for name in ("aero_force_b", "aero_moment_b"))
+        thinner, size = thinner_air(recording, entry), np.linalg.norm(force)
+        assert np.linalg.norm(loads["aero_force_b"].ravel() - thinner * force) < 3e-5 * size
+        assert np.linalg.norm(loads["aero_moment_b"].ravel() - moment) < 6e-3 * size
+
+
+def linearization_gap(model, recording, entry, x):
+    """How the coefficients that `model` solves at `x` and their derivatives differ from those
+    logged at an `entry`: the wing's force, moment and station moments, the first three over
+    the largest logged, then the derivatives to the flow and to the twists likewise."""
+    found = model.evaluate(x, given_parameters(model, recording, entry),
+                           "p.aero_coefficients", "p.aero_jacobian")
+    logged, slopes = np.array(entry["aero_coefficients"]), np.array(entry["aero_jacobian"])
+    differ = np.abs(found["p.aero_coefficients"].ravel() - logged)
+    slopes_differ = np.abs(found["p.aero_jacobian"].reshape(slopes.shape) - slopes)
+    blocks = (slice(0, 3), slice(3, 6), slice(6, None))
+    return ([differ[:3].max() / np.abs(logged[:3]).max(), differ[3:6].max(), differ[6:].max()],
+            *([slopes_differ[rows, block].max() / np.abs(slopes[rows, block]).max()
+               for block in blocks] for rows in (slice(0, 5), slice(5, None))))
+
+
+def test_a_rigid_wing_is_linearized_as_symbolicawemodels_does_but_for_its_stations():
+    """Held in shape: the same inputs, the force coefficients and their slopes to the flow to
+    3e-4, which is the density, the moment coefficients to 1e-3 and their slopes to 0.8 %.
+    The stations' moments differ by up to 3e-3 of 0.03, every slope to a twist by 8 to 11 %
+    and the stations' slopes by up to 31 %; 20 steps of 0.05 s differ by 17 mm."""
+    recording = read_recording("rigid_linearized")
+    model = recorded_model(recording)
+    for entry in responses(recording):
+        x = recorded_state(model, recording, entry)
+        inputs = model.evaluate(x, given_parameters(model, recording, entry), "p.aero_inputs")
+        assert np.abs(inputs["p.aero_inputs"].ravel() - entry["aero_inputs"]).max() < 1e-12
+        (force, moment, stations), by_flow, by_twist = linearization_gap(model, recording,
+                                                                       entry, x)
+        assert force < 3.5e-4 and moment < 1e-3 and 4e-4 < stations < 3e-3
+        assert by_flow[0] < 3.5e-4 and by_flow[1] < 8e-3 and 0.05 < by_flow[2] < 0.35
+        assert 0.05 < min(by_twist) and max(by_twist) < 0.35
+    assert 5e-3 < flight_gaps(model, recording, "x.pos")["x.pos"] < 0.03
+
+
+def test_a_rigid_wing_that_twists_is_borne_by_its_lines_alone():
+    """Stations that turn under the bridle: the segments between the points of a rigid wing
+    bear nothing and the lines agree to rounding. With the stations still the coefficients are
+    those of SymbolicAWEModels.jl to 2e-4; turning at 0.1 to 0.25 rad/s the sections here move
+    with them and the force differs by 1 to 2.5 %. At rest the twist accelerates within 16 %,
+    as the stations' moments differ."""
+    recording = read_recording("rigid_twisting")
+    model = recorded_model(recording)
+    for entry in responses(recording):
+        found = response_gap(model, recording, entry)
+        assert found["tension"] < 1e-11 and found["d.vel"] < 1e-9
+        x = recorded_state(model, recording, entry)
+        still = x.copy()
+        model.part(still, "x.station_twist_vel")[:] = 0
+        assert linearization_gap(model, recording, entry, still)[0][0] < 3e-4
+        if entry is recording["halted"]:
+            assert 0.05 < found["d.station_twist_vel"] < 0.2
+        else:
+            assert 5e-3 < linearization_gap(model, recording, entry, x)[0][0] < 0.03
+
+
+def test_a_line_with_a_law_of_strain_pulls_as_symbolicawemodels_has_it():
+    """A table of force over strain, read between its rows: the rates to rounding and 20 steps
+    of 0.05 s, in which the points move 0.4 m, to 1e-8 m."""
+    recording = read_recording("nonlinear_segment")
+    model = recorded_model(recording)
+    for entry in ends(recording):
+        assert max(response_gap(model, recording, entry).values()) < 1e-12
+    assert flight_gaps(model, recording, "x.pos")["x.pos"] < 1e-8
+
+
+@pytest.mark.parametrize("case, softened", [("tube_breukels", 0.15), ("tube_saturating", 0.3)])
+def test_a_tube_that_softens_bends_as_symbolicawemodels_has_it(case, softened):
+    """The laws of Breukels and of a saturating moment: the tip's rates to 1e-7 of the largest
+    and 20 steps of 0.05 s to 1e-9 m. A tube that does not soften would turn its tip a fifth
+    to a third otherwise."""
+    recording = read_recording(case)
+    tubes = recording["structure"]["tubes"]
+    laws = [tubes["headers"].index(f"{name}_law") for name in ("torsion", "bending")]
+
+    def tip_gap(model):
+        tip, differ, size = model.names("x.body_pos").index("tip"), 0.0, 0.0
+        for entry in ends(recording):
+            x, p = recorded_state(model, recording, entry), given_parameters(model, recording)
+            logged = recorded_rates(model, recording, entry)["d.body_omega"][tip]
+            rates = model.evaluate(x, p, "d.body_omega", "p.body_angular_damping")
+            undamped = (rates["d.body_omega"]
+                        + rates["p.body_angular_damping"] * entry["body_omega"])[tip]
+            differ = max(differ, np.abs(undamped - logged).max())
+            size = max(size, np.abs(logged).max())
+        return differ / size
+
+    model = recorded_model(recording)
+    assert tip_gap(model) < 1e-7
+    assert flight_gaps(model, recording, "x.body_pos")["x.body_pos"] < 1e-9
+    for row in tubes["data"]:
+        for law in laws:
+            row[law] = "linear"
+    assert tip_gap(recorded_model(recording)) > softened

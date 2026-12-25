@@ -8,9 +8,13 @@ equal to the Trefftz-plane value on curved wings independently of the panel
 count. Inviscid polars, so the on-blade drag is pure induced drag.
 """
 
+import inspect
+from pathlib import Path
+
 import numpy as np
 import pytest
 
+from VSM.core import utils
 from VSM.core.BodyAerodynamics import BodyAerodynamics
 from VSM.core.Solver import Solver
 from VSM.core.WingGeometry import Wing
@@ -81,3 +85,57 @@ def test_correction_turns_with_the_wing():
     np.testing.assert_allclose(
         _correction(turned),
         np.einsum("ab,bij->aij", turned.geometry_rotation, _correction(body)), atol=1e-12)
+
+
+REFERENCE = np.load(Path(__file__).parent / "data" / "curved_bound_reference.npz")
+ARGUMENTS = ("eval_points", "bound_point_1", "bound_point_2", "TE_point_1", "TE_point_2",
+             "chord_dir", "chords", "va_norm", "ac_fraction", "core_radius_fraction", "strip_x",
+             "strip_w")
+
+
+@pytest.mark.parametrize("case", ["arc", "arc_forward", "swept_few_strips",
+                                  "swept_forward_other_centre", "swept_off_the_bound",
+                                  "one_panel"])
+def test_the_correction_of_given_rings_is_that_of_vsm_2_3_0(case):
+    """Against `vsm/reference/curved_bound_reference.py`: panels in either order, strips of
+    one's own, another aerodynamic centre, and points off the bound vortex."""
+    given = [REFERENCE[f"{case}/{name}"] for name in ARGUMENTS]
+    expected = REFERENCE[f"{case}/correction"]
+    correction = utils.assemble_curved_bound_correction_AIC(*given)
+    assert correction.shape == expected.shape
+    np.testing.assert_allclose(correction, expected, rtol=1e-9, atol=1e-13)
+
+
+def test_the_correction_takes_the_arguments_of_vsm_2_3_0_by_name():
+    given = {name: REFERENCE[f"arc/{name}"] for name in ARGUMENTS}
+    np.testing.assert_array_equal(
+        utils.assemble_curved_bound_correction_AIC(**given),
+        utils.assemble_curved_bound_correction_AIC(*given.values()))
+    assert list(inspect.signature(utils.assemble_curved_bound_correction_AIC).parameters) \
+        == list(ARGUMENTS)
+
+
+@pytest.mark.parametrize("count", [24, 5])
+def test_the_strips_of_a_thin_airfoil_are_those_of_vsm_2_3_0(count):
+    stations, weights = utils.thin_airfoil_strips(count)
+    np.testing.assert_allclose(stations, REFERENCE[f"strips/{count}/x"], rtol=1e-14)
+    np.testing.assert_allclose(weights, REFERENCE[f"strips/{count}/w"], rtol=1e-14)
+    default = utils.thin_airfoil_strips()
+    np.testing.assert_array_equal(default, utils.thin_airfoil_strips(n_strips=24))
+    assert np.isclose(weights.sum(), 1) and np.isclose(default[0] @ default[1], 0.25)
+
+
+def test_the_solver_spreads_the_bound_vorticity_over_the_strips_of_thin_airfoil_strips():
+    row = row_of(_arc(8).panels)
+    given = (row["aero_centre"], row["bound_1"], row["bound_2"], row["te_1"], row["te_2"],
+             row["x"], row["chord"], np.full(8, 20.0), 0.25, 0.05)
+    np.testing.assert_allclose(
+        utils.assemble_curved_bound_correction_AIC(*given, *utils.thin_airfoil_strips()),
+        library.curved_bound_induction(row, 20.0 * row["x"], 0.25, 0.05), rtol=1e-9, atol=1e-12)
+
+
+def test_weights_that_are_not_shares_of_the_vorticity_are_refused():
+    given = [REFERENCE[f"arc/{name}"] for name in ARGUMENTS]
+    given[-1] = 2 * given[-1]
+    with pytest.raises(ValueError, match="add up to 1"):
+        utils.assemble_curved_bound_correction_AIC(*given)

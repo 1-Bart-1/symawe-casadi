@@ -41,6 +41,10 @@ struct Transform {
     std::vector<int> points, bodies;
 };
 
+/// The rotation of the frame whose x axis is along `x_dir` and whose z axis, or with
+/// `ref_is_y` its y axis, is along the part of `ref` square to that.
+Quaternion frame_quaternion(const Vector3d &x_dir, const Vector3d &ref, bool ref_is_y);
+
 /// The `transforms` of a YAML or JSON document: a list of maps, angles in degrees.
 ///
 /// Each gives `elevation` and `azimuth`, and `heading` where a nose turns. It may give the
