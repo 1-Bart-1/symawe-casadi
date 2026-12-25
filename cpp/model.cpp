@@ -38,6 +38,11 @@ Model::Plan::Plan(const KiteSystem &system, std::optional<VortexSettings> settin
       free_points(symawe::free_points(system)) {
     has_effect = numbers_read(network);
     profile_law = network.field("c.profile_law").offset;
+    for (const char *name : {"p.fix_static", "p.fix_sphere"}) {
+        const Field &flags = network.field(name);
+        for (int k = 0; k < flags.extent(); k++)
+            confining.push_back(flags.offset + k - stepping->n_states);
+    }
     for (size_t wing = 0; wing < system.wings.size(); wing++)
         if (system.wings[wing].panels()) paneled.push_back(wing);
     for (const auto &[field, parameter] : symawe::held_fields(system)) {
@@ -203,7 +208,9 @@ double *Model::own_number(int place) {
 void Model::use(const double *p) {
     double profile_law = *own_number(plan->profile_law);
     require_profile_law(profile_law);
-    flight.idle = profile_law == CONSTANT_PROFILE;
+    const double *used = p ? p : flight.own_numbers();
+    bool confined = std::ranges::any_of(plan->confining, [&](int k) { return used[k] > 0.5; });
+    flight.resting = (profile_law == CONSTANT_PROFILE) << WIND_PROFILE | !confined << CONFINEMENT;
     if (!p) read_at.clear();
     flight.use(p);
 }

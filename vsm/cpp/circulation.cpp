@@ -34,23 +34,6 @@ void add_rings(int n, const double *__restrict per_ring, const double *__restric
     }
 }
 
-/// The largest size in `values` and whether all are finite.
-struct Extent {
-    double largest = 0;
-    bool finite = true;
-
-    Extent(const double *values, int n) {
-        double total = 0;
-        #pragma omp simd reduction(max : largest) reduction(+ : total)
-        for (int i = 0; i < n; i++) {
-            double size = std::fabs(values[i]);
-            largest = size > largest ? size : largest;
-            total += values[i];
-        }
-        finite = std::isfinite(total);
-    }
-};
-
 /// What takes a smoothed circulation back to the unsmoothed one.
 MatrixXd smoother(int n, const Smoothing *smoothing) {
     MatrixXd matrix = MatrixXd::Identity(n, n);
@@ -135,17 +118,18 @@ CirculationReport Solver::relaxed(double *circulation) {
     for (int iteration = 0; iteration < settings.max_iterations; iteration++) {
         evaluate_target(circulation);
         report.iterations++;
-        double change = 0;
-        #pragma omp simd reduction(max : change)
+        double change = 0, largest = 0, total = 0; ///< not finite where any number is not
+        #pragma omp simd reduction(max : change, largest) reduction(+ : total)
         for (int i = 0; i < n; i++) {
             next[i] = (1 - w) * circulation[i] + w * flow.target[i];
-            double size = std::fabs(next[i] - circulation[i]);
-            change = size > change ? size : change;
+            double moved = std::fabs(next[i] - circulation[i]), size = std::fabs(next[i]);
+            change = moved > change ? moved : change;
+            largest = size > largest ? size : largest;
+            total += next[i];
         }
-        Extent extent(next.data(), n);
-        if (!extent.finite) break;
+        if (!std::isfinite(total)) break;
         std::swap_ranges(next.begin(), next.begin() + n, circulation);
-        if (settled(relative(settings.unrelaxed ? change / w : change, extent.largest))) break;
+        if (settled(relative(settings.unrelaxed ? change / w : change, largest))) break;
         size_t k = changes.size();
         if (settings.damped && wing.viscosity <= 0 && iteration >= 5
             && changes[k - 1] > changes[k - 2] && changes[k - 2] < changes[k - 3])
@@ -260,10 +244,36 @@ CirculationReport Solver::newton(double *circulation) {
 
 } // namespace
 
-PanelFlow::PanelFlow(int n) : cells(n, 0) {
-    for (Numbers *numbers : {&chordwise, &normal, &alpha, &speed, &target})
-        numbers->resize(size_t(blocks_of(n)) * LANES);
+PanelFlow::PanelFlow(int n) {
+    size_t lanes = size_t(blocks_of(n)) * LANES;
+    for (Numbers *numbers : {&chordwise, &normal, &alpha, &speed, &target, &lift_at, &lift_slope})
+        numbers->resize(lanes);
+    from.assign(lanes, INFINITY), to.assign(lanes, -INFINITY);
+    tables.assign(lanes, nullptr), cells.assign(lanes, 0);
 }
+
+namespace {
+
+/// Hold the lines of the lift at the angles `alpha` of the block of lanes from `first`.
+void find_lines(const WingInFlow &wing, const double *alpha, int first, PanelFlow &flow) {
+    for (int lane = 0; lane < LANES; lane++) {
+        int at = first + lane;
+        const Polar &polar = wing.polars[std::min(at, wing.n - 1)];
+        int last = polar.n - 1;
+        int cell = polar.alpha ? polar.cell(alpha[lane], flow.cells[at]) : 0;
+        Line lift = polar.alpha ? polar.line(LIFT, alpha[lane], cell)
+                                : polar.line(LIFT, alpha[lane]);
+        flow.lift_at[at] = lift.at, flow.lift_slope[at] = lift.slope;
+        if (!polar.alpha) continue;
+        flow.cells[at] = cell, flow.tables[at] = polar.values[LIFT];
+        flow.from[at] = cell < 0 ? -INFINITY : polar.alpha[cell];
+        flow.to[at] = cell < 0      ? std::nextafter(polar.alpha[0], INFINITY)
+                      : cell < last ? polar.alpha[cell + 1]
+                                    : INFINITY;
+    }
+}
+
+} // namespace
 
 void evaluate(const WingInFlow &wing, const double *circulation, PanelFlow &flow) {
     int n = wing.n;
@@ -282,15 +292,15 @@ void evaluate(const WingInFlow &wing, const double *circulation, PanelFlow &flow
         std::copy_n(speed, LANES, in);
         std::copy_n(wing.chord + first, LANES, in + LANES);
         std::copy_n(alpha, LANES, in + 2 * LANES);
+        int held = 0;
         for (int lane = 0; lane < LANES; lane++) {
-            int panel = std::min(first + lane, n - 1);
-            const Polar &polar = wing.polars[panel];
-            if (polar.alpha) flow.cells[panel] = polar.cell(alpha[lane], flow.cells[panel]);
-            Line lift = polar.alpha ? polar.line(LIFT, alpha[lane], flow.cells[panel])
-                                    : polar.line(LIFT, alpha[lane]);
-            in[3 * LANES + lane] = lift.at;
-            in[4 * LANES + lane] = lift.slope;
+            int at = first + lane;
+            held += int(alpha[lane] >= flow.from[at]) & int(alpha[lane] < flow.to[at])
+                    & int(flow.tables[at] == wing.polars[std::min(at, n - 1)].values[LIFT]);
         }
+        if (held < LANES) find_lines(wing, alpha, first, flow);
+        std::copy_n(&flow.lift_at[first], LANES, in + 3 * LANES);
+        std::copy_n(&flow.lift_slope[first], LANES, in + 4 * LANES);
         kernel_section_circulation.values(in, nullptr, &flow.target[first]);
     }
 }

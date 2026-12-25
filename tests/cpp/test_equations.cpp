@@ -179,11 +179,11 @@ VectorXd noise(int n, unsigned seed) {
     return VectorXd::NullaryExpr(n, [&] { return normal(generator); });
 }
 
-/// The compiled rate at `x`, `p` and its derivatives against the equations, and where the idle
-/// stages of the network add nothing there, `idle`, the same without them.
+/// The compiled rate at `x`, `p` and its derivatives against the equations, and the same
+/// without any of the kinds of idle stages that add nothing there, `resting`.
 void check_network(const std::string &name, const Network &net, const VectorXd &x,
                    const VectorXd &p, const std::vector<std::vector<std::string>> &others = {},
-                   bool idle = false) {
+                   Resting resting = 0) {
     SteppingPlan plan(net);
     VectorXd given(x.size() + p.size()), direction = noise(given.size(), 1);
     given << x, p;
@@ -216,12 +216,15 @@ void check_network(const std::string &name, const Network &net, const VectorXd &
     direction.tail(p.size()).setZero();
     check(gap(by_state, stacked(net, rate, run(net, given, direction).tangent)) < 1e-11,
           name + ": Jacobian");
-    if (!idle) return;
-    flight.idle = true;
-    check(Eigen::Map<const VectorXd>(flight.rate(x.data()), x.size()) == found,
-          name + ": rate without the idle stages");
-    check(gap(flight.jacobian() * direction.head(x.size()), by_state) < 1e-14,
-          name + ": Jacobian without the idle stages");
+    for (Resting left_out = 1; left_out <= resting; left_out++) {
+        if (left_out & ~resting) continue;
+        flight.resting = left_out;
+        std::string without = " without the idle stages " + std::to_string(left_out);
+        check(Eigen::Map<const VectorXd>(flight.rate(x.data()), x.size()) == found,
+              name + ": rate" + without);
+        check(gap(flight.jacobian() * direction.head(x.size()), by_state) < 1e-14,
+              name + ": Jacobian" + without);
+    }
 }
 
 void check_system(const std::string &name, const KiteSystem &system) {
@@ -252,9 +255,12 @@ void check_system(const std::string &name, const KiteSystem &system) {
         others.push_back({"course", "turn_acc", "angle_of_attack"});
     }
     const Environment &air = system.environment;
-    check_network(name, net, x, p, others,
-                  air.wind_field == WindField::PROFILE
-                      && air.profile_law.number == CONSTANT_PROFILE);
+    bool uniform = air.wind_field == WindField::PROFILE
+                   && air.profile_law.number == CONSTANT_PROFILE;
+    bool confined = std::ranges::any_of(system.points, [](const Point &point) {
+        return point.fix_static.number > 0.5 || point.fix_sphere.number > 0.5;
+    });
+    check_network(name, net, x, p, others, uniform << WIND_PROFILE | !confined << CONFINEMENT);
 }
 
 /// The V3 with what else its points, winches and air can do.
@@ -389,10 +395,7 @@ void check_chain(int n) {
 std::pair<double, double> work_per_link(int n) {
     Network net = chain(n);
     Program program = differentiate(net, net.names_of("x."), net.names_of("d."));
-    double products = 0;
-    for (const Program::Phase &phase : program.products.phases)
-        products += BATCH * (phase.in_a_row + phase.sharing_b) + phase.single;
-    return {program.entries.size() / double(n), products / n};
+    return {program.entries.size() / double(n), program.products[0].count() / double(n)};
 }
 
 void check_work_grows_linearly() {

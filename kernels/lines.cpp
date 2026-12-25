@@ -111,16 +111,27 @@ const Define point_load{{
                 {"drag", drag}};
     }}};
 
-const Define point_rates{{
-    "point_rates",
-    {{"pos", 3}, {"vel", 3}, {"force", 3}, {"mass"}, {"deceleration", 3}, {"apparent_mass"},
-     {"damping_w", 3}, {"fix_static"}, {"fix_sphere"}},
+/// The acceleration of a point that moves freely.
+const Define point_acceleration{{
+    "point_acceleration",
+    {{"vel", 3}, {"force", 3}, {"mass"}, {"deceleration", 3}, {"apparent_mass"},
+     {"damping_w", 3}},
+    {},
+    [](const Symbols &q) -> std::vector<Output> {
+        return {{"acc", q["force"] / (q["mass"] + q["apparent_mass"]) - q["deceleration"]
+                            - q["damping_w"] * q["vel"]}};
+    }}};
+
+/// What confining a point takes from its free velocity and acceleration: nothing of a point
+/// that is not confined.
+const Define point_confinement{{
+    "point_confinement",
+    {{"pos", 3}, {"vel", 3}, {"acc", 3}, {"fix_static"}, {"fix_sphere"}},
     {},
     [](const Symbols &q) -> std::vector<Output> {
         Confinement confined{q["fix_static"], q["fix_sphere"], unit(q["pos"])};
-        SX acc = q["force"] / (q["mass"] + q["apparent_mass"]) - q["deceleration"]
-                 - q["damping_w"] * q["vel"];
-        return {{"vel", confined.of_motion(q["vel"])}, {"acc", confined.of_motion(acc)}};
+        return {{"vel", confined.of_motion(q["vel"]) - q["vel"]},
+                {"acc", confined.of_motion(q["acc"]) - q["acc"]}};
     }}};
 
 /// The speed of a rope or drum behind its brake.

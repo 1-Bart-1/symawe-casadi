@@ -216,10 +216,7 @@ public:
             if (flies_by(wing, AeroMode::LINEARIZED)) add_linearized(wing, *riders);
             if (system.wings[wing].aero_mode == AeroMode::PLATE) add_plates(wing);
         }
-        apply<Point>(kernel_point_rates, free,
-                     {{"pos", "x.pos"}, {"vel", "x.vel"}, {"force", {"force", free}},
-                      {"mass", {"mass", free}}, {"deceleration", {"deceleration", free}}},
-                     {}, {{"vel", {"d.pos"}}, {"acc", {"d.vel"}}});
+        add_point_rates();
         if (riders) add_bodies(*riders);
         add_line_outputs();
         add_accelerations(riders);
@@ -618,6 +615,22 @@ private:
             net.add_field(name, size, std::max(n_wings, 1));
     }
 
+    /// The rates of the free points: those of free motion, and by stages that are idle while no
+    /// point is confined what confinement takes from them.
+    void add_point_rates() {
+        add_fields(pick(names_of(system.points), free), {{"free_acc", 3}});
+        net.copy("d.pos", range(free.size()), "x.vel");
+        apply<Point>(kernel_point_acceleration, free,
+                     {{"vel", "x.vel"}, {"force", {"force", free}}, {"mass", {"mass", free}},
+                      {"deceleration", {"deceleration", free}}},
+                     {}, {{"acc", {"d.vel", "free_acc"}}});
+        size_t first = net.stages.size();
+        apply<Point>(kernel_point_confinement, free,
+                     {{"pos", "x.pos"}, {"vel", "x.vel"}, {"acc", "free_acc"}}, {},
+                     {{"vel", {"d.pos"}}, {"acc", {"d.vel"}}});
+        net.idle_since(first, CONFINEMENT);
+    }
+
     /// Add the density of the air at `pos` to `rho`.
     void add_density(const char *rho, int count, const char *pos) {
         apply<Environment>(kernel_air_density, Indices(count, 0), {{"pos", pos}}, {},
@@ -654,7 +667,7 @@ private:
         size_t first = net.stages.size();
         apply<Environment>(kernel_profile_wind, Indices(count, 0), {{"pos", pos.c_str()}}, {},
                            {{"excess", {wind.c_str()}}});
-        net.idle_since(first);
+        net.idle_since(first, WIND_PROFILE);
     }
 
     /// The speeds of pulley ropes and drums, stopped by the brakes.
@@ -683,7 +696,10 @@ private:
         Indices second = column(system.pulleys, &Pulley::second);
         for (const Indices *side : {&first, &second})
             for (int k : *side) follows_pulley[k] = follows_any[k] = 1;
-        Combination of_tethers, prescribed;
+        Combination of_tethers, of_pulleys, prescribed;
+        for (auto [side, sign] : {std::pair(&first, 1), std::pair(&second, -1)})
+            for (size_t k = 0; k < side->size(); k++)
+                of_pulleys.push_back({int(k), (*side)[k], double(sign)});
         for (size_t t = 0; t < system.tethers.size(); t++) {
             const Indices &members = system.tethers[t].segments;
             for (int k : members) {
@@ -699,8 +715,7 @@ private:
         for (auto [target, of_pulley, of_tether] :
              {std::tuple("rest_length", "x.pulley_len", "x.tether_len"),
               std::tuple("rest_rate", "pulley_rate", "tether_vel")}) {
-            net.copy(target, first, of_pulley);
-            net.copy(target, second, of_pulley, -1);
+            net.combine(target, of_pulley, of_pulleys);
             net.combine(target, of_tether, of_tethers);
         }
     }

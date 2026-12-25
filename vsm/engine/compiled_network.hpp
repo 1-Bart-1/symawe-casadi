@@ -49,24 +49,34 @@ public:
     void reset(double *values) const;
     /// Run the `stages`, in order, on `values`.
     void run(const Indices &stages, double *values) const;
+    /// Set the numbers that the `pass` adds to back to their bases, and run it.
+    void run(const Pass &pass, double *values) const;
     /// Fill the `pool` with the derivatives of the kernels, where `program` places them: zeros
-    /// for the idle stages while they add nothing, `idle`.
+    /// for the idle stages of the kinds `resting`.
     void run_jacobians(const Program &program, const double *values, double *pool,
-                       bool idle) const;
+                       Resting resting) const;
 
 private:
-    /// An index array of a kernel stage names each block's places in the values; a negative
-    /// first one, ~i, says that they are i, i + 1, ...
+    /// Where the lanes of a block lie in the values: at a place and those after it, all at
+    /// one place, or each at the place that `KernelStage::each` lists from an index on.
+    enum class Lanes { IN_A_ROW, AT_ONE, EACH };
+    struct Places {
+        Lanes lanes;
+        int first;
+    };
     struct KernelStage {
         const compiled_kernel *kernel;
-        int count, n_inputs, n_constants, n_targets;
-        std::vector<int> inputs; ///< [block][input][lane]
-        Numbers constants;       ///< [block][constant][lane]
+        int count, n_inputs, n_constants, n_targets, n_weighted;
+        std::vector<Places> inputs; ///< [block][input]
+        Numbers constants;          ///< [block][constant][lane]
         std::vector<int> given_constants; ///< those that fields give,
-        std::vector<int> given_places;    ///< and where, [block][given constant][lane]
-        std::vector<int> slots;  ///< output each target reads
-        std::vector<int> targets;
-        Numbers weights; ///< [block][target][lane], as `targets`
+        std::vector<Places> given_places; ///< and where, [block][given constant]
+        std::vector<int> slots;     ///< output each target reads
+        Indices all_targets;        ///< 0, 1, ... `n_targets` - 1
+        std::vector<Places> targets; ///< [block][target]
+        std::vector<int> weighted;  ///< which of the weighted targets each is, -1 with weights 1
+        Numbers weights;            ///< [block][weighted target][lane]
+        std::vector<int> each;      ///< places lane by lane
     };
     /// values[targets[i]] += weights[i] values[sources[i]] for every i.
     struct CombineStage {
@@ -92,9 +102,17 @@ private:
     static CombineStage lay_out(const Network &network, const Combine &stage,
                                 const Combination &entries);
     static LookupStage lay_out(const Network &network, const Lookup &stage);
-    static void run(const KernelStage &stage, double *values);
+    /// Evaluate the kernel and add to the targets `wanted`, or to all.
+    static void run(const KernelStage &stage, const Indices &wanted, double *values);
+    static void run(const KernelStage &stage, double *values) {
+        run(stage, stage.all_targets, values);
+    }
     static void run(const CombineStage &stage, double *values);
     static void run(const LookupStage &stage, double *values);
+    static void append_places(KernelStage &stage, std::vector<Places> &places,
+                              const Field &field, int number, const Indices &columns, int block,
+                              int spare);
+    static void take(const KernelStage &stage, Places from, const double *values, double *lane);
     static void gather(const KernelStage &stage, int block, const double *values,
                        double *inputs);
     /// The constants of a `block`, in the `room` where fields give any.
@@ -102,7 +120,7 @@ private:
                                       double *room);
 
     int n_given;
-    std::vector<char> is_idle; ///< each stage, at times
+    std::vector<int> idle_kind; ///< of each stage, -1 where it is never idle
     Numbers start;
     std::vector<std::variant<KernelStage, CombineStage, LookupStage>> stages;
 };
@@ -116,10 +134,10 @@ public:
 
     /// The numbers `evaluate` works in.
     Numbers pool() const;
-    /// Find the derivatives at the `values` the network last ran on; while its idle stages add
-    /// nothing, `idle`, without evaluating what they take part in.
+    /// Find the derivatives at the `values` the network last ran on; while its idle stages of
+    /// the kinds `resting` add nothing, without evaluating what they take part in.
     void evaluate(const CompiledNetwork &network, const double *values, double *pool,
-                  bool idle = false) const;
+                  Resting resting = 0) const;
     double entry(const double *pool, int k) const { return pool[program.entries[k]]; }
     SparseMatrix matrix(const double *pool) const;
 

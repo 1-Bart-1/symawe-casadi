@@ -34,6 +34,10 @@ std::vector<WingPart> parts_of(const KiteSystem &system);
 /// the side slip and the turn rate about each axis.
 constexpr int N_WING_COEFFICIENTS = 6, N_FLOW_INPUTS = 5;
 
+/// The kinds of stages that are idle at times: the height profile of the wind under the
+/// constant law, and the confinement of the points while none is fixed.
+enum IdleKind { WIND_PROFILE, CONFINEMENT };
+
 /// A network whose fields know the components their columns belong to.
 struct KiteNetwork : Network {
     std::map<std::string, std::vector<std::string>> names; ///< per field, where it has them
