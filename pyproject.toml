@@ -1,26 +1,31 @@
 [build-system]
-requires = ["setuptools>=68"]
-build-backend = "setuptools.build_meta"
+requires = ["scikit-build-core>=0.10"]
+build-backend = "scikit_build_core.build"
 
 [project]
 name = "symawe-casadi"
 version = "0.1.0"
-description = "Kite system models on CasADi: one set of equations, integrated in time or solved for trim"
+description = "Kite system models from awesIO structure documents: flown, linearized and trimmed by one compiled library"
+readme = "README.md"
 requires-python = ">=3.11"
-dependencies = ["casadi>=3.7", "numpy", "scipy", "pyyaml"]
+dependencies = ["numpy", "scipy"]
 
 [project.optional-dependencies]
-test = ["pytest"]
+test = ["pytest", "pyyaml"]
 figures = ["matplotlib"]
 
-[tool.setuptools.packages.find]
-where = ["src"]
-
-[tool.setuptools.package-data]
-symawe_casadi = ["driver.c"]
+[tool.scikit-build]
+minimum-version = "build-system.requires"
+cmake.version = ">=3.24"
+build.targets = ["symawe_casadi"]
+install.components = ["python"]
+wheel.packages = ["python/symawe_casadi"]
+wheel.py-api = "py3"
+build-dir = "build/python"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["scripts"]
 addopts = "-q"
 
 [tool.ruff]

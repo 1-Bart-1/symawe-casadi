@@ -1,58 +1,108 @@
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
+import pytest
 
-from conftest import hanging_line
-from symawe_casadi import Model
-from symawe_casadi.elimination import WIDTH, eliminate
-from symawe_casadi.refine import split_lines
-from symawe_casadi.simulate import Simulator
-from symawe_casadi.trim import find_trim
+from conftest import SETTINGS, hanging_line
+from symawe_casadi import LibraryError, Model, VortexSettings
 
-G = 9.81
+G = SETTINGS["system"]["g_earth"]
+
+
+def trimmed(system, *fields):
+    model = Model(system)
+    p = model.parameters()
+    return model.evaluate(model.find_trim(model.state(), p), p, *fields)
 
 
 def test_hanging_line_carries_the_weight_below_each_segment(line):
-    model = Model(line)
-    x = find_trim(model, model.initial_state(), model.initial_parameters())
-    out = model.outputs(x=x, p=model.initial_parameters())
-    mass = out["mass"].full().ravel()
-    weight_below = G * np.cumsum(mass[::-1])[::-1][1:]
-    assert np.allclose(out["tension"].full().ravel(), weight_below, rtol=1e-9)
+    out = trimmed(line, "mass", "tension")
+    weight_below = G * np.cumsum(out["mass"][::-1])[::-1][1:]
+    assert np.allclose(out["tension"][:, 0], weight_below, rtol=1e-9)
 
 
-def test_simulation_settles_where_the_trim_says(line):
+def test_flight_settles_where_the_trim_says(line):
     model = Model(line)
-    p = model.initial_parameters()
-    trim = find_trim(model, model.initial_state(), p)
-    states = Simulator(model.network, dt=0.5).fly(model.initial_state(), [p] * 20)
-    assert np.abs(states[-1] - trim).max() < 1e-6
+    p = model.parameters()
+    model.start(model.state())
+    states = model.fly([p] * 20, 0.5)
+    assert np.abs(states[-1] - model.find_trim(model.state(), p)).max() < 1e-6
 
 
 def test_crosswind_drag_blows_the_line_downwind():
-    model = Model(hanging_line(10, wind=(10.0, 0.0, 0.0)))
-    x = find_trim(model, model.initial_state(), model.initial_parameters())
-    pos = model.outputs(x=x, p=model.initial_parameters())["pos"].full()
-    assert np.all(np.diff(pos[0]) > 0)
-    assert np.allclose(pos[1], 0)
+    pos = trimmed(hanging_line(10, wind=(10.0, 0.0, 0.0)), "pos")["pos"]
+    assert np.all(np.diff(pos[:, 0]) > 0)
+    assert np.allclose(pos[:, 1], 0)
 
 
-def test_split_line_keeps_its_mass_and_stiffness(line):
-    split = split_lines(line, 4)
-    assert len(split.segments) == 4 * len(line.segments)
-    for system in (line, split):
-        model = Model(system)
-        x = find_trim(model, model.initial_state(), model.initial_parameters())
-        out = model.outputs(x=x, p=model.initial_parameters())
-        tip = out["pos"].full()[2, system.points.names.index("10")]
-        assert np.isclose(out["mass"].full().sum(), Model(line).outputs(
-            x=Model(line).initial_state(), p=Model(line).initial_parameters())["mass"].full().sum())
-        assert np.isclose(tip, -10.0099, atol=1e-4)
+def test_split_line_keeps_its_mass_and_stiffness():
+    whole, split = hanging_line(10), hanging_line(10)
+    split.split_lines(4)
+    assert len(split.names("segments")) == 4 * len(whole.names("segments"))
+    outputs = [trimmed(system, "mass", "pos") for system in (whole, split)]
+    masses = [out["mass"].sum() for out in outputs]
+    tips = [out["pos"][system.names("points").index("10"), 2]
+            for out, system in zip(outputs, (whole, split))]
+    assert np.isclose(*masses)
+    assert np.allclose(tips, -10.0099, atol=1e-4)
 
 
-def test_compiled_model_grows_linearly_with_the_number_of_segments():
-    small, large = (Model(hanging_line(n)) for n in (100, 1000))
-    per_segment = lambda model, n: model.rhs.n_instructions() / n
-    assert per_segment(large, 1000) < 1.05 * per_segment(small, 100)
-    programs = [eliminate(model.network) for model in (small, large)]
-    n_products = lambda program: (program.phases @ [WIDTH, WIDTH, 1]).sum()
-    for size in (lambda program: len(program.entries), n_products):
-        assert size(programs[1]) / 1000 < 1.05 * size(programs[0]) / 100
+def test_linearization_predicts_the_rate_beside_it(line):
+    model = Model(line)
+    x, p = model.state(), model.parameters()
+    by_state, by_parameters = model.linearize(x, p)
+    noise = np.random.default_rng(0)
+    dx, dp = (1e-7 * noise.standard_normal(vector.shape) for vector in (x, p))
+    change = (model.rate(x + dx, p + dp) - model.rate(x - dx, p - dp)) / 2
+    np.testing.assert_allclose(by_state @ dx + by_parameters @ dp, change, rtol=0,
+                               atol=1e-6 * np.abs(change).max())
+
+
+def test_a_flight_goes_on_as_if_never_interrupted(line):
+    model, interrupted = Model(line), Model(line)
+    p = model.parameters()
+    for each in (model, interrupted):
+        each.start(each.state())
+    flown = model.fly([p] * 4, 0.1)
+    first = interrupted.fly([p] * 2, 0.1)
+    interrupted.linearize(interrupted.state(), p)
+    np.testing.assert_array_equal(np.vstack([first, interrupted.fly([p] * 2, 0.1)]), flown)
+
+
+def test_copies_of_a_model_fly_apart_in_threads(line):
+    model = Model(line)
+    p = model.parameters()
+
+    def fly(copy, height):
+        x = copy.state()
+        copy.part(x, "x.pos")[-1, 2] += height
+        copy.start(x)
+        return copy.fly([p] * 10, 0.05)
+
+    heights = np.linspace(-0.1, 0.1, 8)
+    in_turn = [fly(model, height) for height in heights]
+    with ThreadPoolExecutor(4) as pool:
+        at_once = list(pool.map(fly, [model.copy() for _ in heights], heights))
+    np.testing.assert_array_equal(at_once, in_turn)
+
+
+def test_state_and_parameters_take_their_parts_by_name(line):
+    model = Model(line)
+    x = model.state(vel=np.arange(30.0).reshape(10, 3))
+    assert model.part(x, "x.vel")[1].tolist() == [3, 4, 5]
+    assert model.part(np.stack([x, x]), "x.vel").shape == (2, 10, 3)
+    with pytest.raises(KeyError):
+        model.part(x, "tension")
+    with pytest.raises(ValueError):
+        model.state(vel=np.zeros((3, 10)))
+    assert np.all(model.part(model.state(vel=2.0), "x.vel") == 2.0)
+
+
+def test_what_the_library_refuses_is_said(line):
+    model = Model(line)
+    with pytest.raises(LibraryError, match="no field nothing"):
+        model.evaluate(model.state(), model.parameters(), "nothing")
+    with pytest.raises(LibraryError, match="no circulation"):
+        Model(line, VortexSettings())
+    with pytest.raises(ValueError, match="60 states"):
+        model.rate(np.zeros(3), model.parameters())

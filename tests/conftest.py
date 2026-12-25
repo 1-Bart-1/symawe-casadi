@@ -1,31 +1,39 @@
+import json
+
 import numpy as np
 import pytest
 
-from symawe_casadi import (Environment, KiteSystem, Points, Pulleys, Segments, Tethers,
-                           Winches)
+from symawe_casadi import System
 
-NO_PULLEYS = Pulleys(segments=np.zeros((0, 2), int), efficiency=np.zeros(0),
-                     damping=np.zeros(0), friction_epsilon=np.zeros(0))
-NO_WINCHES = Winches(*(np.zeros(0, int),) * 2, *(np.zeros(0),) * 6, brake=np.zeros(0, bool))
+SETTINGS = {
+    "system": {"g_earth": 9.81}, "tether": {"cd_tether": 0.958},
+    "environment": {"wind_vec": [0, 0, 0], "profile_law": 0, "h_ref": 6.0, "alpha": 0.08,
+                    "z0": 0.0002, "rho_0": 1.225, "temp_ref": 15.0, "height_gnd": 0.0},
+    "kite": {"mass": 1.0},
+    "winch": {"drum_radius": 0.1, "gear_ratio": 1.0, "inertia_total": 0.05, "f_coulomb": 0.0,
+              "c_vf": 0.0},
+}
 
 
-def hanging_line(n_segments, end_mass=10.0, stretch=1.01, wind=(0.0, 0.0, 0.0)):
+def system_of(wind=(0, 0, 0), **blocks):
+    """The system of a structure document whose `blocks` are lists of rows by header."""
+    document = {block: {"headers": list(rows[0]), "data": [list(row.values()) for row in rows]}
+                for block, rows in blocks.items()}
+    environment = {**SETTINGS["environment"], "wind_vec": list(wind)}
+    return System(json.dumps(document), json.dumps({**SETTINGS, "environment": environment}))
+
+
+def hanging_line(n_segments, end_mass=10.0, stretch=1.01, wind=(0.0, 0.0, 0.0), **blocks):
     """A line of `n_segments` 1 m segments hanging from a fixed top, a mass at its end."""
-    n = n_segments
-    points = Points(names=[str(i) for i in range(n + 1)],
-                    pos=np.c_[np.zeros(n + 1), np.zeros(n + 1), -stretch * np.arange(n + 1)],
-                    fixed=np.r_[True, np.zeros(n, bool)],
-                    extra_mass=np.r_[np.zeros(n), end_mass], area=np.zeros(n + 1),
-                    drag_coeff=np.zeros(n + 1), damping_b=np.zeros((n + 1, 3)))
-    segments = Segments(names=[str(i) for i in range(n)], src=np.arange(n),
-                        dst=np.arange(1, n + 1), rest_length=np.ones(n),
-                        diameter=np.full(n, 0.004), density=np.full(n, 724.0),
-                        unit_stiffness=np.full(n, 1e5), unit_damping=np.full(n, 1e3),
-                        compression_frac=np.full(n, 0.1),
-                        compression_damping_frac=np.ones(n), has_drag=np.ones(n, bool))
-    return KiteSystem(points=points, segments=segments, pulleys=NO_PULLEYS,
-                      tethers=Tethers(segments=[], length=np.zeros(0)), winches=NO_WINCHES,
-                      wing=None, environment=Environment(wind_ground=np.array(wind)))
+    diameter = 0.004
+    line = {"density": 724.0, "youngs_modulus": 1e5 / (np.pi / 4 * diameter**2)}
+    return system_of(
+        wind, materials=[dict(name="line", law="linear", parameters=line)],
+        points=[dict(name=str(k), fixed=k == 0, pos_ENU=[0, 0, -stretch * k],
+                     extra_mass=end_mass * (k == n_segments)) for k in range(n_segments + 1)],
+        segments=[dict(name=str(k), points=[str(k), str(k + 1)], rest_length=1.0,
+                       diameter=diameter, material="line", unit_damping=1e3)
+                  for k in range(n_segments)], **blocks)
 
 
 @pytest.fixture
