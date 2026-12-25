@@ -227,7 +227,6 @@ const HANGING_LINE = """
             conditions=read(joinpath(TWO_KITES, "conditions.json"), String))
         own = [VortexSettings(; leg_force=1), VortexSettings(; span_friction=1.81e-5)]
         pair = Model(two_kites; vortex=own)
-        @test [wing.span_friction for wing in pair.system.wings] == [0, 1.81e-5]
         on_legs = evaluate(pair, state(pair), parameters(pair), "p.leg_force")
         on_legs = on_legs["p.leg_force"]
         @test !iszero(on_legs[:, 1:7]) && iszero(on_legs[:, 8:12])

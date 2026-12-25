@@ -250,8 +250,6 @@ def test_each_of_two_unlike_wings_is_solved_as_its_own_settings_say():
         assert np.abs(of_alone["p.induced_gap"]).max() > 0.01
     on_legs = [of_alone["p.leg_force"] for of_alone in of_alones]
     assert np.abs(on_legs[0]).max() > 0.01 and not on_legs[1].any()
-    friction = whole.system.wings["wing_b"].span_friction, whole.system.wing.span_friction
-    assert friction == (1.81e-5, 0)
 
     one_for_all = models_of(*unlike_kites(), vortex=OWN[:1] * 2)[0]
     second = own_rows(whole, alones[1], "force")
@@ -260,14 +258,6 @@ def test_each_of_two_unlike_wings_is_solved_as_its_own_settings_say():
     assert np.abs(forces[0] - forces[1]).max() > 1e-4 * np.abs(forces[0]).max()
     with pytest.raises(LibraryError, match="the system has 2 wings, not 3"):
         models_of(*unlike_kites(), vortex=OWN + OWN[:1])
-
-    system = system_of_kites(*unlike_kites(), json.dumps(SETTINGS))
-    system.wings["wing_b"].span_friction = 1.81e-5
-    read = [VortexSettings(of=system, wing=wing) for wing in (0, 1)]
-    assert [one.span_friction for one in read] == [0, 1.81e-5]
-    assert VortexSettings(of=system).span_friction == 0  # of the first wing
-    built = Model(system, read).system
-    assert (built.wing.span_friction, built.wings["wing_b"].span_friction) == (0, 1.81e-5)
 
 
 def flown_alike(whole, alones, steps, fields=("p.induced_vel",)):

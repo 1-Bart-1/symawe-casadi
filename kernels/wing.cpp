@@ -255,12 +255,11 @@ const std::vector<Quantity> PANEL_WIND = [] {
     inputs.push_back({"polar_lines", 6});
     return inputs;
 }();
-const std::vector<Quantity> PANEL_CONSTANTS = {{"force_scale"}, {"span_friction"}};
+const std::vector<Quantity> PANEL_CONSTANTS = {{"force_scale"}};
 
 /// The panel's forces with its polars read where its angle of attack lacks `deficiency` [rad],
 /// turned by the angle of attack in the flow `induced_gap` further, and the moment coefficient
-/// `more_cm` on top. In air of the dynamic viscosity `span_friction` [Pa s], unless that is 0,
-/// the flow along the span adds its friction, as drag and along the span.
+/// `more_cm` on top.
 std::vector<Output> panel_load_of(const Symbols &q, const SX &deficiency,
                                   const std::function<SX(const PanelAxes &)> &more_cm) {
     PanelAxes panel = axes_of(q);
@@ -270,18 +269,10 @@ std::vector<Output> panel_load_of(const Symbols &q, const SX &deficiency,
         return lines(2 * k) + lines(2 * k + 1) * (alpha - deficiency);
     };
     SX direction = panel_angle_of_attack(panel, inflow + q["induced_gap"]);
-    SX is_viscous = q["span_friction"] > 0;
-    auto [friction_drag, friction_span] = vortex::spanwise_friction(
-        smooth_norm(cross(inflow, panel.y)), dot(inflow, panel.y), panel.chord, q["rho"],
-        q["span_friction"] + !is_viscous);
     auto [force_le, force_te] =
-        panel_forces(panel, inflow, q["rho"], direction, coefficient(0),
-                     coefficient(1) + is_viscous * friction_drag,
+        panel_forces(panel, inflow, q["rho"], direction, coefficient(0), coefficient(1),
                      coefficient(2) + more_cm(panel), q["force_scale"]);
-    SX along_span = is_viscous * friction_span
-                    * panel_unit_force(panel, inflow, q["rho"], q["force_scale"]) * panel.y;
-    return {{"force_le", force_le + 0.75 * along_span},
-            {"force_te", force_te + 0.25 * along_span}};
+    return {{"force_le", force_le}, {"force_te", force_te}};
 }
 
 const Define panel_load{{
@@ -303,6 +294,33 @@ const Define unsteady_panel_load{{
             return flow_curvature_moment(panel, q["inflow"] + q["induced_vel"],
                                          panel_pitch_rate(panel, q["inflow_gap"]));
         });
+    }}};
+
+/// What the flow along the span adds to a panel's friction in air of the dynamic `viscosity`
+/// [Pa s]: drag, and a force along the span.
+const Define span_friction{{
+    "span_friction",
+    [] {
+        std::vector<Quantity> inputs = PANEL_FLOW;
+        inputs.push_back({"induced_gap", 3});
+        inputs.push_back({"rho"});
+        return inputs;
+    }(),
+    {{"force_scale"}, {"viscosity"}},
+    [](const Symbols &q) -> std::vector<Output> {
+        PanelAxes panel = axes_of(q);
+        SX inflow = q["inflow"] + q["induced_vel"];
+        auto [drag, span] = vortex::spanwise_friction(
+            smooth_norm(cross(inflow, panel.y)), dot(inflow, panel.y), panel.chord, q["rho"],
+            q["viscosity"]);
+        auto [force_le, force_te] =
+            panel_forces(panel, inflow, q["rho"],
+                         panel_angle_of_attack(panel, inflow + q["induced_gap"]), 0, drag, 0,
+                         q["force_scale"]);
+        SX along_span =
+            span * panel_unit_force(panel, inflow, q["rho"], q["force_scale"]) * panel.y;
+        return {{"force_le", force_le + 0.75 * along_span},
+                {"force_te", force_te + 0.25 * along_span}};
     }}};
 
 /// The force [N] on a section's leg from the bound vortex to the trailing edge, `leg_force` over

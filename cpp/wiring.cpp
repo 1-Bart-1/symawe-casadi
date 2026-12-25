@@ -365,17 +365,13 @@ private:
         }
         if (paneled.empty()) return;
         MatrixXd force_scale(1, n_wings), inflow_le_frac = MatrixXd::Zero(1, n_wings);
-        MatrixXd span_friction = inflow_le_frac;
         for (int wing = 0; wing < n_wings; wing++) {
             force_scale(wing) = mesh(wing) ? mesh(wing)->force_scale
                                            : system.wings[wing].force_scale;
-            if (!mesh(wing)) continue;
-            inflow_le_frac(wing) = mesh(wing)->inflow_le_frac;
-            span_friction(wing) = mesh(wing)->solver.span_friction;
+            if (mesh(wing)) inflow_le_frac(wing) = mesh(wing)->inflow_le_frac;
         }
         add("c.wing_force_scale", force_scale, names_of(system.wings));
         add("c.wing_inflow_le_frac", inflow_le_frac, names_of(system.wings));
-        add("c.wing_span_friction", span_friction, names_of(system.wings));
     }
 
     /// Evaluate `kernel` for the components `which`. An input that is given no source is the
@@ -1095,13 +1091,13 @@ private:
         net.combine("te_b", "p.te_offset", each);
         net.combine("inflow_b", "strut_inflow", spread.to_panels);
         net.combine("panel_rho", "strut_rho", spread.to_panels);
-        net.combine("section_rho", "strut_rho", spread.blend);
     }
 
     /// The forces on the legs of a wing's vortices from the bound ones to the trailing edge, on
     /// the edges of its sections.
-    void add_leg_loads(int wing) {
+    void add_leg_loads(int wing, const Spread &spread) {
         const Indices &sections = part(wing).sections;
+        net.combine("section_rho", "strut_rho", spread.blend);
         double acts_at = mesh(wing)->solver.lifting_line ? 0.25 : 0.75;
         net.apply(kernel_leg_load, sections.size(),
                   {{"leg_force", {"p.leg_force", sections}}, {"rho", {"section_rho", sections}}},
@@ -1200,16 +1196,23 @@ private:
             panel.insert({"alpha", {"alpha", panels}});
             apply_law<Wing>(law("panel", own), of_panels, panel, constants, loads);
         } else {
-            constants.insert({"span_friction", Source("c.wing_span_friction", of_panels)});
             net.apply(unsteady ? kernel_unsteady_panel_load : kernel_panel_load, n, panel,
                       constants, loads);
+            if (double viscosity = mesh.solver.span_friction; viscosity > 0) {
+                constants.insert({"viscosity", viscosity});
+                std::map<std::string, Source> flow = panel;
+                for (const char *other : {"polar_lines", "deficiency", "inflow_gap"})
+                    flow.erase(other);
+                net.apply(kernel_span_friction, n, flow, constants, loads);
+            }
         }
-        add_leg_loads(wing);
+        if (mesh.solver.leg_force) add_leg_loads(wing, spread);
         if (flies_by(wing, AeroMode::PRESSURE)) {
             // the surface takes a leg's force by the panels beside it
             for (std::string edge : {"le", "te"})
-                net.combine("panel_force_" + edge, "leg_force_" + edge,
-                            spread.sections_to_panels);
+                if (mesh.solver.leg_force)
+                    net.combine("panel_force_" + edge, "leg_force_" + edge,
+                                spread.sections_to_panels);
             return add_surface_loads(wing, panel);
         }
         // a rigid wing that holds its forces holds its share of their drag, as its inflow has it
@@ -1217,7 +1220,8 @@ private:
         for (std::string edge : {"le", "te"}) {
             std::string whole = (shares_drag ? "whole_drag_force_" : "strut_force_") + edge;
             net.combine(whole, "panel_force_" + edge, spread.to_struts);
-            net.combine(whole, "leg_force_" + edge, spread.sections_to_struts);
+            if (mesh.solver.leg_force)
+                net.combine(whole, "leg_force_" + edge, spread.sections_to_struts);
             if (shares_drag)
                 net.apply(kernel_drag_share, n_struts,
                           {{"force_b", {whole, own.struts}},

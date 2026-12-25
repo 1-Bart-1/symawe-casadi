@@ -202,6 +202,9 @@ def test_a_kite_solves_its_circulation_as_its_vsm_settings_say(tmp_path):
     assert given_by(dict(relaxation_factor=None)).relaxation == 0
     plain = VortexSettings(of=read_project(RUN / "system.yaml"))
     default = VortexSettings()
+    project = read_project(tmp_path / "system.yaml")  # of one wing, the block as last written
+    of_wings = [VortexSettings(of=project, wing=wing).relaxation for wing in (0, 1)]
+    assert of_wings == [0, default.relaxation] and default.relaxation > 0
     assert all(getattr(plain, name) == getattr(default, name) for name, _ in default._fields_)
     assert VortexSettings(of=read_project(tmp_path / "system.yaml"), viscosity=0).viscosity == 0
     for block, refusal in (
@@ -316,10 +319,6 @@ def test_the_flow_along_the_span_adds_its_friction_to_the_panels():
     np.testing.assert_allclose(more["panel_force_le"], 0.75 * expected, atol=1e-9 * largest)
     np.testing.assert_allclose(more["panel_force_te"], 0.25 * expected, atol=1e-9 * largest)
     assert follows_its_linearization(viscous, x, p)
-
-    viscous.system.wing.span_friction = 0
-    still = viscous.evaluate(x, None, "panel_force_le")["panel_force_le"]
-    np.testing.assert_allclose(still, smooth["panel_force_le"], rtol=1e-9, atol=1e-9 * largest)
 
 
 @pytest.mark.parametrize("lifting_line", [0, 1])

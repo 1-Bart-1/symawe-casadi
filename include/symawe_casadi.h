@@ -171,8 +171,7 @@ typedef struct {
     int leg_force;        /* whether the vortices' legs from the bound vortex to the trailing edge
                              carry their force, the parameter `p.leg_force` */
     double span_friction; /* dynamic viscosity of the air [Pa s] with which the flow along the
-                             span adds to the friction of the panels, 0 for none; the wing's
-                             `c.wing_span_friction` */
+                             span adds to the friction of the panels, 0 for none */
 } symawe_vortex_settings;
 
 SYMAWE_API symawe_vortex_settings symawe_default_vortex_settings(void);

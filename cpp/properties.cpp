@@ -199,11 +199,6 @@ const std::map<std::string, Rows> &table() {
                },
                {"c.wing_force_scale"}},
               {"inflow_le_frac", in_mesh(&AeroMesh::inflow_le_frac), {"c.wing_inflow_le_frac"}},
-              {"span_friction",
-               [](KiteSystem &system, int index) {
-                   return place_of(system.wings.at(index).mesh.value().solver.span_friction);
-               },
-               {"c.wing_span_friction"}},
               {"chord_weight",
                [](KiteSystem &system, int index) {
                    std::vector<double> &weights = system.wings.at(index).mesh.value().chord_weight;
@@ -214,8 +209,6 @@ const std::map<std::string, Rows> &table() {
                &WingPart::panels},
               {"induced_gap", {}, {"p.induced_gap"}, "it is found with the circulation",
                &WingPart::panels},
-              {"leg_force", {}, {"p.leg_force"}, "it is found with the circulation",
-               &WingPart::sections},
               {"le_offset", {}, {"p.le_offset"}, "it is found with the circulation",
                &WingPart::sections},
               {"te_offset", {}, {"p.te_offset"}, "it is found with the circulation",
