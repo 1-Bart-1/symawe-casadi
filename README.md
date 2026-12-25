@@ -50,6 +50,20 @@ a, b = linearize(model, states[:, end], p)              # sparse d(x')/dx and d(
 
 `find_trim` solves for the state at rest of a system that has one near the state given, such as a wing on a bridle held in the wind (`scripts/trim_v3_wing.py`). `docs/interface.md` lists what the three interfaces offer and the names of the model's quantities.
 
+### Plots in Julia
+
+With MakieControlPlots.jl, which needs Julia 1.12, loaded beside the package, three functions each return a Makie figure:
+
+```julia
+using MakieControlPlots                                 # brings in the plots
+
+plot_kite(model, x, p)                                  # lines by tension, tubes, wing panels
+plot_flight(model, repeat(p, 1, 20), states, 0.05)      # path, height, tether force, angle of attack
+plot_circulation(wing, le, te)                          # of a `Wing` solved between these edges
+
+MakieControlPlots.Makie.save("kite.png", plot_kite(model, x, p; whole=true))    # the tether included
+```
+
 ## How it works
 
 ```mermaid
@@ -86,6 +100,7 @@ julia --project=scripts/kernel_mwe scripts/kernel_mwe/chain.jl 200
 pip install ".[test]" && pytest       # includes the V3 flight held to the Julia run
 cmake -S . -B build -DSYMAWE_TESTS=ON && cmake --build build && ctest --test-dir build
 julia -e 'using Pkg; Pkg.develop(path="."); Pkg.test("SymAWECasADi")'
+julia --project=test/plots -e 'using Pkg; Pkg.instantiate(); include("test/plots/runtests.jl")'     # the plots
 ```
 
 ## Reproduce the comparison

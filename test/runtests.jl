@@ -1,11 +1,6 @@
 using JSON, SparseArrays, SymAWECasADi, Test
 
-const V3 = joinpath(@__DIR__, "..", "tests", "data", "v3")
-unzipped(name) = read(`gzip -dc $(joinpath(V3, name))`, String)
-document(name) = read(joinpath(V3, name), String)
-
-v3_system() = System(document("v3_structure.yml"), document("v3_settings.yml");
-                     conditions=unzipped("v3_conditions.json.gz"))
+include("systems.jl")
 
 """One vector per logged step, side by side; a list of vectors is flattened."""
 logged(flight, key) =
@@ -62,29 +57,24 @@ end
     end
 
     @testset "a beam kite is refined and written" begin
-        system = read_system(joinpath(V3, "v3_beam_structure.yml"),
-                             joinpath(V3, "v3_settings.yml"))
+        system = v3_beam_system()
         n_tubes = length(component_names(system, "tubes"))
         remove_wing!(split_tubes!(split_lines!(system, 2), 3))
         @test length(component_names(system, "tubes")) == 3n_tubes
+        joined = tube_bodies(Model(system))
+        @test size(joined) == (2, 3n_tubes)
+        @test extrema(joined) == (1, length(component_names(system, "bodies")))
         mktempdir() do directory
             path = write_system(joinpath(directory, "beam.yml"), system, "beam")
-            read_back = read_system(path, joinpath(V3, "v3_settings.yml"))
+            read_back = read_system(path, v3_path("v3_settings.yml"))
             @test state(Model(read_back)) ≈ state(Model(system))
         end
     end
 
     @testset "a trimmed state is at rest" begin
-        settings = document("v3_settings.yml")
-        hanging = System("""
-            materials: {headers: [name, law, parameters],
-                        data: [[line, linear, {density: 724.0, youngs_modulus: 8.0e+9}]]}
-            points: {headers: [name, fixed, pos_ENU, extra_mass],
-                     data: [[top, true, [0, 0, 10], 0], [end, false, [0, 0, 8.99], 5]]}
-            segments: {headers: [name, points, rest_length, diameter, material],
-                       data: [[line, [top, end], 1.0, 0.004, line]]}
-            """, settings)
-        model = Model(hanging)
+        model = Model(hanging_line())
+        @test segment_points(model) == [1; 2;;]
+        @test segment_winches(model) == [0]
         x = find_trim(model, state(model), parameters(model))
         @test maximum(abs, rate(model, x, parameters(model))) < 1e-6
         out = evaluate(model, x, parameters(model), "tension")
@@ -95,23 +85,23 @@ end
     end
 
     @testset "a flat wing alone" begin
-        alpha = collect(-0.5:0.1:0.5)
-        n = 16
-        polar(line) = repeat(reshape(line, 1, :), n)
-        cl, cd, cm = 2π .* alpha, fill(0.01, length(alpha)), zero(alpha)
-        wing = Wing(alpha, polar(cl), polar(cd), polar(cm))
-        span = range(5, -5, n + 1)
-        le = reduce(hcat, [0.0, y, 0.0] for y in span)
-        te = le .+ [1.0, 0, 0]
-        inflow = repeat([10.0, 0, 1.0], 1, n)
+        wing, le, te, inflow = flat_wing()
+        n = size(inflow, 2)
         @test_throws ErrorException sensitivity(wing)
         @test_throws DimensionMismatch solve!(wing, le', te', inflow')
-        @test_throws DimensionMismatch Wing(alpha, polar(cl), polar(cd)', polar(cm))
+        @test_throws DimensionMismatch Wing(zeros(11), zeros(n, 11), zeros(11, n),
+                                            zeros(n, 11))
         solve!(wing, le, te, inflow)
         found = coefficients(wing, 1.225, (0.25, 0, 0), 10.0)
         @test 0.7 * 2π / (1 + 2 / 10) < found.cl / 0.1 < 2π
         @test abs(found.cs) < 1e-10
         @test size(sensitivity(wing)) == (4n, 9n + 6)
+    end
+
+    @testset "the package loads no plotting library" begin
+        @test isnothing(Base.get_extension(SymAWECasADi, :SymAWECasADiMakieExt))
+        @test !any(contains("Makie"), string.(keys(Base.loaded_modules)))
+        @test_throws MethodError plot_kite(nothing, nothing, nothing)
     end
 
     if VERSION >= v"1.11"

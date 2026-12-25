@@ -1,6 +1,6 @@
 # What the library offers
 
-The C header `include/symawe_casadi.h` is the reference; the Python and Julia packages call it and add nothing of their own but file reading and arrays. Python's arrays hold one row per point, segment or panel, Julia's one column.
+The C header `include/symawe_casadi.h` is the reference; the Python and Julia packages call it and add nothing of their own but file reading, arrays and, in Julia, plots. Python's arrays hold one row per point, segment or panel, Julia's one column.
 
 | what | C | Python | Julia |
 |---|---|---|---|
@@ -13,12 +13,15 @@ The C header `include/symawe_casadi.h` is the reference; the Python and Julia pa
 | state and parameters as given | `symawe_initial_state`, `symawe_initial_parameters` | `Model.state`, `parameters` | `state`, `parameters` |
 | a part of either by name | `symawe_field_shape` | `Model.part`, `shape` | `part` |
 | the model's quantities | `symawe_field_name`, `symawe_free_points` | `Model.fields`, `free_points` | `fields`, `free_points` |
+| the points a segment joins, the winch that reels it | `symawe_segment_points`, `symawe_segment_winches` | `Model.segment_points`, `segment_winches` | `segment_points`, `segment_winches` |
+| the bodies a tube joins | `symawe_n_tubes`, `symawe_tube_bodies` | `Model.tube_bodies` | `tube_bodies` |
 | evaluate them | `symawe_evaluate`, `symawe_read_field` | `Model.evaluate`, `rate` | `evaluate`, `rate` |
 | linearize | `symawe_linearize` | `Model.linearize` | `linearize` |
 | state at rest | `symawe_find_trim` | `Model.find_trim` | `find_trim` |
 | fly | `symawe_start`, `symawe_fly` | `Model.start`, `step`, `fly` | `start!`, `step!`, `fly!` |
 | what a flight took | `symawe_flight_statistics`, `symawe_set_timed` | `Model.statistics`, `time` | `statistics`, `set_timed!` |
 | a wing alone | `symawe_build_wing`, `symawe_solve_wing`, `symawe_wing_sensitivity`, `symawe_wing_coefficients` | `Wing` | `Wing`, `solve!`, `sensitivity`, `coefficients` |
+| plots, with MakieControlPlots.jl | | | `plot_kite`, `plot_flight`, `plot_circulation` |
 | what went wrong | `symawe_last_error` | raises `LibraryError` | throws |
 
 ## State and parameters

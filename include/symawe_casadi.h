@@ -88,6 +88,13 @@ SYMAWE_API int symawe_field_shape(const symawe_model *model, const char *name, i
                                   int *count, int *first);
 /* The points that the columns of `x.pos` and `x.vel` belong to. */
 SYMAWE_API int symawe_free_points(const symawe_model *model, int *points);
+/* The two points that each segment joins, (2, segments), and the winch whose tether each belongs
+ * to, -1 where it has none. */
+SYMAWE_API int symawe_segment_points(const symawe_model *model, int *points);
+SYMAWE_API int symawe_segment_winches(const symawe_model *model, int *winches);
+/* How many tubes there are, and the two bodies that each joins, (2, tubes). */
+SYMAWE_API int symawe_n_tubes(const symawe_model *model);
+SYMAWE_API int symawe_tube_bodies(const symawe_model *model, int *bodies);
 
 /* Find every field at the state `x` and parameters `p`. */
 SYMAWE_API int symawe_evaluate(symawe_model *model, const double *x, const double *p);

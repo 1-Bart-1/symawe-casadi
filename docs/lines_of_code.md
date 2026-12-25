@@ -11,11 +11,11 @@
 | Jacobian | 361 | 386 | `kernel_backend/jacobian.jl` |
 | sparse solver and integrator | 475 | 0 | none: KLU and OrdinaryDiffEq.jl |
 | structure, reading and refining | 1,017 | 1,487 | `system_structure/` types, definition models, core, run values and rigid bodies |
-| time stepping, linearization and trim | 241 | 674 | `simulate.jl`, `equilibrium.jl`, `linearize.jl`, the step functions of `symbolic_awe_model.jl` and `model_management.jl` |
+| time stepping, linearization and trim | 252 | 674 | `simulate.jl`, `equilibrium.jl`, `linearize.jl`, the step functions of `symbolic_awe_model.jl` and `model_management.jl` |
 | Vortex-Step-Method | 684 | 2,469 | VortexStepMethod.jl's `filament.jl`, `wake.jl`, `panel.jl`, `panel_aerodynamics.jl`, `body_aerodynamics.jl`, `solver.jl` |
-| **total** | **4,648** | **10,656** | |
+| **total** | **4,659** | **10,656** | |
 
-On top of these come the C interface with 324 lines, the Python package with 265 and the Julia package with 277.
+On top of these come the C interface with 341 lines, the Python package with 276, the Julia package with 302 and its plots with 136.
 
 Each Julia file is counted against the feature it serves; where one file serves several, only the lines of the feature are counted.
 

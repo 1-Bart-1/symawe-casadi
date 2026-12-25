@@ -11,3 +11,4 @@ results/
 /deps/build.log
 /Manifest*.toml
 /deps/Manifest*.toml
+/test/plots/Manifest*.toml
