@@ -114,7 +114,7 @@ cmake -S examples/own_laws -B build/own_laws \
 cmake --build build/own_laws
 ```
 
-The library is `libown_laws.so` on Linux, `libown_laws.dylib` on macOS and `libown_laws.dll` on Windows. On Windows build it with the GCC of MSYS2's MINGW64 environment (`CC`, `CXX` and `-G "MinGW Makefiles"`): CasADi's package there is built against the C runtime that this GCC uses, and does not run with one built against the newer runtime. Have that compiler's folder first on the path of the build, as a MINGW64 shell has it: a program that puts its own libraries first, as Julia does for what it starts, keeps the compiler from finding its own.
+The library is `libown_laws.so` on Linux, `libown_laws.dylib` on macOS and `libown_laws.dll` on Windows. On Windows build it with the GCC of MSYS2's MINGW64 environment (`CC`, `CXX` and `-G "MinGW Makefiles"`): CasADi's package there is built against the C runtime that this GCC uses, and does not run with one built against the newer runtime. Have that compiler's folder first on the path of the build, as a MINGW64 shell has it, and build with a CMake of the system: the CMake of Julia's `CMake_jll` runs with Julia's libraries first on the path, where the compiler does not find its own, and does not start with the compiler's first.
 
 ```python
 from symawe_casadi import load_laws
