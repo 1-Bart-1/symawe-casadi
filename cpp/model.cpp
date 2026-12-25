@@ -664,15 +664,15 @@ Linearization Model::linearize(const VectorXd &x, const VectorXd &p,
     Linearization linear{to_all(network().names_of("x.")), to_all(network().names_of("p."))};
     const std::vector<std::string> &holding = plan->holding_parameters;
     if (!solves() && holding.empty()) return linear;
+    const Indices &still = plan->still_places;
     Indices all = range(network().stages.size());
-    VectorXd still = solved_at(x);
-    std::vector<char> is_still(n_states(), 0);
-    for (int place : plan->still_places) is_still[place] = 1;
-    run(all, still.data());
+    if (!still.empty()) run(all, solved_at(x).data());
     SparseMatrix by_state = response(network().names_of("x."));
-    by_state.prune([&](int, int state, double) { return !is_still[state]; });
+    by_state.prune([&](int, int state, double) {
+        return !std::ranges::binary_search(still, state);
+    });
     SparseMatrix by_parameters = response(network().names_of("p."));
-    run(all, x.data());
+    if (!still.empty()) run(all, x.data());
     linear.by_state += linear.by_parameters * by_state;
     linear.by_parameters += SparseMatrix(linear.by_parameters * by_parameters);
     // the parameters that follow lie at the end of them, the circulation's last, but for the
