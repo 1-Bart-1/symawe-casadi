@@ -1,0 +1,45 @@
+metadata:
+  name: tether_deflection
+  description: ''
+  note: ''
+  awesIO_version: 0.1.0
+  schema: structure_schema.yml
+  n_points: 11
+  connectivity_sha: 55b2577ff333b203f794b26f846d7c1401bc3770c79f5dd79e27be6e80e274c6
+
+materials:
+  headers: [name, law, parameters]
+  units: ['-', '-', '-']
+  data:
+    - [rope, linear, {density: 724.0, youngs_modulus: 39788735772.97384}]
+
+points:
+  headers: [name, fixed, body, pos_ENU, world_frame_damping]
+  units: ['-', '-', '-', m, 1/s]
+  data:
+    - [first, true, null, [0.0, 0.0, 8.0], null]
+    - [p1, false, null, [0.0, 0.0, 7.2], 1.0]
+    - [p2, false, null, [0.0, 0.0, 6.4], 1.0]
+    - [p3, false, null, [0.0, 0.0, 5.6], 1.0]
+    - [p4, false, null, [0.0, 0.0, 4.8], 1.0]
+    - [p5, false, null, [0.0, 0.0, 4.0], 1.0]
+    - [p6, false, null, [0.0, 0.0, 3.2], 1.0]
+    - [p7, false, null, [0.0, 0.0, 2.4000000000000004], 1.0]
+    - [p8, false, null, [0.0, 0.0, 1.5999999999999996], 1.0]
+    - [p9, false, null, [0.0, 0.0, 0.7999999999999998], 1.0]
+    - [last, true, null, [0.0, 0.0, 0.0], null]
+
+segments:
+  headers: [name, points, rest_length, diameter, material, unit_damping, compression_frac]
+  units: ['-', '-', m, m, '-', N*s, '-']
+  data:
+    - [segment_1, [first, p1], 0.82, 0.004, rope, 1000.0, 0.01]
+    - [segment_2, [p1, p2], 0.82, 0.004, rope, 1000.0, 0.01]
+    - [segment_3, [p2, p3], 0.82, 0.004, rope, 1000.0, 0.01]
+    - [segment_4, [p3, p4], 0.82, 0.004, rope, 1000.0, 0.01]
+    - [segment_5, [p4, p5], 0.82, 0.004, rope, 1000.0, 0.01]
+    - [segment_6, [p5, p6], 0.82, 0.004, rope, 1000.0, 0.01]
+    - [segment_7, [p6, p7], 0.82, 0.004, rope, 1000.0, 0.01]
+    - [segment_8, [p7, p8], 0.82, 0.004, rope, 1000.0, 0.01]
+    - [segment_9, [p8, p9], 0.82, 0.004, rope, 1000.0, 0.01]
+    - [segment_10, [p9, last], 0.82, 0.004, rope, 1000.0, 0.01]

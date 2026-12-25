@@ -3,9 +3,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 import yaml
+from scipy.spatial.transform import Rotation
 
 from conftest import SETTINGS, hanging_line, system_of
 from symawe_casadi import LibraryError, Model, System, read_system
+from test_model import resting
 from test_tubes import LENGTH, cantilever
 
 V3 = Path(__file__).parent / "data" / "v3"
@@ -45,15 +47,11 @@ def test_bodies_tubes_and_riding_points_read_back_as_written(tmp_path):
 
 def test_placed_v3_beam_kite_reads_back_as_written(tmp_path):
     settings = V3 / "v3_settings.yml"
-    system = read_system(V3 / "v3_beam_structure.yml", settings)
-    system.remove_wing()
-    assert_reads_back_as_written(system, tmp_path, settings.read_bytes())
-
-
-def test_segment_without_line_drag_is_refused_by_a_document_without_a_wing(tmp_path):
-    system = hanging_line(2, spanwise_stations=[dict(name="strut", points=["0", "1"])])
-    with pytest.raises(LibraryError, match="line drag"):
-        system.write(tmp_path / "line.yml", "line")
+    for keep_wing in (True, False):
+        system = read_system(V3 / "v3_beam_structure.yml", settings)
+        if not keep_wing:
+            system.remove_wing()
+        assert_reads_back_as_written(system, tmp_path, settings.read_bytes())
 
 
 @pytest.mark.parametrize("row, message", [
@@ -68,44 +66,53 @@ def test_a_document_that_cannot_be_read_says_where(row, message):
                   points=[dict(name=str(k), pos_ENU=[k, 0, 0]) for k in range(2)])
 
 
-def reeled_line(*winches):
-    """A line of four segments, the lower two a tether and the upper two another, that the
-    `winches` reel."""
-    halves = [("lower", "2", "4", ["2", "3"]), ("upper", "0", "2", ["0", "1"])]
-    tethers = [dict(name=name, start_point=start, end_point=end, segments=segments)
-               for name, start, end, segments in halves]
-    return hanging_line(4, tethers=tethers,
-                        winches=[dict(name=str(k), **winch) for k, winch in enumerate(winches)])
+AUTHORING = """
+variables: {dyneema: {n_segments: 6, density: 970}}
+points:
+  headers: [name, pos_cad, type, wing_idx, transform_idx]
+  data:
+    - [kcu, [0, 0, 0], DYNAMIC, 1, 1]
+transforms:
+  headers: [idx, elevation]
+  data: [[1, 70]]
+"""
+"A file as V3Kite.jl keeps them, which KiteGeometry.jl places a kite from"
 
 
-def test_a_winch_reels_the_tether_its_document_names():
-    model = Model(reeled_line(dict(tethers=["upper"], winch_point="0"),
-                              dict(tethers=["lower"], winch_point="4")))
-    x = model.state(winch_vel=np.array([1.0, 2.0]))
-    out = model.evaluate(x, model.parameters(), "d.tether_len")
-    assert out["d.tether_len"][:, 0].tolist() == [2.0, 1.0]
+def test_a_document_that_kitegeometry_wrote_is_read_and_a_file_it_places_from_is_not():
+    for name, n_points in (("v3_structure.yml", 44), ("v3_beam_structure.yml", 220)):
+        system = read_system(V3 / name, V3 / "v3_settings.yml")
+        assert len(system.points) == n_points
+        assert Model(system).n_states
+    with pytest.raises(LibraryError, match="not a placed document: KiteGeometry.jl places"):
+        System(AUTHORING, yaml.safe_dump(SETTINGS))
 
 
-def test_a_winch_brakes_with_the_friction_its_dynamics_give():
-    radius, friction, inertia, epsilon = 0.1, 100.0, 0.05, 3.0
-    speed = 4.0  # [rad/s] of the motor
-
-    def acceleration(coulomb_friction):
-        winch = dict(tethers=["upper"], winch_point="0", drum_radius=radius, gear_ratio=1.0,
-                     inertia_total=inertia, coulomb_friction=coulomb_friction,
-                     dynamics=dict(model="TorqueWinch", friction_epsilon=epsilon))
-        model = Model(reeled_line(winch))
-        x = model.state(winch_vel=speed * radius)
-        return model.evaluate(x, model.parameters(), "d.winch_vel")["d.winch_vel"][0, 0]
-
-    braking = radius**2 * friction / inertia * speed / np.hypot(speed, epsilon)
-    assert acceleration(0.0) - acceleration(friction) == pytest.approx(braking)
+def test_segments_and_tubes_name_what_they_join():
+    line = hanging_line(3)
+    model = Model(line)
+    found = model.evaluate(model.state(), model.parameters(), "pos", "length")
+    pos, length = found["pos"], found["length"]
+    first, second = line.ends("segments").T
+    assert np.allclose(np.linalg.norm(pos[first] - pos[second], axis=1), length[:, 0])
+    assert (model.system.ends("segments") == line.ends("segments")).all()
+    assert (cantilever(2).ends("tubes") == [[0, 1], [1, 2]]).all()
+    with pytest.raises(LibraryError, match="only segments and tubes have ends"):
+        line.ends("points")
 
 
-@pytest.mark.parametrize("winch, message", [
-    (dict(tethers=["upper"], dynamics=dict(model="CascadedLengthWinch")), "CascadedLengthWinch"),
-    (dict(tethers=["upper", "lower"]), "must name one tether"),
-    (dict(tethers=[]), "must name one tether")])
-def test_a_winch_the_library_does_not_have_is_refused(winch, message):
-    with pytest.raises(LibraryError, match=message):
-        reeled_line(dict(winch_point="0", **winch))
+def test_a_bent_tubes_line_leaves_each_body_along_its_axis():
+    system = cantilever(2)
+    found = resting(system, "x.body_pos", "x.body_quat")
+    pos, quat = found["x.body_pos"], found["x.body_quat"]
+    lines = system.tube_lines(pos, quat, parts=1000)
+    assert lines.shape == (2, 1001, 3)
+    assert np.allclose(lines[:, [0, -1]], pos[system.ends("tubes")], atol=1e-12)
+    along = Rotation.from_quat(np.roll(quat, -1, axis=1)).apply([1.0, 0, 0])
+    for tube, (first, second) in enumerate(system.ends("tubes")):
+        leaves, arrives = lines[tube, 1] - lines[tube, 0], lines[tube, -1] - lines[tube, -2]
+        assert np.linalg.norm(np.cross(leaves, arrives)) > 5e-3 * np.linalg.norm(leaves) ** 2
+        assert np.allclose(leaves / np.linalg.norm(leaves), along[first], atol=1e-3)
+        assert np.allclose(arrives / np.linalg.norm(arrives), along[second], atol=1e-3)
+    with pytest.raises(LibraryError, match="at least one part"):
+        system.tube_lines(pos, quat, parts=0)

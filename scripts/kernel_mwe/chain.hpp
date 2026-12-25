@@ -5,8 +5,8 @@
 #include "network.hpp"
 
 /// `n` links between point masses, link k joining point k to point k + 1, point 0 the anchor.
-inline symawe::Network chain(int n) {
-    using namespace symawe;
+inline vsm::Network chain(int n) {
+    using namespace vsm;
     constexpr double REST_LENGTH = 1, STIFFNESS = 1e4, DAMPING = 50, MASS = 0.1;
     const Vector3d GRAVITY(0, 0, -9.81);
     Indices first = range(n), second = range(n, 1);

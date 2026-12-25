@@ -10,16 +10,21 @@
 
 namespace symawe {
 
+using namespace vsm;
+
 /// A network laid out to be stepped in time; one serves any number of integrators.
 class SteppingPlan {
 public:
-    /// `network` begins with the fields `x.*` and `p.*` in columns, and holds its rates in
-    /// `d.*`, field by field as `x.*`; any other is refused.
+    /// `network` begins with the fields `x.*`, `p.*` and `c.*` in columns, and holds its rates in
+    /// `d.*`, field by field as `x.*`; any other is refused. The constants `c.*` start at the
+    /// bases of their fields.
     explicit SteppingPlan(const Network &network);
 
-    int n_states, n_parameters, rate_offset;
+    int n_states, n_parameters, n_constants, rate_offset;
     CompiledNetwork network;
-    Indices rate_stages; ///< those the state's rate depends on
+    /// the stages the state's rate depends on, for each set of kinds of idle stages: those
+    /// left while these add nothing
+    std::vector<Pass> rates;
     Derivative jacobian; ///< of the rate to the state
     BlockLU lu;
 
@@ -32,7 +37,7 @@ private:
 enum class Part { RIGHT_HAND_SIDE, JACOBIAN, FACTORIZATION, SOLVE, CIRCULATION, FLIGHT, COUNT };
 
 struct Tolerances {
-    double absolute = 1e-6, relative = 1e-6; ///< bound the local error of every state
+    double absolute, relative; ///< bound the local error of every state
 };
 
 struct Evaluations {
@@ -46,24 +51,37 @@ public:
 
     /// Begin a new flight.
     void start(Tolerances tolerances);
-    /// Set the parameters the flight goes on with.
-    void set_parameters(const double *p);
+    /// Go on with the parameters `p`, or where that is null with the flight's own, which any
+    /// others leave alone.
+    void use(const double *p);
+    /// Whether `use` was given parameters last, and going on as it was before.
+    bool uses_given() const { return given; }
+    void go_on(bool with_given) { given = with_given; }
+    /// The flight's own parameters and after them the constants, that every flight has as its
+    /// own. They may be changed between calls.
+    double *own_numbers() { return network_values[0].data() + plan->n_states; }
+    const double *own_numbers() const { return network_values[0].data() + plan->n_states; }
     /// Integrate the state `x` over `duration` [s]; throws where no step size meets the
-    /// tolerances.
+    /// tolerances, and where 100000 tried do not reach its end.
     void advance(double *x, double duration);
 
     /// The state's rate at `x`, valid until the next call.
     const double *rate(const double *x);
     /// The Jacobian of the rate to the state where `rate` was last called.
     SparseMatrix jacobian();
+    /// Add its entries, in the order of the plan's, to the `values` at their `slots`.
+    void add_jacobian(const Indices &slots, double *values);
     /// The values of the whole network, where `rate` was last called.
-    double *values() { return network_values.data(); }
+    double *values() { return network_values[given].data(); }
 
     /// CPU seconds of this thread, or 0 where the flight is not timed.
     double now() const;
     void add_time(Part part, double since) { seconds[int(part)] += now() - since; }
 
+    Tolerances tolerances;
+    double step_size = 0; ///< [s] that the next step tries
     bool timed = false;
+    Resting resting = 0; ///< the kinds of idle stages that add nothing, and are left out
     std::array<double, int(Part::COUNT)> seconds{};
     Evaluations evaluations;
     const std::shared_ptr<const SteppingPlan> plan;
@@ -74,9 +92,9 @@ private:
     void solve(double *b);
     double try_step(double h, const double *x);
 
-    Tolerances tolerances;
-    double step_size = 0;
-    Numbers network_values, pool, jacobian_blocks, factors, at_start, next, stages;
+    bool given = false;
+    std::array<Numbers, 2> network_values; ///< with the flight's own parameters, and with others
+    Numbers pool, jacobian_blocks, factors, at_start, next, stages;
 };
 
 } // namespace symawe

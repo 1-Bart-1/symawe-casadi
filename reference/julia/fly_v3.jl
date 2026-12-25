@@ -2,6 +2,8 @@
 # Flies the V3 kite on SymbolicAWEModels.jl and writes what the Python model needs to fly
 # the same kite on the same inputs: the structure document, the settings file, the run's
 # conditions and aerodynamic mesh, the settled start, and the flight it is compared against.
+# symawe-convert-settings makes the first two of kite_utils_structure.yml and
+# kite_utils_settings.yml, whose depower tape is segment 88, 0.2 m to 5.2 m long.
 #
 # It also times the run: the model build (cold, or from the model cache), the first step and
 # the flight, on the backend named, with the VSM re-solved every step or, with `frozen`,
@@ -13,6 +15,7 @@
 
 const PROCESS_START = (wall=time(), cpu=ccall(:clock, Clong, ()) / 1e6)
 using V3Kite, SymbolicAWEModels, KiteGeometry, VortexStepMethod, LinearAlgebra, JSON
+using OrderedCollections, YAML
 
 const OUT_DIR = get(ARGS, 1, joinpath(@__DIR__, "..", "data"))
 const BACKEND = get(ARGS, 2, "monolith")
@@ -111,6 +114,8 @@ function aero_mesh(sam)
         "chord_weight" => mode.chord_weight,
         "spanwise_b" => collect(mode.vsm_wing.spanwise_direction),
         "force_scale" => 1 + mode.aero_scale_chord,
+        "spanwise_panel_distribution" => string(mode.vsm_wing.spanwise_distribution),
+        "billowing_percentage" => mode.vsm_wing.billowing_percentage,
         "alpha" => alpha,
         "cl" => polar(VortexStepMethod.calculate_cl),
         "cd" => polar(VortexStepMethod.calculate_cd),
@@ -153,13 +158,24 @@ function solver_of(sam)
         "jacobian" => stats.njacs, "factorizations" => stats.nw)
 end
 
+"Write V3Kite's settings with what this run changes of them."
+function write_settings(path)
+    settings = YAML.load_file(joinpath(V3Kite.v3_data_path(), "sim_settings_v3kite.yaml");
+                              dicttype=OrderedDict{String,Any})
+    delete!(settings, "initial")    # the structure is written where the run placed it
+    merge!(settings["system"], Dict("sim_time" => SIM_TIME, "sample_freq" => 1 / DT))
+    merge!(settings["solver"], Dict("abs_tol" => TOLERANCE, "rel_tol" => TOLERANCE))
+    merge!(settings["environment"],
+           Dict("wind_vec" => [V_WIND, 0.0, 0.0], "use_wind_vec" => true))
+    YAML.write_file(path, settings)
+end
+
 function main(out_dir)
     loaded = (wall=time() - PROCESS_START.wall, cpu=cpu_time() - PROCESS_START.cpu)
     mkpath(out_dir)
     (sam, kite_set), build = timed(settled_model)
-    write(joinpath(out_dir, "v3_structure.yml"), to_yaml(sam.definition))
-    cp(joinpath(V3Kite.v3_data_path(), "sim_settings_v3kite.yaml"),
-       joinpath(out_dir, "v3_settings.yml"); force=true)
+    write(joinpath(out_dir, "kite_utils_structure.yml"), to_yaml(sam.definition))
+    write_settings(joinpath(out_dir, "kite_utils_settings.yml"))
     env = sam.set
     conditions = Dict("wind_ground" => [V_WIND, 0.0, 0.0],
         "profile_law" => Int(env.profile_law),

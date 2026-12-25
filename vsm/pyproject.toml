@@ -1,0 +1,47 @@
+[build-system]
+requires = ["scikit-build-core>=0.11"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "VSM"
+description = "The Vortex-Step-Method: fast aerodynamics of wings and kites from the polars of their sections"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "LGPL-3.0-only AND MIT"
+license-files = ["LICENSE", "LICENSE-MIT", "NOTICE", "data/neuralfoil/LICENSE"]
+dynamic = ["version"]
+dependencies = ["numpy", "scipy", "PyYAML", "pandas", "matplotlib>=3.7.1", "plotly"]
+
+[project.optional-dependencies]
+casadi = ["casadi>=3.6"]
+masure = ["scikit-learn"]
+surfplan = ["SurfplanAdapter"]
+examples = ["neuralfoil", "odfpy"]
+test = ["pytest", "pytest-xdist", "seaborn", "casadi>=3.6", "neuralfoil"]
+
+[tool.scikit-build]
+minimum-version = "build-system.requires"
+cmake.version = ">=3.24"
+build.targets = ["vortex_step_method"]
+install.components = ["vsm_python"]
+wheel.packages = ["python/VSM"]
+wheel.py-api = "py3"
+build-dir = "build/python"
+sdist.exclude = ["data/*/", "!data/neuralfoil/", "examples", "tests", "test", "src", "ext", "reference"]
+
+[tool.scikit-build.cmake.define]
+VSM_ARCH = { env = "VSM_ARCH", default = "native" }
+VORTEX_STEP_METHOD_LIBRARY = { env = "VORTEX_STEP_METHOD_LIBRARY", default = "" }
+
+[tool.scikit-build.metadata.version]
+provider = "scikit_build_core.metadata.regex"
+input = "CMakeLists.txt"
+regex = 'project\(vortex_step_method VERSION (?P<value>[0-9.]+)'
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100

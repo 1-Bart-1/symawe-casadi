@@ -2,7 +2,7 @@
 # Build time and time per step of SymbolicAWEModels.jl's kernel backend on the structure
 # documents scripts/scaling.py writes, with the same step, tolerance and wind.
 #
-#   julia --project=reference/julia reference/julia/scaling.jl <dir> lines|kites|beam [n ...]
+#   julia --project=reference/julia reference/julia/scaling.jl <dir> lines|kites|beam [n...]
 
 using SymbolicAWEModels, KiteGeometry, KiteUtils, V3Kite, LinearAlgebra
 using SymbolicAWEModels: init!, next_step!
@@ -39,7 +39,7 @@ function evaluation_time(sam, repeats)
 end
 
 function measure(path, set)
-    sys = KiteGeometry.load_structure(path)
+    sys = KiteGeometry.load_structure(path; strict=false)
     sam = SymbolicAWEModel(set, sys; backend=KernelBackend())
     _, build = timed(() -> init!(sam; remake=true, prn=false))
     rhs = evaluation_time(sam, max(3, 200_000 ÷ length(sam.integrator.u)))

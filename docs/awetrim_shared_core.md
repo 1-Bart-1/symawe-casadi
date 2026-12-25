@@ -49,9 +49,7 @@ AWETrim's `panel_kernels.py` and `profile_laws.py` already have this shape. The 
 
 ## Size
 
-`docs/lines_of_code.md` counts code lines, without blanks, comments or docstrings: 4,643 here, against 10,656 in SymbolicAWEModels.jl and VortexStepMethod.jl for the same features. The component equations, the part to share, are 228 lines against 1,710.
-
-The Julia side carries more features than that count shows: several aero modes, a ModelingToolkit backend next to the kernel backend, and run-time value access. So the ratio overstates the saving for the same features. Most of the difference is in wiring the components and generating their code.
+`docs/lines_of_code.md` counts code lines, without blanks, comments or docstrings. The component equations, the part to share, are `kernels/`, about a sixth of the kite library. Most of the difference with SymbolicAWEModels.jl is in wiring the components and generating their code.
 
 ## Open questions for you
 

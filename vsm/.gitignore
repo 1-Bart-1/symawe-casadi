@@ -1,0 +1,13 @@
+Manifest*.toml
+!/deps/Manifest.toml
+LocalPreferences.toml
+/output/
+/test/generated/
+/data/**/polars_neuralfoil/
+/data/**/polars_xfoil/
+/data/**/generated_neuralfoil/
+/data/TUDELFT_V3_KITE/aero_geometry_neuralfoil.yaml
+*.arrow
+/docs/build/
+/jll/
+/build/

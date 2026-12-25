@@ -1,0 +1,549 @@
+using VortexStepMethod
+using VortexStepMethod.AirfoilAero: lei_poly_coeffs
+using ForwardDiff
+using LinearAlgebra
+using Test
+if !@isdefined(test_data_path)
+    include("../test_data_utils.jl")
+end
+
+@testset "Solver Constructor Tests" begin
+    @testset "Solver Constructor with VSMSettings" begin
+        # Use module-specific test data files
+        settings_file = create_temp_wing_settings("solver", "solver_test_wing.yaml";
+            alpha=5.0, beta=0.0, va=10.0)
+
+        try
+            # Test Solver constructor with VSMSettings
+            settings = VSMSettings(settings_file)
+            wing = Wing(settings)
+            refine!(wing)
+            body_aero = BodyAerodynamics([wing])
+            solver = Solver(settings)
+
+            # Verify solver properties match settings
+            @test solver.aerodynamic_model_type == VSM
+            @test solver.density == 1.225
+            @test Solver(settings; density=1.0).density == 1.0
+
+            # Test that the solver can solve
+            va_vec = [10.0, 0.0, 0.0]
+            set_va!(body_aero, va_vec)
+            sol = solve!(solver, body_aero)
+            @test sol isa VSMSolution
+
+            @testset "body_aero constructors warn and match Solver(settings)" begin
+                with_settings = r"`Solver\(body_aero, settings\)` is deprecated"
+                solver_from_body = @test_logs((:warn, with_settings),
+                    Solver(body_aero, settings))
+                @test solver_from_body isa typeof(solver)
+                @test solver_from_body.density == solver.density
+                @test solve!(solver_from_body, body_aero).force ≈ sol.force
+
+                with_kwargs = r"`Solver\(body_aero; kwargs...\)` is deprecated"
+                solver_from_body = @test_logs((:warn, with_kwargs),
+                    Solver(body_aero; density=1.0))
+                @test solver_from_body isa typeof(solver)
+                @test solver_from_body.density == 1.0
+            end
+
+            @testset "Solver from panel and section counts" begin
+                n_sections = wing.n_unrefined_sections
+                solver_from_counts = Solver(wing.n_panels, n_sections)
+                @test solver_from_counts isa typeof(solver)
+                @test solve!(solver_from_counts, body_aero).force ≈ sol.force
+            end
+
+            @testset "solve! refuses a body_aero sized for another solver" begin
+                n_sections = wing.n_unrefined_sections
+                for other in (Solver(wing.n_panels + 1, n_sections),
+                              Solver(wing.n_panels, n_sections + 1))
+                    @test_throws DimensionMismatch solve!(other, body_aero)
+                    @test_throws "Solver built for" solve!(other, body_aero)
+                end
+            end
+        finally
+            # Cleanup
+            rm(settings_file; force=true)
+        end
+    end
+end
+
+@testset "NONLIN solve! re-runs across calls" begin
+    settings_file = create_temp_wing_settings(
+        "solver", "solver_test_wing.yaml";
+        alpha=5.0, beta=0.0, va=10.0,
+    )
+    try
+        settings = VSMSettings(settings_file)
+        wing = Wing(settings)
+        refine!(wing)
+
+        body_aero = BodyAerodynamics([wing])
+        solver = Solver(
+            wing.n_panels, wing.n_unrefined_sections;
+            solver_type=NONLIN,
+            aerodynamic_model_type=VSM,
+            type_initial_gamma_distribution=ELLIPTIC,
+        )
+
+        set_va!(body_aero, [10.0, 0.0, 0.0])
+        solve!(solver, body_aero)
+        gamma_low = copy(solver.sol.gamma_distribution)
+
+        set_va!(body_aero, [10.0, 0.0, 5.0])
+        solve!(solver, body_aero)
+        gamma_high = copy(solver.sol.gamma_distribution)
+
+        @test !isapprox(gamma_low, gamma_high; atol=1e-6, rtol=1e-4)
+        @test norm(gamma_high .- gamma_low) >
+              1e-3 * max(norm(gamma_low), norm(gamma_high))
+    finally
+        rm(settings_file; force=true)
+    end
+end
+
+@testset "NONLIN converges past stall, where LOOP already did" begin
+    settings_file = create_temp_wing_settings(
+        "solver", "solver_test_wing.yaml";
+        alpha=5.0, beta=0.0, va=10.0,
+    )
+    try
+        settings = VSMSettings(settings_file)
+        wing = Wing(settings)
+        refine!(wing)
+        body_aero = BodyAerodynamics([wing])
+        va_vec = [10.0, 0.0, 5.0]   # 26.6 deg angle of attack, past stall
+        nonlin = Solver(wing.n_panels, wing.n_unrefined_sections; solver_type=NONLIN,
+            aerodynamic_model_type=VSM, type_initial_gamma_distribution=ELLIPTIC)
+        loop = Solver(wing.n_panels, wing.n_unrefined_sections; solver_type=LOOP,
+            aerodynamic_model_type=VSM, type_initial_gamma_distribution=ELLIPTIC)
+
+        set_va!(body_aero, va_vec)
+        sol_nonlin = solve!(nonlin, body_aero)
+        gamma_nonlin = copy(sol_nonlin.gamma_distribution)
+        set_va!(body_aero, va_vec)
+        sol_loop = solve!(loop, body_aero)
+
+        @test sol_nonlin.solver_status == FEASIBLE
+        @test sol_loop.solver_status == FEASIBLE
+        @test isapprox(gamma_nonlin, sol_loop.gamma_distribution; rtol=1e-3)
+    finally
+        rm(settings_file; force=true)
+    end
+end
+
+"""
+    unrelaxed_step(body_aero, gamma)
+
+One unrelaxed fixed-point step `F(gamma)` of the LOOP iteration, so that
+`F(gamma) - gamma` is the residual of `gamma`.
+"""
+function unrelaxed_step(body_aero, gamma)
+    # An infinite rtol accepts the single step, so solve_base! skips its retry.
+    wing = only(body_aero.wings)
+    probe = Solver(wing.n_panels, wing.n_unrefined_sections; solver_type=LOOP,
+        aerodynamic_model_type=VSM, relaxation_factor=1.0, max_iterations=1, rtol=Inf)
+    VortexStepMethod.solve_base!(probe, body_aero, gamma)
+    return copy(probe.lr.gamma_new)
+end
+
+calc_forces_allocs(solver, body_aero) =
+    (calc_forces!(solver, body_aero); @allocated calc_forces!(solver, body_aero))
+
+@testset "calc_forces! is zero-alloc" begin
+    settings_file = create_temp_wing_settings(
+        "solver", "solver_test_wing.yaml";
+        alpha=5.0, beta=0.0, va=10.0,
+    )
+    try
+        settings = VSMSettings(settings_file)
+        wing = Wing(settings)
+        refine!(wing)
+        body_aero = BodyAerodynamics([wing])
+        solver = Solver(settings)
+        set_va!(body_aero, [10.0, 0.0, 0.0])
+        solve!(solver, body_aero)
+
+        @test calc_forces_allocs(solver, body_aero) == 0
+    finally
+        rm(settings_file; force=true)
+    end
+end
+
+@testset "LOOP converges on the residual, not on the relaxed step" begin
+    settings_file = create_temp_wing_settings(
+        "solver", "solver_test_wing.yaml";
+        alpha=5.0, beta=0.0, va=10.0,
+    )
+    try
+        settings = VSMSettings(settings_file)
+        wing = Wing(settings)
+        refine!(wing)
+        body_aero = BodyAerodynamics([wing])
+        solver = Solver(wing.n_panels, wing.n_unrefined_sections; solver_type=LOOP,
+            aerodynamic_model_type=VSM, type_initial_gamma_distribution=ELLIPTIC)
+
+        # 0 deg, and 26.6 deg past stall
+        for va_vec in ([10.0, 0.0, 0.0], [10.0, 0.0, 5.0])
+            set_va!(body_aero, va_vec)
+            gamma = copy(solve!(solver, body_aero).gamma_distribution)
+            @test solver.lr.converged
+            residual = maximum(abs, unrelaxed_step(body_aero, gamma) .- gamma)
+            @test residual < solver.rtol * maximum(abs, gamma)
+        end
+    finally
+        rm(settings_file; force=true)
+    end
+end
+
+"""
+    inviscid_plates_aero(y_ranges; chord=1.0)
+
+`BodyAerodynamics` of one flat inviscid rectangle per `(y_start, y_end)` in `y_ranges`,
+with its leading edge on `x = 0`, in a 5° inflow of 12 m/s.
+"""
+function inviscid_plates_aero(y_ranges; chord=1.0)
+    wings = map(y_ranges) do (y_start, y_end)
+        wing = Wing(10)
+        add_section!(wing, [0.0, y_start, 0.0], [chord, y_start, 0.0], INVISCID)
+        add_section!(wing, [0.0, y_end, 0.0], [chord, y_end, 0.0], INVISCID)
+        refine!(wing)
+        wing
+    end
+    body_aero = BodyAerodynamics(collect(wings))
+    set_va!(body_aero, 12.0 .* [cosd(5), 0.0, sind(5)])
+    return body_aero
+end
+
+@testset "solve! fills the reference inflow and the centers of pressure" begin
+    body_aero = inviscid_plates_aero([(4.0, -4.0)])
+    solver = Solver(length(body_aero.panels), 2)
+    sol = solve!(solver, body_aero)
+    @test sol.va_ref_vec ≈ 12.0 .* [cosd(5), 0.0, sind(5)]
+    @test sol.q_ref ≈ 0.5 * solver.density * 12.0^2
+    @test sol.rey ≈ solver.density * 12.0 * body_aero.c_ref / solver.mu
+    @test sol.alpha_uncorrected == solver.lr.alpha_dist
+    # a flat plate carries no section moment, so each load acts at its quarter chord
+    @test sol.center_of_pressure ≈ [0.25, 0.0, 0.0] atol = 1e-6
+    for (location, panel) in zip(sol.panel_cp_locations, body_aero.panels)
+        @test location ≈ panel.aero_center
+    end
+
+    # calc_only_f_and_gamma keeps the analysis fields at their last value
+    cl, cl_distribution, lift = sol.cl, copy(sol.cl_distribution), sol.lift
+    solver.is_only_f_and_gamma_output = true
+    set_va!(body_aero, 12.0 .* [cosd(10), 0.0, sind(10)])
+    skipped = solve!(solver, body_aero)
+    @test skipped.force[3] > 1.5 * lift
+    @test skipped.cl == cl
+    @test skipped.lift == lift
+    @test skipped.cl_distribution == cl_distribution
+
+    # two plates with a gap between them: the line of action runs through the gap
+    gapped = inviscid_plates_aero([(6.0, 2.0), (-2.0, -6.0)])
+    solver = Solver(length(gapped.panels), 4)
+    @test all(isnan, solve!(solver, gapped).center_of_pressure)
+end
+
+@testset "a solver that skips the analysis fields gives the same polar" begin
+    polar(; kwargs...) = VortexStepMethod.generate_polar_data(Solver(10, 2; kwargs...),
+        inviscid_plates_aero([(4.0, -4.0)]), [0.0, 5.0]).polar_data
+    @test polar(is_only_f_and_gamma_output=true) == polar()
+end
+
+"""
+    flat_plate_wing(; n_panels=20, span=20.0, chord=1.0)
+
+A rectangular wing with a Breukels flat-plate (zero-camber) LEI polar that genuinely
+stalls: the local lift slope is positive in attached flow and turns negative past
+stall, which is what the artificial-viscosity path keys on. The planar rectangular
+planform keeps the stall behaviour predictable across the span, unlike a drooped kite.
+"""
+function flat_plate_wing(; n_panels=20, span=20.0, chord=1.0)
+    wing = Wing(n_panels; spanwise_distribution=LINEAR)
+    coeffs = lei_poly_coeffs(0.1, 0.0)
+    add_section!(wing, [0.0,  span/2, 0.0], [chord,  span/2, 0.0],
+                 LEI_AIRFOIL_BREUKELS, coeffs)
+    add_section!(wing, [0.0, -span/2, 0.0], [chord, -span/2, 0.0],
+                 LEI_AIRFOIL_BREUKELS, coeffs)
+    refine!(wing)
+    return wing
+end
+poststall_wing = flat_plate_wing()
+
+roughness(v) = sum(abs, @views v[1:end-2] .- 2 .* v[2:end-1] .+ v[3:end])
+
+solve_allocs(solver, body_aero) =
+    (solve!(solver, body_aero); @allocated solve!(solver, body_aero))
+
+@testset "solve! viscosity: attached no-op, allocation-free; post-stall finite" begin
+    body_aero = BodyAerodynamics([poststall_wing])
+    solver_off = Solver(poststall_wing.n_panels, poststall_wing.n_unrefined_sections;
+        solver_type=LOOP, aerodynamic_model_type=VSM, is_with_artificial_viscosity=false)
+    solver_on = Solver(poststall_wing.n_panels, poststall_wing.n_unrefined_sections;
+        solver_type=LOOP, aerodynamic_model_type=VSM, is_with_artificial_viscosity=true)
+
+    # Attached flow: viscosity never fires, so results are bit-identical.
+    set_va!(body_aero, [10.0, 0.0, 0.0])
+    gamma_off = copy(solve!(solver_off, body_aero).gamma_distribution)
+    set_va!(body_aero, [10.0, 0.0, 0.0])
+    gamma_on = copy(solve!(solver_on, body_aero).gamma_distribution)
+    @test gamma_on == gamma_off
+    @test solve_allocs(solver_on, body_aero) == solve_allocs(solver_off, body_aero) == 0
+
+    # High angle of attack: the viscosity path runs and stays finite.
+    set_va!(body_aero, [10.0 * cosd(20), 0.0, 10.0 * sind(20)])
+    sol = solve!(solver_on, body_aero)
+    @test all(isfinite, sol.gamma_distribution)
+end
+
+@testset "the artificial viscosity smooths the post-stall sawtooth" begin
+    body_aero = BodyAerodynamics([poststall_wing])
+    set_va!(body_aero, [10.0 * cosd(18), 0.0, 10.0 * sind(18)])
+    n_panels, n_sections = poststall_wing.n_panels, poststall_wing.n_unrefined_sections
+    start = zeros(n_panels)
+    plain = solve!(Solver(n_panels, n_sections; is_with_artificial_viscosity=false),
+        body_aero, start)
+    rough_plain = roughness(plain.gamma_distribution)
+    smoothed = solve!(Solver(n_panels, n_sections; is_with_artificial_viscosity=true),
+        body_aero, start)
+    @test smoothed.solver_status == FEASIBLE
+    @test roughness(smoothed.gamma_distribution) < 0.1 * rough_plain
+end
+
+@testset "a default solve just past stall converges to the Python answer" begin
+    settings = SolverSettings()
+    @test !settings.is_with_artificial_viscosity
+    @test Solver(3, 2).is_with_artificial_viscosity == settings.is_with_artificial_viscosity
+    @test Solver(3, 2).artificial_viscosity_factor == settings.artificial_viscosity_factor
+
+    wing = flat_plate_wing(; n_panels=4, span=4.0)
+    body_aero = BodyAerodynamics([wing])
+    set_va!(body_aero, [10.0 * cosd(21), 0.0, 10.0 * sind(21)])
+    sol = solve!(Solver(wing.n_panels, wing.n_unrefined_sections), body_aero)
+    @test sol.solver_status == FEASIBLE
+    # The "stalled plate, plain forces" of python_reference.yaml
+    @test sol.force[3] ≈ 193.8067138678243 rtol=1e-4
+    @test sol.gamma_distribution[1] ≈ 6.219536397440051 rtol=1e-4
+end
+
+@testset "solve! starts from the circulation it is handed" begin
+    body_aero = BodyAerodynamics([poststall_wing])
+    set_va!(body_aero, [10.0 * cosd(18), 0.0, 10.0 * sind(18)])
+    n_panels, n_sections = poststall_wing.n_panels, poststall_wing.n_unrefined_sections
+    cold = Solver(n_panels, n_sections; is_with_artificial_viscosity=false,
+        use_gamma_prev=false)
+
+    # Past stall the plain loop has two answers: a sawtooth from zero, a smooth one
+    # from a uniform start.
+    sawtooth = copy(solve!(cold, body_aero, zeros(n_panels)).gamma_distribution)
+    uniform = fill(maximum(sawtooth), n_panels)
+    smooth = copy(solve!(cold, body_aero, uniform).gamma_distribution)
+    @test maximum(abs, smooth .- sawtooth) > 1
+
+    # Handed a converged answer, the solve stays on it within two iterations.
+    short = Solver(n_panels, n_sections; is_with_artificial_viscosity=false,
+        use_gamma_prev=false, max_iterations=2)
+    for answer in (sawtooth, smooth)
+        sol = solve!(short, body_aero, answer)
+        @test sol.solver_status == FEASIBLE
+        @test isapprox(sol.gamma_distribution, answer; rtol=1e-4)
+    end
+
+    # Handed nothing, use_gamma_prev decides between the last answer and a cold start.
+    @test isapprox(solve!(cold, body_aero).gamma_distribution, sawtooth; rtol=1e-4)
+    warm = Solver(n_panels, n_sections; is_with_artificial_viscosity=false)
+    solve!(warm, body_aero, smooth)
+    @test isapprox(solve!(warm, body_aero).gamma_distribution, smooth; rtol=1e-4)
+end
+
+@testset "solve! reports a solve that missed the tolerances" begin
+    body_aero = BodyAerodynamics([poststall_wing])
+    solver = Solver(poststall_wing.n_panels, poststall_wing.n_unrefined_sections;
+        solver_type=LOOP, aerodynamic_model_type=VSM, max_iterations=1)
+    set_va!(body_aero, [10.0, 0.0, 0.0])
+
+    sol = solve!(solver, body_aero)
+    @test !solver.lr.converged
+    @test sol.solver_status == FAILURE
+
+    @test_throws SolveFailure solve!(solver, body_aero; throw_on_fail=true)
+    @test_throws "did not converge in 1 iterations" solve!(solver, body_aero;
+        throw_on_fail=true)
+
+    converged = Solver(poststall_wing.n_panels, poststall_wing.n_unrefined_sections;
+        solver_type=LOOP, aerodynamic_model_type=VSM)
+    @test solve!(converged, body_aero; throw_on_fail=true) isa VSMSolution
+end
+
+"""
+    stall_polar()
+
+Polar vectors over the full circle: thin-airfoil lift up to a stall at 15 deg, blended
+over 10 deg into a flat plate with normal force `1.98 sin(alpha)`.
+"""
+function stall_polar()
+    alphas = deg2rad.(-180.0:1.0:180.0)
+    stall = deg2rad(15.0)
+    blend = @. clamp((abs(alphas) - stall) / deg2rad(10.0), 0.0, 1.0)
+    normal = @. 1.98 * sin(alphas)
+    cl = @. ifelse(abs(alphas) <= stall, 2pi * alphas,
+        (1 - blend) * 2pi * stall * sign(alphas) + blend * normal * cos(alphas))
+    cd = @. 0.01 + 0.02 * min(alphas^2, stall^2) + blend * normal * sin(alphas)
+    return alphas, cl, cd, zeros(length(alphas))
+end
+
+@testset "NONLIN reports converged only at a physical circulation" begin
+    wing = Wing(20; spanwise_distribution=LINEAR)
+    add_section!(wing, [0.0, 5.0, 0.0], [1.0, 5.0, 0.0], POLAR_VECTORS, stall_polar())
+    add_section!(wing, [0.0, -5.0, 0.0], [1.0, -5.0, 0.0], POLAR_VECTORS, stall_polar())
+    refine!(wing)
+    body_aero = BodyAerodynamics([wing])
+    loop = Solver(wing.n_panels, wing.n_unrefined_sections; aerodynamic_model_type=VSM)
+    nonlin = Solver(wing.n_panels, wing.n_unrefined_sections; solver_type=NONLIN,
+        aerodynamic_model_type=VSM, newton_fallback_to_base=false)
+
+    for alpha in (16.0, 20.0, 30.0)
+        set_va!(body_aero, [10cosd(alpha), 0.0, 10sind(alpha)])
+        physical = copy(solve!(loop, body_aero).gamma_distribution)
+
+        gamma = copy(solve!(nonlin, body_aero, physical).gamma_distribution)
+        @test nonlin.sol.solver_status == FEASIBLE
+        residual = maximum(abs, unrelaxed_step(body_aero, gamma) .- gamma)
+        @test residual < nonlin.atol + nonlin.rtol * maximum(abs, gamma)
+
+        # A start far from every physical circulation finds back to one.
+        sol = solve!(nonlin, body_aero, -300 .* physical)
+        @test sol.solver_status == FEASIBLE
+        @test maximum(abs, sol.gamma_distribution) < 1.3 * maximum(abs, physical)
+    end
+end
+
+@testset "a circulation that turns the inflow around is infeasible" begin
+    alphas = deg2rad.([-180.0, 0.0, 180.0])
+    wing = Wing(4)
+    for y in (2.0, -2.0)
+        add_section!(wing, [0.0, y, 0.0], [1.0, y, 0.0], POLAR_VECTORS,
+            (alphas, fill(12.0, 3), zeros(3), zeros(3)))
+    end
+    refine!(wing)
+    body_aero = BodyAerodynamics([wing])
+    set_va!(body_aero, [10.0, 0.0, 0.0])
+    solver = Solver(4, 2; solver_type=ANDERSON)
+    @test solve!(solver, body_aero).solver_status == INFEASIBLE
+    @test !solver.lr.converged
+    @test !solver.sol.gamma_converged
+    @test_throws "induced speed exceeds" solve!(solver, body_aero; throw_on_fail=true)
+end
+
+@testset "every solver type finds the attached circulation" begin
+    wing = flat_plate_wing()
+    body_aero = BodyAerodynamics([wing])
+    set_va!(body_aero, [10cosd(8), 0.0, 10sind(8)])
+    solved(; kwargs...) = solve!(Solver(wing.n_panels, wing.n_unrefined_sections; rtol=1e-9,
+        kwargs...), body_aero; throw_on_fail=true)
+    expected = solved()
+    @test expected.gamma_converged
+    for kwargs in ((; solver_type=NONLIN), (; solver_type=ANDERSON),
+            (; relaxation_factor=nothing))
+        (; gamma_distribution) = solved(; kwargs...)
+        @test gamma_distribution ≈ expected.gamma_distribution rtol = 1e-7
+    end
+end
+
+@testset "the automatic relaxation takes fewer iterations" begin
+    wing = flat_plate_wing()
+    body_aero = BodyAerodynamics([wing])
+    set_va!(body_aero, [10cosd(8), 0.0, 10sind(8)])
+    iterations = map((0.03, nothing)) do relaxation_factor
+        solver = Solver(wing.n_panels, wing.n_unrefined_sections; relaxation_factor)
+        solve!(solver, body_aero; throw_on_fail=true)
+        relaxation_factor === nothing && @test 0.03 < solver.lr.relaxation_factor < 1
+        return solver.lr.iterations
+    end
+    @test 2 * iterations[2] < iterations[1]
+end
+
+@testset "a failed solve does not seed the next one" begin
+    wing = flat_plate_wing()
+    body_aero = BodyAerodynamics([wing])
+    new_solver(; kwargs...) = Solver(wing.n_panels, wing.n_unrefined_sections; kwargs...)
+    set_va!(body_aero, [10cosd(8), 0.0, 10sind(8)])
+    unseeded = copy(solve!(new_solver(), body_aero).gamma_distribution)
+
+    solver = new_solver()
+    set_va!(body_aero, [10cosd(40), 0.0, 10sind(40)])
+    solver.max_iterations = 1
+    @test solve!(solver, body_aero).solver_status == FAILURE
+    solver.max_iterations = 1500
+    set_va!(body_aero, [10cosd(8), 0.0, 10sind(8)])
+    @test solve!(solver, body_aero).gamma_distribution == unseeded
+    seeded = solver.lr.iterations
+    solve!(solver, body_aero)
+    @test solver.lr.iterations < seeded
+end
+
+@testset "a stagnating iteration stops early where it is asked to" begin
+    wing = flat_plate_wing()
+    body_aero = BodyAerodynamics([wing])
+    # at the onset of stall the small default step gets nowhere
+    set_va!(body_aero, [10cosd(15), 0.0, 10sind(15)])
+    patient = Solver(wing.n_panels, wing.n_unrefined_sections)
+    solve!(patient, body_aero)
+    @test patient.lr.iterations == patient.max_iterations && !patient.lr.stagnated
+    solver = Solver(wing.n_panels, wing.n_unrefined_sections; stagnation_patience=50)
+    solve!(solver, body_aero)
+    @test solver.lr.stagnated && !solver.lr.converged
+    @test solver.lr.iterations < patient.lr.iterations
+end
+
+@testset "finite_full sees a Dual's partials, not just its value" begin
+    @test VortexStepMethod.finite_full(1.0)
+    @test !VortexStepMethod.finite_full(NaN)
+    @test VortexStepMethod.finite_full(ForwardDiff.Dual(1.0, 2.0))
+    @test !VortexStepMethod.finite_full(ForwardDiff.Dual(1.0, Inf))
+end
+
+@testset "alpha is the crossflow angle on a swept, tapered wing" begin
+    polar = (deg2rad.([-20.0, 0.0, 20.0]), [-1.8, 0.2, 2.2], fill(0.02, 3), fill(-0.05, 3))
+    wing = Wing(8; spanwise_distribution=LINEAR)
+    add_section!(wing, [1.5, 4.0, 0.3], [2.2, 4.0, 0.1], POLAR_VECTORS, polar)
+    add_section!(wing, [0.0, 0.0, 0.0], [2.0, 0.0, 0.0], POLAR_VECTORS, polar)
+    add_section!(wing, [1.5, -4.0, 0.3], [2.2, -4.0, 0.1], POLAR_VECTORS, polar)
+    refine!(wing)
+    body_aero = BodyAerodynamics([wing])
+    va = [15.0, 1.0, 1.5]
+    set_va!(body_aero, va)
+
+    for correct_aoa in (false, true)
+        solver = Solver(length(body_aero.panels), 3; correct_aoa)
+        sol = solve!(solver, body_aero)
+        @test sol.solver_status == FEASIBLE
+        gamma = solver.lr.gamma_new
+        for (i, panel) in enumerate(body_aero.panels)
+            frame = (panel.x_airf, panel.y_airf, panel.z_airf)
+            induced = body_aero.AIC[i, :, :]' * gamma
+            @test solver.lr.alpha_dist[i] ≈
+                  crossflow_alpha(va .+ induced, frame...) atol = 1e-6
+            @test sol.alpha_geometric_dist[i] ≈ crossflow_alpha(va, frame...) atol = 1e-10
+            correct_aoa || continue
+            induced_aero_center = body_aero.AIC_aero_center[i, :, :]' * gamma
+            @test sol.alpha_dist[i] ≈
+                  crossflow_alpha(va .+ induced_aero_center, frame...) atol = 1e-8
+        end
+    end
+end
+
+@testset "tip panels far narrower than the chord converge in the default loop" begin
+    wing = Wing(40; spanwise_distribution=COSINE)
+    add_section!(wing, [0.0, 4.0, 0.0], [1.0, 4.0, 0.0], INVISCID)
+    add_section!(wing, [0.0, -4.0, 0.0], [1.0, -4.0, 0.0], INVISCID)
+    refine!(wing)
+    body_aero = BodyAerodynamics([wing])
+    set_va!(body_aero, [10cosd(5), 0.0, 10sind(5)])
+    solve_with(; options...) = copy(solve!(Solver(40, wing.n_unrefined_sections; options...),
+        body_aero; throw_on_fail=true).force)
+    # the default relaxation is unstable for panels 80 times narrower than the chord
+    @test solve_with() ≈ solve_with(; solver_type=NONLIN) rtol = 1e-4
+end

@@ -1,0 +1,150 @@
+"""
+    AbstractAirfoilSolver
+
+Supertype for a 2D-airfoil solver backend. Concrete subtypes ([`XFoilSolver`](@ref),
+[`NeuralFoilSolver`](@ref)) select, by dispatch, how a deformed section is analysed.
+Add a backend by subtyping this and defining [`analyze_section`](@ref) (and
+optionally [`analyze_sweep`](@ref)); the deformation and Cp resampling are shared.
+"""
+abstract type AbstractAirfoilSolver end
+
+"""
+    SectionSolution
+
+Result of a single 2D analysis: integrated coefficients plus the full closed surface
+as node arrays `(x, y)` with surface pressure `cp` and skin friction `cf` per node
+(one continuous contour, trailing edge → upper → leading edge → lower → trailing
+edge). `confidence` is `1.0`/`NaN` for XFoil (converged/not) or NeuralFoil's
+`analysis_confidence`. Non-converged angles carry empty node arrays. `cf` is the
+tangential skin-friction coefficient (exact from XFoil `bldump`, approximate from a
+flat-plate closure for NeuralFoil).
+"""
+struct SectionSolution
+    alpha::Float64
+    cl::Float64
+    cd::Float64
+    cm::Float64
+    confidence::Float64
+    x::Vector{Float64}
+    y::Vector{Float64}
+    cp::Vector{Float64}
+    cf::Vector{Float64}
+end
+
+"""
+    write_polar(filepath, sols::Vector{SectionSolution})
+
+Write a solver sweep (from any [`AbstractAirfoilSolver`](@ref)) to a `POLAR_VECTORS`
+table (`alpha, Cd, Cs, Cl, Cm`; alpha in degrees), CSV or Arrow as the suffix of
+`filepath` says. Non-converged angles (`NaN`) are skipped, so this works for both
+NeuralFoil and XFoil sweeps.
+"""
+function write_polar(filepath::String, sols::Vector{SectionSolution})
+    converged = filter(sol -> !isnan(sol.cl), sols)
+    alpha = [sol.alpha for sol in converged]
+    cd = [sol.cd for sol in converged]
+    cl = [sol.cl for sol in converged]
+    cm = [sol.cm for sol in converged]
+    return write_node_rows(filepath, alpha, nothing, [cd zero(cd) cl cm];
+                           columns=["Cd", "Cs", "Cl", "Cm"])
+end
+
+"""
+    write_polar_matrix(filepath, alpha_range, delta_range, cl, cd, cm)
+
+Write an `(alpha × delta)` sweep to a long-format `POLAR_MATRICES` table with columns
+`alpha, delta, Cl, Cd, Cm` (both angles in degrees), one row per grid point, CSV or
+Arrow as the suffix of `filepath` says. The `delta` column is what marks the file as a
+matrix polar to the loader. `alpha_range` and `delta_range` are in radians;
+`cl`/`cd`/`cm` are `length(alpha) × length(delta)`.
+"""
+function write_polar_matrix(filepath::String, alpha_range, delta_range,
+        cl::AbstractMatrix, cd::AbstractMatrix, cm::AbstractMatrix)
+    alpha = repeat(collect(alpha_range), length(delta_range))
+    delta = repeat(collect(delta_range); inner=length(alpha_range))
+    return write_node_rows(filepath, alpha, delta, [vec(cl) vec(cd) vec(cm)];
+                           columns=["Cl", "Cd", "Cm"])
+end
+
+"""
+    DeformedSection
+
+A section deformed by a trailing-edge deflection: its coordinates `(x, y)` and the
+[`LeastSquaresFit`](@ref) `kulfan` parameters fitted to them. XFoil consumes `(x, y)`
+directly, NeuralFoil consumes `kulfan` — both describe the same shape.
+"""
+struct DeformedSection
+    kulfan::KulfanParameters
+    x::Vector{Float64}
+    y::Vector{Float64}
+end
+
+"""
+    deform_section(x, y, delta; crease_frac=0.9, thickness_frac=1.0,
+                   flip_thickness_neg=true, wrap_method=ShrinkWrap())
+        -> DeformedSection
+
+Deform the airfoil coordinates `(x, y)` by trailing-edge deflection `delta` (radians)
+about the crease at `crease_frac` along the chord (pivoting through thickness at
+`thickness_frac`, 1.0 = top surface), then re-[`shrink_wrap`](@ref) the deflected shape
+into clean cosine panels and fit [`LeastSquaresFit`](@ref) Kulfan parameters to it.
+XFoil consumes the coordinates directly, NeuralFoil the Kulfan parameters.
+
+`flip_thickness_neg` folds a soft membrane about its lower surface for negative `delta`.
+`wrap_method` is the wrap `(x, y)` came from: the re-wrap rolls the same ball at zero
+clearance, bridging the crease with a `min_concave_radius` fillet. It runs for every
+`delta` including `0`, so all deflections share the same node count (`2·n_points - 1`).
+"""
+function deform_section(x, y, delta; crease_frac=0.9, thickness_frac=1.0,
+                        flip_thickness_neg=true, wrap_method::ShrinkWrap=ShrinkWrap())
+    x_out, y_out = wrapped_nodes(wrap_method)
+    deflection = DeflectionSettings(crease_frac, thickness_frac, flip_thickness_neg)
+    checked_input(@ccall library.vsm_deform_section(same_length(x, y)::Cint,
+        collect(Float64, x)::Ptr{Cdouble}, collect(Float64, y)::Ptr{Cdouble},
+        delta::Cdouble, deflection::Ref{DeflectionSettings},
+        library_settings(wrap_method)::Ref{ShrinkWrapSettings}, x_out::Ptr{Cdouble},
+        y_out::Ptr{Cdouble}, C_NULL::Ptr{Cdouble})::Cint)
+    warn_of_crossing(x_out, y_out)
+    return DeformedSection(fit_kulfan_parameters(x_out, y_out), x_out, y_out)
+end
+
+"""
+    analyze_sweep(solver, def, alpha_range, Re) -> Vector{SectionSolution}
+
+Analyse a deformed section over `alpha_range` (radians). Generic fallback maps
+[`analyze_section`](@ref); backends override for efficiency (XFoil reinit sweep,
+NeuralFoil vectorization).
+"""
+function analyze_sweep(solver::AbstractAirfoilSolver, def::DeformedSection, alpha_range, Re)
+    return [analyze_section(solver, def, a, Re) for a in alpha_range]
+end
+
+"""
+    flat_plate_cf(xc, Re) -> Real
+    flat_plate_cf(xc::Vector, Re) -> Vector
+
+Approximate local skin-friction coefficient at chord fraction `xc` (0..1) for
+Reynolds number `Re` (`Re_x = Re·xc`), taking the larger of the two standard
+flat-plate correlations: the Blasius laminar solution `cf = 0.664·Re_x^(-1/2)` and
+Prandtl's one-seventh-power-law turbulent estimate `cf = 0.027·Re_x^(-1/7)` (see
+e.g. White, *Viscous Fluid Flow*; Schlichting & Gersten, *Boundary-Layer Theory*).
+A stand-in per-node `cf` for backends that do not expose one (NeuralFoil); XFoil
+returns the exact distribution via `bldump`.
+"""
+flat_plate_cf(xc::Vector, Re) = flat_plate_cf!(similar(xc, number_type(xc, Re)), xc, Re)
+flat_plate_cf(xc::Real, Re) = only(flat_plate_cf([xc], Re))
+
+"""
+    flat_plate_cf!(cf, xc, Re) -> cf
+
+[`flat_plate_cf`](@ref) written into `cf`.
+"""
+function flat_plate_cf!(cf, xc, Re)
+    T = number_type(xc, Re)
+    written, reynolds = dense(T, cf), zeros(MMatrix{1, slab_count(T)})
+    store!(reynolds, 1, max(Re, floatmin()))
+    checked_input(@ccall library.vsm_flat_plate_friction(same_length(cf, xc)::Cint,
+        directions_of(T)::Directions, dense(T, xc)::Ptr{Cdouble}, reynolds::Ptr{Cdouble},
+        written::Ptr{Cdouble})::Cint)
+    return write_back!(T, cf, written)
+end
