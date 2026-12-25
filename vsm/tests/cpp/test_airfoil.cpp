@@ -219,8 +219,8 @@ void test_contours(const Arrays &julia) {
     check_refused(vsm_crossing_panels(4, bow.x(), bow.y(), nullptr), "no array",
                   "an answer without a place");
     double lower, upper, middle = 0.5;
-    check_refused(vsm_surface_heights(2, {}, bow.x(), bow.y(), &middle, &lower, &upper), "1 surfaces",
-                  "a hinge on an open contour");
+    check_refused(vsm_surface_heights(2, {}, bow.x(), bow.y(), &middle, &lower, &upper),
+                  "1 surfaces", "a hinge on an open contour");
 }
 
 void test_deflections(const Arrays &julia) {
@@ -348,8 +348,8 @@ void test_polynomials(const Arrays &python) {
     succeed(vsm_breukels_polynomial(0.11, 0.08, coefficients.data()));
     MatrixXd cl(n, 2), cd(n, 2), cm(n, 2);
     double stall = std::numbers::pi / 9, step = 1e-7;
-    succeed(vsm_stalling_polynomial(n, {1, 0}, 4, coefficients.data(), stall, angles.data(), cl.data(),
-                                    cd.data(), cm.data()));
+    succeed(vsm_stalling_polynomial(n, {1, 0}, 4, coefficients.data(), stall, angles.data(),
+                                    cl.data(), cd.data(), cm.data()));
     found << cl.col(0), cd.col(0), cm.col(0);
     check_close(found, expected.rightCols(3), 1e-14, "Breukels' regression and its stall");
 
