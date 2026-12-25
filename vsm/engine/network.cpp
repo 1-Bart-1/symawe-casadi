@@ -200,21 +200,22 @@ void Network::look_up(const std::string &target, const std::vector<std::string> 
 }
 
 MatrixXd evaluate(const compiled_kernel &kernel, const std::vector<MatrixXd> &inputs) {
-    int n_in = 0, n_out = 0, count = inputs.at(0).cols();
-    for (const MatrixXd &input : inputs) n_in += input.rows();
+    int n_all = 0, n_in = 0, n_out = 0, count = inputs.at(0).cols();
+    for (const MatrixXd &input : inputs) n_all += input.rows();
+    for (int k = 0; k < kernel.n_inputs; k++) n_in += kernel.inputs[k].size;
     for (int k = 0; k < kernel.n_outputs; k++) n_out += kernel.outputs[k].size;
-    MatrixXd stacked(n_in, count), result(n_out, count);
+    MatrixXd stacked(n_all, count), result(n_out, count);
     for (int first = 0; const MatrixXd &input : inputs) {
         stacked.middleRows(first, input.rows()) = input;
         first += input.rows();
     }
     using Lanes = Eigen::Matrix<double, LANES, Eigen::Dynamic>;
-    Lanes in(LANES, n_in), out(LANES, n_out);
+    Lanes in(LANES, n_all), out(LANES, n_out);
     for (int first = 0; first < count; first += LANES) {
         int used = std::min(LANES, count - first);
         for (int lane = 0; lane < LANES; lane++)
             in.row(lane) = stacked.col(first + std::min(lane, used - 1)).transpose();
-        kernel.values(in.data(), nullptr, out.data());
+        kernel.values(in.data(), in.data() + LANES * n_in, out.data());
         result.middleCols(first, used) = out.topRows(used).transpose();
     }
     return result;

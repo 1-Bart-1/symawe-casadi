@@ -562,6 +562,18 @@ int symawe_read_state(const symawe_model *model, const char *text, double *x, do
     });
 }
 
+int symawe_tube_lines(const symawe_system *system, const double *body_pos,
+                      const double *body_quat, int n_parts, double *places) {
+    return succeeds([&] {
+        const KiteSystem &joined = system->system();
+        if (n_parts < 1) throw std::invalid_argument("a tube's line has at least one part");
+        int n = joined.bodies.size();
+        store(tube_lines(joined, Eigen::Map<const MatrixXd>(body_pos, 3, n),
+                         Eigen::Map<const MatrixXd>(body_quat, 4, n), n_parts),
+              places);
+    });
+}
+
 double symawe_tube_mass(double radius, double length, double areal_density) {
     return guarded([&] { return tube_mass(radius, length, areal_density); }, -1.0);
 }

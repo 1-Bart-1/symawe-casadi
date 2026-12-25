@@ -443,6 +443,12 @@ SYMAWE_API char *symawe_write_state(const symawe_model *model, const double *x, 
 SYMAWE_API int symawe_read_state(const symawe_model *model, const char *text, double *x,
                                  double *p);
 
+/* The centre line of every tube of a system whose bodies are at `body_pos` [m] and `body_quat`,
+ * three and four numbers per body: into `places`, three numbers each, where a point riding the
+ * tube is at each of `n_parts` equal parts of its chord, their ends included, tube after tube. */
+SYMAWE_API int symawe_tube_lines(const symawe_system *system, const double *body_pos,
+                                 const double *body_quat, int n_parts, double *places);
+
 /* Mass [kg] of the fabric of an inflated tube of a `radius` and `length` [m], of `areal_density`
  * [kg/m^2], to give to the bodies at its ends; -1 where a number is negative. */
 SYMAWE_API double symawe_tube_mass(double radius, double length, double areal_density);

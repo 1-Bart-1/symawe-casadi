@@ -2,6 +2,7 @@
 module SymAWECasADiMakieExt
 
 using MakieControlPlots.Makie, SymAWECasADi, LinearAlgebra
+import MakieControlPlots
 import SymAWECasADi: plot_geometry, plot_flight, plot_flight!, plot_wing,
     plot_sphere_trajectory, plot_body_frame, replay, record_flight
 
@@ -11,8 +12,8 @@ const STYLE = (
             "#ec4647"],
     ink="#191919", grid="#e7e7e7", axis="#c2c2c2", segment="#666666",
     panel=("#257de0", 0.35), force="#f47230", frame=("#ec4647", "#008a17", "#6a4ce2"),
-    tension=["#84b9f3", "#0e3d7e"],
-    line=2, hairline=1, tube=5, marker=7, point=5)
+    tension=["#84b9f3", "#0e3d7e"], ghost="#9a9a9a",
+    line=2, hairline=1, tube=5, marker=7, point=5, name=16, pick_reach=30)
 
 const THEME = Theme(
     palette=(color=STYLE.series,),
@@ -20,8 +21,13 @@ const THEME = Theme(
     Axis3=(xgridcolor=STYLE.grid, ygridcolor=STYLE.grid, zgridcolor=STYLE.grid),
     Legend=(framevisible=false,))
 
+"""How the names of what the mouse is over are written."""
+const NAMES = (color=STYLE.series[end], font=:bold, fontsize=STYLE.name, overdraw=true)
+
+const PROTRUSIONS = (70, 30, 40, 30)
 const WORLD = (xlabel="east [m]", ylabel="north [m]", zlabel="up [m]",
-               protrusions=(70, 30, 40, 30))
+               protrusions=PROTRUSIONS)
+const FOLLOWED = (xlabel="x [m]", ylabel="y [m]", zlabel="z [m]", protrusions=PROTRUSIONS)
 
 """Fields that are angles [rad], shown in degrees."""
 const ANGLES = ("elevation", "azimuth", "heading", "course", "angle_of_attack",
@@ -51,8 +57,13 @@ end
 # ---- geometry ----
 
 const GEOMETRY_FIELDS = ["pos", "tension", "wing_pos", "axes", "le_b", "te_b",
-                         "panel_force_le", "panel_force_te", "x.body_pos", "x.body_quat",
-                         "c.tube_anchor_a", "c.tube_anchor_b"]
+                         "panel_force_le", "panel_force_te", "x.body_pos", "x.body_quat"]
+
+"""The parts that the centre line of a tube is drawn in."""
+const TUBE_PARTS = 12
+
+"""The origin and the axes of the world, which a kite is seen from unless it is followed."""
+const WORLD_VIEW = (zeros(3), Matrix(1.0I, 3, 3))
 
 middles(edge) = (edge[:, 1:end-1] + edge[:, 2:end]) / 2
 
@@ -69,26 +80,41 @@ function chosen_wings(model, wing)
 end
 
 """
-What is drawn of a system at a state, in the world's frame: its `points`; the two ends of
-every segment and of every tube, one after the other; the `tension` of every segment; the
-wings' edges at the sides of their panels, and the sections of each wing among them, its
-`strips`; from the middle of every panel a line along the force on it, the longest of the
-length `reach`; the x, y and z axes of every wing and body, as long; and the `centre` of the
-panels, else the first wing's origin, else that of the points.
+The origin and the axes that a model at a state is seen from: the world's, or those of the
+wing of the number or name `follow`.
 """
-function geometry(model::Model, x, p)
+function viewpoint(model, x, p, follow)
+    isnothing(follow) && return WORLD_VIEW
+    wing = only(chosen_wings(model, follow))
+    found = evaluate(model, x, p, "wing_pos", "axes")
+    return found["wing_pos"][:, wing], reshape(found["axes"][:, wing], 3, 3)
+end
+
+"""
+What is drawn of a system at a state, in the frame of the origin `eye` and the axes `gaze`:
+its `points`; the two ends of every segment and of every part of every tube's centre line,
+one after the other; the `tension` of every segment; the origins of its `bodies`; the wings'
+edges at the sides of their panels, and the sections of each wing among them, its `strips`;
+from the middle of every panel a line along the force on it, the longest of the length
+`reach`; the x, y and z axes of every wing and body, as long; the `centre` of the panels,
+else the first wing's origin, else that of the points; and its `picks`, the bodies at their
+origins before the segments.
+"""
+function geometry(model::Model, x, p, (eye, gaze)=WORLD_VIEW)
     found = evaluate(model, x, p, intersect(GEOMETRY_FIELDS, fields(model))...)
-    pos, system = found["pos"], model.system
-    wings = eachindex(system.wings)
-    origins = [[found["wing_pos"][:, k] for k in wings];
-               [Vector(origin) for origin in eachcol(found["x.body_pos"])]]
-    turns = [[reshape(found["axes"][:, k], 3, 3) for k in wings];
-             [rotation(quat) for quat in eachcol(found["x.body_quat"])]]
-    of_bodies = length(wings) .+ ends(system, "tubes")
-    anchors = (found["c.tube_anchor_a"], found["c.tube_anchor_b"])
-    tubes = [Point3d(origins[of_bodies[side, tube]] +
-                     turns[of_bodies[side, tube]] * anchors[side][:, tube])
-             for tube in axes(of_bodies, 2) for side in 1:2]
+    system = model.system
+    seen(places) = gaze' * (places .- eye)
+    pos, wings = seen(found["pos"]), eachindex(system.wings)
+    origins = seen.([[found["wing_pos"][:, k] for k in wings];
+                     collect.(eachcol(found["x.body_pos"]))])
+    turns = [[gaze' * reshape(found["axes"][:, k], 3, 3) for k in wings];
+             [gaze' * rotation(quat) for quat in eachcol(found["x.body_quat"])]]
+    lines = seen(reshape(tube_lines(system, found["x.body_pos"], found["x.body_quat"];
+                                    parts=TUBE_PARTS), 3, :))
+    of_tubes = ends(system, "tubes")
+    tubes = points_of(lines[:, [(TUBE_PARTS + 1) * (tube - 1) + part + far
+                                for tube in axes(of_tubes, 2) for part in 1:TUBE_PARTS
+                                for far in 0:1]])
     drawn = haskey(found, "le_b") ? panels(model, found, origins, turns) :
             (; leading_edge=Point3d[], trailing_edge=Point3d[], strips=UnitRange{Int}[],
              forces=Point3d[], reach=1.0, centre=isempty(wings) ? middle(pos) : origins[1])
@@ -96,9 +122,30 @@ function geometry(model::Model, x, p)
         [Point3d(origin + far * drawn.reach * turn[:, axis])
          for (origin, turn) in zip(origins, turns) for far in 0:1]
     end
+    bodies = Point3d.(origins[length(wings)+1:end])
+    body_picks = [pick(name, (origin, origin), String[], 0.0)
+                  for (name, origin) in zip(component_names(system, "bodies"), bodies)]
+    picks = [body_picks; segment_picks(system, pos)]
     segments = points_of(pos[:, vec(ends(system, "segments"))])
-    return (; points=points_of(pos), segments, tension=vec(found["tension"]), tubes,
-            frame_axes, drawn...)
+    return (; points=points_of(pos), segments, tension=vec(found["tension"]), tubes, bodies,
+            picks, frame_axes, drawn...)
+end
+
+"""
+What the mouse picks: its `name`, the two `ends` of its line, the names of what is at
+them, and the `radius` [m] about its middle that a view of it shows, which grows with its
+`extent` [m].
+"""
+pick(name, ends, end_names, extent) =
+    (; name, ends, end_names, radius=0.75 * extent + 1)
+
+"""A pick for every segment between its points at `pos`, named as they are."""
+function segment_picks(system, pos)
+    points = component_names(system, "points")
+    map(component_names(system, "segments"), eachcol(ends(system, "segments"))) do name, at
+        from, to = (Point3d(pos[:, k]) for k in at)
+        pick(name, (from, to), points[at], norm(to - from))
+    end
 end
 
 middle(columns) = vec(sum(columns; dims=2)) / size(columns, 2)
@@ -147,32 +194,110 @@ function limits_around(points)
     return Tuple((low[i] + high[i]) / 2 .+ (-half[i], half[i]) for i in 1:3)
 end
 
+"""The limits of a cube that reaches the `radius` from its `centre` along each axis."""
+cube(centre, radius) = limits_around([centre .- radius, centre .+ radius])
+
 extent(drawn) = [drawn.points; drawn.tubes; drawn.leading_edge; drawn.trailing_edge]
 
 """
-A figure of the `geometries` of a kite, the one of the number in the observable `frame` in
-view, with the keywords of [`plot_geometry`](@ref).
+The limits that show a `scene`, what is drawn of one or more models: about the pick of the
+number `picked` of the first, else within the `radius` of its centre, else `whole`, which is
+all of the scene unless given.
 """
-function geometry_figure(geometries, frame; tension=false, forces=true, frames=false,
-                         radius=nothing, size=(900, 700))
+function view_limits(scene, picked, radius, whole)
+    if picked > 0
+        (from, to), reach = scene[1].picks[picked].ends, scene[1].picks[picked].radius
+        return cube((from + to) / 2, reach)
+    end
+    isnothing(radius) || return cube(scene[1].centre, radius)
+    return something(whole, limits_around(reduce(vcat, extent.(scene))))
+end
+
+"""The distance of a `spot` from the line between `from` and `to`."""
+function distance_to_line(spot, from, to)
+    along = to - from
+    share = iszero(along) ? 0.0 : clamp(dot(spot - from, along) / dot(along, along), 0, 1)
+    return norm(spot - from - share * along)
+end
+
+"""
+The number of the one of the `picks` that is nearest the mouse on the screen, its line or,
+of one at a point, its marker; 0 where none is within `STYLE.pick_reach` pixels of it.
+"""
+function nearest_pick(scene, picks)
+    isempty(picks) && return 0
+    mouse = Point2d(Makie.mouseposition_px(scene))
+    distance, nearest = findmin(picks) do pick
+        from, to = (Point2d(Makie.project(scene, place)) for place in pick.ends)
+        distance_to_line(mouse, from, to) - (from == to) * STYLE.marker
+    end
+    return distance < STYLE.pick_reach ? nearest : 0
+end
+
+"""
+Name in `ax` what the mouse is over of the first model of the scene `in_view`, left of its
+middle, with what is at its ends right of them, and on a click keep that in view, or again
+what `radius` and `whole` say of [`view_limits`](@ref).
+"""
+function follow_mouse!(ax, in_view, radius, whole)
+    hovered, picked = Observable(0), Observable(0)
+    name = text!(ax, Point3d[]; text=String[], align=(:right, :center), offset=(-8, 0),
+                 NAMES...)
+    end_names = text!(ax, Point3d[]; text=String[], align=(:left, :center), offset=(8, 0),
+                      NAMES...)
+    onany(hovered, in_view) do over, scene
+        picks = scene[1].picks[over == 0 ? (1:0) : (over:over)]
+        Makie.update!(name; arg1=Point3d[sum(pick.ends) / 2 for pick in picks],
+                      text=String[pick.name for pick in picks])
+        Makie.update!(end_names;
+                      arg1=Point3d[place for pick in picks
+                                   for place in pick.ends[eachindex(pick.end_names)]],
+                      text=String[word for pick in picks for word in pick.end_names])
+    end
+    on(events(ax.scene).mouseposition; priority=2) do _
+        over = nearest_pick(ax.scene, in_view[][1].picks)
+        over == hovered[] || (hovered[] = over)
+    end
+    on(events(ax.scene).mousebutton; priority=2) do event
+        pressed = event.button == Mouse.left && event.action == Mouse.press
+        pressed && picked[] != hovered[] && (picked[] = hovered[])
+        return Consume(false)
+    end
+    onany(in_view, picked) do scene, at
+        limits!(ax, view_limits(scene, at, radius, whole)...)
+    end
+    notify(picked)
+end
+
+"""
+A figure of the scene in the observable `in_view`, what [`scenery`](@ref) gives of one or
+more models, with the keywords of [`plot_geometry`](@ref). Of the scenes `known`, such as
+those of a flight, all are in view and the tensions of all have a colour.
+"""
+function geometry_figure(in_view, known=nothing; tension=false, forces=true, frames=false,
+                         radius=nothing, follow=nothing, size=(900, 700))
     fig = Figure(; size)
-    ax = Axis3(fig[1, 1]; aspect=:data, WORLD...)
-    drawn = lift(k -> geometries[k], frame)
+    ax = Axis3(fig[1, 1]; aspect=:data, (isnothing(follow) ? WORLD : FOLLOWED)...)
+    drawn = lift(first, in_view)
     of(name) = lift(now -> getproperty(now, name), drawn)
     if tension
+        colorrange = isnothing(known) ? lift(now -> extrema(now.tension), drawn) :
+                     extrema(reduce(vcat, (scene[1].tension for scene in known)))
         segments = linesegments!(
             ax, of(:segments); color=lift(now -> repeat(now.tension; inner=2), drawn),
-            colormap=STYLE.tension, linewidth=STYLE.line, label="segments",
-            colorrange=extrema(reduce(vcat, (now.tension for now in geometries))))
+            colormap=STYLE.tension, linewidth=STYLE.line, label="segments", colorrange)
         Colorbar(fig[1, 3], segments; label="tension [N]")
     else
         linesegments!(ax, of(:segments); color=STYLE.segment, linewidth=STYLE.line,
                       label="segments")
     end
-    isempty(geometries[1].tubes) ||
+    isempty(drawn[].tubes) ||
         linesegments!(ax, of(:tubes); color=STYLE.ink, linewidth=STYLE.tube, label="tubes")
     scatter!(ax, of(:points); color=STYLE.ink, markersize=STYLE.point, label="points")
-    strips = geometries[1].strips
+    isempty(drawn[].bodies) ||
+        scatter!(ax, of(:bodies); color=STYLE.ink, marker=:rect, markersize=STYLE.marker,
+                 label="bodies")
+    strips = drawn[].strips
     if !isempty(strips)
         mesh!(ax, lift(now -> [now.leading_edge; now.trailing_edge], drawn),
               panel_faces(strips); color=STYLE.panel, transparency=true, label="panels")
@@ -193,22 +318,59 @@ function geometry_figure(geometries, frame; tension=false, forces=true, frames=f
                           color=STYLE.frame[axis], linewidth=STYLE.line, label="$name axis")
         end
     end
-    whole = limits_around(reduce(vcat, extent.(geometries)))
-    on(drawn; update=true) do now
-        limits!(ax, (isnothing(radius) ? whole :
-                     limits_around([now.centre .- radius, now.centre .+ radius]))...)
+    for other in 2:length(in_view[])
+        ghost = lift(scene -> scene[other], in_view)
+        linesegments!(ax, lift(now -> [now.segments; now.tubes], ghost); color=STYLE.ghost,
+                      linewidth=STYLE.hairline, label=other == 2 ? "other models" : nothing)
+        scatter!(ax, lift(now -> now.points, ghost); color=STYLE.ghost,
+                 markersize=STYLE.point)
     end
+    whole = isnothing(known) ? nothing :
+            limits_around(reduce(vcat, extent.(Iterators.flatten(known))))
+    follow_mouse!(ax, in_view, radius, whole)
     Legend(fig[1, 2], ax)
     return fig
 end
 
-function plot_geometry(model::Model, x=nothing, p=nothing; more...)
+"""
+What is drawn of each of the `models` at its state and with its parameters, all seen as
+[`viewpoint`](@ref) has the first.
+"""
+function scenery(models, states, ps, follow)
+    view = viewpoint(models[1], states[1], ps[1], follow)
+    return [geometry(model, x, p, view) for (model, x, p) in zip(models, states, ps)]
+end
+
+"""Nothing for each of the `models`: the state, or the parameters, of its own."""
+own(models) = fill(nothing, length(models))
+
+"""What draws the first of the models of a figure again, at other states."""
+const REDRAW = WeakKeyDict{Model,Function}()
+
+function plot_geometry(models::AbstractVector{<:Model}, states=own(models),
+                       ps=own(models); follow=nothing, more...)
     with_theme(THEME) do
-        geometry_figure([geometry(model, x, p)], Observable(1); more...)
+        in_view = Observable(scenery(models, states, ps, follow))
+        REDRAW[models[1]] = (now...) -> in_view[] = scenery(now..., follow)
+        geometry_figure(in_view; follow, more...)
     end
 end
 
+plot_geometry(model::Model, x=nothing, p=nothing; more...) =
+    plot_geometry([model], [x], [p]; more...)
 plot_geometry(system::System; more...) = plot_geometry(Model(system); more...)
+
+function Makie.plot!(models::AbstractVector{<:Model}, states=own(models), ps=own(models))
+    haskey(REDRAW, models[1]) ||
+        throw(ArgumentError("a model is drawn again once plot_geometry has drawn it"))
+    REDRAW[models[1]](models, states, ps)
+    return nothing
+end
+
+Makie.plot!(model::Model, x=nothing, p=nothing) = plot!([model], [x], [p])
+
+MakieControlPlots.plot(model::Union{Model,AbstractVector{<:Model}}; more...) =
+    plot_geometry(model; more...)
 
 # ---- flights ----
 
@@ -220,9 +382,6 @@ function along(model, states, p, names)
     found = [evaluate(model, states[:, k], held(p, k), names...) for k in axes(states, 2)]
     return Dict(name => stack(at[name] for at in found) for name in names)
 end
-
-geometries(model, states, p) =
-    [geometry(model, states[:, k], held(p, k)) for k in axes(states, 2)]
 
 field_of(output) = output isa Pair ? first(output) : output
 
@@ -316,26 +475,98 @@ function plot_flight!(fig::Figure, model::Model, states, p=nothing;
     return fig
 end
 
-function replay(model::Model, states, p=nothing; dt=1 / model.run.sample_freq, more...)
-    with_theme(THEME) do
-        frame = Observable(1)
-        fig = geometry_figure(geometries(model, states, p), frame; more...)
-        slider = Slider(fig[2, 1]; range=axes(states, 2), startvalue=1)
-        connect!(frame, slider.value)
-        Label(fig[2, 2], lift(k -> "$(round(k * dt; digits=2)) s", frame))
-        return fig
+MakieControlPlots.plot(model::Model, states::AbstractMatrix{<:Number}, p=nothing;
+                       more...) = plot_flight(model, states, p; more...)
+
+function MakieControlPlots.plot(models::AbstractVector{<:Model},
+                                flights::AbstractVector{<:AbstractMatrix};
+                                labels=string.(eachindex(models)), size=(1200, 800),
+                                more...)
+    fig = plot_flight(models[1], flights[1]; label=labels[1], size, more...)
+    for other in eachindex(models)[2:end]
+        plot_flight!(fig, models[other], flights[other]; label=labels[other], more...)
+    end
+    return fig
+end
+
+"""
+The figure of the `models` in their `flights`, the observable of the number of the state
+in view, and how many states all of the flights have.
+"""
+function flight_figure(models, flights, ps; follow=nothing, more...)
+    n_frames = minimum(size(flight, 2) for flight in flights)
+    known = [scenery(models, [flight[:, k] for flight in flights],
+                     [held(p, k) for p in ps], follow) for k in 1:n_frames]
+    frame = Observable(1)
+    fig = geometry_figure(lift(k -> known[k], frame), known; follow, more...)
+    return fig, frame, n_frames
+end
+
+"""
+Move the `slider` on by one of its values every `step` [s] of the clock while `playing`,
+from its first where it is at its last. At the last it begins again with `loop`, and else
+it stops.
+"""
+function play!(slider, playing, step, loop)
+    n_frames = length(slider.range[])
+    from, began = slider.value[] == n_frames ? 1 : slider.value[], time()
+    while playing[]
+        due = from + floor(Int, (time() - began) / step)
+        due >= n_frames && !loop && (playing[] = false)
+        set_close_to!(slider, loop ? mod1(due, n_frames) : min(due, n_frames))
+        sleep(step)
     end
 end
 
-function record_flight(path, model::Model, states, p=nothing;
-                       dt=1 / model.run.sample_freq, framerate=round(Int, 1 / dt), more...)
+"""
+Below the figure, a slider through the `n_frames` states of a flight, `dt` [s] apart, that
+the `frame` in view follows, the time beside it, and buttons that step it back and forth
+and play it with the keywords of [`replay`](@ref).
+"""
+function controls!(fig, frame, n_frames, dt; speed=1, autoplay=false, loop=false)
+    bar = GridLayout(fig[2, 1:2])
+    playing = Observable(false)
+    back = Button(bar[1, 1]; label="<")
+    play = Button(bar[1, 2]; label=lift(now -> now ? "pause" : "play", playing))
+    forth = Button(bar[1, 3]; label=">")
+    slider = Slider(bar[1, 4]; range=1:n_frames, startvalue=1)
+    Label(bar[1, 5], lift(k -> "$(round(k * dt; digits=2)) s", frame))
+    connect!(frame, slider.value)
+    on(_ -> set_close_to!(slider, max(frame[] - 1, 1)), back.clicks)
+    on(_ -> set_close_to!(slider, min(frame[] + 1, n_frames)), forth.clicks)
+    on(_ -> playing[] = !playing[], play.clicks)
+    on(playing) do now
+        now && errormonitor(@async play!(slider, playing, dt / speed, loop))
+    end
+    on(open -> open || (playing[] = false), events(fig).window_open)
+    playing[] = autoplay
+    return fig
+end
+
+function replay(models::AbstractVector{<:Model}, flights::AbstractVector,
+                ps=own(models); dt=1 / models[1].run.sample_freq, speed=1,
+                autoplay=false, loop=false, more...)
     with_theme(THEME) do
-        frame = Observable(1)
-        fig = geometry_figure(geometries(model, states, p), frame; more...)
-        record(k -> frame[] = k, fig, path, axes(states, 2); framerate)
+        fig, frame, n_frames = flight_figure(models, flights, ps; more...)
+        controls!(fig, frame, n_frames, dt; speed, autoplay, loop)
+    end
+end
+
+replay(model::Model, states::AbstractMatrix, p=nothing; more...) =
+    replay([model], [states], [p]; more...)
+
+function record_flight(path, models::AbstractVector{<:Model}, flights::AbstractVector,
+                       ps=own(models); dt=1 / models[1].run.sample_freq,
+                       framerate=round(Int, 1 / dt), more...)
+    with_theme(THEME) do
+        fig, frame, n_frames = flight_figure(models, flights, ps; more...)
+        record(k -> frame[] = k, fig, path, 1:n_frames; framerate)
     end
     return path
 end
+
+record_flight(path, model::Model, states::AbstractMatrix, p=nothing; more...) =
+    record_flight(path, [model], [states], [p]; more...)
 
 """Where something at an `elevation` and `azimuth` [rad] is seen: east, north and up."""
 direction(elevation, azimuth) =

@@ -56,6 +56,12 @@ struct KiteNetwork : Network {
 /// velocity (body frames) and chord weights.
 KiteNetwork wire(const KiteSystem &system);
 
+/// The centre line of every tube between its bodies at `body_pos` [m] and `body_quat`, a column
+/// per body: where a point riding it is at each of `n_parts` equal parts of its chord, their
+/// ends included, tube after tube.
+Eigen::Matrix3Xd tube_lines(const KiteSystem &system, const MatrixXd &body_pos,
+                            const MatrixXd &body_quat, int n_parts);
+
 /// Indices of the points that move on their own, in the order the state holds them.
 Indices free_points(const KiteSystem &system);
 

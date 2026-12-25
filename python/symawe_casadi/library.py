@@ -263,6 +263,7 @@ def load():
         "write_state": (c_void_p, handle, doubles, doubles),
         "read_state": (c_int, handle, c_char_p, doubles, doubles),
         "project_file": (c_void_p, c_char_p, c_char_p),
+        "tube_lines": (c_int, handle, doubles, doubles, c_int, doubles),
         "tube_mass": (c_double, c_double, c_double, c_double),
         "tube_stiffness": (c_int, c_double, c_double, doubles, c_double, doubles),
         "tube_law": (c_int, c_char_p, c_int, c_double, c_double, doubles, c_double,
