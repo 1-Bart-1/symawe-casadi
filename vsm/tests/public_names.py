@@ -44,6 +44,8 @@ def names_of():
 
     found = {}
     for info in pkgutil.walk_packages(VSM.__path__, "VSM."):
+        if not info.module_finder.find_spec(info.name).origin.endswith(".py"):
+            continue  # the compiled library lies in the package where it is installed
         module = importlib.import_module(info.name)
         names = found[info.name] = {}
         for name, value in vars(module).items():

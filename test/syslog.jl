@@ -26,7 +26,7 @@ columns_of(logged, names, slots) =
     last_state = syslog.syslog[end]
     there = only(after[last(steps) + 1])
     recorded(key) = logged(after[last(steps) + 1], key, 1)
-    output(key) = Float64.(reduce(vcat, there["outputs"][key]))
+    output(key) = Float64.(vcat(there["outputs"][key]...))
     n_points, n_panels = 44, 72
     points, frame = 1:n_points, n_points + 4 * n_panels + 1
 
