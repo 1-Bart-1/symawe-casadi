@@ -1,4 +1,5 @@
-using JSON, LinearAlgebra, OrdinaryDiffEqRosenbrock, SparseArrays, SymAWECasADi, Test, Xfoil
+using CMake_jll, JSON, LinearAlgebra, OrdinaryDiffEqRosenbrock, SparseArrays, SymAWECasADi
+using Test, Xfoil
 
 const V3 = joinpath(@__DIR__, "..", "tests", "data", "v3")
 const TWO_KITES = joinpath(@__DIR__, "..", "tests", "data", "two_kites")
@@ -179,9 +180,9 @@ end
     @testset "a kite flies on a law of one's own, compiled apart" begin
         build = mktempdir()
         example = joinpath(@__DIR__, "..", "examples", "own_laws")
-        run(pipeline(`cmake -S $example -B $build -Dsymawe_casadi_DIR=$(cmake_dir())`;
+        run(pipeline(`$(cmake()) -S $example -B $build -Dsymawe_casadi_DIR=$(cmake_dir())`;
                      stdout=devnull))
-        run(pipeline(`cmake --build $build`; stdout=devnull))
+        run(pipeline(`$(cmake()) --build $build`; stdout=devnull))
         load_laws(joinpath(build, "libown_laws.so"))
         v3_on(dynamics) =
             System(replace(document("v3_structure.yml"), "model: TorqueWinch" => dynamics),

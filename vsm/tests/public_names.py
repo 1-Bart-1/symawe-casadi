@@ -5,14 +5,22 @@ import inspect
 import pkgutil
 
 
+def default_of(parameter):
+    """A parameter's default as it is printed, a module by its name, None where it has none."""
+    if parameter.default is parameter.empty:
+        return None
+    if inspect.ismodule(parameter.default):
+        return f"<module {parameter.default.__name__!r}>"
+    return repr(parameter.default)
+
+
 def parameters_of(function):
     """Name, kind and default of each parameter of a function, None where it has none."""
     try:
         signature = inspect.signature(getattr(function, "py_func", function))
     except (TypeError, ValueError):
         return None
-    return [[parameter.name, parameter.kind.name,
-             None if parameter.default is parameter.empty else repr(parameter.default)]
+    return [[parameter.name, parameter.kind.name, default_of(parameter)]
             for parameter in signature.parameters.values()]
 
 
@@ -44,6 +52,8 @@ def names_of():
 
     found = {}
     for info in pkgutil.walk_packages(VSM.__path__, "VSM."):
+        if not info.module_finder.find_spec(info.name).origin.endswith(".py"):
+            continue  # the compiled library lies in the package where it is installed
         module = importlib.import_module(info.name)
         names = found[info.name] = {}
         for name, value in vars(module).items():
