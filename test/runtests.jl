@@ -183,7 +183,7 @@ end
         run(pipeline(`$(cmake()) -S $example -B $build -Dsymawe_casadi_DIR=$(cmake_dir())`;
                      stdout=devnull))
         run(pipeline(`$(cmake()) --build $build`; stdout=devnull))
-        load_laws(joinpath(build, "libown_laws.so"))
+        load_laws(joinpath(build, "libown_laws.$(Base.Libc.Libdl.dlext)"))
         v3_on(dynamics) =
             System(replace(document("v3_structure.yml"), "model: TorqueWinch" => dynamics),
                    document("v3_settings.yml");

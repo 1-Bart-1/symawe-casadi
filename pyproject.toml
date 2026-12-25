@@ -14,7 +14,7 @@ dependencies = ["numpy", "scipy"]
 
 [project.optional-dependencies]
 documents = ["pyyaml"]
-test = ["pytest", "pytest-xdist", "pyyaml", "awesio"]
+test = ["pytest", "pytest-xdist", "filelock", "pyyaml", "awesio"]
 figures = ["matplotlib"]
 
 [project.scripts]

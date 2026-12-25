@@ -8,6 +8,10 @@ import sys
 import numpy as np
 
 
+LIBRARY_KIND = {"win32": "dll", "darwin": "dylib"}.get(sys.platform, "so")
+"""What a shared library's file name ends in on this system."""
+
+
 class LibraryError(RuntimeError):
     """What the library reports of a call that failed."""
 
@@ -205,8 +209,7 @@ def array_of(number, name):
 
 def load():
     """The library beside this file, its functions declared."""
-    kind = {"win32": "dll", "darwin": "dylib"}.get(sys.platform, "so")
-    path = resources.files(__package__).joinpath(f"libsymawe_casadi.{kind}")
+    path = resources.files(__package__).joinpath(f"libsymawe_casadi.{LIBRARY_KIND}")
     with resources.as_file(path) as file:
         loaded = ctypes.CDLL(str(file))
     doubles, ints = array_of(float, "doubles"), array_of(np.intc, "ints")
