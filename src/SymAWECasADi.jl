@@ -10,9 +10,9 @@ using SparseArrays
 using symawe_casadi_jll: libsymawe_casadi, libsymawe_casadi_path
 import CommonSolve: step! # the one of SciML's solvers, so that both can be used together
 
-export System, read_system, read_project, project_file, write_system, component_names,
-    property_names, ends, tube_lines, add_mesh!, split_lines!, split_tubes!, remove_wing!,
-    use_live_polars!, place!, load_laws, cmake_dir
+export System, read_system, read_project, project_file, convert_settings, write_system,
+    component_names, property_names, ends, tube_lines, add_mesh!, split_lines!,
+    split_tubes!, remove_wing!, use_live_polars!, place!, load_laws, cmake_dir
 export Model, VortexSettings, fields, free_points, state, present_state, parameters, part,
     column_names, wing_columns
 export evaluate, rate, linearize, find_equilibrium, steer, find_steady_state, Equilibrium,
@@ -363,6 +363,44 @@ function project_file(project, entry)
         error("$project: $(problem.msg)")
     end
     return joinpath(dirname(project), name)
+end
+
+"""
+    convert_settings(settings, structure; tape=nothing)
+    convert_settings(settings, structure, new_settings, new_structure; tape=nothing)
+
+The texts `settings` and `structure` of the settings and of the structure document that this
+library reads, from those of a settings file of KiteUtils.jl and of a structure document,
+with `told`, a pair `(section, key) => what` for each key that was moved or dropped; or,
+from the paths of the two files, the two new ones written and `told`.
+
+What the settings say of the structure goes into the cells it leaves empty: the kite's
+mass, spread over the points of a wing that has no mass of its own, the drag coefficient
+and damping of its lines, the drum and drive of its winches, the polar of a wing of flat
+plates. `tape` is the name of the segment that sets the depower and its lengths [m] at 0 %
+and at 100 %.
+"""
+function convert_settings(settings, structure; tape=nothing)
+    name, released, pulled = something(tape, (nothing, 0.0, 0.0))
+    texts = [Ref(Ptr{UInt8}(C_NULL)) for _ in 1:3]
+    checked(@ccall library.symawe_convert_settings(
+        settings::Cstring, structure::Cstring,
+        (isnothing(name) ? C_NULL : String(name))::Ptr{UInt8},
+        Float64[released, pulled]::Ptr{Cdouble}, texts[1]::Ptr{Ptr{UInt8}},
+        texts[2]::Ptr{Ptr{UInt8}}, texts[3]::Ptr{Ptr{UInt8}})::Cint)
+    new_settings, new_structure, lines = (taken(text[]) for text in texts)
+    told = map(eachline(IOBuffer(lines))) do line
+        key, what = split(line, ": "; limit=2)
+        return Tuple(String.(split(key, " "; limit=2))) => String(what)
+    end
+    return (; settings=new_settings, structure=new_structure, told)
+end
+
+function convert_settings(settings, structure, new_settings, new_structure; tape=nothing)
+    new = convert_settings(read(settings, String), read(structure, String); tape)
+    write(new_settings, new.settings)
+    write(new_structure, new.structure)
+    return new.told
 end
 
 """

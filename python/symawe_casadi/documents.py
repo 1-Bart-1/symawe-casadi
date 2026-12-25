@@ -1,5 +1,5 @@
 """Structure documents from rows by header, their columns and units as the library defines
-them. Needs PyYAML, the extra `convert` of the package."""
+them. Needs PyYAML, the extra `documents` of the package."""
 
 import hashlib
 import re

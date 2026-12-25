@@ -23,6 +23,8 @@ std::optional<double> number_in(Node node);
 std::string flow_text(Node node);
 /// A text in quotes, as YAML and JSON read it.
 std::string quoted(const std::string &text);
+/// A number that reads back as it is, and as a float in YAML 1.1 and 1.2 alike.
+std::string yaml(double number);
 
 /// The key of a node of a map, and a text, as strings.
 std::string key_of(Node node);

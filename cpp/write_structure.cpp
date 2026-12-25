@@ -1,4 +1,3 @@
-#include <charconv>
 #include <functional>
 #include <set>
 #include <stdexcept>
@@ -10,15 +9,7 @@
 namespace symawe {
 namespace {
 
-/// A number that reads back as it is, and as a float in YAML 1.1 and 1.2 alike.
-std::string yaml(double number) {
-    char buffer[32];
-    std::string text(buffer, std::to_chars(buffer, buffer + sizeof buffer, number).ptr);
-    if (text.find_first_of(".n") == std::string::npos)
-        text.insert(std::min(text.find('e'), text.size()), ".0");
-    return text;
-}
-
+using symawe::yaml;
 std::string yaml(bool truth) { return truth ? "true" : "false"; }
 std::string yaml(const std::string &text) { return quoted(text); }
 
