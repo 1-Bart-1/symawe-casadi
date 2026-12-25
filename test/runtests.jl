@@ -25,6 +25,13 @@ function logged_state(model, flight, step)
                  (key => logged(flight, string(key), step) for key in lines)...)
 end
 
+"""CMake, on Windows with the folder of the compiler `CC` first on its path."""
+function build_tool()
+    Sys.iswindows() || return cmake()
+    path = chopprefix(only(filter(startswith("PATH="), cmake().env)), "PATH=")
+    return addenv(cmake(), "PATH" => dirname(get(ENV, "CC", "")) * ";" * path)
+end
+
 """A weight of 5 kg on a line of 1 m below a point that is held."""
 const HANGING_LINE = """
     metadata:
@@ -180,9 +187,9 @@ end
     @testset "a kite flies on a law of one's own, compiled apart" begin
         build = mktempdir()
         example = joinpath(@__DIR__, "..", "examples", "own_laws")
-        run(pipeline(`$(cmake()) -S $example -B $build -Dsymawe_casadi_DIR=$(cmake_dir())`;
-                     stdout=devnull))
-        run(pipeline(`$(cmake()) --build $build`; stdout=devnull))
+        run(pipeline(`$(build_tool()) -S $example -B $build
+                      -Dsymawe_casadi_DIR=$(cmake_dir())`; stdout=devnull))
+        run(pipeline(`$(build_tool()) --build $build`; stdout=devnull))
         load_laws(joinpath(build, "libown_laws.$(Base.Libc.Libdl.dlext)"))
         v3_on(dynamics) =
             System(replace(document("v3_structure.yml"), "model: TorqueWinch" => dynamics),
