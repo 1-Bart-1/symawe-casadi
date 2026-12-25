@@ -279,6 +279,13 @@ inline SX panel_angle_of_attack(const PanelAxes &panel, const SX &inflow) {
     return flow_angle(dot(inflow, panel.z), dot(inflow, cross(panel.y, panel.z)));
 }
 
+/// The force [N] that a coefficient of 1 stands for on a wing panel in the `inflow`.
+inline SX panel_unit_force(const PanelAxes &panel, const SX &inflow, const SX &rho,
+                           const SX &force_scale) {
+    SX dynamic_pressure = 0.5 * rho * sumsqr(cross(inflow, panel.y));
+    return force_scale * panel.width * dynamic_pressure * panel.chord;
+}
+
 /// Aerodynamic forces [N] on the leading and trailing edge of a wing panel, body frame.
 ///
 /// The drag is at the angle `direction` [rad] to the chord, along the flow across the span, and
@@ -287,10 +294,9 @@ inline SX panel_angle_of_attack(const PanelAxes &panel, const SX &inflow) {
 inline std::array<SX, 2> panel_forces(const PanelAxes &panel, const SX &inflow, const SX &rho,
                                       const SX &direction, const SX &cl, const SX &cd,
                                       const SX &cm, const SX &force_scale) {
-    SX dynamic_pressure = 0.5 * rho * sumsqr(cross(inflow, panel.y));
     SX drag_dir = cos(direction) * cross(panel.y, panel.z) + sin(direction) * panel.z;
     SX lift_dir = unit(cross(drag_dir, panel.y));
-    SX load = force_scale * panel.width * dynamic_pressure * panel.chord;
+    SX load = panel_unit_force(panel, inflow, rho, force_scale);
     SX force = load * (cl * lift_dir + cd * drag_dir), couple = load * cm * panel.z;
     return {0.75 * force + couple, 0.25 * force - couple};
 }

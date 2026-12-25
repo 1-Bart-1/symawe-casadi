@@ -54,11 +54,13 @@ WingFlow curved_wing_in(double incidence) {
     return flow;
 }
 
-/// The circulation that the C functions find, and with a `centre_velocity` to fill what it
-/// induces at the aerodynamic centres, the bound vortex curved as it is.
+/// The circulation that the C functions find, with a `centre_velocity` to fill what it induces
+/// at the aerodynamic centres, the bound vortex curved as it is, and with a `leg_force` to fill
+/// the force on the legs to the trailing edge in air of the density 1.
 VectorXd by_the_c_functions(const WingFlow &flow, const Tabulated &polar,
                             bool lifting_line = false, double viscosity = 0,
-                            MatrixXd *centre_velocity = nullptr) {
+                            MatrixXd *centre_velocity = nullptr,
+                            MatrixXd *leg_force = nullptr, MatrixXd *induced = nullptr) {
     std::vector<MatrixXd> arrays(11, MatrixXd(3, N));
     vsm_panels panels;
     double **places[] = {&panels.x, &panels.y, &panels.z, &panels.chord, &panels.width,
@@ -85,6 +87,11 @@ VectorXd by_the_c_functions(const WingFlow &flow, const Tabulated &polar,
                                     speed.data(), &report);
     if (failed) throw std::runtime_error(vsm_last_error());
     if (!report.converged) throw std::runtime_error("the circulation did not converge");
+    if (induced) {
+        *induced = MatrixXd::Zero(3, N);
+        if (vsm_add_induced(N, N, {}, induction.data(), circulation.data(), induced->data()))
+            throw std::runtime_error(vsm_last_error());
+    }
     if (centre_velocity) {
         std::vector<double> curved(3 * N * N);
         failed = vsm_induction(VSM_WITHOUT_BOUND, N, N, {}, panels.aero_centre, &panels,
@@ -97,14 +104,29 @@ VectorXd by_the_c_functions(const WingFlow &flow, const Tabulated &polar,
                                       centre_velocity->data());
         if (failed) throw std::runtime_error(vsm_last_error());
     }
+    if (leg_force) {
+        MatrixXd leg(3, N + 1), point(3, N + 1), induced = MatrixXd::Zero(3, N + 1);
+        std::vector<double> at_legs(3 * N * (N + 1));
+        const double along = lifting_line ? 0 : 2.0 / 3, rho = 1;
+        *leg_force = MatrixXd(3, N + 1);
+        failed = vsm_legs(N, {}, &panels, along, leg.data(), point.data());
+        failed |= vsm_induction(VSM_WHOLE, N + 1, N, {}, point.data(), &panels,
+                                flow.inflow.data(), &core, at_legs.data());
+        failed |= vsm_add_induced(N + 1, N, {}, at_legs.data(), circulation.data(),
+                                  induced.data());
+        failed |= vsm_leg_forces(N, {}, leg.data(), flow.inflow.data(), induced.data(),
+                                 circulation.data(), &rho, leg_force->data());
+        if (failed) throw std::runtime_error(vsm_last_error());
+    }
     return circulation;
 }
 
 VectorXd solved(VortexWing &wing, const WingFlow &flow, const LiftSampler &sample = {}) {
     wing.solve(flow, sample);
     MatrixXd velocity = wing.induced_velocity(), weights = wing.chord_weights();
-    VectorXd all(7 * N);
-    all << velocity.reshaped(), weights.reshaped(), wing.induced_gap().reshaped();
+    VectorXd all(10 * N + 3);
+    all << velocity.reshaped(), weights.reshaped(), wing.induced_gap().reshaped(),
+        wing.leg_force().reshaped();
     return all;
 }
 
@@ -177,6 +199,59 @@ void check_the_loops(const VortexSettings &settings, const LiftTable &lift, cons
     expect("a loop that no longer improves stops early",
            stagnated.starts_with("the circulation did not converge")
                && !stagnated.ends_with(" in 1000 iterations"));
+
+    // VortexStepMethod.jl 6.3.1: a relaxation of their own for the loops that are not relaxed
+    for (int loop : {VSM_ANDERSON, VSM_NEWTON}) {
+        VortexSettings alone = hasty;
+        alone.loop = loop;
+        alone.anderson_falls_back = alone.newton_falls_back = false;
+        expect_below("circulation of loop " + std::to_string(loop)
+                         + " beside a relaxation too large for the relaxed one",
+                     gap_with(alone), 1e-10);
+    }
+    VortexSettings short_of = settings;
+    short_of.loop = VSM_NEWTON;
+    short_of.newton_falls_back = false;
+    short_of.atol = 0;
+    int enough = 1;
+    while (short_of.newton_iterations = enough, !failure_of(short_of, lift, flow).empty())
+        enough++;
+    short_of.newton_iterations = enough - 1;
+    expect("Newton's method fails an iteration short of the relative tolerance",
+           !failure_of(short_of, lift, flow).empty());
+    short_of.atol = VortexSettings{}.atol;
+    expect_below("circulation that Newton's method stops at by its absolute tolerance",
+                 gap_with(short_of), short_of.atol);
+}
+
+/// A straight wing whose sections lift so much whatever their angle that its circulation
+/// would induce more than the inflow: no wing carries it.
+/// A panel in a lull between panels in the wind is induced more than its own inflow: the root
+/// is there, as the C functions find it, and is not one to fly by.
+void check_that_a_root_is_physical(const VortexSettings &settings, const Tabulated &polar) {
+    LiftTable lift{polar.alpha, in_every_panel(polar.cl)};
+    for (double lull : {0.5, 0.02}) {
+        WingFlow flow = curved_wing_in(0.12);
+        flow.inflow.col(N / 2) *= lull;
+        MatrixXd induced;
+        VectorXd expected = by_the_c_functions(flow, polar, false, 0, nullptr, nullptr, &induced);
+        bool is_physical =
+            (induced.colwise().norm().array() < flow.inflow.colwise().norm().array()).all();
+        expect("a lull of " + std::to_string(lull) + " is physical or not as meant",
+               is_physical == (lull == 0.5));
+        for (int loop : {VSM_RELAXED, VSM_ANDERSON, VSM_NEWTON}) {
+            VortexSettings by_loop = settings;
+            by_loop.loop = loop;
+            std::string name = "loop " + std::to_string(loop);
+            if (is_physical)
+                expect_below("circulation with a panel in a slight lull by " + name,
+                             (circulation_by(by_loop, lift, flow) - expected).cwiseAbs().maxCoeff(),
+                             1e-9);
+            else
+                expect("a panel induced more than its inflow is refused by " + name,
+                       failure_of(by_loop, lift, flow).ends_with("more than the inflow it meets"));
+        }
+    }
 }
 
 void check_the_reader() {
@@ -191,8 +266,8 @@ void check_the_reader() {
          {"use_gamme_prev", "false"}, {"core_radius_fraction", "0.1"}, {"correct_aoa", "true"},
          {"density", "1.2"}, {"mu", "1.8e-5"}, {"n_panels", "12"},
          {"calc_only_f_and_gamma", "false"}, {"flow_curvature", "false"},
-         {"is_with_viscous_drag_correction", "false"},
-         {"is_with_attached_trailed_force", "false"}});
+         {"is_with_viscous_drag_correction", "true"},
+         {"is_with_attached_trailed_force", "true"}});
     expect("the reader takes every key of a solve",
            read.lifting_line && read.loop == VSM_NEWTON && read.max_iterations == 77
                && read.rtol == 1e-7 && read.smallest_circulation == 0.002 && read.relaxation == 0
@@ -200,14 +275,18 @@ void check_the_reader() {
                && read.anderson_mixing == 0.5 && read.anderson_falls_back
                && read.newton_iterations == 40 && read.pseudo_time_step == 0.2
                && !read.newton_falls_back && read.viscosity == 0.05 && read.elliptic_start
-               && !read.from_last && read.core_fraction == 0.1 && read.correct_aoa);
+               && !read.from_last && read.core_fraction == 0.1 && read.correct_aoa
+               && read.leg_force && read.span_friction == 1.8e-5);
     VortexSettings plain = solver_settings(
         {{"artificial_viscosity_factor", "0.05"}, {"use_gamma_prev", "true"},
          {"use_gamme_prev", "false"}, {"relaxation_factor", "0.2"}});
     expect("a viscosity that is not switched on is none, and the alias of a key gives way",
            plain.viscosity == 0 && plain.from_last && plain.relaxation == 0.2);
-    for (const char *key : {"calc_only_f_and_gamma", "flow_curvature",
-                            "is_with_viscous_drag_correction", "is_with_attached_trailed_force"})
+    expect("the legs carry no force and the flow along the span no friction unless asked for",
+           !plain.leg_force && plain.span_friction == 0
+               && solver_settings({{"is_with_viscous_drag_correction", "true"}}).span_friction
+                      == 1.81e-5);
+    for (const char *key : {"calc_only_f_and_gamma", "flow_curvature"})
         expect(std::string(key) + " is refused when true", refused_in({{key, "true"}}) == key);
     for (auto [key, text] : {std::pair("k2", "0.1"), std::pair("artificial_damping", "false"),
                              std::pair("solver_type", "FAST"), std::pair("rtol", "small"),
@@ -333,6 +412,7 @@ int main() {
                       steep_and_deflected);
 
     check_the_loops(settings, plan->lift, flow, expected);
+    check_that_a_root_is_physical(settings, polar);
     check_the_reader();
 
     VortexSettings at_the_centres = settings;
@@ -349,6 +429,22 @@ int main() {
     expect_below("gap of a wing that is not corrected",
                  wing.induced_gap().cwiseAbs().maxCoeff(), 1e-300);
     check_derivatives("the flow at the aerodynamic centres", corrected, flow);
+
+    for (bool on_a_line : {false, true}) {
+        VortexSettings with_legs = on_a_line ? on_the_line : settings;
+        with_legs.leg_force = true;
+        VortexWing loaded(std::make_shared<const VortexPlan>(plan->lift, with_legs));
+        solved(loaded, flow);
+        MatrixXd on_legs;
+        by_the_c_functions(flow, polar, on_a_line, 0, nullptr, &on_legs);
+        std::string name = on_a_line ? "force on the legs of a lifting line" : "force on the legs";
+        expect_below(name, (loaded.leg_force() - on_legs).cwiseAbs().maxCoeff(),
+                     1e-9 * on_legs.cwiseAbs().maxCoeff());
+        expect_below("1 N less the " + name, 1 - on_legs.cwiseAbs().maxCoeff(), 0);
+        check_derivatives("the " + name, loaded, flow);
+    }
+    expect_below("force on the legs of a wing that is not asked for it",
+                 wing.leg_force().cwiseAbs().maxCoeff(), 1e-300);
 
     VortexSettings from_an_ellipse{.relaxation = 1e-9, .rtol = 1e9, .elliptic_start = true};
     VortexWing started(std::make_shared<const VortexPlan>(plan->lift, from_an_ellipse));

@@ -43,7 +43,7 @@ symawe_model *v3_on(const std::string &law, const std::string &directory,
     symawe_system *system = checked(symawe_read_system(
         structure.c_str(), read_text(directory + "/v3_settings.yml").c_str(),
         read_text(conditions).c_str(), 1));
-    symawe_model *model = checked(symawe_build_model(system, nullptr));
+    symawe_model *model = checked(symawe_build_model(system, nullptr, 0));
     symawe_free_system(system);
     for (auto [name, value] : {std::pair("brake", 0.0), std::pair("torque", TORQUE)}) {
         symawe_property property;

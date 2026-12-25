@@ -44,8 +44,10 @@ public:
     /// Sample the polars about the panels' angles of attack `alpha` [rad].
     SampledLift lift_about(const VectorXd &alpha);
     /// What a model takes of the polars last sampled and of the pressure at `alpha` [rad]: the
-    /// columns of the wing's panels, or pairs, in each of its parameters `p.live_*`.
-    std::vector<std::pair<std::string, MatrixXd>> parameters(const VectorXd &alpha) const;
+    /// columns of the wing's panels, or pairs, in each of its parameters `p.live_*`, of every
+    /// polar `n_kept` samples with the last repeated.
+    std::vector<std::pair<std::string, MatrixXd>> parameters(const VectorXd &alpha,
+                                                             int n_kept) const;
     /// The `panel` as it was last bent and sampled, at its angle of `alpha` [rad]; with a
     /// `panel` of -1 the one whose polar the network trusts least.
     LivePanel panel(int panel, const VectorXd &alpha) const;

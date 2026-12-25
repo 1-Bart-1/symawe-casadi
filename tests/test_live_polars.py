@@ -144,10 +144,29 @@ def from_files(directory, **airfoil):
     return Model(system, CIRCULATION)
 
 
-def sampled(model, offsets=np.degrees(SAMPLED)):
-    """The angles each panel's polar is sampled at, and all its samples: (panels, 3, 9)."""
+def sampled(model, offsets=np.degrees(SAMPLED), n_kept=9):
+    """The angles each panel's polar is sampled at, and all the samples the model keeps of it:
+    (panels, 3, `n_kept`)."""
     out = model.evaluate(model.state(), model.parameters(), "p.live_alpha", "p.live_polars")
-    return out["p.live_alpha"] + np.radians(offsets), out["p.live_polars"].reshape(-1, 3, 9)
+    return (out["p.live_alpha"] + np.radians(offsets),
+            out["p.live_polars"].reshape(-1, 3, n_kept))
+
+
+def flies_as_tabulated(model, angles, polars):
+    """Whether the panels of a live `model` have the forces of polars tabulated from samples
+    `polars`, (panels, 3, samples), at the `angles` of each panel."""
+    grid = np.unique(angles)
+    tables = {name: [np.interp(grid, *of_panel).tolist()
+                     for of_panel in zip(angles, polars[:, k])]
+              for k, name in enumerate(("cl", "cd", "cm"))}
+    tabulated = Model(wing_of({**ribbed_mesh(), "alpha": grid.tolist(), **tables}), CIRCULATION)
+    x = model.state()
+    gaps = []
+    for force in ("panel_force_le", "panel_force_te"):
+        found, expected = (of.evaluate(x, of.parameters(), force)[force]
+                           for of in (model, tabulated))
+        gaps.append(np.abs(found - expected).max() / np.abs(expected).max())
+    return max(gaps) < 1e-6
 
 
 def test_live_polars_are_sampled_as_the_airfoil_block_of_the_vsm_settings_says(tmp_path):
@@ -159,25 +178,33 @@ def test_live_polars_are_sampled_as_the_airfoil_block_of_the_vsm_settings_says(t
     for panel in range(len(angles)):  # the network's lift at these angles, between its samples
         expected = np.interp(angles[panel, 1:4], at_defaults[panel], of_defaults[panel, 0])
         np.testing.assert_allclose(polars[panel, 0, 1:4], expected, atol=0.02)
-    grid = np.unique(angles)
-    tables = {name: [np.interp(grid, *of_panel).tolist()
-                     for of_panel in zip(angles, polars[:, k, :5])]
-              for k, name in enumerate(("cl", "cd", "cm"))}
-    tabulated = Model(wing_of({**ribbed_mesh(), "alpha": grid.tolist(), **tables}), CIRCULATION)
-    x = model.state()
-    for force in ("panel_force_le", "panel_force_te"):
-        found, expected = (of.evaluate(x, of.parameters(), force)[force]
-                           for of in (model, tabulated))
-        np.testing.assert_allclose(found, expected, atol=1e-6 * np.abs(expected).max())
+    assert flies_as_tabulated(model, angles, polars[:, :, :5])
 
     drag = of_defaults[:, 1, 4]
     # a boundary layer that is turbulent from the nose, or sooner, drags more
     assert (sampled(from_files(tmp_path, xtr_upper=0.02, xtr_lower=0.02))[1][:, 1, 4]
             > 1.2 * drag).all()
     assert (sampled(from_files(tmp_path, n_crit=3.0))[1][:, 1, 4] > 1.02 * drag).all()
-    for wrong in ([0.0, 5.0], [-5.0, 5.0, 3.0], list(range(-5, 5))):
-        with pytest.raises(LibraryError, match="live_offsets must be 2 to 9 angles that ascend"):
+    for wrong in ([0.0, 5.0], [-5.0, 5.0, 3.0], list(range(-33, 33))):
+        with pytest.raises(LibraryError, match="live_offsets must be 2 to 65 angles that ascend"):
             from_files(tmp_path, live_offsets=wrong)
+
+
+@pytest.mark.parametrize("step, n_kept", [(2.0, 17), (1.0, 65)])
+def test_a_live_polar_of_more_than_nine_angles_flies_by_all_its_samples(tmp_path, step, n_kept):
+    offsets = np.arange(-30.0 if n_kept == 65 else -20.0, 5.0, step)
+    # the angle a panel flies at lies past the ninth sample
+    assert 9 < len(offsets) <= n_kept and np.searchsorted(offsets, 0.0) > 9
+    model, default = from_files(tmp_path, live_offsets=offsets.tolist()), from_files(tmp_path)
+    angles, polars = sampled(model, offsets, n_kept)
+    last = len(offsets) - 1
+    np.testing.assert_array_equal(polars[:, :, last:], polars[:, :, [last] * (n_kept - last)])
+    at_defaults, of_defaults = sampled(default)
+    near = np.abs(offsets) < 5  # the network's lift at these angles, between its samples
+    for panel in range(len(angles)):
+        expected = np.interp(angles[panel, near], at_defaults[panel], of_defaults[panel, 0])
+        np.testing.assert_allclose(polars[panel, 0, :len(offsets)][near], expected, atol=0.02)
+    assert flies_as_tabulated(model, angles, polars[:, :, :len(offsets)])
 
 
 def test_a_live_wing_warns_once_of_polars_its_network_does_not_trust():
@@ -195,8 +222,8 @@ def test_a_live_wing_warns_once_of_polars_its_network_does_not_trust():
     told = [str(one.message) for one in told if "trained on" in str(one.message)]
     lowest = log["p.live_confidence"].reshape(2, -1).min(axis=1)
     assert lowest[0] < 0.5
-    assert told == [f"the live polars are of a section far from those their network was trained "
-                    f"on: it trusts them by {lowest[0]:.2f} of 1"]
+    assert told == [f'the live polars of the wing "wing" are of a section far from those their '
+                    f"network was trained on: it trusts them by {lowest[0]:.2f} of 1"]
 
 
 def test_a_live_wing_warns_once_of_flying_outside_the_angles_of_its_polars(tmp_path):
@@ -217,8 +244,8 @@ def test_a_live_wing_warns_once_of_flying_outside_the_angles_of_its_polars(tmp_p
     # the angles of the solve are those of its own panels, a few tenths of a degree off
     np.testing.assert_allclose(found, drift, rtol=0.1)
     assert found[0] < 1 < found[1]
-    assert told == [f"the wing is solved outside the angles its live polars were sampled at, by "
-                    f"{found[1]:.2f} of their reach, where it flies their last value"]
+    assert told == [f'the wing "wing" is solved outside the angles its live polars were sampled '
+                    f"at, by {found[1]:.2f} of their reach, where it flies their last value"]
 
 
 def test_a_panel_of_a_live_wing_is_checked_against_another_solver():

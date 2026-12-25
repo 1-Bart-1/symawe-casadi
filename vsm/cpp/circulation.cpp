@@ -342,6 +342,44 @@ CirculationReport solve(const WingInFlow &wing, const CirculationSettings &setti
     throw std::invalid_argument("there is no such loop");
 }
 
+bool below_onset(int n, const double *induced, const double *inflow) {
+    using Vectors = Eigen::Map<const Eigen::Matrix3Xd>;
+    return (Vectors(induced, 3, n).colwise().norm().array()
+            < Vectors(inflow, 3, n).colwise().norm().array())
+        .all();
+}
+
+SequenceReport solve_in_turn(const WingInFlow &wing, CirculationSettings settings,
+                             const LoopSequence &sequence, double *circulation, PanelFlow &flow,
+                             const std::function<bool(const double *)> &is_physical) {
+    const Numbers start(circulation, circulation + flow.target.size());
+    auto stable = [&] { return 0.8 * relaxation_limit(wing, sequence.at_aero_centre); };
+    auto run = [&](int loop, double relaxation) {
+        settings.loop = loop;
+        settings.max_iterations =
+            loop == VSM_NEWTON ? sequence.newton_iterations : sequence.max_iterations;
+        settings.relaxation = relaxation;
+        std::ranges::copy(start, circulation);
+        SequenceReport report{solve(wing, settings, circulation, flow), loop, relaxation, true};
+        double largest = settings.smallest_circulation;
+        for (int i = 0; i < wing.n; i++) largest = std::max(largest, std::fabs(circulation[i]));
+        double within = sequence.atol + settings.tolerance * largest;
+        bool is_root = report.converged || (loop == VSM_NEWTON && report.change * largest < within);
+        report.physical = !is_root || is_physical(circulation);
+        report.converged = is_root && report.physical;
+        return report;
+    };
+    if (sequence.loop != VSM_RELAXED) {
+        SequenceReport report = run(sequence.loop, LoopSequence::ACCELERATED_RELAXATION);
+        if (report.converged || !sequence.falls_back) return report;
+    }
+    double relaxation = sequence.relaxation > 0 ? sequence.relaxation : stable();
+    SequenceReport report = run(VSM_RELAXED, relaxation);
+    if (!report.converged && relaxation > LoopSequence::LEAST_RETRIED)
+        report = run(VSM_RELAXED, std::min(relaxation / 2, stable()));
+    return report;
+}
+
 Smoothing::Smoothing(const WingInFlow &wing)
     : weight(wing.n, 0.0), wing(wing), area(0), stall(wing.n, INFINITY),
       negative_stall(wing.n, -INFINITY) {

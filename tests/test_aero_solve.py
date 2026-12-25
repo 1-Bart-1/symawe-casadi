@@ -15,10 +15,11 @@ from v3_run import V3_VSM, logged_parameters, logged_state, read_flight, read_ru
 
 RUN = Path(__file__).parent / "data" / "v3"
 TURNED = Rotation.from_euler("xyz", [0.2, -0.1, 0.6])
-EXACT = VortexSettings(relaxation=0.1, rtol=1e-12, max_iterations=20000)
+EXACT_SETTINGS = dict(relaxation=0.1, rtol=1e-12, max_iterations=20000)
+EXACT = VortexSettings(**EXACT_SETTINGS)
 "A circulation that does not depend on the one it is solved from"
 DT = 0.01
-WAKE = ("p.induced_vel", "p.chord_weight", "p.induced_gap")
+WAKE = ("p.induced_vel", "p.chord_weight", "p.induced_gap", "p.leg_force")
 
 
 def wing(vortex=EXACT, **options):
@@ -189,17 +190,21 @@ def test_a_kite_solves_its_circulation_as_its_vsm_settings_say(tmp_path):
                   newton_max_iterations=40, newton_pseudo_time_step=0.2,
                   newton_fallback_to_base=False, use_gamma_prev=False, density=1.2, mu=1.8e-5,
                   calc_only_f_and_gamma=False, flow_curvature=False,
-                  is_with_viscous_drag_correction=False, is_with_attached_trailed_force=False)
+                  is_with_viscous_drag_correction=True, is_with_attached_trailed_force=True)
     read = dict(lifting_line=1, loop=1, max_iterations=77, rtol=1e-7, relaxation=0.2,
                 core_fraction=0.1, viscosity=0.05, elliptic_start=1, correct_aoa=1,
                 smallest_circulation=0.002, patience=9, improvement=0.1, anderson_depth=3,
                 anderson_mixing=0.5, anderson_falls_back=1, newton_iterations=40,
-                pseudo_time_step=0.2, newton_falls_back=0, from_last=0)
+                pseudo_time_step=0.2, newton_falls_back=0, atol=1e-5, from_last=0, leg_force=1,
+                span_friction=1.8e-5)
     given = given_by(solver)
     assert {name: getattr(given, name) for name, _ in given._fields_} == read
     assert given_by(dict(relaxation_factor=None)).relaxation == 0
     plain = VortexSettings(of=read_project(RUN / "system.yaml"))
     default = VortexSettings()
+    project = read_project(tmp_path / "system.yaml")  # of one wing, the block as last written
+    of_wings = [VortexSettings(of=project, wing=wing).relaxation for wing in (0, 1)]
+    assert of_wings == [0, default.relaxation] and default.relaxation > 0
     assert all(getattr(plain, name) == getattr(default, name) for name, _ in default._fields_)
     assert VortexSettings(of=read_project(tmp_path / "system.yaml"), viscosity=0).viscosity == 0
     for block, refusal in (
@@ -207,7 +212,6 @@ def test_a_kite_solves_its_circulation_as_its_vsm_settings_say(tmp_path):
             (dict(gain=2), "solver_settings gain is no setting of the solver"),
             (dict(k2=0.1), "k2 is of the artificial damping"),
             (dict(calc_only_f_and_gamma=True), "calc_only_f_and_gamma is true, but a model"),
-            (dict(is_with_attached_trailed_force=True), "is true, but a model's wing has no"),
             (dict(n_panels=7), "n_panels is not the 72 panels of the wings"),
             (dict(rtol=[1e-5]), "rtol must be a single value")):
         with pytest.raises(LibraryError, match=refusal):
@@ -234,14 +238,22 @@ def unit(vectors):
     return vectors / np.linalg.norm(vectors, axis=1, keepdims=True)
 
 
-def force_directions(out, flow):
-    """The unit vectors of each panel's lift and drag where the `flow` turns them."""
+def panel_frames(out):
+    """Of each panel the unit vectors along its span and its normal, its chord and its width."""
     le_1, le_2, te_1, te_2 = (out[edge][side] for edge in ("le_b", "te_b")
                               for side in (slice(None, -1), slice(1, None)))
     span = (0.75 * le_1 + 0.25 * te_1) - (0.75 * le_2 + 0.25 * te_2)
     chord = (0.5 * (te_1 + te_2) - 0.5 * (le_1 + le_2)
              + (out["p.chord_weight"] - 0.5) * ((te_1 - te_2) - (le_1 - le_2)))
-    y, z = unit(span), unit(np.cross(chord, span))
+    y = unit(span)
+    across = [np.linalg.norm(edge - np.sum(edge * y, axis=1, keepdims=True) * y, axis=1)
+              for edge in (te_1 - le_1, te_2 - le_2)]
+    return y, unit(np.cross(chord, span)), 0.5 * sum(across), np.linalg.norm(span, axis=1)
+
+
+def force_directions(out, flow):
+    """The unit vectors of each panel's lift and drag where the `flow` turns them."""
+    y, z = panel_frames(out)[:2]
     forward = np.cross(y, z)
     along = np.sum(flow * forward, axis=1, keepdims=True)
     across = np.sum(flow * z, axis=1, keepdims=True)
@@ -250,8 +262,7 @@ def force_directions(out, flow):
 
 
 def test_with_correct_aoa_the_forces_turn_by_the_angle_at_the_aerodynamic_centres():
-    settings = dict(relaxation=0.1, rtol=1e-12, max_iterations=20000)
-    plain, corrected = wing(), wing(VortexSettings(correct_aoa=1, **settings))
+    plain, corrected = wing(), wing(VortexSettings(correct_aoa=1, **EXACT_SETTINGS))
     fields = ("le_b", "te_b", "inflow_b", "panel_force_le", "panel_force_te", *WAKE)
     x, p = plain.state(), plain.parameters()
     at_control, at_centre = (model.evaluate(x, p, *fields) for model in (plain, corrected))
@@ -270,11 +281,75 @@ def test_with_correct_aoa_the_forces_turn_by_the_angle_at_the_aerodynamic_centre
     assert np.abs(expected - force).max() > 1e-3 * np.abs(force).max()
     np.testing.assert_allclose(found, expected, rtol=1e-9, atol=1e-9 * np.abs(force).max())
 
+    assert follows_its_linearization(corrected, x, p)
+
+
+def follows_its_linearization(model, x, p):
+    """Whether the rate of `model` changes with its points' velocity as `linearize` says."""
     dx = np.zeros_like(x)
-    corrected.part(dx, "x.vel")[:] = np.random.default_rng(1).standard_normal((1, 3))
-    ahead, behind = (corrected.rate(x + sign * dx, p) for sign in (1e-6, -1e-6))
+    model.part(dx, "x.vel")[:] = np.random.default_rng(1).standard_normal((1, 3))
+    ahead, behind = (model.rate(x + sign * dx, p) for sign in (1e-6, -1e-6))
     slope = (ahead - behind) / 2e-6
-    assert np.abs(corrected.linearize(x, p)[0] @ dx - slope).max() < 1e-5 * np.abs(slope).max()
+    return np.abs(model.linearize(x, p)[0] @ dx - slope).max() < 1e-5 * np.abs(slope).max()
+
+
+def test_the_flow_along_the_span_adds_its_friction_to_the_panels():
+    viscosity = 1.81e-5
+    plain, viscous = wing(), wing(VortexSettings(span_friction=viscosity, **EXACT_SETTINGS))
+    fields = ("le_b", "te_b", "inflow_b", "panel_rho", "panel_force_le", "panel_force_te", *WAKE)
+    x, p = plain.state(), plain.parameters()
+    smooth, rough = (model.evaluate(x, p, *fields) for model in (plain, viscous))
+    np.testing.assert_array_equal(rough["p.induced_vel"], smooth["p.induced_vel"])
+
+    # Gaunaa et al. 2024, doi 10.1088/1742-6596/2767/2/022068
+    flow = smooth["inflow_b"] + smooth["p.induced_vel"]
+    y, _, chord, width = panel_frames(smooth)
+    along = np.sum(flow * y, axis=1)
+    speed = np.linalg.norm(flow - along[:, None] * y, axis=1)
+    rho = smooth["panel_rho"].ravel()
+    plate = 0.062 * (rho * speed * chord / viscosity) ** (-1 / 7)
+    skew = (np.hypot(speed, along) / speed) ** (5 / 7)
+    load = (0.5 * rho * speed**2 * chord * width)[:, None]
+    drag = force_directions(smooth, flow)[1]
+    expected = load * ((plate * (skew - 1))[:, None] * drag
+                       + (plate * along / speed * skew)[:, None] * y)
+    more = {edge: rough[edge] - smooth[edge] for edge in ("panel_force_le", "panel_force_te")}
+    largest = np.abs(expected).max()
+    assert largest > 1e-4 * np.abs(smooth["panel_force_le"]).max()
+    np.testing.assert_allclose(more["panel_force_le"], 0.75 * expected, atol=1e-9 * largest)
+    np.testing.assert_allclose(more["panel_force_te"], 0.25 * expected, atol=1e-9 * largest)
+    assert follows_its_linearization(viscous, x, p)
+
+
+@pytest.mark.parametrize("lifting_line", [0, 1])
+def test_the_legs_of_a_wings_vortices_load_its_sections_where_they_carry_their_force(
+        lifting_line):
+    settings = EXACT_SETTINGS | dict(lifting_line=lifting_line)
+    plain, loaded = (wing(VortexSettings(leg_force=on, **settings)) for on in (0, 1))
+    fields = ("le_b", "te_b", "strut_le", "strut_te", "strut_force_le", "strut_force_te",
+              "section_rho", *WAKE)
+    x, p = plain.state(), plain.parameters()
+    without, with_legs = (model.evaluate(x, p, *fields) for model in (plain, loaded))
+    on_legs = with_legs["p.leg_force"]
+    assert not without["p.leg_force"].any()
+    np.testing.assert_allclose(with_legs["p.induced_vel"], without["p.induced_vel"], atol=1e-9)
+
+    force = with_legs["section_rho"].reshape(-1, 1) * on_legs
+    largest = np.abs(force).max()
+    assert largest > 1e-3 * np.abs(without["strut_force_le"]).max()
+    chords = with_legs["te_b"] - with_legs["le_b"]
+    # Kutta and Joukowski: square to the leg, which lies along the section's chord
+    assert np.abs(np.sum(force * unit(chords), axis=1)).max() < 1e-9 * largest
+    share = 0.25 if lifting_line else 0.75
+    more = {edge: with_legs["strut_force_" + edge] - without["strut_force_" + edge]
+            for edge in ("le", "te")}
+    np.testing.assert_allclose(more["le"].sum(axis=0) + more["te"].sum(axis=0),
+                               force.sum(axis=0), atol=1e-9 * largest)
+    moment = sum(np.cross(with_legs["strut_" + edge], more[edge]).sum(axis=0)
+                 for edge in ("le", "te"))
+    expected = np.cross(with_legs["le_b"] + share * chords, force).sum(axis=0)
+    np.testing.assert_allclose(moment, expected, atol=1e-9 * np.abs(expected).max())
+    assert follows_its_linearization(loaded, x, p)
 
 
 @pytest.mark.parametrize("which", ["lagged", "threaded"])

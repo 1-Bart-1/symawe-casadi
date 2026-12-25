@@ -125,7 +125,7 @@ void check_work(const KiteSystem &v3) {
 }
 
 [[maybe_unused]] void check_allocations(const KiteSystem &v3) {
-    Model model(v3, VortexSettings{.relaxation = 0.01, .rtol = 1e-6});
+    Model model(v3, {VortexSettings{.relaxation = 0.01, .rtol = 1e-6}});
     model.run_settings.aero_interval = 3;
     VectorXd x = model.step(0.05), rate(model.n_states());
     std::vector<double> jacobian(model.jacobian_pattern(false).row.size());

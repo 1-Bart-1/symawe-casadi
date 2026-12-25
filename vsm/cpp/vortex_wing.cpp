@@ -15,7 +15,8 @@ namespace {
 constexpr double AERO_CENTRE = 0.25, CONTROL_POINT = 0.75; ///< shares of the chord
 
 const std::vector<std::string> SOLVED = {"solved.induced_vel", "solved.chord_weight",
-                                         "solved.induced_gap", "balance"};
+                                         "solved.induced_gap", "solved.leg_force",
+                                         "balance"};
 /// What the weights of the artificial viscosity follow.
 const std::vector<std::string> WEIGHED = {"alpha", "width", "chord"};
 
@@ -144,6 +145,37 @@ void add_centre_gap(Network &net, int n, double core_fraction) {
     net.copy("solved.induced_gap", range(n), "induced", -1);
 }
 
+/// Add the force over the air's density on the legs from the bound vortex to the trailing edge
+/// at the sections to `solved.leg_force`: each carries the difference of the circulations beside
+/// it, in the mean of the inflows beside it and what the rings induce at the share `along` of it.
+void add_leg_forces(Network &net, int n, double along, double core_fraction) {
+    for (const char *vector : {"leg.bound", "leg", "leg.point", "leg.flow"})
+        net.add_field(vector, 3, n + 1);
+    net.add_field("leg.circulation", 1, n + 1);
+    net.add_field("unit_density", 1, 1, MatrixXd::Ones(1, 1));
+    net.copy("leg.bound", range(n), "bound_1");
+    net.combine("leg.bound", "bound_2", {{n - 1, n, 1.0}});
+    net.apply(kernel_leg, n + 1, {{"bound", "leg.bound"}, {"te", "te"}}, {{"along", along}},
+              {{"leg", {"leg"}}, {"point", {"leg.point"}}});
+    add_induced(net, "leg.induced", kernel_ring_velocity, "leg.point", n + 1, n,
+                {{"core_fraction", core_fraction}});
+    sum_rings(net, "leg.induced", n + 1, n);
+    Combination beside, difference;
+    for (int section = 0; section <= n; section++) {
+        beside.push_back({std::max(section - 1, 0), section, 0.5});
+        beside.push_back({std::min(section, n - 1), section, 0.5});
+        if (section < n) difference.push_back({section, section, 1.0});
+        if (section > 0) difference.push_back({section - 1, section, -1.0});
+    }
+    net.copy("leg.flow", range(n + 1), "leg.induced");
+    net.combine("leg.flow", "inflow", beside);
+    net.combine("leg.circulation", "circulation", difference);
+    net.apply(kernel_leg_force, n + 1,
+              {{"net_circulation", "leg.circulation"}, {"velocity", "leg.flow"}, {"leg", "leg"},
+               {"rho", {"unit_density", Indices(n + 1, 0)}}},
+              {}, {{"force", {"solved.leg_force"}}});
+}
+
 /// The panels' geometry and flow in the wake of their circulation, up to its balance.
 Network wire(int n, const LiftTable &lift, const VortexSettings &settings) {
     Network net;
@@ -168,6 +200,7 @@ Network wire(int n, const LiftTable &lift, const VortexSettings &settings) {
     if (!lift.is_sampled()) net.add_field("lift_line", 2, n);
     net.add_field("solved.induced_vel", 3, n);
     net.add_field("solved.induced_gap", 3, n);
+    net.add_field("solved.leg_force", 3, n + 1);
 
     std::map<std::string, Source> edges = {{"le_1", {"le", left}}, {"te_1", {"te", left}},
                                            {"le_2", {"le", right}}, {"te_2", {"te", right}}};
@@ -239,6 +272,12 @@ Network wire(int n, const LiftTable &lift, const VortexSettings &settings) {
     if (settings.correct_aoa && !settings.lifting_line) {
         add_centre_gap(net, n, settings.core_fraction);
         net.eliminate_first.push_back("centre.per_ring");
+    }
+    if (settings.leg_force) {
+        double control_at = settings.lifting_line ? AERO_CENTRE : CONTROL_POINT;
+        add_leg_forces(net, n, (control_at - AERO_CENTRE) / (1 - AERO_CENTRE),
+                       settings.core_fraction);
+        net.eliminate_first.push_back("leg.induced.per_ring");
     }
     return net;
 }
@@ -366,29 +405,31 @@ void VortexWing::solve(const WingFlow &flow, const LiftSampler &sample) {
     loop.anderson_depth = settings.anderson_depth;
     loop.anderson_mixing = settings.anderson_mixing;
     loop.pseudo_time_step = settings.pseudo_time_step;
-    const Numbers start = gamma;
-    auto stable = [&] { return 0.8 * relaxation_limit(wing, settings.lifting_line); };
-    auto run = [&](int which, double relaxation) {
-        loop.loop = which;
-        loop.max_iterations =
-            which == VSM_NEWTON ? settings.newton_iterations : settings.max_iterations;
-        loop.relaxation = relaxation;
-        gamma = start;
-        return vsm::solve(wing, loop, gamma.data(), panels);
+    auto is_physical = [&](const double *found) {
+        tried = values;
+        net.field("circulation").write(Eigen::Map<const Eigen::RowVectorXd>(found, n),
+                                       tried.data());
+        plan->compiled.run(plan->response, tried.data());
+        MatrixXd induced = net.field("solved.induced_vel").read(tried.data());
+        return below_onset(n, induced.data(), flow.inflow.data());
     };
-    double relaxation = settings.relaxation > 0 ? settings.relaxation : stable();
-    CirculationReport report = run(settings.loop, relaxation);
     bool falls_back = settings.loop == VSM_NEWTON ? settings.newton_falls_back
                                                   : settings.anderson_falls_back;
-    if (!report.converged && settings.loop != VSM_RELAXED && falls_back)
-        report = run(VSM_RELAXED, relaxation);
-    if (!report.converged && loop.loop == VSM_RELAXED && relaxation > 1e-3)
-        report = run(VSM_RELAXED, std::min(relaxation / 2, stable()));
-    if (!report.converged)
-        throw std::runtime_error(report.iterations == loop.max_iterations || report.stagnated
-                                     ? "the circulation did not converge in "
-                                           + std::to_string(report.iterations) + " iterations"
-                                     : "the circulation is not finite in this flow");
+    SequenceReport report = solve_in_turn(
+        wing, loop,
+        {settings.loop, settings.max_iterations, settings.newton_iterations, settings.relaxation,
+         falls_back, settings.atol, settings.lifting_line},
+        gamma.data(), panels, is_physical);
+    if (!report.converged) {
+        bool ran_out = report.loop == VSM_NEWTON ? report.iterations == settings.newton_iterations
+                                                 : report.iterations == settings.max_iterations;
+        throw std::runtime_error(
+            !report.physical ? "the circulation found is not one a wing carries: a panel "
+                               "induces more than the inflow it meets"
+            : ran_out || report.stagnated ? "the circulation did not converge in "
+                                                + std::to_string(report.iterations) + " iterations"
+                                          : "the circulation is not finite in this flow");
+    }
     circulation = Eigen::Map<VectorXd>(gamma.data(), n);
     net.field("circulation").write(circulation.transpose(), values.data());
     if (plan->lift.is_sampled()) {
@@ -433,7 +474,7 @@ MatrixXd VortexWing::sensitivity() {
     plan->derivative.evaluate(plan->compiled, values.data(), pool.data());
     MatrixXd all = plan->derivative.matrix(pool.data());
     int n = plan->n_panels();
-    long n_solved = 7 * n, n_given = all.cols() - n;
+    long n_solved = all.rows() - n, n_given = all.cols() - n;
     MatrixXd balance = all.middleRows(n_solved, n);
     if (weight.size()) {
         // past stall, what stays in balance is the lift's circulation less
@@ -509,8 +550,8 @@ struct Setting {
 
 VortexSettings solver_settings(const std::map<std::string, std::string> &block) {
     VortexSettings settings;
-    bool is_viscous = false;
-    double viscosity = 0.035;
+    bool is_viscous = false, is_frictional = false;
+    double viscosity = 0.035, air_viscosity = 1.81e-5;
     auto damping = [](const Setting &entry) {
         entry.refuse("is of the artificial damping, which the artificial viscosity replaced");
     };
@@ -518,7 +559,7 @@ VortexSettings solver_settings(const std::map<std::string, std::string> &block) 
     const std::map<std::string, Reader> readers = {
         {"n_panels", [](const Setting &entry) { entry.count(); }},
         {"density", [](const Setting &entry) { entry.positive(); }},
-        {"mu", [](const Setting &entry) { entry.positive(); }},
+        {"mu", [&](const Setting &entry) { air_viscosity = entry.positive(); }},
         {"aerodynamic_model_type",
          [&](const Setting &entry) { settings.lifting_line = entry.choice({"VSM", "LLT"}); }},
         {"solver_type",
@@ -571,13 +612,9 @@ VortexSettings solver_settings(const std::map<std::string, std::string> &block) 
                                "settings say");
          }},
         {"is_with_viscous_drag_correction",
-         [](const Setting &entry) {
-             entry.must_be_off("a model's wing has no drag of the flow along its span");
-         }},
+         [&](const Setting &entry) { is_frictional = entry.truth(); }},
         {"is_with_attached_trailed_force",
-         [](const Setting &entry) {
-             entry.must_be_off("a model's wing has no force on its chordwise vortices");
-         }},
+         [&](const Setting &entry) { settings.leg_force = entry.truth(); }},
         {"artificial_damping", damping},
         {"k2", damping},
         {"k4", damping}};
@@ -588,6 +625,7 @@ VortexSettings solver_settings(const std::map<std::string, std::string> &block) 
         reader->second(entry);
     }
     if (is_viscous) settings.viscosity = viscosity;
+    if (is_frictional) settings.span_friction = air_viscosity;
     return settings;
 }
 

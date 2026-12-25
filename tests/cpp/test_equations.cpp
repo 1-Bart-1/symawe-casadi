@@ -296,6 +296,10 @@ void check_aerodynamics(const KiteSystem &v3) {
     unsteady.wings[0].wagner = unsteady.wings[0].flow_curvature = true;
     unsteady.wings[0].apparent_mass_share = 1;
     check_system("V3 in unsteady flow", unsteady);
+    KiteSystem loaded = v3;
+    loaded.wings[0].mesh->solver.leg_force = true;
+    loaded.wings[0].mesh->solver.span_friction = 1.81e-5;
+    check_system("V3 with forces on its vortices' legs and friction along its span", loaded);
 }
 
 /// The V3 with polars over the deflection of flaps, some of points and some of bodies.
@@ -325,9 +329,14 @@ void check_flaps(const KiteSystem &v3, const std::string &networks) {
     for (size_t strut = 0; strut < mesh.strut_le.size(); strut++)
         mesh.surfaces.push_back(std::make_shared<SectionAero>(
             alpha, delta, x, y, noise(48, strut).reshaped(6, 8), 0.01 * MatrixXd::Ones(6, 8)));
+    mesh.solver.leg_force = true;
     check_system("V3 flown by the pressure on its surface", system);
     use_live_polars(system, networks, "xxsmall");
     check_system("V3 with live polars", system);
+    for (int n_samples : {17, 33, 65}) {
+        mesh.live.offsets = VectorXd::LinSpaced(n_samples, -0.3, 0.3);
+        check_system("V3 with live polars of " + std::to_string(n_samples) + " samples", system);
+    }
 }
 
 /// The V3's struts as stations: of a rigid wing, every second one turning, or a plate each.
