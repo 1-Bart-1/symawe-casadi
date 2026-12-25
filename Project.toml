@@ -24,6 +24,7 @@ SymAWECasADiSciMLBaseExt = "SciMLBase"
 SymAWECasADiXfoilExt = "Xfoil"
 
 [compat]
+CMake_jll = "3, 4"
 CairoMakie = "0.14, 0.15"
 CommonSolve = "0.2"
 JSON = "0.21, 1"
@@ -39,6 +40,7 @@ julia = "1.10"
 symawe_casadi_jll = "0.1.0"
 
 [extras]
+CMake_jll = "3f4e10e2-61f2-5801-8945-23b9d642d0e6"
 CairoMakie = "13f3f980-e62b-5c42-98c6-ff1f3baf88f0"
 JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
 KiteUtils = "90980105-b163-44e5-ba9f-8b1c83bb0533"
@@ -48,4 +50,4 @@ Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 Xfoil = "19641d66-a62d-11e8-2441-8f57a969a9c4"
 
 [targets]
-test = ["CairoMakie", "JSON", "KiteUtils", "MakieControlPlots", "OrdinaryDiffEqRosenbrock", "Test", "Xfoil"]
+test = ["CMake_jll", "CairoMakie", "JSON", "KiteUtils", "MakieControlPlots", "OrdinaryDiffEqRosenbrock", "Test", "Xfoil"]
