@@ -43,6 +43,7 @@ runs:
         C:\msys64\usr\bin\pacman.exe -S --noconfirm --needed mingw-w64-x86_64-gcc
         "CMAKE_GENERATOR=MinGW Makefiles", "CC=C:/msys64/mingw64/bin/gcc.exe",
           "CXX=C:/msys64/mingw64/bin/g++.exe" | Add-Content $env:GITHUB_ENV
+        "C:\msys64\mingw64\bin" | Add-Content $env:GITHUB_PATH
     - name: Unpack the libraries, and name the archives where they are on this runner
       shell: bash
       run: |

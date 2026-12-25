@@ -25,12 +25,8 @@ function logged_state(model, flight, step)
                  (key => logged(flight, string(key), step) for key in lines)...)
 end
 
-"""CMake, on Windows with the folder of the compiler `CC` first on its path."""
-function build_tool()
-    Sys.iswindows() || return cmake()
-    path = chopprefix(only(filter(startswith("PATH="), cmake().env)), "PATH=")
-    return addenv(cmake(), "PATH" => dirname(get(ENV, "CC", "")) * ";" * path)
-end
+"""The CMake on the path, else that of CMake_jll."""
+build_tool() = isnothing(Sys.which("cmake")) ? cmake() : `cmake`
 
 """A weight of 5 kg on a line of 1 m below a point that is held."""
 const HANGING_LINE = """
