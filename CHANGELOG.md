@@ -4,6 +4,7 @@
 
 ### Added
 
+- `VSM_ARCH` may be empty, for a compiler that takes no `-march`, such as Emscripten's.
 - Recordings of SymbolicAWEModels.jl and tests against them for a wing of plates, rigid wings without aerodynamics, holding their forces and linearized, a line with a law of strain and tubes that soften: `tests/test_agreement.py`.
 - Examples of the kite library: the nineteen of SymbolicAWEModels.jl under the same names in Julia, seven of them in Python, each run by a test; `examples/README.md` lists them side by side.
 - A flight log as the `SysLog` of KiteUtils.jl, in Julia with KiteUtils loaded: `keep_log!(model, SysLog)`, `SysLog(model, log)`, `save_log(path, syslog)` and `load_log(SysLog, path)` for its Arrow file.

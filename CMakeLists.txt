@@ -8,7 +8,8 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(CMAKE_C_VISIBILITY_PRESET hidden)
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
-set(VSM_ARCH native CACHE STRING "Processor to compile for, as the compiler's -march takes it")
+set(VSM_ARCH native CACHE STRING
+  "Processor to compile for, as the compiler's -march takes it; empty for a target without one")
 set(VSM_KERNEL_SOURCES "" CACHE PATH "Folder of kernel code generated before, for a cross build")
 
 # install_package(<component> <folder>)

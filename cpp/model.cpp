@@ -3,6 +3,7 @@
 #include <Eigen/Geometry>
 #include <cfenv>
 #include <condition_variable>
+#include <exception>
 #include <ranges>
 #include <set>
 #include <stdexcept>
