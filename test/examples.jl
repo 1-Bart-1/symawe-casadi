@@ -87,7 +87,8 @@ const EXAMPLE_CHECKS = Dict(
         @test size(example.C) == (3, 67) && size(example.D) == (3, 1)
         direction = normalize(sin.(1:67))
         moved(step) = rate(example.model, example.x + step * direction, example.p)
-        @test example.A * direction ≈ (moved(1e-6) - moved(-1e-6)) / 2e-6 rtol = 1e-4
+        # a step that the circulation, solved to the 1e-5 of the kite's file, changes more by
+        @test example.A * direction ≈ (moved(1e-4) - moved(-1e-4)) / 2e-4 rtol = 1e-5
         # SymbolicAWEModels.jl after `find_steady_state!` of its coupled_linearize.jl
         archive = joinpath(EXAMPLES, "..", "tests", "data", "agreement",
                            "rigid_steady.json.gz")

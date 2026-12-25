@@ -260,7 +260,7 @@ private:
         std::vector<std::string> solved_parameters; ///< those and what the circulation gives
         Indices section_stages; ///< those the wing's flow depends on
         Indices held_stages;    ///< those that what it holds depends on
-        Indices still_places;   ///< in the state, of the twist rates of linearized wings
+        Indices still_places;   ///< in the state, of the twist rates of wings that hold loads
         Initial initial;
         std::vector<char> has_effect; ///< of the numbers of the network
         int profile_law;              ///< its place among them

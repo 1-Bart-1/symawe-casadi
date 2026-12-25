@@ -51,8 +51,9 @@ def test_the_matrices_of_the_rigid_kite_are_the_derivatives_of_its_rate(capsys):
     assert found["C"].shape == (3, 67) and found["D"].shape == (3, 1)
     direction = np.sin(np.arange(1, 68))
     direction /= np.linalg.norm(direction)
-    slope = (model.rate(x + 1e-6 * direction, p) - model.rate(x - 1e-6 * direction, p)) / 2e-6
-    assert found["A"] @ direction == pytest.approx(slope, rel=1e-4, abs=1e-4 * abs(slope).max())
+    # a step that the circulation, solved to the 1e-5 of the kite's file, changes more by
+    slope = (model.rate(x + 1e-4 * direction, p) - model.rate(x - 1e-4 * direction, p)) / 2e-4
+    assert found["A"] @ direction == pytest.approx(slope, rel=1e-5, abs=1e-5 * abs(slope).max())
     # SymbolicAWEModels.jl after `find_steady_state!` of its examples/coupled_linearize.jl
     settled = read_recording("rigid_steady")["log"][1]
     flown = model.evaluate(x, p, "pos", "winch_force")

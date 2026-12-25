@@ -13,17 +13,19 @@ using namespace vsm;
 std::vector<std::string> section_fields(const KiteSystem &system);
 /// What the wings of the `system` hold over a step in their body frames: each field, and the
 /// parameter that holds it. With `AeroMode::DIRECT` the panels' forces [N] at the edges of a
-/// wing's struts; with `AeroMode::PRESSURE` the traction [N] of their surfaces on the ribs' points
-/// and its moment [N m] and arm [m]; with `AeroMode::LINEARIZED` the coefficients of the wing and
-/// its stations and what they are linear in, whose derivatives `p.aero_jacobian` holds.
+/// wing's struts, or of a rigid wing their force [N] and moment [N m] on the wing at its origin
+/// and their moments on its stations; with `AeroMode::PRESSURE` the traction [N] of their
+/// surfaces on the ribs' points and its moment [N m] and arm [m]; with `AeroMode::LINEARIZED` the
+/// coefficients of the wing and its stations and what they are linear in, whose derivatives
+/// `p.aero_jacobian` holds.
 std::vector<std::pair<std::string, std::string>> held_fields(const KiteSystem &system);
 
 /// Where the numbers of one wing lie in the fields that hold those of all wings one after the
-/// other: the columns of its panels, the sections between them, its struts, stations and flaps,
-/// the pairs of a panel and a point that its surface loads, and of a linearized wing its inputs,
-/// its coefficients and the derivatives of these to each input in turn.
+/// other: its own column, those of its panels, the sections between them, its struts, stations
+/// and flaps, the pairs of a panel and a point that its surface loads, and of a linearized wing
+/// its inputs, its coefficients and the derivatives of these to each input in turn.
 struct WingPart {
-    Indices panels, sections, struts, stations, flaps, pairs, inputs, coefficients, slopes;
+    Indices whole, panels, sections, struts, stations, flaps, pairs, inputs, coefficients, slopes;
 
     /// The columns of a field that the wing holds over a step.
     const Indices &held(const std::string &field) const;
