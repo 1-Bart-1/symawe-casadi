@@ -2,7 +2,6 @@
 
 import json
 import warnings
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -252,16 +251,17 @@ def test_the_steps_flown_before_one_fails_are_kept_and_the_failure_raised(simula
 
 
 def test_a_step_whose_rate_jumps_wherever_it_goes_fails_and_keeps_the_states_before_it():
-    """Without the damping of its pitch the rigid kite of two plates tumbles until the air
-    meets its linearized wing from behind, where the wing's force jumps with the angle."""
-    system = read_project(Path(__file__).parents[1] / "examples/data/2plate_kite"
-                          / "rigid_system.yaml")
-    model = Model(system, VortexSettings(of=system))
-    held = model.parameters(winch_brake=1.0, body_fix_sphere=1.0, body_angular_damping=0.0)
-    model.start(model.state())
+    """A drum that dry friction stops and holds: with the friction all but unsmoothed its rate
+    jumps at standstill between slowing down and speeding up, and no step stays there."""
+    model = Model(reeled_line())
+    smooth = model.parameters(winch_coulomb_friction=500.0)
+    jumping = model.parameters(winch_coulomb_friction=500.0, winch_friction_epsilon=1e-12)
+    x = at_rest(model, smooth)
+    model.part(x, "x.winch_vel")[:] = 0.5
+    model.start(x)
     with pytest.raises(FlightFailed, match="the step did not end in 100000 tries") as failed:
-        model.fly([held] * 10, 0.2)
+        model.fly([smooth, smooth, jumping, jumping], 0.05)
     kept = failed.value.states
-    assert 0 < len(kept) < 10
+    assert len(kept) == 2 and 0 < model.part(kept[-1], "x.winch_vel").item() < 0.5
     assert np.array_equal(model.present_state(), kept[-1])
-    assert model.flight_time == pytest.approx(0.2 * len(kept))
+    assert model.flight_time == pytest.approx(0.1)

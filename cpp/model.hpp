@@ -312,6 +312,9 @@ private:
     /// The derivatives of all parameters that follow the others and the state to the fields
     /// `from`, the state's or all parameters'.
     SparseMatrix response(const std::vector<std::string> &from);
+    /// The `response` at the state `x` that the network is evaluated at, of what is solved
+    /// there: with the stations of linearized wings still.
+    SparseMatrix response_at(const VectorXd &x, const std::vector<std::string> &from);
 
     std::shared_ptr<const Plan> plan;
     Integrator flight;

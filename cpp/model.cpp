@@ -651,6 +651,20 @@ SparseMatrix Model::response(const std::vector<std::string> &from) {
     return found;
 }
 
+SparseMatrix Model::response_at(const VectorXd &x, const std::vector<std::string> &from) {
+    const Indices &still = plan->still_places;
+    if (still.empty()) return response(from);
+    Indices all = range(network().stages.size());
+    run(all, solved_at(x).data());
+    SparseMatrix found = response(from);
+    run(all, x.data());
+    if (from == network().names_of("x."))
+        found.prune([&](int, int state, double) {
+            return !std::ranges::binary_search(still, state);
+        });
+    return found;
+}
+
 Linearization Model::linearize(const VectorXd &x, const VectorXd &p,
                                const std::vector<std::string> &fields) {
     evaluate(x, p);
@@ -664,17 +678,9 @@ Linearization Model::linearize(const VectorXd &x, const VectorXd &p,
     Linearization linear{to_all(network().names_of("x.")), to_all(network().names_of("p."))};
     const std::vector<std::string> &holding = plan->holding_parameters;
     if (!solves() && holding.empty()) return linear;
-    const Indices &still = plan->still_places;
-    Indices all = range(network().stages.size());
-    if (!still.empty()) run(all, solved_at(x).data());
-    SparseMatrix by_state = response(network().names_of("x."));
-    by_state.prune([&](int, int state, double) {
-        return !std::ranges::binary_search(still, state);
-    });
-    SparseMatrix by_parameters = response(network().names_of("p."));
-    if (!still.empty()) run(all, x.data());
-    linear.by_state += linear.by_parameters * by_state;
-    linear.by_parameters += SparseMatrix(linear.by_parameters * by_parameters);
+    linear.by_state += linear.by_parameters * response_at(x, network().names_of("x."));
+    linear.by_parameters +=
+        SparseMatrix(linear.by_parameters * response_at(x, network().names_of("p.")));
     // the parameters that follow lie at the end of them, the circulation's last, but for the
     // offsets of sections that are laid with it
     int solved = network().field("p.induced_vel").offset - n_states();
@@ -1085,7 +1091,8 @@ void Model::jacobian(const double *x, bool solved, double *values) {
     flight.add_jacobian(pattern.slots, values);
     const std::vector<std::string> states = network().names_of("x."),
                                    parameters = network().names_of("p.");
-    SparseMatrix followed = derivative(parameters, network().names_of("d.")) * response(states);
+    SparseMatrix followed = derivative(parameters, network().names_of("d."))
+                            * response_at(Eigen::Map<const VectorXd>(x, n_states()), states);
     for (int column = 0; column < followed.outerSize(); column++) {
         auto place = pattern.row.begin() + pattern.column_start[column];
         auto end = pattern.row.begin() + pattern.column_start[column + 1];
