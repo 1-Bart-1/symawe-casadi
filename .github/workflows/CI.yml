@@ -105,28 +105,10 @@ jobs:
           - {version: '1.12', package: *solver, platform: *linux}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687 # v3.0.3
+      - uses: ./.github/actions/prepare
         with:
-          version: ${{ matrix.version }}
-      - uses: julia-actions/cache@9353db09a0f2bbbdec6f41791918c75d37391b36 # v3.5.0
-      - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y xvfb libgl1-mesa-dri
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: libraries-${{ matrix.platform.target }}
-      - name: Take the GCC that CasADi's package for Windows runs with
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          C:\msys64\usr\bin\pacman.exe -S --noconfirm --needed mingw-w64-x86_64-gcc
-          "CMAKE_GENERATOR=MinGW Makefiles", "CC=C:/msys64/mingw64/bin/gcc.exe",
-            "CXX=C:/msys64/mingw64/bin/g++.exe" | Add-Content $env:GITHUB_ENV
-      - name: Name the archives where they are on this runner
-        run: |
-          root=$(pwd -W 2>/dev/null || pwd)
-          [[ $root == /* ]] || root=/$root
-          sed -i.bak "s|file://.*/binaries/products|file://$root/binaries/products|" \
-            jll/*/Artifacts.toml vsm/jll/*/Artifacts.toml
+          target: ${{ matrix.platform.target }}
+          julia: ${{ matrix.version }}
       - run: cp Manifest-v${{ matrix.version }}.toml.default Manifest-v${{ matrix.version }}.toml
         working-directory: ${{ matrix.package.path }}
       - run: >
@@ -155,27 +137,9 @@ jobs:
       MPLBACKEND: Agg
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: ./.github/actions/prepare
         with:
-          name: libraries-${{ matrix.platform.target }}
-      - name: Take the GCC that CasADi's package for Windows runs with
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          C:\msys64\usr\bin\pacman.exe -S --noconfirm --needed mingw-w64-x86_64-gcc
-          "CMAKE_GENERATOR=MinGW Makefiles", "CC=C:/msys64/mingw64/bin/gcc.exe",
-            "CXX=C:/msys64/mingw64/bin/g++.exe" | Add-Content $env:GITHUB_ENV
-      - name: Unpack the compiled libraries
-        run: |
-          root=$(pwd -W 2>/dev/null || pwd)
-          mkdir compiled
-          for library in symawe_casadi vortex_step_method; do
-            tar -C compiled -xzf binaries/products/$library.v*.tar.gz
-          done
-          echo "SYMAWE_CASADI_LIBRARY=$(ls "$root"/compiled/*/libsymawe_casadi.*)" >> "$GITHUB_ENV"
-          echo "VORTEX_STEP_METHOD_LIBRARY=$(ls "$root"/compiled/*/libvortex_step_method.*)" \
-            >> "$GITHUB_ENV"
+          target: ${{ matrix.platform.target }}
       - run: >
           uv sync --locked --python 3.13 --all-packages
           --extra test --extra figures --extra examples --no-editable

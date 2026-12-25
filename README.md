@@ -30,6 +30,17 @@ libvortex_step_method_path = "/path/to/build/vsm/libvortex_step_method.so"
 
 For the exact versions this repository is tested with, install from a checkout: `uv sync --locked --all-packages` takes those of `uv.lock`, `./bin/install` (and `vsm/bin/install`) those of `Manifest-v<version>.toml.default`. What the library is built from is pinned by checksum in `cmake/dependencies.cmake` and `vsm/cmake/dependencies.cmake`.
 
+### Trying a change on one platform
+
+`./bin/try <platform> '<command>'` runs one command on one of GitHub's computers, on the files of the last commit of the checkout, and prints what the command printed; the pull request and its checks are left alone. It is for a change that only macOS or Windows can test, where waiting for every check of a pull request takes far longer:
+
+```bash
+./bin/try x86_64-w64-mingw32 'uv sync --locked --all-packages --extra test --no-editable && uv run --no-sync pytest -c pyproject.toml tests/test_own_laws.py'
+./bin/try aarch64-apple-darwin 'cp Manifest-v1.13.toml.default Manifest-v1.13.toml && julia --project=. -e "using Pkg; Pkg.instantiate(); Pkg.test()"'
+```
+
+The platforms are those of the libraries. The computer is set up as for the tests of a pull request, by `.github/actions/prepare`: uv, the compiler that laws of one's own are built with, Julia 1.13 where the command names `julia`, and the compiled libraries. These are not built again: they are taken from the last run of the workflow `CI` that built them from the same sources, so a change to what `deps/sources.txt` and `vsm/deps/sources.txt` list, or to the recipes, is first pushed to a pull request, whose libraries are there some ten minutes later. The command runs through the workflow `.github/workflows/try.yml`, which a push to a branch `try/<platform>` starts, so whoever may push to the repository may run it, and its log is public where the repository is.
+
 ### Releasing
 
 The recipes `deps/build_tarballs.jl` and `vsm/deps/build_tarballs.jl` build the two libraries in BinaryBuilder's sandbox with GCC 13 for every platform, from the files of the checkout, each with the compiler's own libraries inside and only its own functions exported; CasADi runs on the build machine to write the kernels' C code, which is then compiled for each platform. `vsm/deps/Manifest.toml` pins BinaryBuilder, which runs on Julia 1.12. `./bin/build_libraries` runs both recipes; the same sources give the same bytes.

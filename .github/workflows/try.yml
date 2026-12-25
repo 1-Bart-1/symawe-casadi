@@ -1,0 +1,46 @@
+# Runs one command on one platform, on the commit that `bin/try` pushes to a branch `try/...`:
+# its message names the runner, the platform and the run of CI whose libraries to take on
+# lines 3 to 5, and holds the command from line 7.
+name: Try
+on:
+  push:
+    branches: ['try/**']
+permissions:
+  contents: read
+  actions: read
+env:
+  MESSAGE: ${{ github.event.head_commit.message }}
+  PYTHONUTF8: 1
+  MPLBACKEND: Agg
+jobs:
+  asked:
+    name: What is asked
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      runner: ${{ steps.read.outputs.runner }}
+      target: ${{ steps.read.outputs.target }}
+      libraries: ${{ steps.read.outputs.libraries }}
+    steps:
+      - id: read
+        run: |
+          sed -n '3,5s/: /=/p' <<< "$MESSAGE" >> "$GITHUB_OUTPUT"
+  try:
+    name: The command, ${{ needs.asked.outputs.target }}
+    needs: asked
+    runs-on: ${{ needs.asked.outputs.runner }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/prepare
+        with:
+          target: ${{ needs.asked.outputs.target }}
+          julia: ${{ contains(github.event.head_commit.message, 'julia') && '1.13' || '' }}
+          libraries-run: ${{ needs.asked.outputs.libraries }}
+      - name: Run the command
+        run: |
+          tail -n +7 <<< "$MESSAGE" > "$RUNNER_TEMP/command"
+          bash -euo pipefail "$RUNNER_TEMP/command"

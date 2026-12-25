@@ -1,7 +1,7 @@
 include("../vsm/deps/recipe.jl")
 
-const KITE_SOURCES = ["CMakeLists.txt", "cmake", "cpp", "include", "kernels", "schema",
-    "LICENSE", "NOTICE", joinpath.("vsm", SOLVER_SOURCES)...]
+const KITE_SOURCES = [readlines(joinpath(@__DIR__, "sources.txt"));
+                      joinpath.("vsm", SOLVER_SOURCES)]
 # as cmake/dependencies.cmake names it
 const RAPIDYAML = ArchiveSource(
     "https://github.com/biojppm/rapidyaml/releases/download/v0.10.0/rapidyaml-0.10.0-src.tgz",
