@@ -164,7 +164,7 @@ class System:
 
     def write(self, path, name):
         """Write the `document` `name` of the system."""
-        Path(path).write_text(self.document(name))
+        Path(path).write_text(self.document(name), encoding="utf-8")
 
 
 def read_system(structure, settings, conditions=None, strict=True, aero_geometry=None,

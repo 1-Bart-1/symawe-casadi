@@ -102,4 +102,4 @@ def write(path, document):
                   f"  units: {flow(value['units'])}",
                   "  data:" if value["data"] else "  data: []",
                   *(f"    - {flow(row)}" for row in value["data"])]
-    Path(path).write_text("\n".join(lines) + "\n")
+    Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")

@@ -144,7 +144,8 @@ def test_a_flat_surface_whose_nodes_are_the_points_keeps_the_moment_of_the_panel
     moments = [model.evaluate(model.state(), model.parameters(), "aero_moment_b")["aero_moment_b"]
                for model in (flown_by_pressure(flat, mode=mode)
                              for mode in ("pressure", "continuous"))]
-    np.testing.assert_allclose(*moments, rtol=1e-10)
+    rounding = 1e-13 * np.abs(moments[1]).max()
+    np.testing.assert_allclose(*moments, rtol=1e-10, atol=rounding)
 
 
 def test_a_wing_flown_by_pressure_is_linearized_through_all_it_holds():

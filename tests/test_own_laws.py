@@ -37,7 +37,7 @@ def own_laws():
     with FileLock(build / "lock"):
         for arguments in (["-S", ROOT / "examples" / "own_laws", "-B", build,
                            f"-Dsymawe_casadi_DIR={cmake_dir()}"], ["--build", build]):
-            subprocess.run(["cmake", *arguments], check=True, capture_output=True)
+            subprocess.run(["cmake", *arguments], check=True)
     load_laws(build / f"libown_laws.{LIBRARY_KIND}")
     return ctypes.CDLL(str(build / f"libown_laws.{LIBRARY_KIND}"))
 

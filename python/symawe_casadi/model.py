@@ -322,8 +322,9 @@ class Model:
 
     def save_state(self, path, x, p):
         """Write a state and parameters as a JSON file that names whose each number is."""
-        Path(path).write_text(taken(library.symawe_write_state(
-            self.handle, self.checked_state(x), self.checked_parameters(p))))
+        written = library.symawe_write_state(self.handle, self.checked_state(x),
+                                             self.checked_parameters(p))
+        Path(path).write_text(taken(written), encoding="utf-8")
 
     def load_state(self, path):
         """The state and the parameters of a file of `save_state`, refused unless it is of the
@@ -385,7 +386,7 @@ class Model:
     def save_flight(self, path):
         """Write where the flight is as a JSON file: a file of `save_state` that also holds the
         constants, the time, the wing's circulation and whatever else going on depends on."""
-        Path(path).write_text(taken(library.symawe_write_flight(self.handle)))
+        Path(path).write_text(taken(library.symawe_write_flight(self.handle)), encoding="utf-8")
 
     def load_flight(self, path):
         """Put the model where a file of `save_flight` says, refused unless it is of the same

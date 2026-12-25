@@ -6,6 +6,7 @@ import warnings
 from pathlib import Path
 
 import numpy as np
+import psutil
 import pytest
 from scipy.spatial.transform import Rotation
 
@@ -29,8 +30,7 @@ def wing(vortex=EXACT, **options):
 def n_threads():
     """The threads of this process, once the models that are no longer in use are freed."""
     gc.collect()
-    return int(next(line.split()[1] for line in Path("/proc/self/status").read_text().splitlines()
-                    if line.startswith("Threads:")))
+    return psutil.Process().num_threads()
 
 
 @pytest.fixture(scope="module")

@@ -68,7 +68,7 @@ class Log:
 
     def save(self, path):
         """Write the log as a JSON file that holds every number as it is."""
-        Path(path).write_text(taken(library.symawe_write_log(self.handle)))
+        Path(path).write_text(taken(library.symawe_write_log(self.handle)), encoding="utf-8")
 
 
 def load_log(path):

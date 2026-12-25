@@ -11,7 +11,10 @@
 
 namespace vsm {
 
-thread_local std::string last_error;
+std::string &last_error() {
+    thread_local std::string message;
+    return message;
+}
 
 namespace {
 
@@ -108,7 +111,7 @@ Balance::Balance(int n, Directions directions, const vsm_wing_flow &flow,
     if (vsm_add_induced(n, n, directions, flow.induction, circulation, velocity.data())
         || vsm_section_flow(n, directions, velocity.data(), flow.x, flow.z, alpha.data(),
                             speed.data()))
-        throw std::runtime_error(last_error);
+        throw std::runtime_error(last_error());
     auto target = slabs(1, n, directions), weight = target, difference = target;
     auto lift = lines_of(n, directions, flow.polars, LIFT, alpha.data());
     add_kernel({kernel_section_circulation, kernel_section_circulation_tangent}, n, directions,
@@ -261,7 +264,7 @@ int vsm_make_section_loads(int n, vsm_directions directions, const vsm_panels *p
     return guarded([&] {
         auto cm = slabs(1, n, directions), still = slabs(3, n, directions);
         if (vsm_coefficients(n, directions, polars, alpha, out->cl, out->cd, cm.data()))
-            throw std::invalid_argument(last_error);
+            throw std::invalid_argument(last_error());
         for (double *scalars : {out->cm, out->friction_drag, out->friction_span})
             std::fill_n(scalars, cm.size(), 0.0);
         for (double *vectors : {out->force, out->moment})
@@ -367,5 +370,5 @@ int vsm_cable_drag(int n, vsm_directions directions, const double *end_1, const 
     });
 }
 
-const char *vsm_last_error(void) { return last_error.c_str(); }
+const char *vsm_last_error(void) { return last_error().c_str(); }
 const char *vsm_version(void) { return VSM_VERSION; }

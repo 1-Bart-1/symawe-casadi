@@ -34,6 +34,9 @@ target_include_directories(vsm_core PUBLIC engine cpp include)
 target_compile_definitions(vsm_core PRIVATE VSM_VERSION="${vortex_step_method_VERSION}")
 target_compile_features(vsm_core PUBLIC cxx_std_20 c_std_11)
 target_compile_options(vsm_core PUBLIC -march=${VSM_ARCH} -fopenmp-simd)
+if(WIN32) # GCC there does not align the stack for what it moves as aligned
+  target_compile_options(vsm_core PUBLIC -Wa,-muse-unaligned-vector-move)
+endif()
 target_link_libraries(vsm_core PUBLIC Eigen3::Eigen m)
 # Eigen sums a product in blocks of these cache sizes [bytes], not of those of the core it is on
 target_compile_definitions(vsm_core PUBLIC EIGEN_NO_CPUID EIGEN_DEFAULT_L1_CACHE_SIZE=32768

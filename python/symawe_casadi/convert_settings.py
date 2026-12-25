@@ -39,9 +39,10 @@ def convert(settings, structure, tape=None):
 def main(settings, structure, new_settings, new_structure, *tape):
     """Write the two files this library reads from those of KiteUtils.jl, and print what became
     of each key that was moved or dropped."""
-    new, document, told = convert(Path(settings).read_text(), Path(structure).read_text(), tape)
-    Path(new_settings).write_text(new)
-    Path(new_structure).write_text(document)
+    given = (Path(file).read_text(encoding="utf-8") for file in (settings, structure))
+    new, document, told = convert(*given, tape)
+    Path(new_settings).write_text(new, encoding="utf-8")
+    Path(new_structure).write_text(document, encoding="utf-8")
     for (section, key), what in told.items():
         print(f"{section} {key}: {what}")
 

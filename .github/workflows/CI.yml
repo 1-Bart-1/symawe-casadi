@@ -12,6 +12,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   VSM_ARCH: x86-64-v3
+  PYTHONUTF8: 1 # what an example prints is read through a pipe
 jobs:
   licences:
     name: Licences

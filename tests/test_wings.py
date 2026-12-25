@@ -784,11 +784,23 @@ def two_kites_written():
             "conditions.json": json.dumps({"mesh": meshes}, indent=1) + "\n"}
 
 
+def leaves(document):
+    """The keys and values of a JSON `document`, in their order."""
+    if isinstance(document, dict):
+        return [leaf for key, value in document.items() for leaf in (key, *leaves(value))]
+    if isinstance(document, list):
+        return [leaf for item in document for leaf in leaves(item)]
+    return [document]
+
+
 def test_the_two_kites_on_file_are_the_unlike_ones_and_say_which_panels_are_whose():
     written = two_kites_written()
     on_file = {name: (TWO_KITES / name).read_text() for name in written}
     for name in ("settings.json", "conditions.json"):
-        assert on_file[name] == written[name], name
+        kept, made = (leaves(json.loads(files[name])) for files in (on_file, written))
+        assert len(kept) == len(made), name
+        assert all(one == other or isinstance(one, float) and one == pytest.approx(other, rel=1e-12)
+                   for one, other in zip(kept, made)), name
     model, fresh = (Model(System(*files.values())) for files in (on_file, written))
     np.testing.assert_allclose(model.state(), fresh.state(), rtol=1e-12, atol=1e-12)
     np.testing.assert_allclose(model.parameters(), fresh.parameters(), rtol=1e-12, atol=1e-12)
