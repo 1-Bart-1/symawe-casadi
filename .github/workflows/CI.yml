@@ -80,6 +80,7 @@ jobs:
   julia:
     name: Julia ${{ matrix.version }}, ${{ matrix.package.name }}, ${{ matrix.platform.target }}
     needs: libraries
+    if: ${{ !cancelled() }}
     runs-on: ${{ matrix.platform.runner }}
     timeout-minutes: 90
     defaults:
@@ -130,6 +131,7 @@ jobs:
   packaged:
     name: Python 3.13, ${{ matrix.tests }}, ${{ matrix.platform.target }}
     needs: libraries
+    if: ${{ !cancelled() }}
     runs-on: ${{ matrix.platform.runner }}
     timeout-minutes: 45
     defaults:
@@ -172,6 +174,7 @@ jobs:
   wheels:
     name: Wheel of ${{ matrix.package.name }}, ${{ matrix.platform.target }}
     needs: libraries
+    if: ${{ !cancelled() }}
     runs-on: ${{ matrix.platform.runner }}
     timeout-minutes: 15
     defaults:
