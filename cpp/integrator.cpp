@@ -5,11 +5,13 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <string>
 
 namespace symawe {
 namespace {
 
 constexpr double FIRST_STEP = 1e-4; ///< [s] tried at the start of a flight
+constexpr int MOST_TRIES = 100000;  ///< step sizes tried before one call to advance gives up
 
 /// Steinebach's coefficients (BIT Numerical Mathematics 63, 2023), in the form whose stages
 /// need no product with the Jacobian.
@@ -207,7 +209,10 @@ double Integrator::try_step(double h, const double *x) {
 void Integrator::advance(double *x, double duration) {
     double time = 0;
     bool moved = true;
-    while (duration - time > 1e-12 * duration) {
+    for (int tries = 0; duration - time > 1e-12 * duration; tries++) {
+        if (tries == MOST_TRIES)
+            throw std::runtime_error("the step did not end in " + std::to_string(MOST_TRIES)
+                                     + " tries");
         double left = duration - time;
         double h = step_size >= left ? left : std::min(step_size, left / 2);
         if (moved) {

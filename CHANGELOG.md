@@ -86,6 +86,7 @@
 
 ### Fixed
 
+- A step ends: after 100000 step sizes tried it fails as one that meets no tolerance does, the flight left where the step began. The rigid kite of two plates, tumbling until the air met its linearized wing from behind, where the wing's force jumps with the angle, was stepped at 5e-8 s without end.
 - A segment between two points of the stations of a rigid wing bore a spring's force and so turned the stations; it is a part of the wing and bears none, as in SymbolicAWEModels.jl (`c.has_spring`).
 - `angular_damping` in the row of a rigid wing's body was overruled by the wing's default of 150 1/s about the span; the body's own counts.
 - `aero_force_b` and `aero_moment_b` of a wing of plates were zero; they are the plates' loads.

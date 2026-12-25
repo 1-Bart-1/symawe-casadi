@@ -2,6 +2,7 @@
 
 import json
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -248,3 +249,19 @@ def test_the_steps_flown_before_one_fails_are_kept_and_the_failure_raised(simula
     assert np.array_equal(model.log.states, whole[:4])
     assert np.array_equal(model.present_state(), whole[3])
     assert model.flight_time == pytest.approx(0.2)
+
+
+def test_a_step_whose_rate_jumps_wherever_it_goes_fails_and_keeps_the_states_before_it():
+    """Without the damping of its pitch the rigid kite of two plates tumbles until the air
+    meets its linearized wing from behind, where the wing's force jumps with the angle."""
+    system = read_project(Path(__file__).parents[1] / "examples/data/2plate_kite"
+                          / "rigid_system.yaml")
+    model = Model(system, VortexSettings(of=system))
+    held = model.parameters(winch_brake=1.0, body_fix_sphere=1.0, body_angular_damping=0.0)
+    model.start(model.state())
+    with pytest.raises(FlightFailed, match="the step did not end in 100000 tries") as failed:
+        model.fly([held] * 10, 0.2)
+    kept = failed.value.states
+    assert 0 < len(kept) < 10
+    assert np.array_equal(model.present_state(), kept[-1])
+    assert model.flight_time == pytest.approx(0.2 * len(kept))

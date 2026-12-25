@@ -61,7 +61,7 @@ public:
     double *own_numbers() { return network_values[0].data() + plan->n_states; }
     const double *own_numbers() const { return network_values[0].data() + plan->n_states; }
     /// Integrate the state `x` over `duration` [s]; throws where no step size meets the
-    /// tolerances.
+    /// tolerances, and where 100000 tried do not reach its end.
     void advance(double *x, double duration);
 
     /// The state's rate at `x`, valid until the next call.

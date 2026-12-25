@@ -488,7 +488,7 @@ load_log(SysLog, "flight.arrow")
 
 Its positions hold the points, then the four corners of every panel, then a frame for each wing and each rigid body, whose quaternions and turn rates are the orientations. The circulation of the panels, the set torque of the winches and what a controller would log stay zero. Python has no such writer.
 
-A step that fails, because no step size meets the tolerances or a solve of the circulation does not converge, leaves the flight where that step began, and the log with the steps before it. `fly` and `simulate` raise `FlightFailed`, which says why and holds the states flown until then.
+A step that fails, because no step size meets the tolerances, because 100000 step sizes tried do not bring it to its end, as where the rate jumps wherever the state goes, or because a solve of the circulation does not converge, leaves the flight where that step began, and the log with the steps before it. `fly` and `simulate` raise `FlightFailed`, which says why and holds the states flown until then.
 
 `save_flight` writes where a flight is: the file of `save_state`, which `load_state` reads too, with the constants, the time, the size of the next step, the tolerances, the wing's circulation, and the solve that a lagged step awaits. A model of the same system that loads it, in another process or on another day, flies on to the last bit as the one that wrote it would have. The file of a simulation's flight holds the holding torque as it last filtered it as well, and `simulate` with `go_on` goes on with the model's flight, given the parameters and the torques of the steps to come: the steps it flies, the times it puts the kite back and the log are those of one call with all the steps.
 
