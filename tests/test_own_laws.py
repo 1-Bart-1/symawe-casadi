@@ -490,13 +490,19 @@ class Law(ctypes.Structure):
     _fields_ = [("kind", ctypes.c_char_p), ("name", ctypes.c_char_p), ("kernel", ctypes.c_void_p)]
 
 
-@pytest.mark.parametrize("kind, name, kernel, message", [
-    ("winch", "Line", "straight_line", "cannot be the winch law Line: it has no output acc of 1"),
-    ("winch", "GeneratorWinch", "plain_torque_winch", "there is a winch law GeneratorWinch"),
-    ("sail", "Line", "straight_line",
+def listed_kernel(own_laws, law):
+    """The address of the kernel that the library of the example lists as `law`."""
+    listed = (Law * 12).in_dll(own_laws, "symawe_laws")
+    return next(entry.kernel for entry in listed if entry.name == law.encode())
+
+
+@pytest.mark.parametrize("kind, name, listed, message", [
+    ("winch", "Line", "straight", "cannot be the winch law Line: it has no output acc of 1"),
+    ("winch", "GeneratorWinch", "PlainTorqueWinch", "there is a winch law GeneratorWinch"),
+    ("sail", "Line", "straight",
      "there are no laws of a sail, only of a winch, line, tube, aero, panel")])
-def test_a_kernel_that_is_no_law_of_its_kind_is_refused(own_laws, kind, name, kernel, message):
-    address = ctypes.addressof(ctypes.c_char.in_dll(own_laws, f"kernel_{kernel}"))
+def test_a_kernel_that_is_no_law_of_its_kind_is_refused(own_laws, kind, name, listed, message):
+    address = listed_kernel(own_laws, listed)
     laws = (Law * 2)(Law(kind.encode(), name.encode(), address), Law())
     with pytest.raises(LibraryError, match=message):
         library.symawe_add_laws(laws)

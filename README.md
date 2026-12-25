@@ -103,6 +103,8 @@ cmake -S examples/own_laws -B build/own_laws \
 cmake --build build/own_laws
 ```
 
+The library is `libown_laws.so` on Linux, `libown_laws.dylib` on macOS and `libown_laws.dll` on Windows. On Windows build it with the GCC of MSYS2's MINGW64 environment (`CC`, `CXX` and `-G "MinGW Makefiles"`): CasADi's package there is built against the C runtime that this GCC uses, and does not run with one built against the newer runtime.
+
 ```python
 from symawe_casadi import load_laws
 
