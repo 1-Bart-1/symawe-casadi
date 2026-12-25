@@ -1,6 +1,11 @@
 #include "integrator.hpp"
 
+#ifdef __APPLE__ // macOS before 10.12 has no clock_gettime
+#include <mach/mach.h>
+#include <pthread.h>
+#else
 #include <time.h>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -9,6 +14,22 @@
 
 namespace symawe {
 namespace {
+
+/// [s] of processor time this thread has used.
+double thread_seconds() {
+#ifdef __APPLE__
+    thread_basic_info_data_t used;
+    mach_msg_type_number_t count = THREAD_BASIC_INFO_COUNT;
+    thread_info(pthread_mach_thread_np(pthread_self()), THREAD_BASIC_INFO,
+                reinterpret_cast<thread_info_t>(&used), &count);
+    return used.user_time.seconds + used.system_time.seconds
+           + 1e-6 * (used.user_time.microseconds + used.system_time.microseconds);
+#else
+    timespec time;
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time);
+    return time.tv_sec + 1e-9 * time.tv_nsec;
+#endif
+}
 
 constexpr double FIRST_STEP = 1e-4; ///< [s] tried at the start of a flight
 constexpr int MOST_TRIES = 100000;  ///< step sizes tried before one call to advance gives up
@@ -113,12 +134,7 @@ Integrator::Integrator(std::shared_ptr<const SteppingPlan> plan)
       factors(this->plan->lu.size), at_start(this->plan->n_states),
       next(this->plan->n_states), stages(long(STAGES) * this->plan->n_states) {}
 
-double Integrator::now() const {
-    if (!timed) return 0;
-    timespec time;
-    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time);
-    return time.tv_sec + 1e-9 * time.tv_nsec;
-}
+double Integrator::now() const { return timed ? thread_seconds() : 0; }
 
 void Integrator::start(Tolerances wanted) {
     tolerances = wanted;

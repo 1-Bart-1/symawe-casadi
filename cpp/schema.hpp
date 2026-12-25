@@ -31,6 +31,8 @@ struct Block {
 /// The tables that structure documents may have, in order.
 const std::vector<Block> &structure_blocks();
 const Block &structure_block(const std::string &name);
+/// The definition of the settings, with `movedKeys` for those of KiteUtils.jl that it has not.
+const Document &settings_schema();
 /// The version of awesIO's definition.
 std::string awesio_version();
 

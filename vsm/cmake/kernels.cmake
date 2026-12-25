@@ -7,6 +7,11 @@ if(NOT VSM_KERNEL_SOURCES)
   target_link_libraries(kernel_generator PUBLIC casadi::casadi)
   target_compile_features(kernel_generator PUBLIC cxx_std_20)
   add_custom_target(kernel_sources)
+  set(beside_casadi)
+  if(WIN32) # a program finds CasADi's libraries by the path
+    set(beside_casadi ${CMAKE_COMMAND} -E env
+      --modify PATH=path_list_prepend:$<TARGET_FILE_DIR:casadi::casadi>)
+  endif()
 endif()
 
 # add_compiled_kernels(<target> <file.cpp> ...)
@@ -33,7 +38,7 @@ function(add_compiled_kernels target)
       target_link_libraries(generate_${name} PRIVATE kernel_generator)
       add_custom_command(
         OUTPUT ${sources} ${generated}/${name}.h
-        COMMAND generate_${name} ${name} ${parts}
+        COMMAND ${beside_casadi} $<TARGET_FILE:generate_${name}> ${name} ${parts}
         DEPENDS generate_${name}
         WORKING_DIRECTORY ${generated}
         COMMENT "Generating the kernels of ${file}")

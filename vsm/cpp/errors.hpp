@@ -7,7 +7,7 @@
 namespace vsm {
 
 /// The message of this thread's last failure.
-inline thread_local std::string last_error;
+extern thread_local std::string last_error;
 
 /// Run `action`; 0, or -1 where it throws, its message in `last_error`.
 template <typename Action>

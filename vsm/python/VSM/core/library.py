@@ -86,9 +86,9 @@ class SectionLoads(ctypes.Structure):
 
 
 def find_library():
-    name = {"win32": "vortex_step_method.dll", "darwin": "libvortex_step_method.dylib"}.get(
-        sys.platform, "libvortex_step_method.so")
-    return os.environ.get("VORTEX_STEP_METHOD_LIBRARY") or str(Path(__file__).parents[1] / name)
+    kind = {"win32": "dll", "darwin": "dylib"}.get(sys.platform, "so")
+    return (os.environ.get("VORTEX_STEP_METHOD_LIBRARY")
+            or str(Path(__file__).parents[1] / f"libvortex_step_method.{kind}"))
 
 
 library = ctypes.CDLL(find_library())

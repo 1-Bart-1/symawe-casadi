@@ -4,7 +4,8 @@ set -euo pipefail
 usage="Usage: ./bin/build_libraries [platform ...]
        ./bin/build_libraries --publish <owner> [platform ...]
 Build the shared libraries of both packages from this checkout with BinaryBuilder.jl, for the
-platforms (x86_64-linux-gnu, aarch64-linux-gnu; this computer's by default): archives in
+platforms (x86_64-linux-gnu, aarch64-linux-gnu, x86_64-apple-darwin, aarch64-apple-darwin,
+x86_64-w64-mingw32; this computer's Linux by default): archives in
 binaries/products, and the packages jll/symawe_casadi_jll and vsm/jll/vortex_step_method_jll
 that the Julia packages load them through. The same sources give the same bytes. Needs
 Julia 1.12 and Linux with user namespaces, or Docker.

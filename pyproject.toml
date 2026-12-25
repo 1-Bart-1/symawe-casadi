@@ -13,8 +13,8 @@ requires-python = ">=3.11"
 dependencies = ["numpy", "scipy"]
 
 [project.optional-dependencies]
-convert = ["pyyaml"]
-test = ["pytest", "pytest-xdist", "pyyaml", "awesio"]
+documents = ["pyyaml"]
+test = ["pytest", "pytest-xdist", "filelock", "pyyaml", "awesio"]
 figures = ["matplotlib"]
 
 [project.scripts]

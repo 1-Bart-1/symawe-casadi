@@ -1892,7 +1892,7 @@
    [
     "xp",
     "POSITIONAL_OR_KEYWORD",
-    "<module 'numpy' from '/home/agent/worktrees/symawe-casadi-15/.venv/lib/python3.13/site-packages/numpy/__init__.py'>"
+    "<module 'numpy'>"
    ]
   ],
   "cross_rows": [
@@ -1909,7 +1909,7 @@
    [
     "xp",
     "POSITIONAL_OR_KEYWORD",
-    "<module 'numpy' from '/home/agent/worktrees/symawe-casadi-15/.venv/lib/python3.13/site-packages/numpy/__init__.py'>"
+    "<module 'numpy'>"
    ]
   ],
   "direction_angle": [
@@ -1931,7 +1931,7 @@
    [
     "xp",
     "POSITIONAL_OR_KEYWORD",
-    "<module 'numpy' from '/home/agent/worktrees/symawe-casadi-15/.venv/lib/python3.13/site-packages/numpy/__init__.py'>"
+    "<module 'numpy'>"
    ]
   ],
   "dot_rows": [
@@ -1948,7 +1948,7 @@
    [
     "xp",
     "POSITIONAL_OR_KEYWORD",
-    "<module 'numpy' from '/home/agent/worktrees/symawe-casadi-15/.venv/lib/python3.13/site-packages/numpy/__init__.py'>"
+    "<module 'numpy'>"
    ]
   ],
   "hstack_columns": [
@@ -1972,7 +1972,7 @@
    [
     "xp",
     "POSITIONAL_OR_KEYWORD",
-    "<module 'numpy' from '/home/agent/worktrees/symawe-casadi-15/.venv/lib/python3.13/site-packages/numpy/__init__.py'>"
+    "<module 'numpy'>"
    ]
   ],
   "panel_forces": [
@@ -2039,7 +2039,7 @@
    [
     "xp",
     "POSITIONAL_OR_KEYWORD",
-    "<module 'numpy' from '/home/agent/worktrees/symawe-casadi-15/.venv/lib/python3.13/site-packages/numpy/__init__.py'>"
+    "<module 'numpy'>"
    ]
   ],
   "panel_moment_local": [
@@ -2061,7 +2061,7 @@
    [
     "xp",
     "POSITIONAL_OR_KEYWORD",
-    "<module 'numpy' from '/home/agent/worktrees/symawe-casadi-15/.venv/lib/python3.13/site-packages/numpy/__init__.py'>"
+    "<module 'numpy'>"
    ]
   ],
   "quarter_chord_velocity": [
@@ -2093,7 +2093,7 @@
    [
     "xp",
     "POSITIONAL_OR_KEYWORD",
-    "<module 'numpy' from '/home/agent/worktrees/symawe-casadi-15/.venv/lib/python3.13/site-packages/numpy/__init__.py'>"
+    "<module 'numpy'>"
    ]
   ],
   "relative_flow": [
@@ -2120,7 +2120,7 @@
    [
     "xp",
     "POSITIONAL_OR_KEYWORD",
-    "<module 'numpy' from '/home/agent/worktrees/symawe-casadi-15/.venv/lib/python3.13/site-packages/numpy/__init__.py'>"
+    "<module 'numpy'>"
    ]
   ],
   "scale_rows": [
@@ -2137,7 +2137,7 @@
    [
     "xp",
     "POSITIONAL_OR_KEYWORD",
-    "<module 'numpy' from '/home/agent/worktrees/symawe-casadi-15/.venv/lib/python3.13/site-packages/numpy/__init__.py'>"
+    "<module 'numpy'>"
    ]
   ],
   "section_force_directions": [
@@ -2164,7 +2164,7 @@
    [
     "xp",
     "POSITIONAL_OR_KEYWORD",
-    "<module 'numpy' from '/home/agent/worktrees/symawe-casadi-15/.venv/lib/python3.13/site-packages/numpy/__init__.py'>"
+    "<module 'numpy'>"
    ]
   ],
   "section_force_magnitudes": [
@@ -2258,7 +2258,7 @@
    [
     "xp",
     "POSITIONAL_OR_KEYWORD",
-    "<module 'numpy' from '/home/agent/worktrees/symawe-casadi-15/.venv/lib/python3.13/site-packages/numpy/__init__.py'>"
+    "<module 'numpy'>"
    ]
   ],
   "unit_rows": [
@@ -2270,7 +2270,7 @@
    [
     "xp",
     "POSITIONAL_OR_KEYWORD",
-    "<module 'numpy' from '/home/agent/worktrees/symawe-casadi-15/.venv/lib/python3.13/site-packages/numpy/__init__.py'>"
+    "<module 'numpy'>"
    ]
   ]
  },

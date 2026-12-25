@@ -3,8 +3,13 @@
 import ctypes
 from ctypes import POINTER, c_char_p, c_double, c_int, c_long, c_void_p
 from importlib import resources
+import sys
 
 import numpy as np
+
+
+LIBRARY_KIND = {"win32": "dll", "darwin": "dylib"}.get(sys.platform, "so")
+"""What a shared library's file name ends in on this system."""
 
 
 class LibraryError(RuntimeError):
@@ -204,7 +209,7 @@ def array_of(number, name):
 
 def load():
     """The library beside this file, its functions declared."""
-    path = resources.files(__package__).joinpath("libsymawe_casadi.so")
+    path = resources.files(__package__).joinpath(f"libsymawe_casadi.{LIBRARY_KIND}")
     with resources.as_file(path) as file:
         loaded = ctypes.CDLL(str(file))
     doubles, ints = array_of(float, "doubles"), array_of(np.intc, "ints")
@@ -270,6 +275,8 @@ def load():
         "write_state": (c_void_p, handle, doubles, doubles),
         "read_state": (c_int, handle, c_char_p, doubles, doubles),
         "project_file": (c_void_p, c_char_p, c_char_p),
+        "convert_settings": (c_int, c_char_p, c_char_p, c_char_p, doubles,
+                             *[POINTER(c_void_p)] * 3),
         "tube_lines": (c_int, handle, doubles, doubles, c_int, doubles),
         "tube_mass": (c_double, c_double, c_double, c_double),
         "tube_stiffness": (c_int, c_double, c_double, doubles, c_double, doubles),

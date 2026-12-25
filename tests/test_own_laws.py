@@ -1,19 +1,19 @@
 """Laws of one's own: the library of `examples/own_laws`, built as a user builds it."""
 
 import ctypes
-import fcntl
 import json
 import subprocess
 from pathlib import Path
 
 import numpy as np
 import pytest
+from filelock import FileLock
 from scipy.integrate import solve_ivp
 from scipy.optimize import brentq
 
 from conftest import SETTINGS, at_rest, ribbed_mesh, ribbed_wing, system_of
 from symawe_casadi import LibraryError, Model, System, cmake_dir, load_laws
-from symawe_casadi.library import library
+from symawe_casadi.library import LIBRARY_KIND, library
 from symawe_casadi.system import read_text
 from test_linearized_wing import moving_state, rigid_model
 from test_rigid_wing import HIGH, TURNED, wing_of
@@ -34,13 +34,12 @@ def own_laws():
     Python package holds, and loaded."""
     build = ROOT / "build" / "own_laws"
     build.mkdir(parents=True, exist_ok=True)
-    with open(build / "lock", "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with FileLock(build / "lock"):
         for arguments in (["-S", ROOT / "examples" / "own_laws", "-B", build,
                            f"-Dsymawe_casadi_DIR={cmake_dir()}"], ["--build", build]):
             subprocess.run(["cmake", *arguments], check=True, capture_output=True)
-    load_laws(build / "libown_laws.so")
-    return ctypes.CDLL(str(build / "libown_laws.so"))
+    load_laws(build / f"libown_laws.{LIBRARY_KIND}")
+    return ctypes.CDLL(str(build / f"libown_laws.{LIBRARY_KIND}"))
 
 
 def hung(law, parameters, stretch=1.01, winch=None):

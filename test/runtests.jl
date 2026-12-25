@@ -1,4 +1,5 @@
-using JSON, LinearAlgebra, OrdinaryDiffEqRosenbrock, SparseArrays, SymAWECasADi, Test, Xfoil
+using CMake_jll, JSON, LinearAlgebra, OrdinaryDiffEqRosenbrock, SparseArrays, SymAWECasADi
+using Test, Xfoil
 
 const V3 = joinpath(@__DIR__, "..", "tests", "data", "v3")
 const TWO_KITES = joinpath(@__DIR__, "..", "tests", "data", "two_kites")
@@ -179,10 +180,10 @@ end
     @testset "a kite flies on a law of one's own, compiled apart" begin
         build = mktempdir()
         example = joinpath(@__DIR__, "..", "examples", "own_laws")
-        run(pipeline(`cmake -S $example -B $build -Dsymawe_casadi_DIR=$(cmake_dir())`;
+        run(pipeline(`$(cmake()) -S $example -B $build -Dsymawe_casadi_DIR=$(cmake_dir())`;
                      stdout=devnull))
-        run(pipeline(`cmake --build $build`; stdout=devnull))
-        load_laws(joinpath(build, "libown_laws.so"))
+        run(pipeline(`$(cmake()) --build $build`; stdout=devnull))
+        load_laws(joinpath(build, "libown_laws.$(Base.Libc.Libdl.dlext)"))
         v3_on(dynamics) =
             System(replace(document("v3_structure.yml"), "model: TorqueWinch" => dynamics),
                    document("v3_settings.yml");
@@ -623,6 +624,30 @@ end
         @test_logs (:warn, only(told)) simulate!(model, x, thick)
         @test_throws "rest_length of line must be positive" simulate!(
             model, x, parameters(model; rest_length=0.0))
+    end
+
+    @testset "settings of KiteUtils.jl are converted as the Python converter did" begin
+        cases = joinpath(@__DIR__, "..", "tests", "data", "convert_settings")
+        for name in readdir(cases)
+            case = JSON.parse(read(`gzip -dc $(joinpath(cases, name))`, String))
+            tape = isnothing(case["tape"]) ? nothing : Tuple(case["tape"])
+            new = convert_settings(case["settings"], case["structure"]; tape)
+            @test new.settings == case["new_settings"]
+            @test new.structure == case["new_structure"]
+            @test [[key..., what] for (key, what) in new.told] == case["expected"]["told"]
+            @test System(new.structure, new.settings) isa System
+            mktempdir() do directory
+                paths = joinpath.(directory, ["old.yaml", "old.yml", "new.yaml", "new.yml"])
+                write(paths[1], case["settings"])
+                write(paths[2], case["structure"])
+                @test convert_settings(paths...; tape) == new.told
+                @test read(paths[3], String) == new.settings
+                @test read_system(paths[4], paths[3]) isa System
+            end
+        end
+        @test_throws "no segment middle without depower_lengths" convert_settings(
+            document("v3_settings.yml"), document("v3_structure.yml");
+            tape=("middle", 0.2, 5.2))
     end
 
     @testset "what others put in a document is written back" begin

@@ -27,10 +27,9 @@ def recorded_system(recording, **conditions):
     # a wind that is the same at every height has no reference height or roughness
     environment = {key: value for key, value in given["environment"].items()
                    if value or key not in ("h_ref", "z0")}
-    settings, structure, _ = convert({**given, "environment": environment},
-                                     recording["structure"])
-    return System(json.dumps(structure), json.dumps(settings),
-                  json.dumps({**recording["conditions"], **conditions}))
+    settings, structure, _ = convert(json.dumps({**given, "environment": environment}),
+                                     json.dumps(recording["structure"]))
+    return System(structure, settings, json.dumps({**recording["conditions"], **conditions}))
 
 
 def recorded_model(recording, vortex=True, **conditions):

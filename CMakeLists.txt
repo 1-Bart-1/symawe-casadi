@@ -44,7 +44,8 @@ endforeach()
 configure_file(cpp/definitions.cpp.in definitions.cpp @ONLY)
 
 add_library(symawe_core STATIC ${CMAKE_CURRENT_BINARY_DIR}/definitions.cpp
-  cpp/document.cpp cpp/equilibrium.cpp cpp/factorization.cpp cpp/integrator.cpp
+  cpp/convert_settings.cpp cpp/document.cpp cpp/equilibrium.cpp cpp/factorization.cpp
+  cpp/integrator.cpp
   cpp/laws.cpp cpp/live_sections.cpp cpp/mesh.cpp cpp/model.cpp cpp/panels.cpp cpp/place_tethers.cpp
   cpp/properties.cpp cpp/read_settings.cpp cpp/read_structure.cpp cpp/run.cpp cpp/schema.cpp
   cpp/sha256.cpp cpp/system.cpp cpp/transforms.cpp cpp/tube_laws.cpp cpp/wiring.cpp
@@ -57,11 +58,12 @@ add_compiled_kernels(symawe_core kernels/lines.cpp kernels/wing.cpp kernels/bodi
 add_library(symawe_casadi SHARED cpp/interface.cpp)
 target_include_directories(symawe_casadi PUBLIC include)
 target_link_libraries(symawe_casadi PRIVATE symawe_core)
-target_link_options(symawe_casadi PRIVATE
-  -static-libstdc++ -static-libgcc LINKER:--exclude-libs,ALL LINKER:--no-undefined)
+self_contained(symawe_casadi)
 
-install(TARGETS symawe_casadi LIBRARY DESTINATION symawe_casadi COMPONENT python)
-install(TARGETS symawe_casadi LIBRARY DESTINATION lib COMPONENT library)
+install(TARGETS symawe_casadi LIBRARY DESTINATION symawe_casadi COMPONENT python
+  RUNTIME DESTINATION symawe_casadi COMPONENT python)
+install(TARGETS symawe_casadi LIBRARY DESTINATION lib COMPONENT library
+  RUNTIME DESTINATION bin COMPONENT library)
 install(DIRECTORY vsm/data/neuralfoil DESTINATION symawe_casadi COMPONENT python)
 install(DIRECTORY vsm/data/neuralfoil DESTINATION share/symawe_casadi COMPONENT library)
 install(FILES include/symawe_casadi.h DESTINATION include COMPONENT library)

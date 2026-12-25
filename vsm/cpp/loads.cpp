@@ -10,6 +10,9 @@
 #include "vortices.h"
 
 namespace vsm {
+
+thread_local std::string last_error;
+
 namespace {
 
 Polar polar_of(const vsm_polar &given) {

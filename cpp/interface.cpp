@@ -5,6 +5,7 @@
 #include <stdexcept>
 #include <type_traits>
 
+#include "convert_settings.hpp"
 #include "equilibrium.hpp"
 #include "laws.hpp"
 #include "run.hpp"
@@ -669,6 +670,19 @@ int symawe_frame_quaternion(const double *x_dir, const double *ref, int ref_is_y
     return succeeds([&] {
         store(scalar_first(frame_quaternion(Map<const Vector3d>(x_dir),
                                             Map<const Vector3d>(ref), ref_is_y)), quat);
+    });
+}
+
+int symawe_convert_settings(const char *settings, const char *structure, const char *tape,
+                            const double *tape_lengths, char **new_settings,
+                            char **new_structure, char **told) {
+    return succeeds([&] {
+        std::optional<DepowerTape> given;
+        if (tape) given = {tape, tape_lengths[0], tape_lengths[1]};
+        Converted converted = convert_settings(settings, structure, given);
+        *new_settings = strdup(converted.settings.c_str());
+        *new_structure = strdup(converted.structure.c_str());
+        *told = strdup(converted.told.c_str());
     });
 }
 
