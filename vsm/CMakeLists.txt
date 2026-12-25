@@ -46,7 +46,7 @@ add_compiled_kernels(vsm_core kernels/vortices.cpp)
 # the library the Python and Julia packages load
 add_library(vortex_step_method SHARED $<TARGET_OBJECTS:vsm_core>)
 target_link_libraries(vortex_step_method PRIVATE Eigen3::Eigen m)
-self_contained(vortex_step_method)
+self_contained(vortex_step_method vsm_)
 
 install(TARGETS vortex_step_method LIBRARY DESTINATION VSM COMPONENT vsm_python
   RUNTIME DESTINATION VSM COMPONENT vsm_python)

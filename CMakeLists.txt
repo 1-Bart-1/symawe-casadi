@@ -58,7 +58,7 @@ add_compiled_kernels(symawe_core kernels/lines.cpp kernels/wing.cpp kernels/bodi
 add_library(symawe_casadi SHARED cpp/interface.cpp)
 target_include_directories(symawe_casadi PUBLIC include)
 target_link_libraries(symawe_casadi PRIVATE symawe_core)
-self_contained(symawe_casadi)
+self_contained(symawe_casadi symawe_)
 
 install(TARGETS symawe_casadi LIBRARY DESTINATION symawe_casadi COMPONENT python
   RUNTIME DESTINATION symawe_casadi COMPONENT python)
