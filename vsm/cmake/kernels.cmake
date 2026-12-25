@@ -8,8 +8,10 @@ if(NOT VSM_KERNEL_SOURCES)
   target_compile_features(kernel_generator PUBLIC cxx_std_20)
   add_custom_target(kernel_sources)
   set(beside_casadi)
-  if(WIN32) # a program finds CasADi's libraries by the path
+  if(WIN32) # a program finds the compiler's C++ library and CasADi's by the path, in this order
+    cmake_path(GET CMAKE_CXX_COMPILER PARENT_PATH compiler_folder)
     set(beside_casadi ${CMAKE_COMMAND} -E env
+      --modify PATH=path_list_prepend:${compiler_folder}
       --modify PATH=path_list_append:$<TARGET_FILE_DIR:casadi::casadi>)
   endif()
 endif()
