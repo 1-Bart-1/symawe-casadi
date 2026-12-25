@@ -303,7 +303,7 @@ columns:
     angular_damping:
       description: >
         Damping per inertia of a rigid wing's spin against the frame that follows it, one value
-        or one per axis of the wing.
+        or one per axis of the wing, where the row of its body gives none.
       unit: 1/s
       value: {$ref: "#/definitions/per_axis", default: [0, 150, 0]}
     group_points_moment:
@@ -392,9 +392,10 @@ columns:
     angular_damping:
       description: >
         Damping per inertia of the spin against the frame that follows the wing, one value or
-        one per axis of the body.
+        one per axis of the body. Without it the body of a rigid wing has its wing's, any other
+        none.
       unit: 1/s
-      value: {$ref: "#/definitions/per_axis", default: 0}
+      value: {$ref: "#/definitions/per_axis"}
     body_frame_damping:
       description: >
         Damping per mass against the frame that follows the wing, one value or one per axis of

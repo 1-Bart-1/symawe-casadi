@@ -1,10 +1,12 @@
+import json
+
 import numpy as np
 import pytest
 from scipy.interpolate import CubicSpline
 from scipy.spatial.transform import Rotation
 
-from conftest import system_of
-from symawe_casadi import LibraryError, Model, create_plate_interpolations
+from conftest import SETTINGS, system_of
+from symawe_casadi import LibraryError, Model, System, create_plate_interpolations
 
 CHORD, MOMENT_FRAC = 1.5, 0.25
 ALPHA = np.array([-180.0, -90.0, -20.0, 0.0, 10.0, 20.0, 90.0, 180.0])
@@ -14,7 +16,7 @@ TURNED = Rotation.from_euler("xyz", [0.2, 0.4, -0.7])
 HIGH = np.array([3.0, 4.0, 100.0])
 
 
-def wing_of(turned=TURNED, station=(), wind=(0, 0, 0), **wing):
+def wing_of(turned=TURNED, station=(), wind=(0, 0, 0), body=(), **wing):
     """A rigid wing with one station of a leading and a trailing edge point, 1 kg each."""
     places = {"le": [-0.4, 0.3, 0.1], "te": [CHORD - 0.4, 0.3, 0.1]}
     return system_of(
@@ -32,7 +34,7 @@ def wing_of(turned=TURNED, station=(), wind=(0, 0, 0), **wing):
         winches=[dict(name="winch", tethers=["line"], winch_point="ground", brake=True)],
         bodies=[dict(name="kite", pos_ENU=HIGH.tolist(),
                      Q_KA2ENU=np.roll(turned.as_quat(), 1).tolist(), extra_mass=5.0,
-                     extra_inertia_KA=np.diag([4.0, 2.0, 5.0]).tolist())],
+                     extra_inertia_KA=np.diag([4.0, 2.0, 5.0]).tolist(), **dict(body))],
         wings=[dict(name="wing", body="kite", dynamics_type="RIGID_DYNAMICS",
                     **{"aero_mode": "AeroNone", **wing})],
         spanwise_stations=[{**dict(name="rib", wing="wing", points=["le", "te"], type="DYNAMIC",
@@ -183,3 +185,21 @@ def test_a_plate_flies_by_the_function_of_its_polar(knot):
 def test_a_station_that_cannot_be_is_refused(station, wing, message):
     with pytest.raises(LibraryError, match=message):
         wing_of(station=station, **wing)
+
+
+@pytest.mark.parametrize("of_body, of_wing, expected", [
+    (None, None, [0.0, 150.0, 0.0]), (None, 7.0, [7.0, 7.0, 7.0]),
+    (None, [1.0, 2.0, 3.0], [1.0, 2.0, 3.0]), (0.0, [1.0, 2.0, 3.0], [0.0, 0.0, 0.0]),
+    ([4.0, 5.0, 6.0], None, [4.0, 5.0, 6.0])])
+def test_a_rigid_wing_spins_against_the_damping_of_its_body_else_its_own_else_about_its_span(
+        of_body, of_wing, expected):
+    """As `body_angular_damping` of SymbolicAWEModels.jl: the body's column, else the wing's,
+    else 150 1/s about y."""
+    given = lambda damping: {} if damping is None else dict(angular_damping=damping)
+    system = wing_of(body=given(of_body), **given(of_wing))
+    again = System(system.document("wing"), json.dumps(SETTINGS))
+    for read in (system, again):
+        np.testing.assert_array_equal(read.bodies[0].angular_damping, expected)
+    again.bodies[0].angular_damping = [0.0, 0.0, 0.0]
+    undamped = System(again.document("wing"), json.dumps(SETTINGS))
+    assert not undamped.bodies[0].angular_damping.any()

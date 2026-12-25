@@ -385,14 +385,16 @@ private:
                  .external_force = vector_of<3>(at("ext_force_w")),
                  .external_force_b = vector_of<3>(at("ext_force_b")),
                  .external_moment_b = vector_of<3>(at("ext_moment_b")),
-                 .angular_damping = per_axis(at("angular_damping")),
                  .damping_b = per_axis(at("body_frame_damping")),
                  .damping_w = per_axis(at("world_frame_damping")),
                  .fix_static = at("fix_static").truth(),
                  .fix_sphere = at("fix_sphere").truth()});
             if (Value wing = at("wing"); wing.given())
                 system.bodies.back().wing = find(wing_index, wing);
-            if (at("angular_damping").given()) damped_bodies.insert(system.bodies.size() - 1);
+            if (Value damping = at("angular_damping"); damping.given()) {
+                system.bodies.back().angular_damping = per_axis(damping);
+                damped_bodies.insert(system.bodies.size() - 1);
+            }
         }
     }
 

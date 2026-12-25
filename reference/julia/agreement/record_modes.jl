@@ -19,10 +19,11 @@ const VSM_TOLERANCE = 1e-13 # of the circulation, relative
 const WIND = [15.0, 2.0, 1.0]
 const WARM_UP = 10          # steps from rest to the state that is compared
 
-"""The two-plate kite of SymbolicAWEModels.jl as `aero` flies it: a kite of points, or a
-`rigid` one whose stations twist unless `held`."""
+"""The two-plate kite of SymbolicAWEModels.jl as `aero` flies it in `wind`: a kite of
+points, or a `rigid` one whose stations twist unless `held`, `damped` as its file has it or
+by what is the same here and there."""
 function two_plate_kite(aero; rigid=false, held=false, billowing=true, curvature=false,
-                        more...)
+                        wind=WIND, damped=false, more...)
     data = joinpath(mktempdir(), "2plate_kite")
     cp(joinpath(pkgdir(SymbolicAWEModels), "data", "2plate_kite"), data)
     chmod(data, 0o755; recursive=true)
@@ -31,7 +32,7 @@ function two_plate_kite(aero; rigid=false, held=false, billowing=true, curvature
     set_data_path(data)
     set = Settings("system.yaml")
     set.use_wind_vec = true
-    set.wind_vec = WIND
+    set.wind_vec = wind
     vsm_set = VortexStepMethod.VSMSettings(joinpath(data, "vsm_settings.yaml");
                                            data_prefix=false)
     vsm_set.solver_settings.rtol = VSM_TOLERANCE
@@ -45,7 +46,7 @@ function two_plate_kite(aero; rigid=false, held=false, billowing=true, curvature
     system, transforms =
         load_authoring(joinpath(data, "$(layout)_structural_geometry.yaml");
                        name="agreement_$layout", set)
-    rigid && undamp!(system, set)
+    rigid && !damped && undamp!(system, set)
     held && foreach(station -> station.model.type = "STATIC", system.spanwise_stations)
     return SymbolicAWEModel(set, system; transforms, vsm_set, aero=Dict(:main_wing => aero),
                             more...)
@@ -230,6 +231,14 @@ recording_of(sam, log, conditions; more...) = Dict(
         for kind in (:points, :segments, :bodies, :spanwise_stations, :winches)),
     "log" => log, (string(k) => v for (k, v) in pairs(more))...)
 
+"How the first wing of `sam` solves its circulation."
+function vortex_settings(sam)
+    solver = sam.aero[1].vsm_solver
+    return Dict("rtol" => solver.rtol, "relaxation" => solver.relaxation_factor,
+                "core_fraction" => solver.core_radius_fraction,
+                "max_iterations" => solver.max_iterations)
+end
+
 function record_kite(case)
     sam, given = KITES[case]()
     conditions = Dict{String, Any}(given)
@@ -238,11 +247,7 @@ function record_kite(case)
         conditions["mesh"] = aero_mesh(sam)
         sam.aero[1] isa AeroPressure &&
             (conditions["mesh"]["surface"] = strut_surfaces(sam))
-        solver = sam.aero[1].vsm_solver
-        more[:vortex] = Dict("rtol" => solver.rtol,
-            "relaxation" => solver.relaxation_factor,
-            "core_fraction" => solver.core_radius_fraction,
-            "max_iterations" => solver.max_iterations)
+        more[:vortex] = vortex_settings(sam)
     end
     started(sam) # the mesh above is the one of the kite as built, as its structure is
     log = recorded_flight(sam, N_STEPS, DT; solved=is_rigid(sam))
@@ -330,10 +335,33 @@ function record_equilibrium()
         residual=found.residual, converged=found.converged)
 end
 
+const STEADY_WIND = [15.51, 0.0, 0.0] # of the data of SymbolicAWEModels.jl
+const STEADY_DT = 0.2                 # [s]
+const SETTLING = [2.0, 18.0]          # [s] flown before each entry of the log
+
+"""The rigid two-plate kite, damped as its file has it, after `find_steady_state!` as called
+without arguments and then flown on in the same way until it rests."""
+function record_steady()
+    sam = two_plate_kite(AeroLinearized(); rigid=true, billowing=false, damped=true,
+                         wind=STEADY_WIND)
+    conditions = Dict{String, Any}("aero_mode" => "linearized", "mesh" => aero_mesh(sam))
+    vortex = vortex_settings(sam)
+    sam.set.abs_tol = sam.set.rel_tol = TOLERANCE
+    init!(sam; prn=false)
+    log = [state(sam)]
+    for duration in SETTLING
+        find_steady_state!(sam; t=duration, dt=STEADY_DT)
+        push!(log, merge(state(sam), response(sam)))
+    end
+    author_station_axes!(sam)
+    return recording_of(sam, log, conditions; vortex, dt=STEADY_DT, settling=SETTLING)
+end
+
 const CASES = merge(Dict(name => () -> record_kite(name) for name in keys(KITES)),
     Dict("tube_$name" => () -> record_tube(name) for name in keys(TUBES)),
     Dict(name => () -> record_winch(name) for name in keys(WINCHES)),
-    Dict("nonlinear_segment" => record_segment, "equilibrium" => record_equilibrium))
+    Dict("nonlinear_segment" => record_segment, "equilibrium" => record_equilibrium,
+         "rigid_steady" => record_steady))
 
 function main(out_dir=OUT_DIR, cases...)
     for case in (isempty(cases) ? sort!(collect(keys(CASES))) : cases)

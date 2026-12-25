@@ -200,17 +200,15 @@ private:
     Rows bodies() {
         Rows rows = rows_of("bodies", system.bodies, [&](const Body &body) {
             const Symmetric &inertia = body.inertia;
-            Cells cells = {
+            return Cells{
                 {"pos_ENU", yaml(body.pos + rotated(body.quat, body.com_offset))},
                 {"Q_KA2ENU", yaml(body.quat)},
                 {"extra_mass", yaml(body.mass)},
                 {"extra_inertia_KA",
                  list({yaml(Vector3d(inertia[0], inertia[3], inertia[4])),
                        yaml(Vector3d(inertia[3], inertia[1], inertia[5])),
-                       yaml(Vector3d(inertia[4], inertia[5], inertia[2]))})}};
-            if (!body.angular_damping.isZero(0))
-                cells.emplace_back("angular_damping", yaml(body.angular_damping));
-            return cells;
+                       yaml(Vector3d(inertia[4], inertia[5], inertia[2]))})},
+                {"angular_damping", yaml(body.angular_damping)}};
         });
         Table table(source, "bodies");
         for (size_t wing = 0; wing < system.wings.size(); wing++) {

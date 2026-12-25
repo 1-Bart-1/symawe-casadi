@@ -309,7 +309,7 @@ A segment's `material` gives its `density` and either a `youngs_modulus` or a la
 
 ## Rigid wings, stations and plates
 
-A wing is a rigid body unless its `dynamics_type` is `PARTICLE_DYNAMICS`, as in SymbolicAWEModels.jl. A wing whose row and conditions name no `aero_mode` flies `continuous`, its panels' forces following the motion within a step, which neither depends on the step nor leaves a term out of the derivatives. SymbolicAWEModels.jl holds them over a step for a wing of points (`direct`) and linearizes a rigid wing (`linearized`): a file that is to fly here as it does there names its mode. It is the `body` it names, and its points ride on that body. `angular_damping` [1/s] damps the body per axis, by default its spin about the span; where the body's own row gives it, that one counts.
+A wing is a rigid body unless its `dynamics_type` is `PARTICLE_DYNAMICS`, as in SymbolicAWEModels.jl. A wing whose row and conditions name no `aero_mode` flies `continuous`, its panels' forces following the motion within a step, which neither depends on the step nor leaves a term out of the derivatives. SymbolicAWEModels.jl holds them over a step for a wing of points (`direct`) and linearizes a rigid wing (`linearized`): a file that is to fly here as it does there names its mode. It is the `body` it names, and its points ride on that body. `angular_damping` [1/s] damps the body per axis: that of the body's own row, where that gives none that of the wing's row, and with neither 150 1/s about the span, as in SymbolicAWEModels.jl. A system written back names it in the body's row.
 
 The wing's row may say more of that body, in the frame of its `pos_ENU` and `Q_KA2ENU`, by default the body's, which the wing's aerodynamic geometry is drawn in too:
 
