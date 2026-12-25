@@ -114,9 +114,13 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: libraries-${{ matrix.platform.target }}
-      - name: Build with GCC where the system's compiler is another
+      - name: Take the GCC that CasADi's package for Windows runs with
         if: runner.os == 'Windows'
-        run: printf 'CMAKE_GENERATOR=MinGW Makefiles\nCC=gcc\nCXX=g++\n' >> "$GITHUB_ENV"
+        shell: pwsh
+        run: |
+          C:\msys64\usr\bin\pacman.exe -S --noconfirm --needed mingw-w64-x86_64-gcc
+          "CMAKE_GENERATOR=MinGW Makefiles", "CC=C:/msys64/mingw64/bin/gcc.exe",
+            "CXX=C:/msys64/mingw64/bin/g++.exe" | Add-Content $env:GITHUB_ENV
       - name: Name the archives where they are on this runner
         run: |
           root=$(pwd -W 2>/dev/null || pwd)
@@ -155,9 +159,13 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: libraries-${{ matrix.platform.target }}
-      - name: Build with GCC where the system's compiler is another
+      - name: Take the GCC that CasADi's package for Windows runs with
         if: runner.os == 'Windows'
-        run: printf 'CMAKE_GENERATOR=MinGW Makefiles\nCC=gcc\nCXX=g++\n' >> "$GITHUB_ENV"
+        shell: pwsh
+        run: |
+          C:\msys64\usr\bin\pacman.exe -S --noconfirm --needed mingw-w64-x86_64-gcc
+          "CMAKE_GENERATOR=MinGW Makefiles", "CC=C:/msys64/mingw64/bin/gcc.exe",
+            "CXX=C:/msys64/mingw64/bin/g++.exe" | Add-Content $env:GITHUB_ENV
       - name: Unpack the compiled libraries
         run: |
           root=$(pwd -W 2>/dev/null || pwd)
