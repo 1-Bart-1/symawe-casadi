@@ -56,14 +56,20 @@ Laid split(int n_given, int n) {
 }
 
 /// Turn the chords of the sections `first` to `last` between the given sections `left` and
-/// `left` + 1 so that the trailing edge over them is longer than straight by `billowing`.
+/// `left` + 1 so that the trailing edge over them is longer than straight by `billowing`;
+/// `swell` is room to work in.
 void billow(const Edge &le, const Edge &te, int left, double billowing, int first, int last,
-            const Eigen::Matrix3Xd &le_out, Eigen::Matrix3Xd &te_out) {
+            const Eigen::Matrix3Xd &le_out, Eigen::Matrix3Xd &te_out,
+            std::vector<double> &swell) {
     Vector3d span = le.col(left) - le.col(left + 1);
     Vector3d axis = span.normalized();
-    auto turned = [&](int section, double amplitude) -> Vector3d {
+    swell.clear(); // of each section: none at the given ones, all halfway between them
+    for (int section = first; section <= last; section++) {
         double at = (le_out.col(section) - le.col(left + 1)).dot(axis) / span.norm();
-        Eigen::AngleAxisd turn(-amplitude * std::sin(M_PI * at), axis);
+        swell.push_back(std::sin(M_PI * at));
+    }
+    auto turned = [&](int section, double amplitude) -> Vector3d {
+        Eigen::AngleAxisd turn(-amplitude * swell[section - first], axis);
         return le_out.col(section) + turn * (te_out.col(section) - le_out.col(section));
     };
     auto arc = [&](double amplitude) {
@@ -129,9 +135,11 @@ int vsm_refine(int n_given, const double *le_data, const double *te_data, int n_
             new_le.col(i) = given ? Vector3d(le.col(w == 1 ? k : k + 1)) : quarter - 0.25 * chord;
             new_te.col(i) = given ? Vector3d(te.col(w == 1 ? k : k + 1)) : quarter + 0.75 * chord;
         }
+        std::vector<double> swell;
         if (int parts = n_panels / (n_given - 1); billowing > 0 && parts > 1)
             for (int k = 0; k < n_given - 1; k++)
-                billow(le, te, k, billowing, k * parts + 1, (k + 1) * parts - 1, new_le, new_te);
+                billow(le, te, k, billowing, k * parts + 1, (k + 1) * parts - 1, new_le, new_te,
+                       swell);
         std::copy_n(new_le.data(), new_le.size(), le_out);
         std::copy_n(new_te.data(), new_te.size(), te_out);
         std::copy(laid.left.begin(), laid.left.end(), left);
