@@ -134,6 +134,7 @@ struct Segment {
     double cd_tether;    ///< drag coefficient, on the diameter times the length
     std::optional<Vector2d> depower_lengths; ///< rest lengths [m] at 0 and 100 % depower
     Flag has_drag = true;
+    Flag has_spring = true; ///< unless a rigid wing holds both its ends
     LawChoice law = {}; ///< of its elastic force, instead of the stiffness; without a name none
     std::optional<ForceLaw> table; ///< that the law `force_over_strain` reads
 

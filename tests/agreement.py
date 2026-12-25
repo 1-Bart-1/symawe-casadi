@@ -7,8 +7,8 @@ from pathlib import Path
 
 import numpy as np
 
-from convert_settings import convert
 from symawe_casadi import Model, System, VortexSettings
+from symawe_casadi.convert_settings import convert
 
 RECORDINGS = Path(__file__).parent / "data" / "agreement"
 NAMED = {"body_pos": "bodies", "body_vel": "bodies", "body_quat": "bodies",

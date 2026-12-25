@@ -36,6 +36,7 @@ const TEST_FILES = [
 ]
 # MakieControlPlots activates GLMakie, which needs a display: CI has one on Linux only
 Sys.islinux() && push!(TEST_FILES, "plotting/test_plotting.jl")
+push!(TEST_FILES, "test_names.jl")
 
 """Whether `file` is in the arguments' patterns, or no pattern is given."""
 is_selected(file) = isempty(ARGS) || any(pattern -> occursin(pattern, file), ARGS)

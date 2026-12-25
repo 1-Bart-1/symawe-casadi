@@ -144,12 +144,19 @@ VSM_API int vsm_induction(int rings, int n_points, int n, vsm_directions directi
 VSM_API int vsm_add_induced(int n_points, int n, vsm_directions directions, const double *induction,
                             const double *circulation, double *velocity);
 
+/* Where along the chord, as shares of it, the `n_strips` strips lie that the bound vorticity
+ * of a thin airfoil is spread over, and the share of it that each has. */
+VSM_API int vsm_chord_strips(int n_strips, double *chordwise, double *share);
+
 /* What to add to the induction without bound vortices at the aerodynamic centres for the bound
- * vortex being curved, swept or cut by oblique ribs: (n, n, 3). */
+ * vortex being curved, swept or cut by oblique ribs: (n, n, 3). The bound vorticity is spread
+ * over the `n_strips` strips at `chordwise` with their `share` of it, which add up to 1, or
+ * with `n_strips` 0 over the 24 of `vsm_chord_strips`. */
 VSM_API int vsm_curved_bound_induction(int n, vsm_directions directions,
                                        const struct vsm_panels *panels, const double *inflow,
                                        double aero_centre, const double *core_fraction,
-                                       double *induction);
+                                       int n_strips, const double *chordwise,
+                                       const double *share, double *induction);
 
 /* ---- Circulation ---- */
 

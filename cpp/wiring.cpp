@@ -548,8 +548,9 @@ private:
     void add_plate_fields() {
         auto is_plate = [](const Wing &wing) { return wing.aero_mode == AeroMode::PLATE; };
         if (std::ranges::any_of(system.wings, is_plate))
-            add_fields(names_of(system.stations), {{"plate_inflow", 3}, {"plate_chordwise", 3},
-                                                   {"plate_alpha", 1}, {"plate_lines", 4}});
+            add_fields(names_of(system.stations),
+                       {{"plate_inflow", 3}, {"plate_chordwise", 3}, {"plate_alpha", 1},
+                        {"plate_lines", 4}, {"plate_pos_b", 3}, {"plate_force_b", 3}});
     }
 
     /// The load of the air on the plate at every station of a wing.
@@ -579,7 +580,25 @@ private:
                         {"alpha", {"plate_alpha", stations}}, {"rho", {"rho", point}},
                         {"polar_lines", {"plate_lines", stations}}, {"axes", {"axes", the_wing}},
                         {"drag_corr", {"p.wing_drag_corr", the_wing}}},
-                       {}, {{"force", {{"force", point}, {"aero_force", point}}}});
+                       {},
+                       {{"force", {{"force", point}, {"aero_force", point}}},
+                        {"force_b", {{"plate_force_b", stations}}}});
+    }
+
+    /// The sum of the forces on the plates of a wing and their moment about the wing.
+    void add_plate_outputs(int wing) {
+        const Indices &stations = part(wing).stations;
+        Indices the_wing(stations.size(), wing), point;
+        for (int station : stations) point.push_back(system.stations[station].points.front());
+        apply<Station>(kernel_wing_point, stations,
+                       {{"pos", {"pos", point}}, {"origin", {"wing_pos", the_wing}},
+                        {"axes", {"axes", the_wing}}},
+                       {}, {{"pos_b", {{"plate_pos_b", stations}}}});
+        apply<Station>(kernel_wing_load, stations,
+                       {{"pos_b", {"plate_pos_b", stations}},
+                        {"force_b", {"plate_force_b", stations}}},
+                       {}, {{"force", {{"aero_force_b", the_wing}}},
+                            {"moment", {{"aero_moment_b", the_wing}}}});
     }
 
     void add_points() {
@@ -954,6 +973,8 @@ private:
             if (auto whole = whole_load(wing)) {
                 net.combine("aero_force_b", whole->first, {{wing, wing, 1}});
                 net.combine("aero_moment_b", whole->second, {{wing, wing, 1}});
+            } else if (system.wings[wing].aero_mode == AeroMode::PLATE) {
+                add_plate_outputs(wing);
             } else if (flies_by(wing, AeroMode::PRESSURE)) {
                 add_surface_outputs(wing);
             } else if (mesh(wing)) {

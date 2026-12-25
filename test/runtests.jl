@@ -2,6 +2,7 @@ using JSON, LinearAlgebra, OrdinaryDiffEqRosenbrock, SparseArrays, SymAWECasADi,
 
 const V3 = joinpath(@__DIR__, "..", "tests", "data", "v3")
 const TWO_KITES = joinpath(@__DIR__, "..", "tests", "data", "two_kites")
+const EXAMPLES = joinpath(@__DIR__, "..", "examples")
 unzipped(name) = read(`gzip -dc $(joinpath(V3, name))`, String)
 document(name) = read(joinpath(V3, name), String)
 
@@ -461,6 +462,71 @@ const HANGING_LINE = """
         end
     end
 
+    @testset "the laws of tubes and plates and the frame of a body are functions" begin
+        rows = readlines(joinpath(V3, "v3_beam_structure.yml"))
+        row = only(filter(contains("{C1:"), rows))
+        constants = Dict("C$(found[1])" => parse(Float64, found[2])
+                         for found in eachmatch(r"C(\d+): ([-+.e\d]+)", row))
+        c(number) = constants["C$number"]
+        radius, pressure, bar = 0.1, 4e4, 0.4
+        limit = (c(1) * radius + c(2)) * bar^2 + c(3) * radius^3 + c(4)
+        slope = (c(5) * radius^5 + c(6)) * bar + c(7) * radius + c(8)
+        c1 = (c(13) * radius + c(14)) * bar + c(15) * radius + c(16)
+        c2 = c(17) * radius^4 * log(bar) + c(18) * radius^3 + c(19)
+        shear = c1 * c2 / (pi * radius^4 / 2) * pi * radius^2
+        bending = slope / (3 * (1 - slope / (8 / 9 * shear)))
+        rigidities = tube_rigidities(radius, pressure, constants)
+        @test collect(rigidities) ≈ [4bending / radius^2, shear, c1 * c2, bending]
+        @test rigidities.EI ≈ bending && rigidities.GJ ≈ c1 * c2
+        @test tube_rigidities(radius, pressure, constants; membrane_stiffness=5e4).EA ≈
+              5e4 * 2pi * radius
+
+        torsion = tube_torsion_law(radius, pressure, constants)
+        @test torsion.softening === :arctangent && torsion.rigidity ≈ c1 * c2
+        @test law_moment(torsion, 0.5) ≈ c1 * atan(c2 * 0.5)
+        @test torsion(0.5) ≈ c1 * atan(c2 * 0.5) / 0.5 && torsion(0.0) == torsion.rigidity
+        @test law_moment(torsion, [0.1 0.5]) ≈ c1 .* atan.(c2 .* [0.1 0.5])
+        saturating = tube_bending_law(radius, pressure, constants; law="saturating")
+        @test law_moment(saturating, 0.2) ≈ limit * (1 - exp(-bending * 0.2 / limit))
+        @test breukels_tip_force(0.05, radius, pressure, constants) ≈
+              limit * (1 - exp(-slope / limit * 0.05))
+        collapse = breukels_collapse_deflection(radius, pressure, constants)
+        @test collapse ≈ (c(9) * radius^4 + c(10)) * bar + c(11) * radius^2 + c(12)
+        breukels = tube_bending_law(radius, pressure, constants)
+        @test [breukels.limit] ≈ breukels_tip_force([collapse], radius, pressure, constants)
+        @test breukels.limit ≈ 2breukels.knee && law_map(breukels)["softening"] == "power"
+        @test law_map(breukels)["exponent"] == breukels.exponent == breukels.knee_slope
+        by_symbol = (; (Symbol(name) => value for (name, value) in constants)...)
+        @test tube_bending_law(radius, pressure, by_symbol) == breukels
+        @test tube_bending_law(radius, pressure, [c(k) for k in 1:19]) == breukels
+        wrinkling = tube_bending_law(radius, pressure; law="comer_levy",
+                                     membrane_stiffness=5e4)
+        @test wrinkling.rigidity ≈ 5e4 * pi * radius^3
+        @test wrinkling.limit ≈ pressure * pi * radius^3 ≈ 2wrinkling.knee
+        @test_throws "no law cubic" tube_bending_law(radius, pressure, constants;
+                                                     law="cubic")
+        @test_throws "C1 to C19" tube_bending_law(radius, pressure)
+
+        cl_of, cd_of = create_plate_interpolations([-10, 0, 10, 20], [-0.5, 0.2, 1.0, 1.1],
+                                                   [0.1, 0.05, 0.08, 0.2])
+        @test cl_of(10) ≈ 1.0 && cd_of(0.0) ≈ 0.05 && cl_of(40) == cl_of(20)
+        # the natural spline through the four has the second derivatives 0.0044 and -0.0116
+        @test cl_of(5) ≈ 0.6 + 100 / 6 * (0.5^3 - 0.5) * (0.0044 - 0.0116) atol = 1e-6
+        _, shifted = create_plate_interpolations([-10, 0, 10, 20], [-0.5, 0.2, 1.0, 1.1],
+                                                 [0.1, 0.05, 0.2]; alpha_cd=[-10, 5, 20])
+        @test shifted(5) ≈ 0.05 && shifted(-20) == shifted(-10)
+
+        quat = frame_quaternion([0, 2, 0], [0, 5, 1])
+        @test quat ≈ [sqrt(0.5), 0, 0, sqrt(0.5)]
+        @test frame_quaternion_xy([0, 2, 0], [-1, 3, 0]) ≈ quat
+        @test_throws "not along it" frame_quaternion([0, 2, 0], [0, -1, 0])
+
+        model = Model(System(HANGING_LINE, document("v3_settings.yml")))
+        reposition(model, state(model), (; elevation=0, azimuth=0, base_point="end",
+                                         rot_point="top", points=["top"]))
+        @test model.system.points["top"].pos ≈ [1.01, 0, 8.99]
+    end
+
     @testset "a file is refused with what is wrong with it and where that belongs" begin
         settings = document("v3_settings.yml")
         refused(message, changes...; settings=settings) =
@@ -575,6 +641,8 @@ const HANGING_LINE = """
     end
 
     include("plots.jl")
+    include("syslog.jl")
+    include("examples.jl")
 
     if VERSION >= v"1.11"
         @testset "every export is documented" begin

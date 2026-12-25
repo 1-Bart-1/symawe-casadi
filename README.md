@@ -137,6 +137,10 @@ sh scripts/reproduce.sh         # prints one column of the timing table, draws t
 
 The Julia flight, structure documents and kernel-backend tables come from the scripts in `reference/julia`, below; `tests/data/v3` holds what they wrote for the V3 kite. The scaling figure draws the Julia tables beside this library's where they are in `results/scaling`.
 
+## Examples
+
+`examples/` holds the examples of SymbolicAWEModels.jl redone with this library, in Julia and the main ones in Python, and `examples/own_laws`; `examples/README.md` lists them.
+
 ## Studies
 
 - `scripts/scaling.py` and `reference/julia/scaling.jl`: build time and time per step against model size, here and on SymbolicAWEModels.jl's kernel backend, on the same documents. `scripts/plot_scaling.py` draws the figure.

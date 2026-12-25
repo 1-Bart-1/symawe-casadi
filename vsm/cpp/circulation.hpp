@@ -133,13 +133,12 @@ double relaxation_limit(const WingInFlow &wing, bool at_aero_centre);
 struct ChordStrip {
     double chordwise, share;
 };
-/// The strips that a curved bound vortex is spread over.
-inline std::vector<ChordStrip> chord_strips() {
-    constexpr int STRIPS = 24;
+/// The `count` strips that a curved bound vortex is spread over, 24 in a solve.
+inline std::vector<ChordStrip> chord_strips(int count = 24) {
     std::vector<ChordStrip> strips;
     double whole = 0;
-    for (int strip = 0; strip < STRIPS; strip++) {
-        double phi = (strip + 0.5) * M_PI / 2 / STRIPS;
+    for (int strip = 0; strip < count; strip++) {
+        double phi = (strip + 0.5) * M_PI / 2 / count;
         strips.push_back({std::pow(std::sin(phi), 2), std::pow(std::cos(phi), 2)});
         whole += strips.back().share;
     }

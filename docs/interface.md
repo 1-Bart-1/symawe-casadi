@@ -33,6 +33,11 @@ A call gives the same bits whenever it is repeated with the same build of the li
 | external loads that steer the kite | `symawe_steer` | `Model.steer` | `steer` |
 | state after flying with the winches braked | `symawe_find_steady_state` | `Model.find_steady_state` | `find_steady_state` |
 | turn a state as a system | `symawe_reposition` | `Model.reposition` | `reposition` |
+| the frame of a body along a line | `symawe_frame_quaternion` | `frame_quaternion`, `frame_quaternion_xy` | `frame_quaternion`, `frame_quaternion_xy` |
+| rigidities and softening of an inflated tube | `symawe_tube_stiffness`, `symawe_tube_law`, `symawe_tube_law_moment`, `symawe_breukels_tip_force`, `symawe_breukels_collapse` | `tube_rigidities`, `tube_torsion_law`, `tube_bending_law`, `TubeLaw`, `breukels_tip_force`, `breukels_collapse_deflection` | the same, `law_moment`, `law_map` |
+| the polar of a wing of flat plates | `symawe_plate_polar` | `create_plate_interpolations` | `create_plate_interpolations` |
+| the definitions of the documents | `symawe_definition` | `documents.definition` | |
+| a settings file of KiteUtils.jl as the files read here | | `symawe-convert-settings`, `convert_settings.convert` | |
 | check a state and parameters before a run | `symawe_check_run` | `Model.check_run` | `check_run` |
 | how far its segments are stretched | `symawe_segment_stretch_stats` | `Model.segment_stretch_stats` | `segment_stretch_stats` |
 | fly under the winches' holding torque, put back at intervals | `symawe_simulate` | `Model.simulate` | `simulate!` |
@@ -40,6 +45,7 @@ A call gives the same bits whenever it is repeated with the same build of the li
 | fly | `symawe_start`, `symawe_fly` | `Model.start`, `step`, `fly` | `start!`, `step!`, `fly!` |
 | the time of a flight, and the steps of one that failed | `symawe_flight_time`, `symawe_steps_flown`, `symawe_n_stored` | `Model.flight_time`, `FlightFailed.states` | `model.flight_time`, `FlightFailed` |
 | keep a log of a flight, on file too | `symawe_keep_log`, `symawe_log_of`, `symawe_log_*`, `symawe_write_log`, `symawe_read_log`, `symawe_free_log` | `Model.keep_log`, `Model.log`, `Log`, `Log.save`, `load_log` | `keep_log!`, `model.log`, `Log`, `save_log`, `load_log` |
+| that log as the `SysLog` of KiteUtils.jl and its Arrow file | none | none | with KiteUtils: `keep_log!(model, SysLog)`, `SysLog(model, log)`, `save_log`, `load_log(SysLog, path)` |
 | go on with a flight from a file | `symawe_write_flight`, `symawe_read_flight` | `Model.save_flight`, `load_flight` | `save_flight`, `load_flight!` |
 | its rate and sparse Jacobian for a solver of others | `symawe_rate`, `symawe_refresh`, `symawe_jacobian_pattern`, `symawe_jacobian` | `Model.right_hand_side` | `ODEProblem`, `rate!`, `refresh!`, `jacobian_prototype`, `jacobian!` |
 | what a flight took | `symawe_flight_statistics`, `symawe_set_timed` | `Model.statistics`, `time` | `statistics`, `set_timed!` |
@@ -104,7 +110,7 @@ The parameters `p`, held over each step, are the model's inputs. They start at w
 
 Other fields to `evaluate` include, per point, `pos`, `vel`, `wind`, `rho`, `mass`, `force`, of which `aero_force` is the wing's aerodynamic force on it and `drag_force` its own drag with half that of each of its segments, and `acc`; per segment, `tension`, `length` and `rest_length`; per tether, `stretched_length` and `tether_force`; per winch, `winch_force`, `winch_friction` and `holding_torque`; per panel, `alpha`, `le_b`, `te_b` and `inflow_b`; per station, `station_angle`, `station_moment`, the `station_aero_moment` and the `station_tether_moment` that add up to it, the one of the air and the other of all else that loads its points, `station_mass` and `station_acc`; per flap, `flap_deflection`; and of the wing, `wing_pos`, `wing_vel`, `wing_acc`, `axes`, `omega_b`, `elevation`, `azimuth` and `distance` with their `_vel` and `_acc`, `heading`, `course`, `turn_rate`, `turn_acc`, `apparent_wind_b`, `angle_of_attack`, `side_slip`, `aero_force_b` and `aero_moment_b`. `Model.fields` lists all.
 
-The fields `c.*` are further numbers that may change between steps, to which `linearize` takes no derivative and which are not part of `p`: `c.profile_law`, `c.h_ref`, `c.alpha`, `c.z0`, `c.rho_0`, `c.temp_ref` and `c.height_ground` of the air; `c.fixed_pos` of fixed points and `c.anchor`, `c.tube_frac` and `c.tube_offset` of riding ones; `c.has_drag` of segments; `c.tube_rest_length`, `c.tube_shear_coeff`, `c.tube_anchor_a` and `c.tube_anchor_b`; `c.station_leading_edge`, `c.station_chord` and `c.station_spanwise`; `c.flap_axis`, `c.flap_chord_a` and `c.flap_chord_b`; `c.wing_force_scale`, `c.wing_inflow_le_frac` and `c.wing_turned_by_stations`. They are changed through `Model.system`.
+The fields `c.*` are further numbers that may change between steps, to which `linearize` takes no derivative and which are not part of `p`: `c.profile_law`, `c.h_ref`, `c.alpha`, `c.z0`, `c.rho_0`, `c.temp_ref` and `c.height_ground` of the air; `c.fixed_pos` of fixed points and `c.anchor`, `c.tube_frac` and `c.tube_offset` of riding ones; `c.has_drag` and `c.has_spring` of segments; `c.tube_rest_length`, `c.tube_shear_coeff`, `c.tube_anchor_a` and `c.tube_anchor_b`; `c.station_leading_edge`, `c.station_chord` and `c.station_spanwise`; `c.flap_axis`, `c.flap_chord_a` and `c.flap_chord_b`; `c.wing_force_scale`, `c.wing_inflow_le_frac` and `c.wing_turned_by_stations`. They are changed through `Model.system`.
 
 ## Numbers in place
 
@@ -283,7 +289,7 @@ environment:
 
 A model starts with these values. Wind, gravity and rest lengths are parameters, and `run` holds `abs_tol`, `rel_tol`, `sample_freq`, `sim_time`, `aero_interval`, `aero_keep_last` and `min_wind`, which `start`, `step`, `fly` and `simulate` take where a call gives none.
 
-A key of a KiteUtils.jl settings file that is not among these is refused with where it belongs now. `python scripts/convert_settings.py` makes both files of such a settings file and its structure, and tells what it moved and dropped.
+A key of a KiteUtils.jl settings file that is not among these is refused with where it belongs now. The command `symawe-convert-settings` of the wheel, `python -m symawe_casadi.convert_settings`, makes both files of such a settings file and its structure, and tells what it moved and dropped; it needs PyYAML, the extra `convert`. The Julia package has no such function: the conversion is Python code on rows as dictionaries and is not in the library.
 
 ## Lines
 
@@ -291,7 +297,7 @@ A segment's `material` gives its `density` and either a `youngs_modulus` or a la
 
 ## Rigid wings, stations and plates
 
-A wing is a rigid body unless its `dynamics_type` is `PARTICLE_DYNAMICS`, as in SymbolicAWEModels.jl. A wing whose row and conditions name no `aero_mode` flies `continuous`, its panels' forces following the motion within a step, which neither depends on the step nor leaves a term out of the derivatives. SymbolicAWEModels.jl holds them over a step for a wing of points (`direct`) and linearizes a rigid wing (`linearized`): a file that is to fly here as it does there names its mode. It is the `body` it names, and its points ride on that body. `angular_damping` [1/s] damps the body per axis, by default its spin about the span.
+A wing is a rigid body unless its `dynamics_type` is `PARTICLE_DYNAMICS`, as in SymbolicAWEModels.jl. A wing whose row and conditions name no `aero_mode` flies `continuous`, its panels' forces following the motion within a step, which neither depends on the step nor leaves a term out of the derivatives. SymbolicAWEModels.jl holds them over a step for a wing of points (`direct`) and linearizes a rigid wing (`linearized`): a file that is to fly here as it does there names its mode. It is the `body` it names, and its points ride on that body. `angular_damping` [1/s] damps the body per axis, by default its spin about the span; where the body's own row gives it, that one counts.
 
 The wing's row may say more of that body, in the frame of its `pos_ENU` and `Q_KA2ENU`, by default the body's, which the wing's aerodynamic geometry is drawn in too:
 
@@ -304,9 +310,9 @@ The wing's row may say more of that body, in the frame of its `pos_ENU` and `Q_K
 | `aero_z_offset` | how far [m] the panels lie above the geometry, along the body's z; their forces act on points of no mass added that far above the stations' (`<point>_aero`) |
 | `principal_frame_method` | `EIGEN_DECOMP` or `Y_ROTATION`, without effect: the equations take the whole inertia and need no principal axes |
 
-A row of the table `spanwise_stations` is a section of such a wing: its `points` turn about its leading edge as one, `STATIC` at its `twist` or `DYNAMIC` by the loads on them, with the `moment_frac`, `damping` and `stiffness` it gives. `chord` and `y_airf` give its chord and span, else the line through its points does. With `group_points_moment: false` the points' twist does not add to the moment on the body.
+A row of the table `spanwise_stations` is a section of such a wing: its `points` turn about its leading edge as one, `STATIC` at its `twist` or `DYNAMIC` by the loads on them, with the `moment_frac`, `damping` and `stiffness` it gives. `chord` and `y_airf` give its chord and span, else the line through its points does. With `group_points_moment: false` the points' twist does not add to the moment on the body. A segment between two points of the stations of a rigid wing is a part of that wing and bears no force: its `c.has_spring` is 0.
 
-With `aero_mode: plate` every station is a flat plate at its one point, with a `chord` and an `area` [m²]. Its coefficients come from the wing's `plate_polar`, a map of the lists `cl` over `alpha_cl` [deg] and `cd` over `alpha_cd`, and the wing's `drag_corr` scales its drag.
+With `aero_mode: plate` every station is a flat plate at its one point, with a `chord` and an `area` [m²]. Its coefficients come from the wing's `plate_polar`, a map of the lists `cl` over `alpha_cl` [deg] and `cd` over `alpha_cd`, and the wing's `drag_corr` scales its drag. The wing's `aero_force_b` and `aero_moment_b` are the plates' loads, as of a wing of any other mode.
 
 With `aero_mode: linearized` a rigid wing is loaded as a whole. Its lift, drag, side force and moment coefficients, and the moment coefficient of every station, are linear in the angle of attack, the side slip, the turn rates and the stations' twists about the state each step starts at. The loads follow these and the dynamic pressure within the step.
 
@@ -454,7 +460,21 @@ log.save("flight.json")
 load_log("flight.json")["tension"]
 ```
 
-A log file is JSON that holds every number as it is, with the names of the components of each field, written and read by the library, so that neither Python nor Julia needs a package for it and both read the same file. The viewers of KiteUtils.jl read its Arrow `SysLog` only; writing that takes a Julia extension that fills a `SysState` per step from the log's fields, and pyarrow in Python, and is not part of this package.
+A log file is JSON that holds every number as it is, with the names of the components of each field, written and read by the library, so that neither Python nor Julia needs a package for it and both read the same file.
+
+The viewers of KiteUtils.jl read its Arrow `SysLog`. With KiteUtils loaded the Julia package turns a log into one, a `SysState` per step filled as SymbolicAWEModels.jl fills it, and writes and reads the Arrow file:
+
+```julia
+using KiteUtils, SymAWECasADi
+log = keep_log!(model, SysLog)  # the fields a SysLog is filled from
+start!(model)
+fly!(model, 500)
+syslog = SysLog(model, log; name="flight")
+save_log("flight.arrow", syslog)
+load_log(SysLog, "flight.arrow")
+```
+
+Its positions hold the points, then the four corners of every panel, then a frame for each wing and each rigid body, whose quaternions and turn rates are the orientations. The circulation of the panels, the set torque of the winches and what a controller would log stay zero. Python has no such writer.
 
 A step that fails, because no step size meets the tolerances or a solve of the circulation does not converge, leaves the flight where that step began, and the log with the steps before it. `fly` and `simulate` raise `FlightFailed`, which says why and holds the states flown until then.
 

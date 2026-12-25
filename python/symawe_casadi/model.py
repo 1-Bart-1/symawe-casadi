@@ -229,7 +229,8 @@ class Model:
         """The state `x` turned to where the `transforms` of `System.place` put it, each about its
         base where it stands. The velocities turn along or, with `update_vel`, are those of
         turning at the rates `elevation_vel`, `azimuth_vel` and `turn_rate` [deg/s] of the
-        transforms."""
+        transforms. A fixed point among the `points` of a transform moves where the model holds
+        it, as `system.points[...].pos` set by hand would."""
         turned = self.present_state() if x is None else np.array(self.checked_state(x))
         library.symawe_reposition(self.handle, transform_text(transforms), update_vel, turned)
         return turned

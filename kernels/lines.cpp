@@ -35,8 +35,8 @@ std::vector<Output> segment_loads(
     const Symbols &q, const std::function<SX(const SX &length, const SX &rate)> &tension_of) {
     SX delta = q["pos_dst"] - q["pos_src"], length = smooth_norm(delta);
     SX along = delta / length;
-    SX tension = tension_of(length,
-                            dot(q["vel_dst"] - q["vel_src"], along) - q["rest_rate"]);
+    SX tension = q["has_spring"]
+                 * tension_of(length, dot(q["vel_dst"] - q["vel_src"], along) - q["rest_rate"]);
     SX rho = air_density(0.5 * (q["pos_src"](2) + q["pos_dst"](2)), q["rho_0"], q["temp_ref"],
                          q["height_ground"]);
     SX apparent_wind = q["wind"] - 0.5 * (q["vel_src"] + q["vel_dst"]);
@@ -58,7 +58,7 @@ std::vector<Quantity> segment_inputs(std::initializer_list<Quantity> of_its_law)
     return inputs;
 }
 const std::vector<Quantity> SEGMENT_CONSTANTS = {
-    {"has_drag"}, {"rho_0"}, {"temp_ref"}, {"height_ground"}};
+    {"has_drag"}, {"has_spring"}, {"rho_0"}, {"temp_ref"}, {"height_ground"}};
 
 const Define segment{{
     "segment",

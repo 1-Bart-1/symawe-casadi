@@ -3,8 +3,8 @@ import json
 import numpy as np
 import pytest
 
-from documents import table, with_metadata
 from symawe_casadi import Model, System
+from symawe_casadi.documents import table, with_metadata
 
 SETTINGS = {"system": {"g_earth": 9.81},
             "environment": {"wind_vec": [0, 0, 0], "alpha": 0.08, "rho_0": 1.225}}

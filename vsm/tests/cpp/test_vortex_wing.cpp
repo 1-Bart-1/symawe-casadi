@@ -97,7 +97,7 @@ VectorXd by_the_c_functions(const WingFlow &flow, const Tabulated &polar,
         failed = vsm_induction(VSM_WITHOUT_BOUND, N, N, {}, panels.aero_centre, &panels,
                                flow.inflow.data(), &core, induction.data());
         failed |= vsm_curved_bound_induction(N, {}, &panels, flow.inflow.data(), 0.25, &core,
-                                             curved.data());
+                                             0, nullptr, nullptr, curved.data());
         *centre_velocity = MatrixXd::Zero(3, N);
         for (const std::vector<double> *part : {&induction, &curved})
             failed |= vsm_add_induced(N, N, {}, part->data(), circulation.data(),

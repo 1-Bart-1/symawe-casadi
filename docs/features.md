@@ -13,7 +13,8 @@ What the packages here offer beside those they replace: SymbolicAWEModels.jl (SA
 | Settings file: tolerances, sample rate, duration, wind, air, gravity | KiteUtils settings | `schema/settings_schema.yml`, `Model.run` | `tests/test_documents.py::test_a_run_is_as_the_settings_say_until_it_is_changed`, `::test_every_setting_changes_the_model` |
 | Starting state in the settings: tether length, elevation, reel-out speed, depower | KiteUtils settings | `initial:` `l_tethers`, `elevations`, `v_reel_outs`, `depowers` | `tests/test_documents.py::test_the_settings_give_the_start` |
 | An old settings key says where it belongs now | none | refused with the place | `tests/test_documents.py::test_settings_that_are_none_are_refused_with_where_they_belong` |
-| Convert a KiteUtils settings file | none | `scripts/convert_settings.py` | `tests/test_documents.py::test_settings_of_kiteutils_are_converted_without_a_loss_untold` |
+| Convert a KiteUtils settings file | none | the command `symawe-convert-settings` of the wheel, `symawe_casadi.convert_settings` | `tests/test_documents.py::test_settings_of_kiteutils_are_converted_without_a_loss_untold`, `::test_the_command_of_the_package_converts_files_as_the_function_does` |
+| The definitions of the documents | files of KiteGeometry.jl | `symawe_definition`, `symawe_casadi.documents.definition`: the schemas the library is built with | `tests/test_documents.py::test_the_library_gives_the_definitions_of_its_documents` |
 | Project file naming the other files | yes | `read_project`, `project_file` | `tests/test_run.py::test_a_project_names_the_files_of_its_system` |
 | Tethers placed by length, tension or stretch | `init_stretched_length`, `init_tether_force`, `init_stretch_frac` | the same columns | `tests/test_documents.py::test_a_tether_starts_at_the_length_and_tension_it_is_given` |
 | Write a system back, wing included | `to_yaml` | `System.write` | `tests/test_documents.py::test_a_wing_is_written_where_it_was_placed`, `tests/test_system.py::test_placed_v3_beam_kite_reads_back_as_written` |
@@ -25,6 +26,8 @@ What the packages here offer beside those they replace: SymbolicAWEModels.jl (SA
 | `aero_scale_chord`, `aero_z_offset` | yes | the same | `tests/test_mesh.py::test_the_aerodynamic_scale_and_offset_act_on_the_panels` |
 | Place a kite by elevation, azimuth, heading, chained | `Transform` | `System.place` | `tests/test_transforms.py::test_a_transform_can_turn_about_what_another_turns` |
 | Put a flying kite back, with rates | `reposition!` | `Model.reposition` | `tests/test_transforms.py::test_a_repositioned_wing_moves_at_the_rates_it_is_given` |
+| Move a fixed point with the kite it is put back with | `reposition!` | `Model.reposition`: a fixed point among the `points` of a transform moves in the model's own memory | `tests/test_transforms.py::test_a_fixed_point_that_a_transform_names_is_moved_where_the_model_holds_it` |
+| The frame of a body along a line | `frame_quaternion`, `frame_quaternion_xy` | the same | `tests/test_transforms.py::test_the_frame_along_a_line_has_its_other_axis_toward_the_reference` |
 | Refine lines and tubes | when authored | `split_lines`, `split_tubes` | `tests/test_model.py::test_split_line_keeps_its_mass_and_stiffness`, `tests/test_tubes.py::test_split_cantilever_bends_as_one_built_that_fine` |
 | Build a model | symbolic, compiled and cached per kite | no compilation per kite | `tests/test_model.py::test_flight_settles_in_the_state_at_rest` |
 
@@ -48,6 +51,7 @@ What the packages here offer beside those they replace: SymbolicAWEModels.jl (SA
 | Spring tubes, and both kinds from a strain energy | yes | yes | `tests/test_tube_models.py::test_an_undamped_tube_with_a_strain_energy_keeps_its_energy_at_large_rotations` |
 | Spring tubes that soften and are split | yes | `torsion_law` and `bending_law` as a map of numbers, `split_tubes` | `tests/test_tube_models.py::test_the_springs_of_a_tube_soften_with_their_angles_by_their_laws`, `::test_a_split_tube_of_springs_is_a_row_of_stiffer_ones` |
 | Softening: Breukels, saturating, Comer-Levy | yes | by name, with numbers of one's own | `tests/test_tube_models.py::test_a_wrinkled_tube_bends_by_the_section_of_comer_and_levy` |
+| The laws of a tube as functions | `tube_linear_rigidities`, `tube_torsion_law`, `tube_bending_law`, `tube_saturating_bending_law`, `comer_levy_bending_law`, `breukels_tip_force`, `breukels_collapse_deflection` | `tube_rigidities`, `tube_torsion_law`, `tube_bending_law` with its `law`, `breukels_tip_force`, `breukels_collapse_deflection`: what the reader gives a tube of that radius and pressure [Pa], a `TubeLaw` to evaluate | `tests/test_tube_models.py::test_a_tube_bends_by_the_law_that_the_function_of_its_name_gives`, `::test_the_bending_laws_of_a_tube_are_those_of_breukels_cantilever`, `test/runtests.jl::"the laws of tubes and plates and the frame of a body are functions"` |
 | Mass of a tube's fabric from its areal density | `tube_mass` | `tube_mass` | `tests/test_tube_models.py::test_the_fabric_of_a_tube_weighs_its_surface_times_its_areal_density` |
 | Wind: four profiles, or one per point | yes | yes | `tests/test_motion.py::test_a_line_flies_in_the_wind_at_its_middle_of_a_height_profile`, `::test_every_point_flies_in_a_wind_of_its_own` |
 | A winch law of one's own | a winch model written in Julia | a kernel named under `model` of the winch's `dynamics`, loaded with `load_laws` | `tests/test_own_laws.py::test_a_winch_law_of_ones_own_flies_as_its_equation_integrated_apart`, `::test_the_v3_kite_flies_the_same_on_a_winch_law_that_is_the_torque_winch` |
@@ -67,6 +71,7 @@ What the packages here offer beside those they replace: SymbolicAWEModels.jl (SA
 | Forces held over a step | `AeroDirect`, the default for wings of points | `direct` | `tests/test_aerodynamics.py::test_held_forces_are_those_of_the_panels_at_the_start_of_a_step` |
 | Linearized rigid wing | `AeroLinearized`, the default for rigid wings | `linearized` | `tests/test_linearized_wing.py::test_where_it_is_linearized_a_wing_is_loaded_as_by_its_panels` |
 | Flat plates | `AeroPlate` | `plate` | `tests/test_rigid_wing.py::test_a_plate_is_loaded_by_the_polar_of_its_wing_at_its_twisted_angle` |
+| The polar of the plates as functions | `create_plate_interpolations` | `create_plate_interpolations`: the lift and drag coefficient that a wing with that `plate_polar` flies by | `tests/test_rigid_wing.py::test_the_polar_of_a_plate_is_a_function_of_the_natural_splines_of_its_lists`, `::test_a_plate_flies_by_the_function_of_its_polar` |
 | Pressure spread over the chord | `AeroPressure` | `pressure` | `tests/test_pressure.py::test_the_pressure_adds_up_to_the_force_of_the_panels` |
 | No aerodynamics | `AeroNone` | `none` | `tests/test_aerodynamics.py::test_a_wing_without_aerodynamics_has_no_load` |
 | Share of the drag of a rigid wing | `drag_frac` | `p.wing_drag_frac`, on a linearized wing and on one that holds its forces | `tests/test_linearized_wing.py::test_the_drag_of_a_rigid_wing_is_scaled`, `::test_the_drag_share_of_a_wing_that_holds_its_forces_moves_it_alike_about_any_origin` |
@@ -123,8 +128,64 @@ What the packages here offer beside those they replace: SymbolicAWEModels.jl (SA
 | The wing in its own frame | `plot_body_frame` | `plot_body_frame`, from the front, the side or the top | `test/plots.jl::"the wing is drawn in its own frame from three sides"` |
 | Replay a flight, and record it as a film | `replay`, `record` | `replay` with a slider, `record_flight` to an `.mp4` or a `.gif` | `test/plots.jl::"a flight is replayed by a slider and written as a film"` |
 | Plots of several wings | yes | every wing is drawn; `plot_wing` and `plot_body_frame` take the `wing` | `test/plots.jl::"every wing of two kites is drawn, each where and as it flies"` |
+| A flight log for the viewers of KiteUtils.jl | `Logger`, `log!`, `save_log`: a `SysState` per step in an Arrow file | an extension on KiteUtils: `keep_log!(model, SysLog)`, `SysLog(model, log)`, `save_log(path, syslog)`, `load_log(SysLog, path)`, the fields filled as SAM fills them | `test/syslog.jl::"a flight log is the SysLog of KiteUtils.jl"`, against SAM's recording of the V3 kite |
+| Examples to start from | 19 scripts in `examples/` | the same 19 in Julia under the same names (`cold_start.jl` for `cold_start_inference.jl`), 7 of them in Python, and `own_laws`; `examples/README.md` lists them side by side | `test/examples.jl::"the examples run and find what their systems must give"`, `tests/test_examples.py` |
 | No plotting library unless plots are asked for | an extension | an extension: without MakieControlPlots the plot functions have no methods | `test/runtests.jl::"the package loads without a plotting library"` |
 | Languages | Julia | C, Python, Julia on one compiled library | `test/runtests.jl::"SymAWECasADi"`, `tests/test_versions.py::test_wrappers_of_a_package_declare_one_version` |
+
+## Kite: names of SymbolicAWEModels.jl
+
+Every export of SymbolicAWEModels.jl 0.20.0 and what answers it here, in the Julia package unless it says otherwise; Python has the same under the names of `docs/interface.md`. `none` is followed by the reason, and "Missing or weaker" lists those again. `tests/test_names.py::test_every_export_of_symbolicawemodels_has_its_row` holds the table to the exports.
+
+| In SAM | Here |
+|---|---|
+| `SymbolicAWEModel`, `AbstractKiteModel` | `Model` |
+| `system_definition` | `System` of a structure document, `read_system`, `read_project` |
+| `Settings`, `load_settings`, `se` | the settings document that `System` and `read_system` take, `read_project`, `model.run`, `model.system.environment` |
+| `project_file` | `project_file` |
+| `get_data_path`, `set_data_path` | none: files are named by their paths, and a project file names the others beside it |
+| `init_module` | none: there is no folder of data and examples to copy; `examples/` is in the repository |
+| `PointModel`, `SegmentSpring`, `TetherModel`, `PulleyModel`, `WinchModel`, `BodyModel`, `StationModel`, `WingModel` | the columns of the tables `points`, `segments`, `tethers`, `pulleys`, `winches`, `bodies`, `spanwise_stations` and `wings` that `schema/structure_columns.yml` declares |
+| `DynamicsType`, `DYNAMIC`, `STATIC`, `KINEMATIC`, `BODY_STATIC` | the first three as words of the `type` columns of the document; a point with a `body` rides it, which is `BODY_STATIC` there |
+| `WingType`, `RIGID_DYNAMICS`, `PARTICLE_DYNAMICS`, `QUATERNION`, `REFINE` | `dynamics_type` of a wing: `RIGID_DYNAMICS`, `PARTICLE_DYNAMICS`; the two older words are not read |
+| `PrincipalFrameMethod`, `EIGEN_DECOMP`, `Y_ROTATION` | the same words in the column `principal_frame_method`, read and without effect: a body here has its full inertia tensor |
+| `body_type`, `body_dynamics_type`, `point_type`, `pulley_type`, `station_type` | the properties `fix_static` and `fix_sphere` of points and bodies, `brake` of pulleys, and the columns of the document |
+| `segment_role` | none: `ends` gives what a segment joins and the tables `tethers` and `winches` which segments are reeled, but no function says the role of one |
+| `TorqueWinch`, `CascadedLengthWinch` | the same names under `model` of a winch's `dynamics` |
+| `AbstractWinchModel`, `winch_component`, `validate_winch_component`, `is_builtin_winch`, `register_winch_dynamics!` | none as Julia types: a winch law of one's own is a compiled kernel named in the document, loaded with `load_laws` |
+| `AbstractAeroModel`, `AbstractVSMAero`, `aero_component`, `VSMEngine` | none as Julia types: aerodynamics of one's own are a compiled kernel named as the wing's `aero_mode` or `panel_law` |
+| `ContinuousAero`, `AeroDirect`, `AeroLinearized`, `AeroPlate`, `AeroPressure`, `AeroNone` | `aero_mode`: `continuous`, `direct`, `linearized`, `plate`, `pressure`, `none` |
+| `UnsteadyAero`, `unsteady_aero`, `apply_apparent_mass!` | the block `unsteady` of a wing; the air carried along is in the points' `apparent_mass` once a model is built |
+| `remake_wing_aero!` | `add_mesh!` on the system, and a `Model` of it |
+| `WindMode`, `ProfileWind`, `PerPointWind`, `per_point_wind`, `init_wind!` | `wind_field: profile` or `per_point` in the settings, `p.wind`, `p.wing_wind` |
+| `TimoshenkoTubeModel`, `ElasticTubeModel`, `TubeFormulation`, `ForceLaws`, `StrainEnergy` | `model` of a tube: `timoshenko`, `elastic`, `timoshenko_energy`, `elastic_energy` |
+| `TubeRigidityLaw` | `TubeLaw` |
+| `tube_linear_rigidities`, `tube_law_rigidities`, `membrane_linear_rigidities` | `tube_rigidities`, with `membrane_stiffness` for the last; pressure in Pa, the order `EA`, `GA`, `GJ`, `EI` |
+| `tube_torsion_law` | `tube_torsion_law` |
+| `tube_bending_law`, `tube_saturating_bending_law`, `comer_levy_bending_law` | `tube_bending_law` with `law="breukels"`, `"saturating"`, `"comer_levy"` |
+| `comer_levy_bending_stiffness`, `comer_levy_wrinkling_moment`, `comer_levy_collapse_moment` | `rigidity`, `knee` and `limit` of `tube_bending_law(...; law="comer_levy")` |
+| `breukels_membrane_stiffness` | `tube_rigidities(...).EI / (pi * radius^3)` |
+| `breukels_tip_force`, `breukels_collapse_deflection` | the same names, pressure in Pa |
+| `TUBE_SHEAR_COEFF`, `TUBE_POISSON_RATIO` | `shear_coeff` of a tube, 5/6 unless given; none for the ratio, 0.3 inside `tube_rigidities` |
+| `tube_mass` | `tube_mass` |
+| `unit_inertia_from_obj` | none as a function: the reader takes the centre and inertia of a wing's `.obj` surface into its row, where `wings[k]` of a system has them |
+| `create_plate_interpolations` | `create_plate_interpolations`, cubic only |
+| `frame_quaternion`, `frame_quaternion_xy` | the same names |
+| `set_world_frame_damping`, `set_body_frame_damping`, `set_angular_damping` | `points[k].damping_w`, `damping_b`, and `damping_w`, `damping_b`, `angular_damping` of `bodies[k]`, set on a system or a model |
+| `tether_length`, `unstretched_length`, `set_unstretched_length!`, `winch_force` | `tethers[k].stretched_length`, `tethers[k].length`, read and set, and `winches[k].force` of `model.system`; the fields `stretched_length`, `x.tether_len` and `winch_force` of `evaluate` |
+| `run_value`, `set_run_value!` | `evaluate`, and the properties of `model.system` |
+| `reset_to_initial_pose!` | `start!(model)` with `state(model)`, the state as the system gives it |
+| `sim!`, `sim_reposition!` | `simulate!` |
+| `calc_steady_torque` | `winches[k].holding_torque`, the field `holding_torque` |
+| `find_equilibrium!`, `find_steady_state!`, `linearize!` | `find_equilibrium`, `find_steady_state`, `linearize` |
+| `segment_stretch_stats` | `segment_stretch_stats` |
+| `check_live_polar` | `check_live_polar` |
+| `Logger`, `SysLog`, `SysState`, `log!`, `save_log`, `load_log` | `keep_log!`, `Log`, `save_log`, `load_log`; with KiteUtils loaded `SysLog(model, log)` and its Arrow file; a state is a vector, `save_state`, `load_state` |
+| `update_from_sysstate!` | `start!(model, x)` with a state of a log or of `load_state`; `load_flight!` |
+| `position_slots` | none: a `Log` holds its fields by name, each with a column per component |
+| `plot_aoa`, `plot_body_frame`, `plot_sphere_trajectory`, `replay`, `record` | `plot_wing`, `plot_body_frame`, `plot_sphere_trajectory`, `replay`, `record_flight` |
+| `update_plot_observables!` | none: a plot is not redrawn during a flight |
+| `ModelBackend`, `KernelBackend`, `MonolithBackend`, `default_backend`, `default_backend!`, `BackendUnsupportedError`, `generate_io_function`, `scalar_name` | none: no symbolic model is assembled or compiled here, so there is no backend to choose and nothing to generate |
 
 ## Kite: agreement with SymbolicAWEModels.jl
 
@@ -142,6 +203,13 @@ Recorded again from SymbolicAWEModels.jl on its main branch, flown on the solver
 | Air carried along | set every step from the mesh as last laid | 2.6e-12 with SAM's carried air; with the air of the kite as built, which the library carries, accelerations 3.4e-4 to 8.7e-4 apart | `tests/test_agreement.py::test_the_air_carried_along_is_that_of_the_kite_as_built` |
 | Pressure mode | the wing's force and moment | force 2e-14; the moment is that force on 0.33 to 0.75 mm of a chord of 1.04 m | `tests/test_agreement.py::test_a_surface_takes_its_panels_forces_as_symbolicawemodels_spreads_them` |
 | Tubes: Timoshenko and springs, by forces and by energy | a body on a tube | 1e-11 | `tests/test_agreement.py::test_a_body_on_a_tube_moves_as_symbolicawemodels_has_it` |
+| Kite of plates (`aero_mode: plate`) | rates, the wing's loads and 20 steps | tensions 1e-13, the wing's force 9e-7 and 9e-6, its moment 1e-5 and 4e-4, accelerations of the plates' points 2e-5 and 5e-4, the flight 3.7e-5 m | `tests/test_agreement.py::test_a_wing_of_plates_bears_the_loads_of_symbolicawemodels` |
+| Rigid wing without aerodynamics, stations held, nothing damped against the wing's frame | rates in motion and at rest, 20 steps | at rest 8e-11; in motion lines 3e-11, the wing's acceleration 9e-6 and its turning 1.2e-4; the flight 1.2e-5 m | `tests/test_agreement.py::test_a_rigid_wing_without_air_moves_as_symbolicawemodels_has_it` |
+| Rigid wing held in shape, `direct` and `linearized`, each on its own circulation | the wing's force and moment in motion and at rest | lines 1e-12; force 2e-5 once the air's density is that of the wing's origin; the moment is that force on 1.2 to 5.3 mm of a chord of 1 m | `tests/test_agreement.py::test_a_rigid_wing_held_in_shape_bears_the_force_of_symbolicawemodels` |
+| Linearization of a rigid wing held in shape | inputs, coefficients and their derivatives | inputs 3e-17; force coefficients and their slopes to the flow 2.6e-4, the density; moment coefficients 8e-4, their slopes 0.6 %; station moments 2.3e-3 of 0.026, slopes to a twist 8 to 11 %, station slopes up to 31 %; 20 steps 17 mm | `tests/test_agreement.py::test_a_rigid_wing_is_linearized_as_symbolicawemodels_does_but_for_its_stations` |
+| Rigid wing whose stations twist | lines, coefficients, twist acceleration | lines 7e-13; coefficients 7e-5 to 2.1e-4 with the stations still, 0.9 to 2.2 % apart while they turn at 0.1 to 0.25 rad/s; twist acceleration at rest 16 % apart | `tests/test_agreement.py::test_a_rigid_wing_that_twists_is_borne_by_its_lines_alone` |
+| Line with a law of strain | rates and 20 steps | rates 2e-15, the flight 1e-9 m of 0.4 m moved | `tests/test_agreement.py::test_a_line_with_a_law_of_strain_pulls_as_symbolicawemodels_has_it` |
+| Tubes that soften: Breukels, saturating | a body on a tube | the tip's turning 4e-11 and 2e-8, flights 1e-10 m | `tests/test_agreement.py::test_a_tube_that_softens_bends_as_symbolicawemodels_has_it` |
 | Forces held over a step | `AeroDirect` | equal at rest to 1e-5 once the air's density is that of the wing's origin; 6 to 31 % of the wing's force apart on a pitching kite of two plates, by where the wind is taken | `tests/test_agreement.py::test_held_forces_are_those_of_symbolicawemodels_but_for_where_the_wind_is_taken` |
 | V3 kite held at rest, against the finder of SAM's pull request | tether force in 10 poses and winds | within 0.2 to 0.7 %, bound 3 % | `tests/test_crosswind.py::test_a_kite_at_rest_pulls_as_its_predecessor_found` |
 | V3 kite at rest past stall | 2904 N, one of several circulations of that shape | 2710 N; the test holds SAM's load between the two that the library finds | `tests/test_crosswind.py::test_past_stall_the_load_the_predecessor_found_is_one_of_those_the_wing_has` |
@@ -151,8 +219,9 @@ Recorded again from SymbolicAWEModels.jl on its main branch, flown on the solver
 
 | Feature | In VortexStepMethod.jl 6.3.1 / VSM 2.3.0 | Here | Test |
 |---|---|---|---|
-| Names and arguments of the Julia package | 6.3.1 | all exports kept | `vsm/test/Aqua.jl::"Aqua.jl"`, `vsm/test/solver/test_solver.jl::"Solver Constructor Tests"` |
-| Names and arguments of the Python package | 2.3.0 | kept but for two helpers | `vsm/tests/Solver/test_solver.py::test_solver_with_simple_wing` |
+| Names and arguments of the Julia package | 6.3.1 | every export, with the keywords of its functions and the fields of its types but for the scratch of 6.3.1's own solve | `vsm/test/test_names.jl::"every export of 6.3.1 is here with its keywords and fields"` |
+| Names and arguments of the Python package | 2.3.0 | every public name of every module, with the parameters and defaults of each function and method | `vsm/tests/test_public_names.py::test_a_module_has_the_names_and_arguments_of_vsm_2_3_0` |
+| The correction of curved bound vortices for rings of one's own | `assemble_curved_bound_correction_AIC`, `thin_airfoil_strips` of `VSM.core.utils` | the same, on the library's kernel; weights that do not add up to 1 are refused | `vsm/tests/BodyAerodynamics/test_curved_bound_vortex.py::test_the_correction_of_given_rings_is_that_of_vsm_2_3_0`, `::test_the_strips_of_a_thin_airfoil_are_those_of_vsm_2_3_0` |
 | Forces | the two differ | both as VSM 2.3.0, which moves 6.3.1's by 0.6 to 2.8 % | `vsm/test/solver/test_python_reference.jl::"The solver gives the Python package's answers"`, `vsm/tests/BodyAerodynamics/test_panel_kernels.py::test_solve_outputs_match_reference_commit` |
 | Circulation by fixed point, Anderson, Newton | not all in each | all in both | `vsm/tests/Solver/test_gamma_loop_casadi_newton.py::test_casadi_newton_matches_base_attached`, `vsm/test/solver/test_solver.jl::"NONLIN solve! re-runs across calls"` |
 | Derivatives of a solve, first and second, also by core radius and viscosity | `ForwardDiff` in Julia | `ForwardDiff` in Julia, exact in C | `vsm/test/solver/test_forwarddiff.jl::"first and second derivatives by $field match central differences"` |
@@ -187,9 +256,10 @@ Files and installing:
 
 - Binaries are built for Linux on x86_64 and aarch64 only; the predecessors, being Julia and Python alone, also ran on macOS and Windows.
 - The files that KiteGeometry.jl places a kite from (`variables`, `n_segments`, `transforms` in the file) are not read: KiteGeometry.jl stays the tool for them, and the document it writes is what is read here.
-- A log is a JSON file of the library's own, not the Arrow `SysLog` of KiteUtils.jl, so the viewers of KiteUtils.jl do not read it.
-- `scripts/convert_settings.py` is in the repository only, not in the wheel or the Julia package.
-- For the kite library there is one example, `examples/own_laws`; SAM has about twenty to start from.
+- A `SysLog` of KiteUtils.jl is written from Julia only, by an extension; Python writes the library's JSON log. In it the circulation of the panels, the set torque of the winches and the fields of a controller stay zero, and a wing that is not a rigid body has a frame of its own after the corners of the panels, where SAM has one per body.
+- A KiteUtils settings file is converted by the Python package only, `symawe-convert-settings`: the conversion works on rows as dictionaries and writes YAML with PyYAML, the extra `convert` of the wheel, and is not in the library, so the Julia package has no function for it.
+- `get_data_path`, `set_data_path` and `init_module` of SAM have no counterpart: files are named by their paths, and there is no folder of data and examples to copy.
+- The examples build no system in code from constructors as SAM's do: each reads a structure document, the small ones written by `examples/data/structures.py`. Seven of the nineteen are in Python too. `backend_scaling.jl` times one backend, and `tube_formulations.jl` has no curve of Breukels' own tip force.
 
 Models:
 
@@ -198,15 +268,21 @@ Models:
 - `p.wing_drag_frac` on a rigid wing in `direct` mode acts per strut along that strut's inflow, so the moment changes with it, where SAM scales the wing's whole force: the same force at rest, the moment 25 % apart.
 - The forces of a model's own circulation act on the sections as laid on the present struts, where SAM keeps the offsets of the kite as built: 0.16 to 0.90 % of the V3 kite's force, 3.2 m after 20 s of flight.
 - A law of one's own is a CasADi kernel compiled with CMake into a library, not a Julia function or model written in the session. A `panel` law has no states, and the `pressure` mode takes none.
-- The tube laws are named in the document and are no functions to call, as `tube_bending_law` or `breukels_tip_force` of SAM are; `frame_quaternion` and `create_plate_interpolations` have no counterpart.
-- `reposition` leaves fixed points where they are.
+- The functions of the tube laws take the pressure in Pa and the constants of Breukels' fits as an argument, where SAM's take bar for Breukels' and have the constants of its material; `tube_rigidities` gives `EA`, `GA`, `GJ`, `EI` in that order. `create_plate_interpolations` has no `spline=:linear`, since a plate here flies by the cubic spline only.
+- Winch and aerodynamic models are no Julia types to extend (`AbstractWinchModel`, `winch_component`, `validate_winch_component`, `is_builtin_winch`, `register_winch_dynamics!`, `AbstractAeroModel`, `AbstractVSMAero`, `aero_component`, `VSMEngine`), and there are no backends (`ModelBackend`, `KernelBackend`, `MonolithBackend`, `default_backend`, `default_backend!`, `BackendUnsupportedError`, `generate_io_function`, `scalar_name`): nothing symbolic is assembled here.
+- `segment_role`, `unit_inertia_from_obj`, `position_slots` and `update_plot_observables!` of SAM have no counterpart, and `TUBE_POISSON_RATIO` is no name; the table of names says what there is in their place.
 - Python has no XFoil for `check_live_polar`: its `reference` must be given. The package `xfoil` of PyPI has wheels for CPython 3.7 only and otherwise needs a Fortran compiler, and the solver package's own sections come from the same network as the live polars, so neither is a reference that every installation has.
 
 Agreement not shown:
 
-- `aero_mode: plate` and rigid wings (no aerodynamics, `direct`, `linearized`) are not compared with SAM: the recordings made of them do not reproduce SAM's run, and the cause is not found.
-- In pressure mode the wing's moment differs from SAM's by its force on 0.33 to 0.75 mm, of which only a part is traced.
-- Lines of a law of strain, softening tubes and live polars are not recorded from SAM, so they are tested against their equations only.
+- A wing of plates agrees with SAM to 1e-5 in its force and 5e-4 in its moment and accelerations, not to rounding: the polar is read here off a table of every quarter degree, where SAM evaluates its spline. At the plates' angles the table is 1e-7 to 9e-6 of the lift and 4e-6 to 2.6e-5 of the drag coefficient off the spline, which is the size of the difference.
+- Rigid wings are compared with nothing damped against the wing's frame, no damping in the lines that end on the wing and no line drag. SAM gives a point of a rigid wing no velocity, so it damps and drags those lines as if their end on the wing stood still, and it slows the points damped against the wing's frame otherwise than the frame's equation gives, which the library follows: with 10 1/s on the two steering points, their accelerations differ by 2.5 m/s². The cause in SAM is not found.
+- A rigid wing in motion turns 1.2e-4 otherwise than in SAM and at rest the same to 1e-10; the cause is not found.
+- A station of a rigid wing has its span along the line through its points unless `y_airf` gives it, and its chord likewise; SAM takes both from the nearest section of its refined aerodynamic mesh. The recordings name them.
+- The stations' aerodynamic moments of a rigid wing differ from SAM's by up to 16 %, the slopes of all coefficients to a twist by 8 to 11 %, and so the twist accelerates 16 % otherwise at rest. SAM sums each panel's moment about the place `moment_frac` along its chord and turns every section of its refined mesh about its own span; the library takes the moment of the struts' forces and lays its sections between the struts as they are. Not traced further.
+- The coefficients a `linearized` wing holds are solved with its sections moving as the stations turn, though the twist rate is none of its inputs: 0.9 to 2.2 % of the force at 0.1 to 0.25 rad/s, where SAM solves them with the stations still.
+- In pressure mode the wing's moment differs from SAM's by its force on 0.33 to 0.75 mm. All of it but 0.04 mm is the same force placed that much further along the wing's x axis, so it lies in how the pattern spreads a panel's force along the chord; of that only a part is traced, the mesh the pattern is laid on.
+- Live polars are not recorded from SAM, so they are tested against their equations only: on the kite of two plates SAM's circulation does not converge with them.
 
 Plots:
 
@@ -215,5 +291,6 @@ Plots:
 
 Solver package:
 
-- In `VSM` the functions `assemble_curved_bound_correction_AIC` and `thin_airfoil_strips` of `VSM.core.utils` are gone; the correction itself is in the solver.
+- `assemble_curved_bound_correction_AIC` of `VSM` refuses strip weights that do not add up to 1, which 2.3.0 takes. `VSM.core.a` and `VSM.core.b`, the vectors 2.3.0 compiles its products with, are gone.
+- `VortexStepMethod` has no fields for the scratch of 6.3.1's own solve (`Solver.cache`, `Wing.cache`, `Panel.filaments`, the buffers of `LivePolars`, the weights of `NeuralFoilModel`, `BodyAerodynamics.work_vectors`, the three `_dist` fields of `VSMSolution`), and what 6.3.1 documents without exporting it, such as the velocity of a filament or `reinit!` of one, is not held to: the library has these.
 - Forces of `VortexStepMethod` follow VSM 2.3.0, so those of 6.3.1 move by 0.6 to 2.8 %; `vsm/README.md` lists the numbers.

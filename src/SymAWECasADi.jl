@@ -20,6 +20,9 @@ export evaluate, rate, linearize, find_equilibrium, steer, find_steady_state, Eq
 export rate!, jacobian!, jacobian_prototype, refresh!, holds_anything
 export snapshot_aero!, solve_aero!, use_aero!
 export check_run, segment_stretch_stats, simulate!, save_state, load_state, tube_mass
+export TubeLaw, law_moment, law_map, tube_rigidities, tube_torsion_law, tube_bending_law,
+    breukels_tip_force, breukels_collapse_deflection, create_plate_interpolations,
+    frame_quaternion, frame_quaternion_xy
 export check_live_polar
 export FlightFailed, Log, keep_log!, save_log, load_log, save_flight, load_flight!
 
@@ -165,6 +168,186 @@ function tube_mass(radius, len; areal_density)
                                            areal_density::Cdouble)::Cdouble
     return mass < 0 ? error(last_error()) : mass
 end
+
+"""
+    TubeLaw
+
+How one mode of an inflated tube, its torsion or its bending, resists its strain [1/m]: with
+the `rigidity` [N m²] as it begins to deform, softening up to a moment of the `limit` [N m]
+as its `softening` says: `:none`, `:arctangent`, which passes the limit by π/2,
+`:exponential`, or `:power`, linear up to the moment `knee`, from where its lack to the
+limit decays with the `exponent`, at first at `knee_slope` over the curvature of the knee.
+Called with a strain it gives the rigidity there, the moment over the strain;
+[`law_moment`](@ref) gives the moment and [`law_map`](@ref) the law as a document takes it.
+"""
+struct TubeLaw
+    rigidity::Float64
+    kind::Cint
+    limit::Float64
+    knee::Float64
+    exponent::Float64
+    knee_slope::Float64
+end
+
+const SOFTENINGS = (:none, :arctangent, :exponential, :power)
+
+Base.getproperty(law::TubeLaw, name::Symbol) =
+    name === :softening ? SOFTENINGS[getfield(law, :kind) + 1] : getfield(law, name)
+Base.propertynames(::TubeLaw) =
+    (:rigidity, :softening, :limit, :knee, :exponent, :knee_slope)
+
+"""
+    law_moment(law::TubeLaw, strain)
+
+The moment [N m] of the mode at a `strain` [1/m], or at each of an array of them.
+"""
+function law_moment(law::TubeLaw, strain::AbstractArray)
+    strains, moments = convert(Array{Float64}, strain), similar(strain, Float64)
+    checked(@ccall library.symawe_tube_law_moment(Ref(law)::Ptr{TubeLaw},
+        length(strains)::Cint, strains::Ptr{Cdouble}, moments::Ptr{Cdouble})::Cint)
+    return moments
+end
+law_moment(law::TubeLaw, strain::Real) = only(law_moment(law, [strain]))
+
+(law::TubeLaw)(strain::Real) =
+    iszero(strain) ? law.rigidity : law_moment(law, strain) / strain
+
+"""
+    law_map(law::TubeLaw)
+
+The `law` as the `torsion_law` or `bending_law` of a tube in a structure document takes it.
+"""
+law_map(law::TubeLaw) = Dict("softening" => string(law.softening), "limit" => law.limit,
+    "knee" => law.knee, "exponent" => law.exponent, "knee_slope" => law.knee_slope)
+
+"""The constants C1 to C19 of Breukels' fits, from the `parameters` of a tube's material
+or as they are; a null pointer where there are none."""
+breukels_constants(::Nothing) = Ptr{Cdouble}(C_NULL)
+breukels_constants(constants::NamedTuple) =
+    breukels_constants([constants[Symbol(:C, k)] for k in 1:19])
+breukels_constants(constants::AbstractDict) = breukels_constants(
+    [get(() -> constants[Symbol(:C, k)], constants, "C$k") for k in 1:19])
+breukels_constants(constants) = doubles(collect(constants), (19,), "constants of the fits")
+
+not_given(number) = something(number, NaN)
+
+"""
+    tube_rigidities(radius, pressure, constants; membrane_stiffness=nothing)
+
+The rigidities `EA`, `GA` [N], `GJ` and `EI` [N m²] of an inflated tube of a `radius` [m] at
+a `pressure` [Pa] as it begins to deform, as a tube of a structure document has them: by
+Breukels' fits with their `constants`, the `parameters` of the tube's material, or, with a
+`membrane_stiffness` [N/m], by that of its fabric, and in torsion by the fits.
+"""
+function tube_rigidities(radius, pressure, constants; membrane_stiffness=nothing)
+    rigidities = zeros(4)
+    checked(@ccall library.symawe_tube_stiffness(radius::Cdouble, pressure::Cdouble,
+        breukels_constants(constants)::Ptr{Cdouble}, not_given(membrane_stiffness)::Cdouble,
+        rigidities::Ptr{Cdouble})::Cint)
+    return NamedTuple{(:EA, :GA, :GJ, :EI)}(rigidities)
+end
+
+function tube_law(name, is_torsion, radius, pressure, constants, membrane_stiffness)
+    law = Ref{TubeLaw}()
+    checked(@ccall library.symawe_tube_law(string(name)::Cstring, is_torsion::Cint,
+        radius::Cdouble, pressure::Cdouble, breukels_constants(constants)::Ptr{Cdouble},
+        not_given(membrane_stiffness)::Cdouble, law::Ptr{TubeLaw})::Cint)
+    return law[]
+end
+
+"""
+    tube_torsion_law(radius, pressure, constants; law="breukels")
+
+How the torsion of such a tube softens, as the `torsion_law` `law` of a structure document
+has it: `breukels` or `linear`.
+"""
+tube_torsion_law(radius, pressure, constants; law="breukels") =
+    tube_law(law, true, radius, pressure, constants, nothing)
+
+"""
+    tube_bending_law(radius, pressure, constants=nothing; law="breukels",
+                     membrane_stiffness=nothing)
+
+How the bending of such a tube softens, as the `bending_law` `law` of a structure document
+has it: `breukels`, a power law from half the collapse moment of Breukels' cantilever to
+that, `saturating`, the curve of that cantilever itself, `comer_levy`, the power law nearest
+to the wrinkled section of Comer and Levy, or `linear`. With a `membrane_stiffness` [N/m]
+the tube bends at first by its fabric, and `comer_levy` needs no `constants`.
+"""
+tube_bending_law(radius, pressure, constants=nothing; law="breukels",
+                 membrane_stiffness=nothing) =
+    tube_law(law, false, radius, pressure, constants, membrane_stiffness)
+
+"""
+    breukels_tip_force(deflection, radius, pressure, constants)
+
+The tip force [N] of Breukels' cantilever of 1 m of such a tube at the `deflection` [m] of
+its tip, or at each of an array of them.
+"""
+function breukels_tip_force(deflection::AbstractArray, radius, pressure, constants)
+    deflections, forces = convert(Array{Float64}, deflection), similar(deflection, Float64)
+    checked(@ccall library.symawe_breukels_tip_force(radius::Cdouble, pressure::Cdouble,
+        breukels_constants(constants)::Ptr{Cdouble}, length(deflections)::Cint,
+        deflections::Ptr{Cdouble}, forces::Ptr{Cdouble})::Cint)
+    return forces
+end
+breukels_tip_force(deflection::Real, radius, pressure, constants) =
+    only(breukels_tip_force([deflection], radius, pressure, constants))
+
+"""
+    breukels_collapse_deflection(radius, pressure, constants)
+
+The deflection [m] of its tip at which that cantilever collapses.
+"""
+function breukels_collapse_deflection(radius, pressure, constants)
+    collapse = @ccall library.symawe_breukels_collapse(radius::Cdouble, pressure::Cdouble,
+        breukels_constants(constants)::Ptr{Cdouble})::Cdouble
+    return collapse == -1 ? error(last_error()) : collapse
+end
+
+"""
+    create_plate_interpolations(alpha_cl, cl, cd; alpha_cd=alpha_cl)
+
+The lift and the drag coefficient of the flat plates of a wing with this `plate_polar`,
+lists of `cl` over the angles `alpha_cl` [deg] and of `cd` over `alpha_cd`: two functions of
+an angle of attack [deg], the splines through the lists as that wing has them, level beyond
+the angles that both lists have.
+"""
+function create_plate_interpolations(alpha_cl, cl, cd; alpha_cd=alpha_cl)
+    polar = json((; alpha_cl=collect(alpha_cl), cl=collect(cl),
+                  alpha_cd=collect(alpha_cd), cd=collect(cd)))
+    function coefficients(alpha)
+        found_cl, found_cd = Ref(0.0), Ref(0.0)
+        checked(@ccall library.symawe_plate_polar(polar::Cstring, 1::Cint,
+            Ref(Float64(alpha))::Ptr{Cdouble}, found_cl::Ptr{Cdouble},
+            found_cd::Ptr{Cdouble})::Cint)
+        return found_cl[], found_cd[]
+    end
+    return alpha -> coefficients(alpha)[1], alpha -> coefficients(alpha)[2]
+end
+
+"""
+    frame_quaternion(x_dir, ref; ref_is_y=false)
+
+The rotation, as a quaternion scalar first, of the frame whose x axis is along `x_dir` and
+whose z axis is along the part of `ref` square to it: the `Q_b_to_w` of a body that lies
+along a line. With `ref_is_y` the reference is that of the y axis.
+"""
+function frame_quaternion(x_dir, ref; ref_is_y=false)
+    quat = zeros(4)
+    checked(@ccall library.symawe_frame_quaternion(
+        doubles(collect(x_dir), (3,), "numbers of a direction")::Ptr{Cdouble},
+        doubles(collect(ref), (3,), "numbers of a direction")::Ptr{Cdouble}, ref_is_y::Cint,
+        quat::Ptr{Cdouble})::Cint)
+    return quat
+end
+
+"""
+    frame_quaternion_xy(x_dir, y_ref)
+
+[`frame_quaternion`](@ref) with the y axis along the part of `y_ref` square to `x_dir`.
+"""
+frame_quaternion_xy(x_dir, y_ref) = frame_quaternion(x_dir, y_ref; ref_is_y=true)
 
 """
     project_file(project, entry)
@@ -905,7 +1088,9 @@ end
 
 The state `x` turned to where the `transforms` of [`place!`](@ref) put it, each about its
 base where it stands. The velocities turn along or, with `update_vel`, are those of turning
-at the rates `elevation_vel`, `azimuth_vel` and `turn_rate` [deg/s] of the transforms.
+at the rates `elevation_vel`, `azimuth_vel` and `turn_rate` [deg/s] of the transforms. A
+fixed point among the `points` of a transform moves where the model holds it, as
+`reposition!` of SymbolicAWEModels.jl moves it.
 """
 function reposition(model::Model, x, transforms...; update_vel=false)
     text, turned = transform_text(transforms), copy(given_state(model, x))

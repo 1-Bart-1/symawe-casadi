@@ -711,15 +711,15 @@ Pose Model::pose_at(const VectorXd &x) {
 
 VectorXd Model::reposition(const VectorXd &x, const std::vector<Transform> &transforms,
                            bool update_vel) {
-    for (const Transform &transform : transforms)
-        for (int k : transform.points)
-            if (system().points[k].fixed)
-                throw std::invalid_argument("transform " + transform.name + " turns the point "
-                                            + system().points[k].name
-                                            + ", which is fixed in the model");
     Pose pose = pose_at(x);
     symawe::reposition(pose, system(), transforms);
     if (update_vel) set_velocities(pose, system(), transforms);
+    const Field &fixed_pos = network().field("c.fixed_pos");
+    for (const Transform &transform : transforms)
+        for (int k : transform.points)
+            if (system().points[k].fixed)
+                for (int axis = 0; axis < 3; axis++)
+                    *own_number(fixed_pos.at(axis, k)) = pose.pos[k][axis];
 
     VectorXd turned = x;
     MatrixXd quats(4, pose.body_quat.size());

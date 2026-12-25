@@ -1,0 +1,77 @@
+metadata:
+  name: tutorial_winch
+  description: ''
+  note: ''
+  awesIO_version: 0.1.0
+  schema: structure_schema.yml
+  n_points: 21
+  connectivity_sha: 64f14d3c64bf2b8bbd4911306ab1c69a73ce54fcb90fb214965317e0f01a30c3
+
+materials:
+  headers: [name, law, parameters]
+  units: ['-', '-', '-']
+  data:
+    - [dyneema, linear, {density: 724.0, youngs_modulus: 48908314012.13944}]
+
+points:
+  headers: [name, fixed, body, pos_ENU, extra_mass]
+  units: ['-', '-', '-', m, kg]
+  data:
+    - ['1', true, null, [0.0, 0.0, -0.0], 0.0]
+    - ['2', false, null, [0.43412044416732604, 0.0, -2.46201938253052], 0.0]
+    - ['3', false, null, [0.8682408883346521, 0.0, -4.92403876506104], 0.0]
+    - ['4', false, null, [1.302361332501978, 0.0, -7.3860581475915605], 0.0]
+    - ['5', false, null, [1.7364817766693041, 0.0, -9.84807753012208], 0.0]
+    - ['6', false, null, [2.17060222083663, 0.0, -12.3100969126526], 0.0]
+    - ['7', false, null, [2.604722665003956, 0.0, -14.772116295183121], 0.0]
+    - ['8', false, null, [3.038843109171282, 0.0, -17.234135677713642], 0.0]
+    - ['9', false, null, [3.4729635533386083, 0.0, -19.69615506024416], 0.0]
+    - ['10', false, null, [3.9070839975059344, 0.0, -22.15817444277468], 0.0]
+    - ['11', false, null, [4.34120444167326, 0.0, -24.6201938253052], 0.0]
+    - ['12', false, null, [4.775324885840586, 0.0, -27.08221320783572], 0.0]
+    - ['13', false, null, [5.209445330007912, 0.0, -29.544232590366242], 0.0]
+    - ['14', false, null, [5.643565774175238, 0.0, -32.00625197289676], 0.0]
+    - ['15', false, null, [6.077686218342564, 0.0, -34.468271355427284], 0.0]
+    - ['16', false, null, [6.5118066625098905, 0.0, -36.9302907379578], 0.0]
+    - ['17', false, null, [6.945927106677217, 0.0, -39.39231012048832], 0.0]
+    - ['18', false, null, [7.380047550844543, 0.0, -41.85432950301884], 0.0]
+    - ['19', false, null, [7.814167995011869, 0.0, -44.31634888554936], 0.0]
+    - ['20', false, null, [8.248288439179195, 0.0, -46.77836826807988], 0.0]
+    - ['21', false, null, [8.68240888334652, 0.0, -49.2403876506104], 1.0]
+
+segments:
+  headers: [name, points, rest_length, diameter, material, unit_damping]
+  units: ['-', '-', m, m, '-', N*s]
+  data:
+    - [segment_1, ['1', '2'], 2.5, 0.004, dyneema, 473.0]
+    - [segment_2, ['2', '3'], 2.5, 0.004, dyneema, 473.0]
+    - [segment_3, ['3', '4'], 2.5, 0.004, dyneema, 473.0]
+    - [segment_4, ['4', '5'], 2.5, 0.004, dyneema, 473.0]
+    - [segment_5, ['5', '6'], 2.5, 0.004, dyneema, 473.0]
+    - [segment_6, ['6', '7'], 2.5, 0.004, dyneema, 473.0]
+    - [segment_7, ['7', '8'], 2.5, 0.004, dyneema, 473.0]
+    - [segment_8, ['8', '9'], 2.5, 0.004, dyneema, 473.0]
+    - [segment_9, ['9', '10'], 2.5, 0.004, dyneema, 473.0]
+    - [segment_10, ['10', '11'], 2.5, 0.004, dyneema, 473.0]
+    - [segment_11, ['11', '12'], 2.5, 0.004, dyneema, 473.0]
+    - [segment_12, ['12', '13'], 2.5, 0.004, dyneema, 473.0]
+    - [segment_13, ['13', '14'], 2.5, 0.004, dyneema, 473.0]
+    - [segment_14, ['14', '15'], 2.5, 0.004, dyneema, 473.0]
+    - [segment_15, ['15', '16'], 2.5, 0.004, dyneema, 473.0]
+    - [segment_16, ['16', '17'], 2.5, 0.004, dyneema, 473.0]
+    - [segment_17, ['17', '18'], 2.5, 0.004, dyneema, 473.0]
+    - [segment_18, ['18', '19'], 2.5, 0.004, dyneema, 473.0]
+    - [segment_19, ['19', '20'], 2.5, 0.004, dyneema, 473.0]
+    - [segment_20, ['20', '21'], 2.5, 0.004, dyneema, 473.0]
+
+tethers:
+  headers: [name, start_point, end_point, segments]
+  units: ['-', '-', '-', '-']
+  data:
+    - [main, '1', '21', [segment_1, segment_2, segment_3, segment_4, segment_5, segment_6, segment_7, segment_8, segment_9, segment_10, segment_11, segment_12, segment_13, segment_14, segment_15, segment_16, segment_17, segment_18, segment_19, segment_20]]
+
+winches:
+  headers: [name, tethers, winch_point, drum_radius, gear_ratio, inertia_total, coulomb_friction, viscous_coefficient]
+  units: ['-', '-', '-', m, '-', kg*m^2, N, N*s/m]
+  data:
+    - [winch, [main], '1', 0.11, 1.0, 0.024, 122.0, 30.6]
