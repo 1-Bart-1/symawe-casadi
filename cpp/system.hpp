@@ -5,6 +5,7 @@
 #pragma once
 
 #include <Eigen/Geometry>
+#include <algorithm>
 #include <array>
 #include <map>
 #include <memory>
@@ -415,6 +416,14 @@ struct KiteSystem {
     /// The structure document it was read from, for what of it is not here.
     std::shared_ptr<const Document> document;
 };
+
+/// Whether a wing flies by its panels as one rigid body: the points of its struts ride its body.
+inline bool flies_rigid(const KiteSystem &system, const Wing &wing) {
+    const AeroMesh *mesh = wing.panels();
+    auto rides = [&](int point) { return system.points[point].body == wing.body; };
+    return mesh && wing.body >= 0 && std::ranges::all_of(mesh->strut_le, rides)
+           && std::ranges::all_of(mesh->strut_te, rides);
+}
 
 /// The member `member` of every one of `list`.
 template <typename Component, typename Value>

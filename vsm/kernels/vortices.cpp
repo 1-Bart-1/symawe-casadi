@@ -373,12 +373,8 @@ const DefineTwice twisted_edge{{
     {{"le", 3}, {"te", 3}, {"before", 3}, {"after", 3}, {"angle"}},
     {{"is_first"}, {"is_last"}},
     [](const Symbols &q) -> std::vector<Output> {
-        auto unit = [](const SX &v) { return v / norm(v); };
-        SX from_before = if_else(q["is_first"], SX::zeros(3), unit(q["before"] - q["le"]));
-        SX to_after = if_else(q["is_last"], SX::zeros(3), unit(q["le"] - q["after"]));
-        SX axis = unit(from_before + to_after), chord = q["te"] - q["le"];
-        return {{"te", q["le"] + cos(q["angle"]) * chord - sin(q["angle"]) * cross(chord, axis)
-                           + (1 - cos(q["angle"])) * dot(axis, chord) * axis}};
+        return {{"te", vortex::twisted_edge(q["le"], q["te"], q["before"], q["after"],
+                                            q["angle"], q["is_first"], q["is_last"])}};
     }}};
 
 /// Force on a cable, its drag coefficients those of a cylinder across the flow, `cd`, and

@@ -16,8 +16,9 @@ TURNED = Rotation.from_euler("xyz", [0.2, 0.4, -0.7])
 HIGH = np.array([3.0, 4.0, 100.0])
 
 
-def wing_of(turned=TURNED, station=(), wind=(0, 0, 0), body=(), **wing):
-    """A rigid wing with one station of a leading and a trailing edge point, 1 kg each."""
+def wing_of(turned=TURNED, station=(), wind=(0, 0, 0), body=(), points=(), segments=(), **wing):
+    """A rigid wing with one station of a leading and a trailing edge point, 1 kg each, and the
+    `points` and `segments` that hang from it."""
     places = {"le": [-0.4, 0.3, 0.1], "te": [CHORD - 0.4, 0.3, 0.1]}
     return system_of(
         wind,
@@ -25,16 +26,16 @@ def wing_of(turned=TURNED, station=(), wind=(0, 0, 0), body=(), **wing):
                 dict(name="tied", pos_ENU=[0, 0, 1.0], fixed=False, extra_mass=1.0),
                 *(dict(name=name, fixed=False, extra_mass=1.0,
                        pos_ENU=(HIGH + turned.apply(place)).tolist())
-                  for name, place in places.items())],
+                  for name, place in places.items()), *points],
         materials=[dict(name="line", law="linear",
                         parameters=dict(density=0.0, youngs_modulus=1e9))],
         segments=[dict(name="line", points=["ground", "tied"], rest_length=1.0,
-                       diameter=0.001, material="line")],
+                       diameter=0.001, material="line"), *segments],
         tethers=[dict(name="line", segments=["line"])],
         winches=[dict(name="winch", tethers=["line"], winch_point="ground", brake=True)],
-        bodies=[dict(name="kite", pos_ENU=HIGH.tolist(),
-                     Q_KA2ENU=np.roll(turned.as_quat(), 1).tolist(), extra_mass=5.0,
-                     extra_inertia_KA=np.diag([4.0, 2.0, 5.0]).tolist(), **dict(body))],
+        bodies=[{**dict(name="kite", pos_ENU=HIGH.tolist(),
+                        Q_KA2ENU=np.roll(turned.as_quat(), 1).tolist(), extra_mass=5.0,
+                        extra_inertia_KA=np.diag([4.0, 2.0, 5.0]).tolist()), **dict(body)}],
         wings=[dict(name="wing", body="kite", dynamics_type="RIGID_DYNAMICS",
                     **{"aero_mode": "AeroNone", **wing})],
         spanwise_stations=[{**dict(name="rib", wing="wing", points=["le", "te"], type="DYNAMIC",
@@ -82,6 +83,32 @@ def test_a_section_turns_by_the_couple_of_its_points_and_against_damping_and_sti
     expected = (moment - stiffness * twist) / inertia - damping * rate
     assert model.part(model.rate(x, p), "x.station_twist_vel").item() == pytest.approx(expected)
     assert model.part(model.rate(x, p), "x.station_twist").item() == pytest.approx(rate)
+
+
+def test_a_section_whose_span_is_not_square_to_its_chord_turns_about_that_span():
+    """The moment about the span is that of the load at the place the point is turned to, so a
+    load along the span turns nothing. SymbolicAWEModels.jl takes the section's normal as
+    sin(twist) chord + cos(twist) chord x span, which a load along such a span turns it by."""
+    twist, span = 0.4, np.array([-0.2, 0.9, -0.4])
+    span /= np.linalg.norm(span)
+    model = Model(wing_of(station=dict(y_airf=span.tolist())))
+    x = model.state(station_twist=twist)
+    loads = {"le": np.array([5.0, -3.0, 9.0]), "te": np.array([-2.0, 4.0, 30.0])}
+    turned_chord = Rotation.from_rotvec(twist * span).apply([1.0, 0, 0])
+    inertia = 2 * CHORD**2 / 3
+
+    def acceleration(scale, along=0.0):
+        p = model.parameters()
+        moment = 0.0
+        for name, arm in (("le", -MOMENT_FRAC * CHORD), ("te", (1 - MOMENT_FRAC) * CHORD)):
+            load = scale * loads[name] + along * span
+            model.row(p, "p.external_force", name)[:] = TURNED.apply(load)
+            moment += span @ np.cross(arm * turned_chord, load)
+        return model.part(model.rate(x, p), "x.station_twist_vel").item(), moment / inertia
+
+    found, expected = acceleration(1.0)
+    assert found == pytest.approx(expected) and abs(expected) > 1
+    assert acceleration(0.0, along=20.0)[0] == pytest.approx(0, abs=1e-12)
 
 
 def test_a_freely_falling_wing_does_not_twist():
@@ -176,6 +203,101 @@ def test_a_plate_flies_by_the_function_of_its_polar(knot):
     expected = dynamic * (cl_of(angle) * np.array([-np.sin(climb), 0, np.cos(climb)])
                           + cd_of(angle) * np.array([np.cos(climb), 0, np.sin(climb)]))
     np.testing.assert_allclose(out["force"][row], expected, atol=1e-9 * np.abs(expected).max())
+
+
+def hung_wing(wind=(0, 0, 0), bob=(), bridle=(), body=()):
+    """A `wing_of` flying up from the ground with a mass on a line from each point of its
+    station, and its model in motion."""
+    lines = [dict(name=f"bridle_{end}", points=[end, "bob"], rest_length=1.9, diameter=0.004,
+                  material="line", **dict(bridle)) for end in ("le", "te")]
+    lines.append(dict(name="main", points=["tied", "bob"], rest_length=95.0, diameter=0.004,
+                      material="line"))
+    hung = dict(name="bob", fixed=False, extra_mass=2.0, pos_ENU=(HIGH - [0, 0, 2.0]).tolist(),
+                **dict(bob))
+    model = Model(wing_of(wind=wind, points=[hung], segments=lines, body=body))
+    noise = np.random.default_rng(11)
+    x = model.state(body_vel=noise.standard_normal((1, 3)),
+                    body_omega=noise.standard_normal((1, 3)), station_twist=[0.2],
+                    station_twist_vel=[-0.7])
+    model.part(x, "x.vel")[:] = noise.standard_normal(model.shape("x.vel"))
+    return model, x
+
+
+def moving(model, x, p):
+    """Where the points of a `hung_wing` are and how they move, by name, and the wing's frame."""
+    found = model.evaluate(x, p, "pos", "vel", "axes", "omega_b")
+    by_name = {name: (found["pos"][k], found["vel"][k])
+               for k, name in enumerate(model.names("pos"))}
+    axes = found["axes"].reshape(3, 3).T
+    return by_name, axes, axes @ found["omega_b"][0]
+
+
+def test_a_point_is_damped_against_the_frame_at_the_origin_of_its_rigid_wing():
+    """The frame is at the wing's origin and moves with it, turns with the origin's way about the
+    base and with the wing's heading, and stretches with the origin's distance; SymbolicAWEModels.jl
+    puts the frame of a rigid wing at its centre of mass, and that of a wing of points at its
+    origin."""
+    damping = np.array([4.0, 2.0, 1.0])
+    model, x = hung_wing(bob=dict(body_frame_damping=damping.tolist()))
+    p = model.parameters()
+    bob = model.names("pos").index("bob")
+    def deceleration(of, p=p):
+        return (of.evaluate(x, of.parameters(damping_b=0.0), "acc")["acc"][bob]
+                - of.evaluate(x, p, "acc")["acc"][bob])
+    by_name, axes, spin = moving(model, x, p)
+    origin, velocity = model.part(x, "x.body_pos")[0], model.part(x, "x.body_vel")[0]
+    np.testing.assert_allclose(origin, HIGH)
+    radial = origin - by_name["ground"][0]
+    stretch = radial @ velocity / (radial @ radial)
+    up, span = radial / np.linalg.norm(radial), axes[:, 1]
+    up_rate = (velocity - stretch * radial) / np.linalg.norm(radial)
+    heading_rate = ((spin @ up - span @ up * (spin @ span - np.cross(span, up) @ up_rate))
+                    / (1 - (span @ up)**2))
+    turning = np.cross(radial, velocity) / (radial @ radial) + heading_rate * up
+    arm = by_name["bob"][0] - origin
+    relative = by_name["bob"][1] - (velocity + np.cross(turning, arm) + stretch * arm)
+    np.testing.assert_allclose(deceleration(model), axes @ (damping * (axes.T @ relative)),
+                               rtol=1e-12, atol=1e-12)
+    heavy, _ = hung_wing(bob=dict(body_frame_damping=damping.tolist()), body=dict(extra_mass=0.5))
+    assert np.abs(heavy.evaluate(x, heavy.parameters(), "com_offset")["com_offset"][0]
+                  - model.evaluate(x, p, "com_offset")["com_offset"][0]).max() > 0.1
+    np.testing.assert_allclose(deceleration(heavy, heavy.parameters()), deceleration(model),
+                               rtol=1e-12, atol=1e-12)
+
+
+def test_a_line_from_a_rigid_wing_is_damped_by_the_rate_its_ends_part_at():
+    """The wing's end moves with the wing's body and its section's twisting; SymbolicAWEModels.jl
+    gives it no velocity."""
+    model, x = hung_wing(bridle=dict(unit_damping=30.0))
+    p = model.parameters()
+    by_name, _, _ = moving(model, x, p)
+    tension = model.evaluate(x, p, "tension")["tension"][:, 0]
+    still = model.evaluate(x, model.parameters(unit_damping=0.0), "tension")["tension"][:, 0]
+    for end in ("le", "te"):
+        line = model.names("tension").index(f"bridle_{end}")
+        apart = by_name["bob"][0] - by_name[end][0]
+        rate = (by_name["bob"][1] - by_name[end][1]) @ apart / np.linalg.norm(apart)
+        assert abs(by_name[end][1] @ apart) > 0.1
+        np.testing.assert_allclose(tension[line] - still[line], 30.0 / 1.9 * rate, rtol=1e-9)
+
+
+def test_the_air_drags_a_line_from_a_rigid_wing_by_the_speed_of_both_its_ends():
+    wind = np.array([9.0, 2.0, 1.0])
+    model, x = hung_wing(wind=wind)
+    p = model.parameters()
+    by_name, _, _ = moving(model, x, p)
+    found = model.evaluate(x, p, "end_drag", "segment_wind")
+    for end in ("le", "te"):
+        line = model.names("end_drag").index(f"bridle_{end}")
+        apart = by_name["bob"][0] - by_name[end][0]
+        length, along = np.linalg.norm(apart), apart / np.linalg.norm(apart)
+        flow = found["segment_wind"][line] - 0.5 * (by_name["bob"][1] + by_name[end][1])
+        across = flow - flow @ along * along
+        height = 0.5 * (by_name["bob"][0][2] + by_name[end][0][2])
+        rho = model.evaluate(x, p, "rho")["rho"][model.names("pos").index("bob"), 0]
+        expected = 0.5 * rho * 0.958 * np.linalg.norm(flow) * length * 0.004 * across
+        assert np.linalg.norm(by_name[end][1]) > 0.5 and height > 90
+        np.testing.assert_allclose(2 * found["end_drag"][line], expected, rtol=2e-4)
 
 
 @pytest.mark.parametrize("station, wing, message", [

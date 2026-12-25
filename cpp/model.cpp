@@ -67,7 +67,9 @@ Model::Plan::Plan(const KiteSystem &given, const std::vector<VortexSettings> &vo
     }
     for (int turning = 0; const Station &station : system.stations) {
         if (!station.turns) continue;
-        if (system.wings[station.wing].aero_mode == AeroMode::LINEARIZED)
+        const Wing &wing = system.wings[station.wing];
+        bool held = wing.aero_mode == AeroMode::LINEARIZED || wing.aero_mode == AeroMode::DIRECT;
+        if (held && flies_rigid(system, wing))
             still_places.push_back(network.field("x.station_twist_vel").at(0, turning));
         turning++;
     }
@@ -231,7 +233,8 @@ void Model::use(const double *p) {
     flight.use(p);
 }
 
-/// The state `x` with the stations of linearized wings still, as their wings are solved.
+/// The state `x` with the stations of the wings that hold their loads still, as these wings
+/// are solved.
 VectorXd Model::solved_at(const VectorXd &x) const {
     VectorXd still = x;
     still(plan->still_places).setZero();

@@ -245,6 +245,19 @@ inline std::array<SX, 2> section_loads(const SX &direction, const SX &speed, con
             load * chord * moment * y};
 }
 
+/// The trailing edge `te` of a section turned nose up by `angle` [rad] about the span through
+/// its leading edge `le`: the line along the leading edges `before` and `after` it, of which a
+/// section that `is_first` or `is_last` has but one.
+inline SX twisted_edge(const SX &le, const SX &te, const SX &before, const SX &after,
+                       const SX &angle, const SX &is_first, const SX &is_last) {
+    auto unit = [](const SX &v) { return v / norm(v); };
+    SX from_before = if_else(is_first, SX::zeros(3), unit(before - le));
+    SX to_after = if_else(is_last, SX::zeros(3), unit(le - after));
+    SX axis = unit(from_before + to_after), chord = te - le;
+    return le + cos(angle) * chord - sin(angle) * cross(chord, axis)
+           + (1 - cos(angle)) * dot(axis, chord) * axis;
+}
+
 /// Kutta-Joukowski force [N] on a section's leg from bound vortex to trailing edge.
 inline SX trailed_force(const SX &rho, const SX &net_circulation, const SX &velocity,
                         const SX &leg) {
