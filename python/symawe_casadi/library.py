@@ -3,6 +3,7 @@
 import ctypes
 from ctypes import POINTER, c_char_p, c_double, c_int, c_long, c_void_p
 from importlib import resources
+import sys
 
 import numpy as np
 
@@ -204,7 +205,8 @@ def array_of(number, name):
 
 def load():
     """The library beside this file, its functions declared."""
-    path = resources.files(__package__).joinpath("libsymawe_casadi.so")
+    kind = {"win32": "dll", "darwin": "dylib"}.get(sys.platform, "so")
+    path = resources.files(__package__).joinpath(f"libsymawe_casadi.{kind}")
     with resources.as_file(path) as file:
         loaded = ctypes.CDLL(str(file))
     doubles, ints = array_of(float, "doubles"), array_of(np.intc, "ints")

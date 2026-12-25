@@ -21,6 +21,7 @@ endif()
 
 include(cmake/dependencies.cmake)
 include(cmake/kernels.cmake)
+include(cmake/library.cmake)
 
 add_library(vsm_core STATIC
   engine/compiled_network.cpp engine/elimination.cpp engine/network.cpp cpp/circulation.cpp
@@ -42,14 +43,13 @@ add_compiled_kernels(vsm_core kernels/vortices.cpp)
 # the library the Python and Julia packages load
 add_library(vortex_step_method SHARED $<TARGET_OBJECTS:vsm_core>)
 target_link_libraries(vortex_step_method PRIVATE Eigen3::Eigen m)
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  target_link_options(vortex_step_method PRIVATE
-    -static-libstdc++ -static-libgcc LINKER:--exclude-libs,ALL LINKER:--no-undefined)
-endif()
+self_contained(vortex_step_method)
 
-install(TARGETS vortex_step_method LIBRARY DESTINATION VSM COMPONENT vsm_python)
+install(TARGETS vortex_step_method LIBRARY DESTINATION VSM COMPONENT vsm_python
+  RUNTIME DESTINATION VSM COMPONENT vsm_python)
 install(DIRECTORY data/neuralfoil DESTINATION VSM COMPONENT vsm_python)
-install(TARGETS vortex_step_method LIBRARY DESTINATION lib COMPONENT vsm_library)
+install(TARGETS vortex_step_method LIBRARY DESTINATION lib COMPONENT vsm_library
+  RUNTIME DESTINATION bin COMPONENT vsm_library)
 install(DIRECTORY data/neuralfoil DESTINATION share/vortex_step_method COMPONENT vsm_library)
 install(FILES include/vortex_step_method.h include/vsm_airfoil.h
   DESTINATION include COMPONENT vsm_library)

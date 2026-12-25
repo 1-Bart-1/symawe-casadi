@@ -15,7 +15,11 @@ extern "C" {
 #endif
 
 #ifndef SYMAWE_API
+#if defined(_WIN32)
+#define SYMAWE_API __declspec(dllexport)
+#else
 #define SYMAWE_API __attribute__((visibility("default")))
+#endif
 #endif
 
 /* Why the last call that failed on this thread did. */
