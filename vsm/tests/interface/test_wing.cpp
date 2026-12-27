@@ -174,7 +174,8 @@ void check_the_elliptic_circulation() {
 }
 
 /// First and second derivatives of `values`, which fills its `n_out` outputs from the `inputs`
-/// with their slabs, along one direction and then another, against differences.
+/// with their slabs, along one direction and then another, against differences, and along the
+/// first of them as often as makes more slabs than numbers keep in themselves.
 void check_derivatives(const char *what, const Numbers &inputs, int n_out,
                        const std::function<Numbers(const Numbers &, vsm_directions)> &values) {
     constexpr double STEP = 1e-5;
@@ -196,6 +197,21 @@ void check_derivatives(const char *what, const Numbers &inputs, int n_out,
         return values(moved, NONE);
     };
     Numbers found = values(packed(0, true), {1, 1});
+    constexpr int MANY = 20;
+    Numbers one = packed(0, true), repeated;
+    for (int second_slab : {0, 1})
+        for (int k = 0; k <= MANY; k++) {
+            auto from = one.begin() + n * (2 * second_slab + std::min(k, 1));
+            repeated.insert(repeated.end(), from, from + n);
+        }
+    Numbers often = values(repeated, {MANY, 1});
+    double repeated_gap = 0;
+    for (int slab = 0; slab < 2 * (1 + MANY); slab++)
+        for (int k = 0; k < n_out; k++) {
+            int same = 2 * (slab / (1 + MANY)) + std::min(slab % (1 + MANY), 1);
+            repeated_gap = std::max(repeated_gap, std::abs(often[slab * n_out + k]
+                                                           - found[same * n_out + k]));
+        }
     Numbers above = shifted(STEP), below = shifted(-STEP);
     Numbers slope_above = values(packed(STEP, false), {1, 0});
     Numbers slope_below = values(packed(-STEP, false), {1, 0});
@@ -209,10 +225,12 @@ void check_derivatives(const char *what, const Numbers &inputs, int n_out,
                                        - (slope_above[n_out + k] - slope_below[n_out + k])
                                              / (2 * STEP)));
     }
-    if (first_gap < 1e-7 * scale && second_gap < 1e-7 * scale) return;
+    if (first_gap < 1e-7 * scale && second_gap < 1e-7 * scale && repeated_gap < 1e-12 * scale)
+        return;
     n_failed++;
     std::cout << "FAILED: the derivatives of " << what << " are those of its values: "
-              << first_gap / scale << ", " << second_gap / scale << "\n";
+              << first_gap / scale << ", " << second_gap / scale << ", " << repeated_gap / scale
+              << "\n";
 }
 
 int slab_count(vsm_directions directions) {
