@@ -22,7 +22,8 @@ function(install_package component folder)
   install(FILES kernels/components.hpp DESTINATION ${folder}/kernels COMPONENT ${component})
 endfunction()
 install_package(python symawe_casadi)
-install(FILES include/symawe_casadi.h DESTINATION symawe_casadi/include COMPONENT python)
+install(FILES include/symawe_casadi.h include/symawe_casadi.hpp
+  DESTINATION symawe_casadi/include COMPONENT python)
 
 set(SYMAWE_CASADI_LIBRARY "" CACHE FILEPATH "The library compiled before, to package as it is")
 if(SYMAWE_CASADI_LIBRARY)
@@ -57,6 +58,7 @@ add_compiled_kernels(symawe_core kernels/lines.cpp kernels/wing.cpp kernels/bodi
 
 add_library(symawe_casadi SHARED cpp/interface.cpp)
 target_include_directories(symawe_casadi PUBLIC include)
+target_compile_features(symawe_casadi INTERFACE cxx_std_20)
 target_link_libraries(symawe_casadi PRIVATE symawe_core)
 self_contained(symawe_casadi symawe_)
 
@@ -66,7 +68,8 @@ install(TARGETS symawe_casadi LIBRARY DESTINATION lib COMPONENT library
   RUNTIME DESTINATION bin COMPONENT library)
 install(DIRECTORY vsm/data/neuralfoil DESTINATION symawe_casadi COMPONENT python)
 install(DIRECTORY vsm/data/neuralfoil DESTINATION share/symawe_casadi COMPONENT library)
-install(FILES include/symawe_casadi.h DESTINATION include COMPONENT library)
+install(FILES include/symawe_casadi.h include/symawe_casadi.hpp DESTINATION include
+  COMPONENT library)
 install_package(library share/symawe_casadi)
 
 if(PROJECT_IS_TOP_LEVEL)
@@ -76,4 +79,5 @@ if(SYMAWE_TESTS)
   enable_testing()
   add_subdirectory(scripts/kernel_mwe)
   add_subdirectory(tests/cpp)
+  add_subdirectory(tests/interface)
 endif()

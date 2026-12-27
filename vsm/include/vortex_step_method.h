@@ -454,6 +454,34 @@ VSM_API int vsm_solve_wings(vsm_directions directions, const struct vsm_wings *w
                             const struct vsm_wing_state *state, const struct vsm_wing_loads *loads,
                             struct vsm_circulation_report *report);
 
+/* Wings in a wind of `speed` [m/s] at the angles `alpha` and `beta` [rad] of `vsm_wind` that turn
+ * at `rates` [rad/s] about the point `about`. */
+struct vsm_condition {
+    double speed, alpha, beta;
+    double rates[3], about[3];
+};
+
+/* The `coefficients` (6) of force and moment of wings and their `derivatives` (6, 5): to alpha and
+ * beta [1/rad] and to the rates about x, y and z over 2 speed / `span`, 2 speed / `chord` and
+ * 2 speed / `span`. Solved from `circulation` (n) on, which receives that found. Wings and settings
+ * are without directions. */
+VSM_API int vsm_wing_derivatives(const struct vsm_wings *wings,
+                                 const struct vsm_wing_settings *settings,
+                                 const struct vsm_condition *condition, double span, double chord,
+                                 double *circulation, double *coefficients, double *derivatives,
+                                 struct vsm_circulation_report *report);
+
+/* The angles of attack at which the pitching moment changes sign, each between two neighbours of
+ * the ascending `alpha` (n_alpha) [rad] and halved to a width of `tolerance`. Receives the
+ * coefficient of the moment at `alpha`, `pitching` (n_alpha), the `count` of trims, at most
+ * n_alpha - 1, their angles `trim` and the `slope` [1/rad] of the coefficient there, negative where
+ * the trim is stable. Fails where a solve does not converge. */
+VSM_API int vsm_trim_angles(const struct vsm_wings *wings,
+                            const struct vsm_wing_settings *settings,
+                            const struct vsm_condition *condition, int n_alpha,
+                            const double *alpha, double tolerance, double *circulation,
+                            double *pitching, int *count, double *trim, double *slope);
+
 #ifdef __cplusplus
 }
 #endif

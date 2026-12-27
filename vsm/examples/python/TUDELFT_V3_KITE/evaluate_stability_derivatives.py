@@ -54,13 +54,6 @@ velocity_magnitude = 10.0
 roll_rate = 0.0
 pitch_rate = 0.0
 yaw_rate = 0.0
-step_sizes = {
-    "alpha": 1.0,  # degrees
-    "beta": 1.0,  # degrees
-    "p": 0.01,  # rad/s
-    "q": 0.01,  # rad/s
-    "r": 0.01,  # rad/s
-}
 
 # Get reference point from solver for physically correct moment calculations
 # v_rot(r) = omega x (r - r_ref)
@@ -96,8 +89,6 @@ for alpha in [-5.0, 0.0, 5.0, 10.0, 15.0]:
         alpha_max=13.0,
         coarse_step=2.0,
         fine_tolerance=0.1,
-        derivative_step=1.0,
-        max_bisection_iter=40,
         reference_point=reference_point,
     )
     print(f"results: {results}")
@@ -117,7 +108,6 @@ for alpha in [-5.0, 0.0, 5.0, 10.0, 15.0]:
         roll_rate=roll_rate,
         pitch_rate=pitch_rate,
         yaw_rate=yaw_rate,
-        step_sizes=step_sizes,
         reference_point=reference_point,
         nondimensionalize_rates=True,  # Convert rate derivatives to per hat-rate
     )

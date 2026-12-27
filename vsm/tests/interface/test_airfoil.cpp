@@ -14,7 +14,6 @@
 #include <vector>
 
 #include "airfoil/npz.hpp"
-#include "errors.hpp"
 #include "vsm_airfoil.h"
 
 using namespace vsm;
@@ -41,13 +40,13 @@ void check_close(const MatrixXd &found, const MatrixXd &expected, double toleran
 }
 
 void succeed(int status) {
-    if (status != 0) throw std::runtime_error(last_error());
+    if (status != 0) throw std::runtime_error(std::string(vsm_last_error()));
 }
 
 void check_refused(int status, const std::string &message, const std::string &what) {
     check(status == -1, what + " is not refused");
-    check(last_error().find(message) != std::string::npos,
-          what + " is refused for another reason: " + last_error());
+    check(std::string(vsm_last_error()).find(message) != std::string::npos,
+          what + " is refused for another reason: " + std::string(vsm_last_error()));
 }
 
 using Arrays = std::map<std::string, MatrixXd>;

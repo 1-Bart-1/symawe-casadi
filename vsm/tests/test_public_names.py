@@ -19,6 +19,17 @@ OURS = names_of()
 # finding the centre of pressure, which the library takes
 NOT_KEPT = {("VSM.core", "a"), ("VSM.core", "b"), ("VSM.core.utils", "intersect_line_with_plane"),
             ("VSM.core.utils", "point_in_quad"), ("VSM.core.utils", "point_in_triangle")}
+# the steps of differences, where the library follows the derivatives of the flow itself
+NOT_KEPT |= {("VSM.stability_derivatives", "central_diff"),
+             ("VSM.stability_derivatives", "annotations"), ("VSM.trim_angle", "annotations")}
+CHANGED = {f"VSM.trim_angle.compute_trim_angle lacks the parameter {name}"
+           for name in ("derivative_step", "max_bisection_iter")}
+CHANGED |= {f"VSM.stability_derivatives.{function} lacks the parameter {name}"
+            for function, names in (
+                ("compute_rigid_body_stability_derivatives", ["step_sizes"]),
+                ("build_malz_coeff_table_from_solver",
+                 ["beta_step_deg", "p_hat_step", "q_hat_step", "r_hat_step"]))
+            for name in names}
 
 
 def same_default(theirs, ours):
@@ -66,6 +77,7 @@ def test_a_module_has_the_names_and_arguments_of_vsm_2_3_0(module):
                 if (module, name) not in NOT_KEPT
                 for problem in (differences(theirs, OURS[module][name], f"{module}.{name}")
                                 if name in OURS[module] else [f"{module}.{name} is missing"])]
+    problems = [problem for problem in problems if problem not in CHANGED]
     assert not problems, "\n".join(problems)
 
 

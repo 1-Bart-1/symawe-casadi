@@ -386,6 +386,33 @@ def load_wings(wings, onset, settings, state):
     return loads.found
 
 
+class Condition(ctypes.Structure):
+    _fields_ = [("speed", c_double), ("alpha", c_double), ("beta", c_double),
+                ("rates", 3 * c_double), ("about", 3 * c_double)]
+
+    def __init__(self, speed, alpha, beta, rates, about):
+        super().__init__(speed, alpha, beta, tuple(rates), tuple(about))
+
+
+def wing_derivatives(wings, settings, condition, span, chord, circulation):
+    """Coefficients (6) of force and moment, their derivatives (6, 5) to alpha, beta and the three
+    rates over 2 speed / span, 2 speed / chord and 2 speed / span, and a report."""
+    coefficients, derivatives, report = np.zeros(6), np.zeros((5, 6)), Report()
+    call("vsm_wing_derivatives", byref(wings), byref(settings), byref(condition), float(span),
+         float(chord), numbers(circulation).copy(), coefficients, derivatives, byref(report))
+    return coefficients, derivatives.T, report
+
+
+def trim_angles(wings, settings, condition, alpha, tolerance, circulation):
+    """The pitching moment's coefficient at each `alpha` [rad], and the angles between them where
+    it changes sign, with its slope [1/rad] there."""
+    alpha, count = numbers(alpha), c_int()
+    pitching, trim, slope = np.zeros((3, len(alpha)))
+    call("vsm_trim_angles", byref(wings), byref(settings), byref(condition), len(alpha), alpha,
+         float(tolerance), numbers(circulation).copy(), pitching, byref(count), trim, slope)
+    return pitching, trim[:count.value], slope[:count.value]
+
+
 def wind(speed, alpha, beta):
     """The wind of a speed [m/s] at the angles of attack and sideslip [rad]."""
     found = np.zeros(3)

@@ -164,13 +164,9 @@ class Solver(SymbolicSections):
     def run_loops(self, initial):
         """Run the loop chosen and, where it fails and may be followed, the relaxed one, which
         runs once more with less relaxation where it fails too."""
-        loop = LOOPS[self.gamma_loop_type]
-        found = self.iterate(
-            initial, loop=loop,
-            falls_back=(self.anderson_fallback_to_base if loop == library.ANDERSON
-                        else self.newton_fallback_to_base))
+        found = self.iterate(initial)
         report = self._report
-        self.last_fallback = report.loop != loop
+        self.last_fallback = report.loop != LOOPS[self.gamma_loop_type]
         if self.last_fallback:
             logging.info("%s did not converge; fell back to the base loop", self.gamma_loop_type)
         if report.retried:
@@ -196,16 +192,7 @@ class Solver(SymbolicSections):
 
     def iterate(self, gamma_initial, **settings):
         """Solve from `gamma_initial` with this solver's settings, but for those given."""
-        own = dict(
-            max_iterations=self.max_iterations,
-            anderson_iterations=min(self.max_iterations, self.anderson_max_iterations),
-            newton_iterations=self.newton_max_iterations, tolerance=self.allowed_error,
-            relaxation=self.relaxation_factor_used,
-            at_aero_centre=self.aerodynamic_model_type == "LLT",
-            patience=self.stagnation_patience, improvement=self.stagnation_rtol,
-            anderson_depth=max(1, self.anderson_depth), anderson_mixing=self.anderson_beta,
-            pseudo_time_step=self.newton_pseudo_time_step)
-        settings = library.Settings(**{**own, **settings})
+        settings = self.loop_settings(**{"relaxation": self.relaxation_factor_used, **settings})
         gamma, alpha, speed, report = self._flow.solve(settings, gamma_initial)
         self._report = report
         self.last_iterations, self.last_stagnated = report.iterations, bool(report.stagnated)
@@ -214,6 +201,31 @@ class Solver(SymbolicSections):
         if not report.converged:
             logging.warning("NOT Converged after %s iterations", report.iterations)
         return bool(report.converged), gamma, alpha, speed
+
+    def loop_settings(self, **given):
+        """The library's settings of the loops chosen here, but for those given."""
+        loop = LOOPS[self.gamma_loop_type]
+        own = dict(
+            loop=loop, max_iterations=self.max_iterations,
+            anderson_iterations=min(self.max_iterations, self.anderson_max_iterations),
+            newton_iterations=self.newton_max_iterations, tolerance=self.allowed_error,
+            relaxation=self.relaxation_factor or 0.0,
+            falls_back=(self.anderson_fallback_to_base if loop == library.ANDERSON
+                        else self.newton_fallback_to_base),
+            at_aero_centre=self.aerodynamic_model_type == "LLT",
+            patience=self.stagnation_patience, improvement=self.stagnation_rtol,
+            anderson_depth=max(1, self.anderson_depth), anderson_mixing=self.anderson_beta,
+            pseudo_time_step=self.newton_pseudo_time_step)
+        return library.Settings(**{**own, **given})
+
+    def wing_settings(self, moment_point):
+        """The library's settings of a whole solve, with moments about a point."""
+        return library.WingSettings(
+            loops=self.loop_settings(), core_fraction=self.core_radius_fraction,
+            stall_viscosity=self.viscosity(), rho=self.rho, viscosity=self.mu,
+            moment_point=moment_point, turns_at_aero_centre=bool(self.is_aoa_corrected),
+            with_leg_forces=bool(self.is_with_attached_trailed_vortex_force),
+            with_span_friction=bool(self.is_with_viscous_drag_correction))
 
     def viscosity(self):
         """The factor of the artificial viscosity, 0 where it is off."""

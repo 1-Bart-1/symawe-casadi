@@ -127,8 +127,6 @@ def run_v3_geom(
         alpha_max=20.0,
         coarse_step=2.0,
         fine_tolerance=1e-3,
-        derivative_step=0.25,
-        max_bisection_iter=50,
         reference_point=solver.reference_point,
     )
 
@@ -138,9 +136,6 @@ def run_v3_geom(
         Umag=umag,
         angle_of_attack=trim_alpha,
         side_slip=side_slip,
-        yaw_rate=0.0,
-        pitch_rate=0.0,
-        roll_rate=0.0,
         reference_point=solver.reference_point,
     )
     solved = solver.solve(body_aero)

@@ -392,6 +392,13 @@ class BodyAerodynamics:
         wings.wing_panels, wings.also_kept = counts.ctypes.data, (counts, polars)
         return wings
 
+    def references(self):
+        """The area, span and largest chord of the wings: what coefficients are over."""
+        area = sum(wing.compute_projected_area() for wing in self.wings)
+        span = library.extent([wing.edges() for wing in self.wings],
+                              np.asarray(self.wings[0].spanwise_direction, float))
+        return area, span, max(panel.chord for panel in self.panels)
+
     def as_onset(self, inflow, pitch_rate=None):
         """The wind and rates as the library takes them, with the `inflow` the panels meet."""
         return library.Onset(n_winds=self._va.size // 3, wind=self._va, rates=self._body_rates,
@@ -406,9 +413,7 @@ class BodyAerodynamics:
         """The loads of the circulation `gamma_new`, by name."""
         reference_point = np.zeros(3) if reference_point is None else np.asarray(
             reference_point, float)
-        spanwise = np.asarray(self.wings[0].spanwise_direction, float)
-        area = sum(wing.compute_projected_area() for wing in self.wings)
-        max_chord = np.max(chord_array)
+        area, span, max_chord = self.references()
         velocity = va_array if relative_velocity_array is None else relative_velocity_array
         with_legs = is_with_attached_trailed_vortex_force
         found = library.load_wings(
@@ -428,7 +433,6 @@ class BodyAerodynamics:
 
         force, moment, va_ref = found["total_force"], found["total_moment"], found["wind"]
         lift, drag, side = (float(found[name][0]) for name in ("lift", "drag", "side"))
-        span = library.extent([wing.edges() for wing in self.wings], spanwise)
         width, chord, speed = row_of(panels)["width"], chord_array, np.linalg.norm(va_ref)
         pressure = 0.5 * rho * speed**2
         load = pressure * area
