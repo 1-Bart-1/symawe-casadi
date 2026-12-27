@@ -882,6 +882,10 @@ void Model::resume(const FlightState &from) {
                long(MAX_ORDER + 1) * n_states(), "numbers of its history");
     if (from.history.order < 0 || from.history.order > MAX_ORDER)
         throw std::invalid_argument("the flight's history is of no order there is");
+    auto positive = [](double step) { return step > 0; };
+    if (from.history.order
+        && !(positive(from.history.step) && std::ranges::all_of(from.history.past_steps, positive)))
+        throw std::invalid_argument("the flight's history has a step that is not above 0");
     if (from.awaited) {
         check_size(from.awaited->state, n_states(), "states");
         check_size(from.awaited->numbers, n_numbers, "parameters and constants");

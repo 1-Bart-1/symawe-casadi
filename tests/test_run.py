@@ -196,6 +196,22 @@ def test_a_flight_resumed_from_a_file_equals_the_uninterrupted_one_to_the_last_b
         Model(hanging_line(5)).load_flight(tmp_path / "flight.json")
 
 
+def test_a_flight_whose_file_has_no_history_to_go_on_from_is_refused(tmp_path):
+    model, path = Model(hanging_line(4)), tmp_path / "flight.json"
+    model.fly(2, 0.01)
+    model.save_flight(path)
+    saved = json.loads(path.read_text())
+    history = saved["flight"].pop("history")
+    path.write_text(json.dumps(saved))
+    with pytest.raises(LibraryError, match="history"):
+        model.load_flight(path)
+    for broken in ({"order": 6}, {"step": 0.0}, {"past_steps": [0.0] * 6}, {"array": [0.0]}):
+        saved["flight"]["history"] = history | broken
+        path.write_text(json.dumps(saved))
+        with pytest.raises(LibraryError, match="history"):
+            model.load_flight(path)
+
+
 @pytest.mark.parametrize("aero_solve", Model.AERO_SOLVES)
 def test_a_simulation_gone_on_with_from_a_file_equals_the_uninterrupted_one_to_the_last_bit(
         tmp_path, aero_solve):

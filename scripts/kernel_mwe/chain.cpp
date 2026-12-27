@@ -34,5 +34,5 @@ int main(int n_arguments, char **arguments) {
     const double *tip = &x[3 * n - 3];
     std::printf("%d masses: %ld steps, %ld rejected\n", n, steps, flight.evaluations.rejected);
     std::printf("tip at t = 5 s: [%.9f %.9f %.9f]\n", tip[0], tip[1], tip[2]);
-    std::printf("%.1f us per step\n", 1e6 * seconds / steps);
+    std::printf("%.2f ms, %.1f us per step\n", 1e3 * seconds, 1e6 * seconds / steps);
 }

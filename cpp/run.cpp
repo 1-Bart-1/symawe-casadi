@@ -241,7 +241,8 @@ VectorXd vector_of(const Value &list) {
 
 History::Place history_of(const Value &given) {
     History::Place place{.order = given["order"].integer(), .wait = given["wait"].integer(),
-                         .step = given["step"].number(), .raise = given["raise"].number()};
+                         .step = given["step"].number(),
+                         .kept_raise = given["kept_raise"].number()};
     std::vector<double> past = given["past_steps"].numbers(), array = given["array"].numbers();
     if (past.size() != place.past_steps.size())
         given["past_steps"].refuse("is not of as many steps as a history has");
@@ -280,8 +281,8 @@ std::string write_flight(const Model &model) {
             + ", \"rel_tol\": " + text_of(at.tolerances.relative) + ", \"step_size\": "
             + text_of(at.step_size) + ",\n  \"history\": {\"order\": "
             + std::to_string(at.history.order) + ", \"wait\": " + std::to_string(at.history.wait)
-            + ", \"step\": " + text_of(at.history.step) + ", \"raise\": "
-            + text_of(at.history.raise) + ", \"past_steps\": "
+            + ", \"step\": " + text_of(at.history.step) + ", \"kept_raise\": "
+            + text_of(at.history.kept_raise) + ", \"past_steps\": "
             + list_of(at.history.past_steps.data(), at.history.past_steps.size())
             + ",\n   \"array\": " + list_of(at.history.array.data(), at.history.array.size())
             + "},\n  \"aero_solve\": "

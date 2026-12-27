@@ -99,9 +99,9 @@ class Property(ctypes.Structure):
 
 
 class RunSettings(ctypes.Structure):
-    """How a model is flown, from the settings until it is changed: the bounds `abs_tol` and
-    `rel_tol` of the local error of every state, the steps per second `sample_freq` [Hz] and the
-    time `sim_time` [s] of a simulation.
+    """How a model is flown, from the settings until it is changed: the tolerances `abs_tol`
+    and `rel_tol` of every state, a tenth of which bounds the error of a step, the steps per
+    second `sample_freq` [Hz] and the time `sim_time` [s] of a simulation.
 
     A step solves what it holds of the wing's aerodynamics where it is the first of its flight
     or `aero_interval` steps after the last that did, 0 for never again; others go by that last

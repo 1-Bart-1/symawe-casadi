@@ -6,8 +6,8 @@
 namespace symawe {
 namespace {
 
-constexpr double BIAS = 6, BIAS_ABOVE = 10; ///< margins of the error at an order, and at a higher
-constexpr double LEAST_GROWTH = 1.5;        ///< below which a step is not worth a new size
+constexpr double MARGIN_ABOVE = 10;  ///< of the error of a higher order
+constexpr double LEAST_GROWTH = 1.5; ///< below which a step is not worth a new size
 
 /// out += factor * x
 void add(int n, double *__restrict out, double factor, const double *__restrict x) {
@@ -25,8 +25,8 @@ double norm(int n, const double *x, const double *per_tolerance) {
     return std::sqrt(sum / n);
 }
 
-double growth(double error, double bias, int order) {
-    return 1 / (std::pow(bias * error, 1.0 / (order + 1)) + 1e-6);
+double growth(double error, double margin, int order) {
+    return 1 / (std::pow(margin * error, 1.0 / (order + 1)) + 1e-6);
 }
 
 History::History(int n_states) : n(n_states) {
@@ -41,7 +41,7 @@ void History::begin(const double *x, const double *rate, double step) {
     now.order = 1;
     now.wait = 2;
     now.step = step;
-    now.raise = 0;
+    now.kept_raise = 0;
     now.past_steps.fill(step);
     std::ranges::fill(now.array, 0.0);
     std::copy_n(x, n, own(0));
@@ -112,24 +112,21 @@ double History::accept(const double *correction, const double *per_tolerance, do
     };
     if (now.wait == 1) {
         keep_correction();
-        now.raise = q < highest_order ? raise : 0;
+        now.kept_raise = q < highest_order ? raise : 0;
     }
     if (!may_grow) {
         now.wait = std::max(now.wait, 2);
         return 1;
     }
-    double same = growth(error, BIAS, q), lower = 0, higher = 0;
+    double same = growth(error, MARGIN, q), lower = 0, higher = 0;
     if (now.wait == 0) {
         now.wait = 2;
-        if (q > 1) lower = growth(below * norm(n, own(q), per_tolerance), BIAS, q - 1);
-        if (now.raise) {
-            double part = raise / now.raise * std::pow(now.step / before, q + 1), sum = 0;
-            const double *kept = column(MAX_ORDER);
-            for (int i = 0; i < n; i++) {
-                double change = (correction[i] - part * kept[i]) * per_tolerance[i];
-                sum += change * change;
-            }
-            higher = growth(above * std::sqrt(sum / n), BIAS_ABOVE, q + 1);
+        if (q > 1) lower = growth(below * norm(n, own(q), per_tolerance), MARGIN, q - 1);
+        if (now.kept_raise) {
+            double part = raise / now.kept_raise * std::pow(now.step / before, q + 1);
+            double *change = own(MAX_ORDER);
+            for (int i = 0; i < n; i++) change[i] = correction[i] - part * change[i];
+            higher = growth(above * norm(n, change, per_tolerance), MARGIN_ABOVE, q + 1);
         }
     }
     double most = std::max({same, lower, higher});

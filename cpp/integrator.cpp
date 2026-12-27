@@ -41,7 +41,6 @@ constexpr double LEAST_CONTRACTION = 0.3; ///< taken over from an iteration to t
 constexpr int JACOBIAN_LASTS = 20;        ///< steps
 constexpr double FACTORS_REACH = 0.3;     ///< change of the shift that they are still used at
 constexpr double MOST_GROWTH = 10;        ///< of the step size from a step to the next
-constexpr double MARGIN = 6;              ///< of the error, in the size of the next try
 
 /// Whether `fields` lie one after the other, in columns, from `start`.
 bool in_one_run(const std::vector<const Field *> &fields, int start) {

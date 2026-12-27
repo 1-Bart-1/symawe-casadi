@@ -328,9 +328,10 @@ SYMAWE_API int symawe_find_steady_state(symawe_model *model, const double *x_sta
 SYMAWE_API int symawe_reposition(symawe_model *model, const char *transforms, int update_vel,
                                  double *x);
 
-/* How a model is flown, from the settings until it is changed: the bounds of the local error of
- * every state, the steps per second [Hz] and the time of a simulation [s]. `symawe_simulate`
- * takes the first two; the others are for the caller, who gives each call its steps.
+/* How a model is flown, from the settings until it is changed: the tolerances of every state,
+ * a tenth of which bounds the error of a step, the steps per second [Hz] and the time of a
+ * simulation [s]. `symawe_simulate` takes the first two; the others are for the caller, who gives
+ * each call its steps.
  *
  * A step solves what it holds of the wing's aerodynamics, the circulation above all, where it is
  * the first of its flight or `aero_interval` steps after the last that did, 0 for never again;

@@ -1,8 +1,8 @@
 # Kernel-backend MWE: a chain of point masses hanging from an anchor, released level.
 #
 # One kernel (a link) is written once as a plain function of a static vector; ForwardDiff
-# gives its Jacobian. The wiring is two index ranges. Flown for 5 s with Rodas5P at
-# the tolerances of chain.cpp, on a sparse pattern and a KLU factorization planned once. Same
+# gives its Jacobian. The wiring is two index ranges. Flown for 5 s with Rodas5P at the
+# tolerances of chain.cpp, on a sparse pattern and a KLU factorization planned once. Same
 # system as chain.cpp, without ModelingToolkit:
 #
 #     julia --project=scripts/kernel_mwe -e 'using Pkg; Pkg.instantiate()'
@@ -53,7 +53,7 @@ function rate!(rate, x, chain)
 end
 
 """Rodas5P (Steinebach, BIT Numerical Mathematics 63, 2023) in the form whose stages need no
-product with J, as in the compiled driver: γ and the rows of A and C."""
+product with J: γ and the rows of A and C."""
 function rodas5p()
     last = [-7.502846399306121, 2.561846144803919, -11.627539656261098,
             -0.18268767659942256, 0.030198172008377946]
@@ -212,4 +212,5 @@ tip = fly(solver, x, 5.0)[3chain.n-2:3chain.n]
 seconds = minimum(@elapsed(fly(solver, x, 5.0)) for _ in 1:20)
 println("$(chain.n) masses: $(solver.steps) steps, $(solver.rejected) rejected")
 println("tip at t = 5 s: ", round.(tip; digits = 9))
-println(round(1e6seconds / solver.steps; digits = 1), " us per step")
+println(round(1e3seconds; digits = 2), " ms, ",
+        round(1e6seconds / solver.steps; digits = 1), " us per step")

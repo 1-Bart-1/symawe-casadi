@@ -38,7 +38,7 @@ properties:
     additionalProperties: false
     properties:
       abs_tol:
-        description: Bound of the local error of every state [m, m/s, rad, rad/s].
+        description: Tolerance of every state, a tenth of which bounds the error of a step [m, m/s, rad, rad/s].
         type: number
         exclusiveMinimum: 0
         default: 1.0e-6

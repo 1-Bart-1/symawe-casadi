@@ -155,7 +155,7 @@ The model is the problem's `p`, so that a callback changes its numbers in place:
 
 The rate of a quaternion draws it back to unit length, so it needs no projection.
 
-The library's own stepper is a multistep method, BDF of order one to five. The tolerances bound the state and a step's error gets a tenth of them, since such a method takes many small steps: on the V3 kite over 2 s of the logged flight it ends within 2e-5 m of a solution at 1e-10 at tolerances of 1e-4, and within 2e-7 m at 1e-6. Its steps go on from the ones before, so a flight started anew at a state it reached goes on alike to the tolerances and not to the last bit, which `save_flight` is for. A fast motion that is hardly damped rings on at about the tolerance; `find_steady_state` keeps to orders one and two, under which it dies out.
+The library's own stepper is a multistep method, BDF of order one to five. The tolerances bound the state and a step's error gets a tenth of them: on the V3 kite over 2 s of the logged flight it ends within 2e-5 m of a solution at 1e-10 at tolerances of 1e-4, and within 2e-7 m at 1e-6. Its steps go on from the ones before, so a flight started anew at a state it reached goes on alike to the tolerances and not to the last bit, which `save_flight` is for. A fast motion that is hardly damped rings on at about the tolerance; `find_steady_state` keeps to orders one and two, under which it dies out.
 
 ## Plots
 

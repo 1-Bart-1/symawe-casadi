@@ -10,6 +10,7 @@ namespace symawe {
 using namespace vsm;
 
 constexpr int MAX_ORDER = 5; ///< above which no such formula is stable
+constexpr double MARGIN = 6; ///< of a step's error, in the size of the next
 
 /// The Nordsieck array of a flight: h^j / j! times the j-th derivative of the polynomial through
 /// its last states, j up to the order, for the step size h. The formulas and the choice of the
@@ -24,24 +25,28 @@ public:
 
     /// Where a history is, to go on from it to the last bit.
     struct Place {
-        int order = 0;    ///< 0 where there is no past
-        int wait = 0;     ///< steps until another order is considered
-        double step = 0;  ///< [s] that the array is scaled to
-        double raise = 0; ///< the coefficient of a higher order's error at the kept correction
+        int order = 0;         ///< 0 where there is no past
+        int wait = 0;          ///< steps until another order is considered
+        double step = 0;       ///< [s] that the array is scaled to
+        double kept_raise = 0; ///< `raise` of the step whose correction is kept
         std::array<double, MAX_ORDER + 1> past_steps{}; ///< [s] the last first
-        Numbers array;    ///< the kept correction in its last column where the order is lower
+        Numbers array; ///< the kept correction in its last column where the order is lower
     };
     const Place &place() const { return now; }
     void go_on_from(const Place &place) { now = place; }
 
     /// Whether the past ends in the state `x`.
     bool ends_in(const double *x) const;
+    /// Begin at order one from the state `x` and its `rate`, scaled to `step` [s].
     void begin(const double *x, const double *rate, double step);
+    /// Have no past.
     void forget() { now.order = 0; }
 
+    /// Scale the array to `step` [s].
     void resize(double step);
     /// Extrapolate the array over its step, and find the coefficients of that step.
     void predict();
+    /// Undo `predict`.
     void take_back();
     /// Go on to the predicted state and its `correction`, whose error estimate is `error`, and to
     /// the order that allows the longest step. Returns how much longer than this one that is;
@@ -69,12 +74,12 @@ private:
     Place now;
     std::array<double, MAX_ORDER + 1> coefficients{}; ///< of the correction in each column
     double at_order = 0, below = 0, above = 0; ///< error over norm, at this order and the next
-    double raise = 0;
+    double raise = 0; ///< scales the correction for the error at a higher order
 };
 
 /// The root mean square of `x` over the tolerances.
 double norm(int n, const double *x, const double *per_tolerance);
-/// How much longer a step of an error may be by a method of `order`, with a margin of `bias`.
-double growth(double error, double bias, int order);
+/// How much longer a step of an error may be by a method of `order`, with a `margin`.
+double growth(double error, double margin, int order);
 
 } // namespace symawe
