@@ -492,45 +492,24 @@ function calc_forces!(solver::Solver{P, U, T}, body_aero::BodyAerodynamics;
         reference_point=solver.reference_point, moment_frac=0.1) where {P, U, T}
     (; sol, lr, density) = solver
     (; panels) = body_aero
-    (; arrays) = body_aero
-    packed, polars = pack_panels(body_aero), pack_polars(body_aero)
-
+    found = load_panels!(solver, body_aero, reference_point)
+    unpack!(sol.alpha_dist, found.direction)
+    unpack!(sol.cl_dist, found.cl)
+    unpack!(sol.cd_dist, found.cd)
+    unpack!(sol.cm_dist, found.cm)
+    unpack!(sol.f_body_3D, found.force)
+    unpack!(sol.m_body_3D, found.moment)
     for (i, panel) in enumerate(panels)
+        force = packed_vector(T, found.section_force, i)
+        moment = packed_vector(T, found.section_moment, i)
+        q_dyn = dynamic_pressure(density, density, lr.v_rel_dist[i])
         sol.width_dist[i] = panel.width
         sol.panel_area_dist[i] = panel.chord * panel.width
         sol.alpha_geometric_dist[i] = inflow_angle(SVector{3}(panel.va_vec),
             SVector{3}(panel.y_airf), SVector{3}(panel.z_airf))
-    end
-
-    # The angle that turns the forces
-    if solver.correct_aoa && solver.aerodynamic_model_type == VSM
-        update_effective_angle_of_attack!(sol.alpha_dist, body_aero, lr.gamma_new,
-            solver.core_radius_fraction)
-    else
-        sol.alpha_dist .= lr.alpha_dist
-    end
-
-    loads = section_loads(packed, polars, pack!(arrays(:alpha, P), lr.alpha_dist),
-        pack!(arrays(:speed, P), lr.v_rel_dist),
-        pack!(arrays(:direction, P), sol.alpha_dist), pack_number(body_aero, :rho, density),
-        pack_number(body_aero, :mu, solver.mu), arrays;
-        velocity=solver.is_with_viscous_drag_correction ? arrays(:velocity, 3P) : nothing,
-        pitch_rate=solver.flow_curvature ?
-            pack!(arrays(:pitch_rate, P), body_aero.pitch_rate_dist) : nothing)
-    unpack!(sol.cl_dist, loads.cl)
-    loads.cd .+= loads.friction_drag
-    unpack!(sol.cd_dist, loads.cd)
-    unpack!(sol.cm_dist, loads.cm)
-
-    for (i, panel) in enumerate(panels)
-        force, moment = packed_vector(T, loads.force, i), packed_vector(T, loads.moment, i)
-        q_dyn = dynamic_pressure(density, density, lr.v_rel_dist[i])
         sol.lift_dist[i] = sol.cl_dist[i] * q_dyn * panel.chord
         sol.drag_dist[i] = sol.cd_dist[i] * q_dyn * panel.chord
         sol.panel_moment_dist[i] = panel_moment(sol.cm_dist[i], q_dyn, panel.chord)
-        arm = SVector{3, T}(panel.aero_center) - SVector{3}(reference_point)
-        sol.f_body_3D[:, i] .= force
-        sol.m_body_3D[:, i] .= moment .+ cross(arm, force)
         sol.moment_dist[i] = dot(force, panel.z_airf) * panel.chord *
             (moment_frac - body_aero.aerodynamic_center_location) +
                 dot(moment, panel.y_airf)
@@ -538,18 +517,14 @@ function calc_forces!(solver::Solver{P, U, T}, body_aero::BodyAerodynamics;
     sol.F_attached_trailed_distribution =
         sized(sol.F_attached_trailed_distribution, P + length(body_aero.wings))
     if solver.is_with_attached_trailed_force
-        attached_trailed_loads!(sol.f_body_3D, sol.m_body_3D,
-            sol.F_attached_trailed_distribution, body_aero, lr.gamma_new, density,
-            solver.core_radius_fraction, reference_point)
+        unpack!(sol.F_attached_trailed_distribution, found.leg_force)
     else
         fill!(sol.F_attached_trailed_distribution, zero(T))
     end
 
     (; projected_area, c_ref) = body_aero
-    va_ref_vec = sol.va_ref_vec
-    va_ref_vec .= reference_velocity(body_aero, packed)
-    va_ref = norm(va_ref_vec)
-    va_ref > 0.0 || throw(ArgumentError("Reference freestream magnitude must be positive."))
+    unpack!(sol.va_ref_vec, found.wind)
+    va_ref = norm(sol.va_ref_vec)
     q_ref = 0.5 * density * va_ref^2
     sol.q_ref = q_ref
     sol.rey = density * va_ref * c_ref / solver.mu
@@ -644,27 +619,18 @@ function calc_forces!(solver::Solver{P, U, T}, body_aero::BodyAerodynamics;
     n_lines = length(body_aero.bridle_lines)
     sol.bridle_line_forces = sized(sol.bridle_line_forces, n_lines)
     sol.bridle_line_midpoints = sized(sol.bridle_line_midpoints, n_lines)
-    bridle_line_loads!(sol.bridle_line_forces, sol.bridle_line_midpoints, body_aero,
-        va_ref_vec, density)
-    column(matrix, i) = SVector{3}(matrix[1, i], matrix[2, i], matrix[3, i])
-    force = sum(i -> column(sol.f_body_3D, i), 1:P)
-    moment = sum(i -> column(sol.m_body_3D, i), 1:P)
-    for i in 1:n_lines
-        on_line = column(sol.bridle_line_forces, i)
-        force += on_line
-        moment += cross(
-            column(sol.bridle_line_midpoints, i) - SVector{3}(reference_point), on_line)
-    end
-    sol.force .= force
-    sol.moment .= moment
-    sol.force_coeffs .= sol.force ./ (q_ref * projected_area)
-    sol.moment_coeffs .= sol.moment ./ (q_ref * projected_area * c_ref)
+    unpack!(sol.bridle_line_forces, found.cable_force)
+    unpack!(sol.bridle_line_midpoints, found.cable_point)
+    unpack!(sol.force, found.total_force)
+    unpack!(sol.moment, found.total_moment)
+    unpack!(sol.force_coeffs, found.force_coefficient)
+    unpack!(sol.moment_coeffs, found.moment_coefficient)
     sol.alpha_uncorrected .= lr.alpha_dist
     sol.area_all_panels = sum(sol.panel_area_dist)
     sol.projected_area = projected_area
     sol.gamma_converged = lr.converged
     solver.is_only_f_and_gamma_output ||
-        analysis_fields!(sol, body_aero, density, reference_point)
+        analysis_fields!(sol, body_aero, density, found)
     sol.solver_status = lr.converged ? FEASIBLE : lr.physical ? FAILURE : INFEASIBLE
 
     return sol
@@ -675,77 +641,176 @@ sized(matrix::Matrix, n_columns) =
     size(matrix) == (3, n_columns) ? matrix : similar(matrix, 3, n_columns)
 
 """
-    analysis_fields!(sol::VSMSolution, body_aero::BodyAerodynamics, density,
-                     reference_point)
+    load_panels!(solver::Solver, body_aero::BodyAerodynamics, reference_point) -> NamedTuple
 
-Fill the fields of `sol` that `calc_only_f_and_gamma` skips: `wing_span`,
-`aspect_ratio_projected`, `drag_induced_trefftz`, both centers of pressure, and `lift`,
-`drag`, `side`, `cl`, `cd` and `cs`, what the whole `sol.force` has along and across the
-reference inflow `sol.va_ref_vec`, and their `_distribution`s, the same of each panel's
-force `sol.f_body_3D` in its own inflow.
+The packed loads of `body_aero` with the circulation and flow that `solver.lr` holds, its
+moments about `reference_point`: what `vsm_load_wings` finds, by the names there, in the
+`arrays` of `body_aero`.
 """
-function analysis_fields!(sol::VSMSolution, body_aero::BodyAerodynamics{P, W, T}, density,
-        reference_point) where {P, W, T}
+function load_panels!(solver::Solver{P, U, T}, body_aero::BodyAerodynamics{P, W, T},
+        reference_point) where {P, U, W, T}
+    (; lr) = solver
     (; arrays) = body_aero
-    reference_spanwise = body_aero.wings[1].spanwise_direction
-    sol.wing_span = calculate_span(body_aero.wings, reference_spanwise, arrays)
-    sol.aspect_ratio_projected = sol.wing_span^2 / sol.projected_area
-    force, moment = pack!(arrays(:whole_force, 3), sol.force),
-        pack!(arrays(:whole_moment, 3), sol.moment)
-    about = pack!(arrays(:about, 3), reference_point)
-    corners = arrays(:corners, 12P)
+    n_wings, n_lines = length(body_aero.wings), length(body_aero.bridle_lines)
+    inflow = pack_inflow(body_aero)
+    wind = body_aero.has_distributed_va ? inflow :
+        pack!(arrays(:wind, 3), getfield(body_aero, :va_vec))
+    vector(name, value) = pointer(pack!(arrays(name, 3), value))
+    found = (; direction=arrays(:found_direction, P), cl=arrays(:cl, P), cd=arrays(:cd, P),
+        cm=arrays(:cm, P), section_force=arrays(:section_force, 3P),
+        section_moment=arrays(:section_moment, 3P), force=arrays(:force, 3P),
+        moment=arrays(:moment, 3P), leg_force=arrays(:leg_force, 3(P + n_wings)),
+        cable_force=arrays(:cable_force, 3n_lines),
+        cable_point=arrays(:cable_point, 3n_lines),
+        total_force=arrays(:total_force, 3), total_moment=arrays(:total_moment, 3),
+        wind=arrays(:reference_wind, 3), force_coefficient=arrays(:force_coefficient, 3),
+        moment_coefficient=arrays(:moment_coefficient, 3), lift=arrays(:lift, 1),
+        drag=arrays(:drag, 1), side=arrays(:side, 1), own_lift=arrays(:own_lift, P),
+        own_drag=arrays(:own_drag, P), own_side=arrays(:own_side, P),
+        centre_of_pressure=arrays(:centre_of_pressure, 3),
+        centres_of_pressure=arrays(:centres_of_pressure, 3P))
+    GC.@preserve body_aero load_wings(T, wings_pointers(body_aero),
+        OnsetPointers(size(wind, 1) ÷ 3, pointer(wind), vector(:rates, body_aero.omega),
+            vector(:turned_about, body_aero.reference_point),
+            pointer(pack!(arrays(:pitch_rate, P), body_aero.pitch_rate_dist)),
+            pointer(inflow)),
+        settings_pointers(solver, body_aero, reference_point),
+        WingStatePointers(pointer(pack!(arrays(:gamma, P), lr.gamma_new)),
+            pointer(pack!(arrays(:alpha, P), lr.alpha_dist)),
+            pointer(pack!(arrays(:speed, P), lr.v_rel_dist)),
+            pointer(arrays(:velocity, 3P))),
+        WingLoadPointers(; map(pointer, found)...))
+    return found
+end
+
+"""
+    wings_pointers(body_aero::BodyAerodynamics; follow_wind=false) -> WingsPointers
+
+The panels, polars, corners and bridle lines of `body_aero` as they are now, in what it
+keeps for the library. With `follow_wind` the legs of its vortices are the library's to turn
+along the wind.
+"""
+function wings_pointers(body_aero::BodyAerodynamics{P}; follow_wind=false) where {P}
+    (; arrays, wings, polars) = body_aero
+    n_wings = length(wings)
+    arrays.panels[] = PanelPointers(pack_panels(body_aero))
+    lines = pack_lines(body_aero)
+    corners, spans = arrays(:corners, 12P), arrays(:spans, 3n_wings)
     for (i, panel) in enumerate(body_aero.panels)
         for (k, number) in enumerate(panel.corner_points)
             store!(corners, 12(i - 1) + k, number)
         end
     end
-    sol.center_of_pressure .= centre_of_pressure(corners, force, moment, about, arrays)
-    centres = panel_centres_of_pressure(pack_panels(body_aero),
-        body_aero.aerodynamic_center_location,
-        pack!(arrays(:panel_force, 3P), sol.f_body_3D),
-        pack!(arrays(:panel_moment, 3P), sol.m_body_3D), about, arrays)
-    for i in 1:P
-        sol.panel_cp_locations[i] .= packed_vector(T, centres, i)
+    for (i, wing) in enumerate(wings), axis in 1:3
+        store!(spans, 3(i - 1) + axis, without_derivatives("the direction of the span",
+            wing.spanwise_direction[axis]))
     end
-    panel_share!(sol, body_aero, density)
-    whole = load_components(force, pack!(arrays(:whole_inflow, 3), sol.va_ref_vec),
-        pack_span(reference_spanwise, arrays), arrays)
-    lift, drag, side = packed_number(T, whole.lift, 1), packed_number(T, whole.drag, 1),
-        packed_number(T, whole.side, 1)
-    leave_wake!(sol.wake, body_aero, sol.gamma_distribution, density)
-    q_area_ref = sol.q_ref * sol.projected_area
-    sol.lift, sol.drag, sol.side = lift, drag, side
-    sol.cl, sol.cd, sol.cs = lift / q_area_ref, drag / q_area_ref, side / q_area_ref
-    return nothing
+    number(name, value) = pointer(pack_number(body_aero, name, value))
+    return WingsPointers(P, n_wings, pointer(wing_panels(body_aero)),
+        Base.unsafe_convert(Ptr{PanelPointers}, arrays.panels),
+        Base.unsafe_convert(Ptr{PolarPointers},
+            Base.cconvert(Ptr{PolarPointers}, pack_polars(body_aero))),
+        pointer(corners), follow_wind ? pointer(pack_trailing_edge(body_aero)) : C_NULL,
+        body_aero.aerodynamic_center_location, body_aero.control_point_location,
+        pointer(spans), number(:area, body_aero.projected_area),
+        number(:c_ref, body_aero.c_ref), length(body_aero.bridle_lines),
+        pointer(lines.lower), pointer(lines.higher), pointer(lines.diameter),
+        BRIDLE_DRAG_COEFFICIENT, BRIDLE_FRICTION_COEFFICIENT)
 end
 
 """
-    panel_share!(sol::VSMSolution, body_aero::BodyAerodynamics, density)
+    pack_trailing_edge(body_aero::BodyAerodynamics)
 
-Fill `cl_distribution`, `cd_distribution` and `cs_distribution` of `sol` with what the force
-of each panel has along and across its own inflow.
+The packed trailing edge points of the refined sections, those of one wing after another.
 """
-function panel_share!(sol::VSMSolution, body_aero::BodyAerodynamics{P, W, T}, density
-        ) where {P, W, T}
-    (; arrays) = body_aero
-    for (wing_idx, wing) in enumerate(body_aero.wings)
+function pack_trailing_edge(body_aero::BodyAerodynamics{P}) where {P}
+    edge = body_aero.arrays(:trailing_edge, 3(P + length(body_aero.wings)))
+    for wing_idx in eachindex(body_aero.wings)
+        runs_on = step(running_panels(body_aero, wing_idx)) > 0
         own = panel_range(body_aero, wing_idx)
-        force = arrays(:own_force, 3length(own), wing_idx)
-        inflow = arrays(:own_inflow, 3length(own), wing_idx)
-        for (place, i) in enumerate(own), axis in 1:3
-            store!(force, 3(place - 1) + axis, sol.f_body_3D[axis, i])
-            store!(inflow, 3(place - 1) + axis, sol.va_vec_dist[i, axis])
-        end
-        shares = load_components(force, inflow,
-            pack_span(wing.spanwise_direction, arrays, wing_idx), arrays, wing_idx)
-        for (place, i) in enumerate(own)
-            speed = norm(packed_vector(T, inflow, place))
-            load = dynamic_pressure(density, density, speed) * sol.panel_area_dist[i]
-            sol.cl_distribution[i] = packed_number(T, shares.lift, place) / load
-            sol.cd_distribution[i] = packed_number(T, shares.drag, place) / load
-            sol.cs_distribution[i] = packed_number(T, shares.side, place) / load
+        for i in first(own):last(own)+1
+            panel = body_aero.panels[min(i, last(own))]
+            point = (i <= last(own)) == runs_on ? panel.TE_point_1 : panel.TE_point_2
+            for axis in 1:3
+                store!(edge, 3(i + wing_idx - 2) + axis, point[axis])
+            end
         end
     end
+    return edge
+end
+
+"""
+    settings_pointers(solver::Solver, body_aero::BodyAerodynamics, moment_point)
+        -> WingSettingsPointers
+
+The settings of `solver` for a whole solve of `body_aero`, whose `arrays` hold them, with
+moments about `moment_point`.
+"""
+function settings_pointers(solver::Solver, body_aero::BodyAerodynamics, moment_point)
+    number(name, value) = pointer(pack_number(body_aero, name, value))
+    return WingSettingsPointers(circulation_settings(solver),
+        number(:core_fraction, solver.core_radius_fraction),
+        number(:viscosity_factor, stall_viscosity(solver)), number(:rho, solver.density),
+        number(:mu, solver.mu),
+        pointer(pack!(body_aero.arrays(:about, 3), moment_point)), solver.correct_aoa,
+        solver.is_with_attached_trailed_force, solver.is_with_viscous_drag_correction,
+        solver.flow_curvature)
+end
+
+"The factor of the artificial viscosity of `solver`, zero where that is off."
+stall_viscosity(solver::Solver) = solver.is_with_artificial_viscosity ?
+    solver.artificial_viscosity_factor : zero(solver.artificial_viscosity_factor)
+
+"""
+    pack_lines(body_aero::BodyAerodynamics) -> (; lower, higher, diameter)
+
+The packed ends and diameters of the bridle lines, friction running from the lower end of a
+line to the higher one.
+"""
+function pack_lines(body_aero::BodyAerodynamics{P, W, T}) where {P, W, T}
+    (; arrays, bridle_lines) = body_aero
+    n_lines = length(bridle_lines)
+    lower, higher = arrays(:line_lower, 3n_lines), arrays(:line_higher, 3n_lines)
+    diameter = arrays(:line_diameter, n_lines)
+    for (i, (one, other, thickness)) in enumerate(bridle_lines)
+        ends = one[3] > other[3] ? (other, one) : (one, other)
+        for axis in 1:3
+            store!(lower, 3(i - 1) + axis, T(ends[1][axis]))
+            store!(higher, 3(i - 1) + axis, T(ends[2][axis]))
+        end
+        store!(diameter, i, T(thickness))
+    end
+    return (; lower, higher, diameter)
+end
+
+"""
+    analysis_fields!(sol::VSMSolution, body_aero::BodyAerodynamics, density, found)
+
+Fill the fields of `sol` that `is_only_f_and_gamma_output` skips from what
+[`load_panels!`](@ref) `found`: `wing_span`, `aspect_ratio_projected`,
+`drag_induced_trefftz`, both centers of pressure, `lift`, `drag`, `side`, `cl`, `cd` and
+`cs`, what the whole `sol.force` has along and across the reference inflow
+`sol.va_ref_vec`, and their `_distribution`s, the same of the force on each panel's section,
+without that on its vortices' legs, in its own inflow.
+"""
+function analysis_fields!(sol::VSMSolution, body_aero::BodyAerodynamics{P, W, T}, density,
+        found) where {P, W, T}
+    sol.wing_span = calculate_span(body_aero.wings, body_aero.wings[1].spanwise_direction,
+        body_aero.arrays)
+    sol.aspect_ratio_projected = sol.wing_span^2 / sol.projected_area
+    unpack!(sol.center_of_pressure, found.centre_of_pressure)
+    for i in 1:P
+        sol.panel_cp_locations[i] .= packed_vector(T, found.centres_of_pressure, i)
+    end
+    unpack!(sol.cl_distribution, found.own_lift)
+    unpack!(sol.cd_distribution, found.own_drag)
+    unpack!(sol.cs_distribution, found.own_side)
+    leave_wake!(sol.wake, body_aero, sol.gamma_distribution, density)
+    lift, drag, side = packed_number(T, found.lift, 1), packed_number(T, found.drag, 1),
+        packed_number(T, found.side, 1)
+    q_area_ref = sol.q_ref * sol.projected_area
+    sol.lift, sol.drag, sol.side = lift, drag, side
+    sol.cl, sol.cd, sol.cs = lift / q_area_ref, drag / q_area_ref, side / q_area_ref
     return nothing
 end
 
@@ -789,7 +854,8 @@ Fill the analysis fields of `sol`, which `solver` solved on `body_aero`, where t
 function fill_skipped_analysis!(sol::VSMSolution, solver::Solver,
         body_aero::BodyAerodynamics)
     solver.is_only_f_and_gamma_output &&
-        analysis_fields!(sol, body_aero, solver.density, solver.reference_point)
+        analysis_fields!(sol, body_aero, solver.density,
+            load_panels!(solver, body_aero, solver.reference_point))
     return sol
 end
 
@@ -836,25 +902,37 @@ function solve_base!(solver::Solver{P, U, T}, body_aero::BodyAerodynamics,
         pack_number(body_aero, :core_fraction, solver.core_radius_fraction))
     unpack_induction!(body_aero.AIC, induction)
     flow = WingFlow{T}(panels, pack_polars(body_aero), inflow, induction,
-        pack_number(body_aero, :viscosity_factor, solver.is_with_artificial_viscosity ?
-            solver.artificial_viscosity_factor : zero(T)))
+        pack_number(body_aero, :viscosity_factor, stall_viscosity(solver)))
 
-    gamma_initial = solver.lr.gamma_new
-    if !isnothing(gamma_distribution)
+    if isnothing(gamma_distribution)
+        start_circulation!(solver.br.gamma_initial, solver, body_aero)
+    else
         length(gamma_distribution) == P ||
             throw(ArgumentError("gamma_distribution length must match number of panels"))
-        gamma_initial .= gamma_distribution
-    elseif solver.type_initial_gamma_distribution == ELLIPTIC
-        calculate_circulation_distribution_elliptical_wing(gamma_initial, body_aero)
-    else
-        gamma_initial .= zero(T)
+        solver.br.gamma_initial .= plain_value.(gamma_distribution)
     end
     start = solver.br.gamma_initial
-    start .= plain_value.(gamma_initial)
 
     gamma_loop!(solver, body_aero, flow, start; log)
     return nothing
 end
+
+"""
+    start_circulation!(start, solver::Solver, body_aero::BodyAerodynamics) -> start
+    start_circulation(solver, body_aero) -> Vector{Float64}
+
+The circulation [m²/s] that the settings of `solver` start a solve from.
+"""
+function start_circulation!(start, solver::Solver, body_aero::BodyAerodynamics)
+    if solver.type_initial_gamma_distribution == ELLIPTIC
+        calculate_circulation_distribution_elliptical_wing(start, body_aero)
+    else
+        fill!(start, 0.0)
+    end
+    return start
+end
+start_circulation(solver::Solver{P}, body_aero::BodyAerodynamics) where {P} =
+    start_circulation!(zeros(P), solver, body_aero)
 
 """
     circulation_settings(solver::Solver)

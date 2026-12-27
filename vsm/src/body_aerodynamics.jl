@@ -1,37 +1,4 @@
 """
-    CurvedBound
-
-The [`curved_bound_induction`](@ref) of a wing with the panels, the core radius and the
-`aero_center` it holds for, in `arrays`. The inflow counts only within the vortices' cores
-and is not compared.
-"""
-@with_kw mutable struct CurvedBound{T}
-    arrays::PackedArrays{T} = PackedArrays{T}()
-    aero_center::Float64 = NaN
-end
-
-"""
-    curved_bound_induction!(known::CurvedBound, panels, inflow, aero_center, core_fraction)
-
-[`curved_bound_induction`](@ref), computed only if `known` holds it for other panels.
-"""
-function curved_bound_induction!(known::CurvedBound, panels, inflow, aero_center,
-        core_fraction)
-    (; arrays) = known
-    induction = arrays(:induction, 3panels.count^2)
-    of_panels, of_core = PanelArrays(arrays, panels.count), arrays(:core_fraction, 1)
-    if known.aero_center != aero_center || of_core != core_fraction ||
-            panel_arrays(of_panels) != panel_arrays(panels)
-        known.aero_center = NaN
-        curved_bound_induction(panels, inflow, aero_center, core_fraction, induction)
-        foreach(copyto!, panel_arrays(of_panels), panel_arrays(panels))
-        copyto!(of_core, core_fraction)
-        known.aero_center = aero_center
-    end
-    return induction
-end
-
-"""
     @with_kw mutable struct BodyAerodynamics{P,W<:AbstractWing}
 
 Main structure for calculating aerodynamic properties of bodies. Use the constructor to
@@ -50,8 +17,6 @@ initialize.
 - `AIC::Array{Float64, 3}` = zeros(P, P, 3): control-point influence coefficients, the
                         matrix the circulation is solved against; component last so that
                         each `AIC[:, :, k]` slice is a contiguous BLAS matrix
-- `AIC_aero_center::Array{Float64, 3}` = zeros(P, P, 3): aerodynamic-centre (LLT)
-                        influence coefficients, used only for the corrected angle of attack
 - `projected_area::Float64` = 1.0: The area projected onto the xy-plane of the KA body frame
   [m²]
 - `c_ref::Float64` = 1.0: Reference chord length (max panel chord) [m]
@@ -61,7 +26,6 @@ initialize.
   [`LegDirection`](@ref)
 - `bridle_lines`: cables whose drag counts with the body's loads, as tuples of both ends and
   the diameter [m]
-- `cache`: the last [`CurvedBound`](@ref) of each wing
 - `arrays`, `polars`: what the library is given of the panels and gives back
 """
 @with_kw mutable struct BodyAerodynamics{P, W<:AbstractWing, T, PN<:Panel{T}}
@@ -73,14 +37,12 @@ initialize.
     reference_point::MVector{3, T} = zeros(MVector{3, T})
     pitch_rate_dist::MVector{P, T} = zeros(MVector{P, T})
     AIC::Array{T, 3} = zeros(T, P, P, 3)
-    AIC_aero_center::Array{T, 3} = zeros(T, P, P, 3)
     projected_area::T = one(T)
     c_ref::T = one(T)
     aerodynamic_center_location::Float64 = 0.25
     control_point_location::Float64 = 0.75
     leg_direction::LegDirection = RIB
     bridle_lines::Vector{Tuple{SVector{3, Float64}, SVector{3, Float64}, Float64}} = []
-    cache::Vector{CurvedBound{T}} = [CurvedBound{T}() for _ in wings]
     arrays::PackedArrays{T} = PackedArrays{T}()
     polars::PolarRow = PolarRow(P)
 end
@@ -324,32 +286,6 @@ function reinit!(body_aero::BodyAerodynamics{P, W, T};
 end
 
 """
-    reference_velocity(body_aero::BodyAerodynamics, panels::PanelArrays) -> SVector
-
-The wind that the coefficients of `body_aero` are over: the one it was given, or of one per
-panel their [`mean_wind`](@ref).
-"""
-reference_velocity(body_aero::BodyAerodynamics, panels::PanelArrays{T}) where {T} =
-    body_aero.has_distributed_va ?
-        mean_wind(panels, pack_inflow(body_aero), body_aero.arrays) :
-        SVector{3, T}(getfield(body_aero, :va_vec))
-
-"""
-    running_panels(body_aero::BodyAerodynamics, wing_idx)
-
-Indices of the panels of wing `wing_idx` along its span in the order in which each panel's
-second section is the next one's first, which the library takes the panels of a wing in.
-"""
-function running_panels(body_aero::BodyAerodynamics, wing_idx)
-    own = panel_range(body_aero, wing_idx)
-    length(own) == 1 && return own[1]:1:own[1]
-    one, other = body_aero.panels[own[1]], body_aero.panels[own[2]]
-    runs_on = norm(one.bound_point_2 - other.bound_point_1) <=
-        norm(one.bound_point_1 - other.bound_point_2)
-    return runs_on ? (first(own):1:last(own)) : (last(own):-1:first(own))
-end
-
-"""
     pack_panels(body_aero::BodyAerodynamics) -> PanelArrays
 
 The panels of `body_aero` as they are now, for the library, in the body's `arrays`.
@@ -373,19 +309,6 @@ function pack_panels(body_aero::BodyAerodynamics{P}) where {P}
     return packed
 end
 
-"""
-    pack_wing!(body_aero, wing_idx, own, panels, inflow) -> (; panels, inflow)
-
-The panels `own` of wing `wing_idx` and the inflow at them on their own, in the body's
-`arrays`.
-"""
-function pack_wing!(body_aero::BodyAerodynamics, wing_idx, own, panels, inflow)
-    (; arrays) = body_aero
-    return (;
-        panels=select_panels!(PanelArrays(arrays, length(own), wing_idx), panels, own),
-        inflow=select_vectors!(arrays(:inflow, 3length(own), wing_idx), inflow, own))
-end
-
 "The apparent wind at each panel of `body_aero` [m/s], see [`pack!`](@ref)."
 pack_inflow(body_aero::BodyAerodynamics{P}) where {P} =
     pack_vectors!(body_aero.arrays(:inflow, 3P), panel -> panel.va_vec, body_aero.panels)
@@ -401,33 +324,17 @@ pack_number(body_aero::BodyAerodynamics, name, number) =
     pack!(body_aero.arrays(name, 1), (number,))
 
 """
-    aero_center_induction(body_aero, panels, inflow, core_fraction; is_curved)
+    wing_panels(body_aero::BodyAerodynamics) -> Vector{Cint}
 
-[`ring_induction`](@ref) at the aerodynamic centres. A panel does not see the bound vortices
-of its own wing, on whose line it lies; with `is_curved` it sees what their being curved,
-swept or cut by oblique ribs adds.
+How many panels each wing has.
 """
-function aero_center_induction(body_aero::BodyAerodynamics{P}, panels, inflow,
-        core_fraction; is_curved) where {P}
-    (; arrays) = body_aero
-    induction = arrays(:aero_center_induction, 3P^2)
-    length(body_aero.wings) == 1 || ring_induction(WHOLE_RINGS, panels.aero_centre, panels,
-        inflow, core_fraction, induction)
-    for wing_idx in eachindex(body_aero.wings)
-        own = running_panels(body_aero, wing_idx)
-        n = length(own)
-        wing = pack_wing!(body_aero, wing_idx, own, panels, inflow)
-        within = ring_induction(RINGS_WITHOUT_BOUND, wing.panels.aero_centre, wing.panels,
-            wing.inflow, core_fraction, arrays(:within, 3n^2, wing_idx))
-        is_curved && (within .+= curved_bound_induction!(body_aero.cache[wing_idx],
-            wing.panels, wing.inflow, body_aero.aerodynamic_center_location, core_fraction))
-        for slab in axes(within, 2), axis in 1:3, (i, point) in enumerate(own),
-                (j, ring) in enumerate(own)
-            induction[ring + P * (point - 1 + P * (axis - 1)), slab] =
-                within[j + n * (i - 1 + n * (axis - 1)), slab]
-        end
+function wing_panels(body_aero::BodyAerodynamics)
+    counts = body_aero.arrays.wing_panels
+    resize!(counts, length(body_aero.wings))
+    for wing_idx in eachindex(counts)
+        counts[wing_idx] = length(panel_range(body_aero, wing_idx))
     end
-    return induction
+    return counts
 end
 
 """
@@ -440,7 +347,9 @@ model_induction(body_aero::BodyAerodynamics{P}, model::Model, panels, inflow,
         core_fraction) where {P} =
     model == VSM ? ring_induction(RINGS_WITHOUT_OWN_2D, panels.control_point, panels,
         inflow, core_fraction, body_aero.arrays(:induction, 3P^2)) :
-    aero_center_induction(body_aero, panels, inflow, core_fraction; is_curved=false)
+    aero_centre_induction(panels, wing_panels(body_aero),
+        body_aero.aerodynamic_center_location, inflow, core_fraction,
+        body_aero.arrays(:aero_center_induction, 3P^2); with_shape=false)
 
 """
     unpack_induction!(target, induction)
@@ -496,126 +405,6 @@ function calculate_circulation_distribution_elliptical_wing(gamma_i,
     return nothing
 end
 
-"""
-    update_effective_angle_of_attack!(alpha_corrected, body_aero::BodyAerodynamics, gamma,
-                                      core_radius_fraction)
-
-Write each panel's angle of attack [rad] at its aerodynamic centre into `alpha_corrected`,
-the velocity there being its inflow and what the circulation `gamma` induces by
-`body_aero.AIC_aero_center`, which this fills.
-"""
-function update_effective_angle_of_attack!(alpha_corrected,
-        body_aero::BodyAerodynamics{P, W, T}, gamma, core_radius_fraction) where {P, W, T}
-    (; arrays) = body_aero
-    panels, inflow = pack_panels(body_aero), pack_inflow(body_aero)
-    induction = aero_center_induction(body_aero, panels, inflow,
-        pack_number(body_aero, :core_fraction, core_radius_fraction); is_curved=true)
-    unpack_induction!(body_aero.AIC_aero_center, induction)
-    velocity = copyto!(arrays(:aero_center_velocity, 3P), inflow)
-    add_induced!(T, velocity, induction, pack!(arrays(:gamma, P), gamma))
-    unpack!(alpha_corrected, section_flow(panels, velocity, arrays).alpha)
-    return nothing
-end
-
-"""
-    attached_trailed_loads!(force, moment, section_force, body_aero::BodyAerodynamics,
-                            gamma, density, core_radius_fraction, reference_point)
-    attached_trailed_loads(body_aero, gamma, density, core_radius_fraction, reference_point)
-        -> (; force, moment, section_force)
-
-Kutta–Joukowski force [N] on the vortices' legs between the bound vortex and the trailing
-edge (Gaunaa, Li & Pirrung 2026). The leg at a section carries the difference of the
-circulations `gamma` beside it and sees the mean of the inflows beside it plus the velocity
-induced at its point as far along as the control points are.
-`section_force` holds it by refined section (3 × sections of all wings); `force` and its
-`moment` [N·m] about `reference_point` (3 × panels), which the first form adds to, split
-it evenly over the panels beside.
-"""
-function attached_trailed_loads!(force, moment, section_force,
-        body_aero::BodyAerodynamics{P, W, T}, gamma, density, core_radius_fraction,
-        reference_point) where {P, W, T}
-    (; arrays, aerodynamic_center_location, control_point_location) = body_aero
-    panels, inflow = pack_panels(body_aero), pack_inflow(body_aero)
-    circulation = pack!(arrays(:gamma, P), gamma)
-    core_fraction = pack_number(body_aero, :core_fraction, core_radius_fraction)
-    rho = pack_number(body_aero, :rho, density)
-    along = (control_point_location - aerodynamic_center_location) /
-        (1 - aerodynamic_center_location)
-    for wing_idx in eachindex(body_aero.wings)
-        own = running_panels(body_aero, wing_idx)
-        n = length(own)
-        wing = pack_wing!(body_aero, wing_idx, own, panels, inflow)
-        legs = section_legs(wing.panels, along, arrays, wing_idx)
-        induction = ring_induction(WHOLE_RINGS, legs.point, panels, inflow, core_fraction,
-            arrays(:leg_induction, 3(n + 1) * P, wing_idx))
-        induced = fill!(arrays(:leg_velocity, 3(n + 1), wing_idx), 0.0)
-        add_induced!(T, induced, induction, circulation)
-        own_circulation = arrays(:gamma, n, wing_idx)
-        for slab in axes(circulation, 2), (to, from) in enumerate(own)
-            own_circulation[to, slab] = circulation[from, slab]
-        end
-        leg_force = leg_forces(T, legs.leg, wing.inflow, induced, own_circulation, rho,
-            arrays(:leg_force, 3(n + 1), wing_idx))
-        for section in 1:n+1
-            on_leg = packed_vector(T, leg_force, section)
-            arm = packed_vector(T, legs.point, section) - SVector{3}(reference_point)
-            beside = own[max(section - 1, 1):min(section, n)]
-            for i in beside
-                @views force[:, i] .+= on_leg ./ length(beside)
-                @views moment[:, i] .+= cross(arm, on_leg) ./ length(beside)
-            end
-            place = step(own) > 0 ? section : n + 2 - section
-            section_force[:, minimum(own) + wing_idx - 2 + place] .= on_leg
-        end
-    end
-    return nothing
-end
-
-function attached_trailed_loads(body_aero::BodyAerodynamics{P, W, T}, gamma, density,
-        core_radius_fraction, reference_point) where {P, W, T}
-    force, moment = zeros(T, 3, P), zeros(T, 3, P)
-    section_force = zeros(T, 3, P + length(body_aero.wings))
-    attached_trailed_loads!(force, moment, section_force, body_aero, gamma, density,
-        core_radius_fraction, reference_point)
-    return (; force, moment, section_force)
-end
-
-"""
-    bridle_line_loads!(force, midpoint, body_aero::BodyAerodynamics, va_ref_vec, density)
-
-Write the drag [N] of each of `body_aero.bridle_lines` and the middle of it, where it acts,
-into `force` and `midpoint` (3 × lines). A line sees the apparent wind at its middle on the
-turning body, or `va_ref_vec` where the inflow was set by panel. Friction runs from the
-lower end of a line to the higher one.
-"""
-function bridle_line_loads!(force, midpoint, body_aero::BodyAerodynamics{P, W, T},
-        va_ref_vec, density) where {P, W, T}
-    (; arrays, bridle_lines, omega, reference_point) = body_aero
-    n = length(bridle_lines)
-    n == 0 && return nothing
-    end_1, end_2 = arrays(:line_end_1, 3n), arrays(:line_end_2, 3n)
-    inflow, diameters = arrays(:line_inflow, 3n), arrays(:line_diameter, n)
-    for (i, (one, other, diameter)) in enumerate(bridle_lines)
-        lower, higher = one[3] > other[3] ? (other, one) : (one, other)
-        middle = (lower + higher) / 2
-        midpoint[:, i] .= middle
-        va = body_aero.has_distributed_va ? SVector{3, T}(va_ref_vec) :
-            SVector{3, T}(body_aero.va_vec) -
-            cross(SVector{3, T}(omega), middle - SVector{3, T}(reference_point))
-        for axis in 1:3
-            place = 3(i - 1) + axis
-            store!(end_1, place, T(lower[axis]))
-            store!(end_2, place, T(higher[axis]))
-            store!(inflow, place, va[axis])
-        end
-        store!(diameters, i, T(diameter))
-    end
-    unpack!(force, cable_drag(T, end_1, end_2, diameters, inflow, BRIDLE_DRAG_COEFFICIENT,
-        BRIDLE_FRICTION_COEFFICIENT, pack_number(body_aero, :rho, density),
-        arrays(:line_force, 3n)))
-    return nothing
-end
-
 "Drag coefficient of the flow across a bridle line."
 const BRIDLE_DRAG_COEFFICIENT = 1.1
 "Friction coefficient of the flow along a bridle line."
@@ -633,6 +422,21 @@ function set_pitch_rate_dist!(body_aero::BodyAerodynamics, omega)
         body_aero.pitch_rate_dist[i] = dot(omega, panel.y_airf)
     end
     return nothing
+end
+
+"""
+    running_panels(body_aero::BodyAerodynamics, wing_idx)
+
+Indices of the panels of wing `wing_idx` along its span in the order in which each panel's
+second section is the next one's first, which the library takes the panels of a wing in.
+"""
+function running_panels(body_aero::BodyAerodynamics, wing_idx)
+    own = panel_range(body_aero, wing_idx)
+    length(own) == 1 && return own[1]:1:own[1]
+    one, other = body_aero.panels[own[1]], body_aero.panels[own[2]]
+    runs_on = norm(one.bound_point_2 - other.bound_point_1) <=
+        norm(one.bound_point_1 - other.bound_point_2)
+    return runs_on ? (first(own):1:last(own)) : (last(own):-1:first(own))
 end
 
 """

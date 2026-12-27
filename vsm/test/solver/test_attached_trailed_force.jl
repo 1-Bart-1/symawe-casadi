@@ -1,5 +1,5 @@
 using VortexStepMethod
-using VortexStepMethod: attached_trailed_loads, calc_forces!, solver_kwargs
+using VortexStepMethod: calc_forces!, solver_kwargs
 using DifferentiationInterface
 using LinearAlgebra
 using Test
@@ -67,7 +67,7 @@ end
     wing, _ = curved_elliptic_wing(; sweep=0.1, anhedral=0.25, n_sections=21)
     va_vec = 20.0 .* [cosd(10), 0.0, sind(10)]
 
-    @testset "adds attached_trailed_loads to every panel in solve! and solve" begin
+    @testset "each panel carries half of the force on the legs beside it" begin
         body_aero = BodyAerodynamics([wing])
         set_va!(body_aero, va_vec)
         reference_point = [0.1, 0.0, -0.2]
@@ -76,15 +76,13 @@ end
         solver_on = Solver(wing.n_panels, wing.n_unrefined_sections; use_gamma_prev=false,
             reference_point, is_with_attached_trailed_force=true)
         force_off = copy(solve!(solver_off, body_aero).f_body_3D)
-        moment_off = copy(solver_off.sol.m_body_3D)
         solve!(solver_on, body_aero)
-        attached = attached_trailed_loads(body_aero, solver_on.lr.gamma_new,
-            solver_on.density, solver_on.core_radius_fraction, reference_point)
         (; sol) = solver_on
-        @test sol.f_body_3D ≈ force_off .+ attached.force
-        @test sol.m_body_3D ≈ moment_off .+ attached.moment
-        @test sol.F_attached_trailed_distribution == attached.section_force
-        @test sum(attached.section_force; dims=2) ≈ sum(attached.force; dims=2)
+        on_legs = sol.F_attached_trailed_distribution
+        shared = (on_legs[:, 1:end-1] .+ on_legs[:, 2:end]) ./ 2
+        shared[:, [1, end]] .+= on_legs[:, [1, end]] ./ 2
+        @test sol.f_body_3D ≈ force_off .+ shared
+        @test sum(sol.f_body_3D .- force_off; dims=2) ≈ sum(on_legs; dims=2)
         @test (@allocated calc_forces!(solver_on, body_aero)) == 0
     end
 

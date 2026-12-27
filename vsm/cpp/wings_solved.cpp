@@ -88,6 +88,35 @@ Array rings(vsm_rings kind, const double *point, int n_points, const vsm_panels 
     return found;
 }
 
+/// What `vsm_curved_bound_induction` gave last on this thread for the wing number `wing` of a call,
+/// found again where its panels have changed. The inflow counts only within the vortices' cores
+/// and is not compared.
+const Array &curved_bound(size_t wing, OwnPanels &own, int count, double aero_centre,
+                          const double *inflow, const double *core_fraction,
+                          Directions directions) {
+    struct Known {
+        std::vector<Array> panels;
+        Array core_fraction;
+        double aero_centre;
+        Directions directions;
+        Array induction;
+    };
+    thread_local std::vector<Known> wings;
+    if (wings.size() <= wing) wings.resize(wing + 1);
+    Known &known = wings[wing];
+    Array core(core_fraction, core_fraction + slab_count(directions));
+    if (known.panels != own.arrays || known.core_fraction != core
+        || known.aero_centre != aero_centre || known.directions.first != directions.first
+        || known.directions.second != directions.second) {
+        Array found(size_t(3) * count * count * slab_count(directions));
+        vsm_panels panels = own.view();
+        must(vsm_curved_bound_induction(count, directions, &panels, inflow, aero_centre,
+                                        core_fraction, 0, nullptr, nullptr, found.data()));
+        known = {own.arrays, core, aero_centre, directions, std::move(found)};
+    }
+    return known.induction;
+}
+
 /// What `vsm_aero_centre_induction` gives.
 Array at_aero_centres(int n, const std::vector<Indices> &rows, const vsm_panels &panels,
                       double aero_centre, const double *inflow, const double *core_fraction,
@@ -96,7 +125,8 @@ Array at_aero_centres(int n, const std::vector<Indices> &rows, const vsm_panels 
     if (rows.size() > 1)
         found = rings(VSM_WHOLE, panels.aero_centre, n, panels, n, inflow, core_fraction,
                       directions);
-    for (const Indices &own : rows) {
+    for (size_t wing = 0; wing < rows.size(); wing++) {
+        const Indices &own = rows[wing];
         int count = own.size();
         OwnPanels alone(panels, n, own, directions);
         vsm_panels row = alone.view();
@@ -104,9 +134,8 @@ Array at_aero_centres(int n, const std::vector<Indices> &rows, const vsm_panels 
         Array within = rings(VSM_WITHOUT_BOUND, row.aero_centre, count, row, count, wakes.data(),
                              core_fraction, directions);
         if (with_shape) {
-            Array added(within.size());
-            must(vsm_curved_bound_induction(count, directions, &row, wakes.data(), aero_centre,
-                                            core_fraction, 0, nullptr, nullptr, added.data()));
+            const Array &added = curved_bound(wing, alone, count, aero_centre, wakes.data(),
+                                              core_fraction, directions);
             for (size_t k = 0; k < within.size(); k++) within[k] += added[k];
         }
         if (rows.size() == 1 && own.front() <= own.back()) return within;

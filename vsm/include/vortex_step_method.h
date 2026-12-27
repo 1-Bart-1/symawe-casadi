@@ -164,7 +164,9 @@ VSM_API int vsm_curved_bound_induction(int n, vsm_directions directions,
 
 /* The `induction` (n, n, 3) at the aerodynamic centres of `n_wings` wings, `wing_panels` (n_wings)
  * the number of panels of each in turn. A panel does not see the bound vortices of its own wing,
- * on whose line it lies, but `with_shape` what `vsm_curved_bound_induction` adds for them. */
+ * on whose line it lies, but `with_shape` what `vsm_curved_bound_induction` adds for them. That
+ * takes long and is kept for each wing of the last call on a thread, until its panels change; the
+ * inflow counts for it only within the vortices' cores. */
 VSM_API int vsm_aero_centre_induction(int n, int n_wings, const int *wing_panels,
                                       vsm_directions directions, const struct vsm_panels *panels,
                                       double aero_centre, const double *inflow,

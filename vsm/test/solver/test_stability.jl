@@ -1,5 +1,4 @@
 using VortexStepMethod
-using VortexStepMethod: coeffs_at_angles
 using Test
 
 """
@@ -21,6 +20,20 @@ function trimmable_wing(cm; kwargs...)
     refine!(wing)
     return BodyAerodynamics([wing]),
            Solver(wing.n_panels, wing.n_unrefined_sections; kwargs...)
+end
+
+"""
+    coeffs_at_angles(solver, body_aero, alpha, beta, va)
+
+Force and then moment coefficients of `body_aero` as `solve!` finds them at these angles
+[rad] and this speed [m/s], turning at `body_aero.omega` about `solver.reference_point`.
+"""
+function coeffs_at_angles(solver, body_aero, alpha, beta, va)
+    (; reference_point) = solver
+    set_va!(body_aero, apparent_wind(alpha, beta, va), copy(body_aero.omega);
+            reference_point)
+    sol = solve!(solver, body_aero)
+    return [sol.force_coeffs; sol.moment_coeffs]
 end
 
 @testset "apparent_wind points along body x, tilts up with alpha, right with beta" begin
@@ -52,13 +65,13 @@ end
     @test derivatives.dbeta ≈ dbeta rtol = 1e-4 atol = 1e-6
 end
 
-@testset "NONLIN finite-difference derivatives match LOOP ForwardDiff derivatives" begin
+@testset "NONLIN and LOOP solvers have the same derivatives" begin
     alpha, beta, va = deg2rad(4.0), deg2rad(3.0), 20.0
     loop_body, loop_solver = trimmable_wing(0.05; reference_point=[0.25, 0.5, 0.1])
     body_aero, solver = trimmable_wing(0.05; reference_point=[0.25, 0.5, 0.1],
                                        solver_type=NONLIN)
     loop_derivatives = stability_derivatives(loop_solver, loop_body, alpha, beta, va)
-    derivatives = stability_derivatives(solver, body_aero, alpha, beta, va; backend=nothing)
+    derivatives = stability_derivatives(solver, body_aero, alpha, beta, va)
     @test derivatives.dalpha ≈ loop_derivatives.dalpha rtol = 1e-4 atol = 1e-6
     @test derivatives.dbeta ≈ loop_derivatives.dbeta rtol = 1e-4 atol = 1e-6
 end
@@ -122,11 +135,11 @@ end
         @test abs(cmy) < 1e-5 * abs(trim.dCMy_dalpha)
     end
 
-    @testset "a NONLIN solver with backend=nothing finds the same trim" begin
+    @testset "a NONLIN solver finds the same trim" begin
         loop_body, loop_solver = trimmable_wing(0.05)
         body_aero, solver = trimmable_wing(0.05; solver_type=NONLIN)
         trim_loop = only(trim_angle(loop_solver, loop_body, beta, va))
-        trim = only(trim_angle(solver, body_aero, beta, va; backend=nothing))
+        trim = only(trim_angle(solver, body_aero, beta, va))
         @test trim.alpha ≈ trim_loop.alpha atol = 1e-4
         @test trim.dCMy_dalpha ≈ trim_loop.dCMy_dalpha rtol = 1e-4
     end

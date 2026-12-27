@@ -1,4 +1,6 @@
 using VortexStepMethod
+using VortexStepMethod: aero_centre_induction, pack, pack_inflow, pack_panels,
+    unpack_induction!, wing_panels
 using VortexStepMethod.AirfoilAero: lei_poly_coeffs
 using ForwardDiff
 using LinearAlgebra
@@ -521,6 +523,10 @@ end
         sol = solve!(solver, body_aero)
         @test sol.solver_status == FEASIBLE
         gamma = solver.lr.gamma_new
+        AIC_aero_center = unpack_induction!(similar(body_aero.AIC), aero_centre_induction(
+            pack_panels(body_aero), wing_panels(body_aero),
+            body_aero.aerodynamic_center_location, pack_inflow(body_aero),
+            pack(Float64, solver.core_radius_fraction); with_shape=true))
         for (i, panel) in enumerate(body_aero.panels)
             frame = (panel.x_airf, panel.y_airf, panel.z_airf)
             induced = body_aero.AIC[i, :, :]' * gamma
@@ -528,7 +534,7 @@ end
                   crossflow_alpha(va .+ induced, frame...) atol = 1e-6
             @test sol.alpha_geometric_dist[i] ≈ crossflow_alpha(va, frame...) atol = 1e-10
             correct_aoa || continue
-            induced_aero_center = body_aero.AIC_aero_center[i, :, :]' * gamma
+            induced_aero_center = AIC_aero_center[i, :, :]' * gamma
             @test sol.alpha_dist[i] ≈
                   crossflow_alpha(va .+ induced_aero_center, frame...) atol = 1e-8
         end
