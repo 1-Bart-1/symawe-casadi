@@ -1,13 +1,13 @@
 # The kite of two plates as a rigid wing whose coefficients are linear in its motion about
-# the state they were last solved at, every 200 steps: the flight of
-# coupled_2plate_kite.jl without a solve of the circulation at every step. The steering
-# is given as the parameters of each step.
+# the state they were last solved at, every 200 steps, so without a solve of the
+# circulation at every step. A rigid wing does not twist by its steering lines, so the
+# steering is given as opposite twists of its tips, parameters of each step.
 
 using CairoMakie, MakieControlPlots, SymAWECasADi
 
 sim_time = 10.0           # [s]
 ramp_time = 2.0           # [s]
-steering_magnitude = 0.1  # [m]
+steering_twist = 0.05     # [rad]
 dt = 0.05                 # [s]
 
 system = read_project(joinpath(@__DIR__, "data", "2plate_kite", "rigid_system.yaml"))
@@ -20,10 +20,10 @@ set_timed!(model)
 n_steps = round(Int, sim_time / dt)
 p = repeat(parameters(model), 1, n_steps)
 for step in 1:n_steps
-    steering = steering_magnitude * clamp(step * dt / ramp_time, 0, 1)
-    rest_length = part(model, view(p, :, step), "p.rest_length")
-    rest_length[column_names(model, "p.rest_length") .== "kcu_steering_left"] .-= steering
-    rest_length[column_names(model, "p.rest_length") .== "kcu_steering_right"] .+= steering
+    steering = steering_twist * clamp(step * dt / ramp_time, 0, 1)
+    twist = part(model, view(p, :, step), "p.station_twist")
+    twist[column_names(model, "p.station_twist") .== "left"] .+= steering
+    twist[column_names(model, "p.station_twist") .== "right"] .-= steering
 end
 
 start!(model, find_steady_state(model, state(model), parameters(model)))

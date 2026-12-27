@@ -22,7 +22,7 @@ python examples/hanging_mass.py
 | `coupled_tether_deflection.jl` | `coupled_tether_deflection.jl` | | a line between two held points bends under the drag of the wind alone |
 | `custom_tape_winch.jl` | `custom_tape_winch.jl` | `custom_tape_winch.py` | a winch that goes to a set length; a law of one's own is built in `own_laws` |
 | `coupled_2plate_kite.jl` | `coupled_2plate_kite.jl` | `coupled_2plate_kite.py` | a kite of points steered into a turn, its circulation solved every step |
-| `coupled_2plate_kite_linear_vsm.jl` | `coupled_2plate_kite_linear_vsm.jl` | | the same kite as a rigid wing on linearized aerodynamics |
+| `coupled_2plate_kite_linear_vsm.jl` | `coupled_2plate_kite_linear_vsm.jl` | | the same kite as a rigid wing on linearized aerodynamics, steered by the twist of its tips |
 | `coupled_linearize.jl` | `coupled_linearize.jl` | `coupled_linearize.py` | the matrices A, B, C, D of the rigid kite about a steady flight |
 | `vsm_linearization.jl` | `vsm_linearization.jl` | | the lines that the coefficients of a linearized wing follow over each of its inputs |
 | `sam_tutorial.jl` | `sam_tutorial.jl` | `sam_tutorial.py` | from a tether to a winch, a pulley and a wing, a document each |
