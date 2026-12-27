@@ -6,7 +6,6 @@ far fewer iterations, an assembled Jacobian that matches finite differences
 of the numpy residual, and convergence where the plain loops fail.
 """
 
-import logging
 from pathlib import Path
 
 import numpy as np
@@ -348,28 +347,25 @@ def test_casadi_newton_rejects_non_increasing_polar_grid():
         solver._build_casadi_newton_function(bad, [np.zeros(4)] * 4, [np.zeros(4)] * 4, [np.zeros(4)] * 4)
 
 
-def test_casadi_newton_fallback_to_base_flag(monkeypatch, body_aero, caplog):
-    """When the Newton attempt reports failure the caller runs the base loop
-    (flag on, default) or returns the unconverged result (flag off), and the
-    diagnostic ``last_fallback`` says which happened."""
+def test_casadi_newton_fallback_to_base_flag(body_aero):
+    """When the Newton attempt fails, here for want of an iteration, the base loop
+    runs after it (flag on, default) or the unconverged result is returned (flag
+    off), and the diagnostic ``last_fallback`` says which happened."""
     body_aero.va_initialize(Umag=10.0, angle_of_attack=5.0)
-    solver = Solver(gamma_loop_type="casadi_newton", allowed_error=1e-8)
-
-    def fake_newton(gamma_initial):
-        n = gamma_initial.size
-        return False, np.zeros(n), np.zeros(n), np.ones(n)
-
-    monkeypatch.setattr(solver, "gamma_loop_casadi_newton", fake_newton)
-    with caplog.at_level(logging.INFO):
-        res = solver.solve(body_aero)
+    solver = Solver(
+        gamma_loop_type="casadi_newton", allowed_error=1e-8, newton_max_iterations=0
+    )
+    res = solver.solve(body_aero)
     assert res["gamma_converged"]
     assert solver.last_fallback
 
     body_aero.va_initialize(Umag=10.0, angle_of_attack=5.0)
     solver_nofb = Solver(
-        gamma_loop_type="casadi_newton", allowed_error=1e-8, newton_fallback_to_base=False
+        gamma_loop_type="casadi_newton",
+        allowed_error=1e-8,
+        newton_max_iterations=0,
+        newton_fallback_to_base=False,
     )
-    monkeypatch.setattr(solver_nofb, "gamma_loop_casadi_newton", fake_newton)
     res = solver_nofb.solve(body_aero)
     assert not res["gamma_converged"]
     assert not solver_nofb.last_fallback

@@ -47,43 +47,16 @@ struct PanelFlow {
 /// The flow `circulation` gives, in whole lanes, and the circulation asked for, unsmoothed.
 void evaluate(const WingInFlow &wing, const double *circulation, PanelFlow &flow);
 
-/// Solve `circulation`, starting from what it holds, in whole lanes; `flow` is left at the
-/// circulation it was last evaluated at.
-CirculationReport solve(const WingInFlow &wing, const CirculationSettings &settings,
-                        double *circulation, PanelFlow &flow);
-
-/// How the loops of a solve follow one another, as in VortexStepMethod.jl 6.3.1: the first
-/// `loop`, where it is the accelerated one or Newton's method, runs with a relaxation of its
-/// own and hands over to the relaxed loop where it fails and `falls_back`; a relaxed loop that
-/// fails runs once more with half its `relaxation` or, where that is less, the stable one.
-struct LoopSequence {
-    static constexpr double ACCELERATED_RELAXATION = 0.03; ///< of the loops that are not relaxed
-    static constexpr double LEAST_RETRIED = 1e-3; ///< relaxation a failed loop is run again above
-
-    int loop;
-    int max_iterations, newton_iterations;
-    double relaxation;   ///< of the relaxed loop, or 0 for 0.8 of `relaxation_limit`
-    bool falls_back;
-    double atol;         ///< [m^2/s] change that Newton's method may also stop at
-    bool at_aero_centre; ///< where the control points are, for `relaxation_limit`
-};
-
-/// How the last loop of a sequence went: it converged only where its root is physical.
-struct SequenceReport : CirculationReport {
-    int loop;
-    double relaxation;
-    bool physical;
-};
-
 /// Whether every panel induces less than the inflow it meets, both (3, n) [m/s]: what a
 /// circulation that a wing can carry does.
 bool below_onset(int n, const double *induced, const double *inflow);
 
-/// Solve `circulation` by the loops of `sequence`, each from what it holds, with `settings` for
-/// what the sequence does not say; `is_physical` says so of a circulation in whole lanes.
-SequenceReport solve_in_turn(const WingInFlow &wing, CirculationSettings settings,
-                             const LoopSequence &sequence, double *circulation, PanelFlow &flow,
-                             const std::function<bool(const double *)> &is_physical);
+/// Solve `circulation` by the loops that `settings` name, each from what it holds at first, in
+/// whole lanes; `flow` is left at the circulation it was last evaluated at. `is_physical` says
+/// of a circulation in whole lanes whether a wing can carry it, where only such a root counts.
+CirculationReport solve(const WingInFlow &wing, CirculationSettings settings,
+                        double *circulation, PanelFlow &flow,
+                        const std::function<bool(const double *)> &is_physical);
 
 /// The artificial viscosity: `target` smoothed is `s` with `s - weight L s = target`, `L` the
 /// second difference along the span with the circulation falling to zero at the tips.

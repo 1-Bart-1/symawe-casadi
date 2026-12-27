@@ -396,15 +396,22 @@ void VortexWing::solve(const WingFlow &flow, const LiftSampler &sample) {
             wing.polars.push_back({int(grid.size()), n, grid.data(), {&lift(i, 0)}});
     }
     CirculationSettings loop = default_loop();
+    loop.loop = settings.loop;
+    loop.max_iterations = loop.anderson_iterations = settings.max_iterations;
+    loop.newton_iterations = settings.newton_iterations;
     loop.tolerance = settings.rtol;
     loop.smallest_circulation = settings.smallest_circulation;
-    loop.unrelaxed = 1;
+    loop.atol = settings.atol;
+    loop.relaxation = settings.relaxation;
+    loop.at_aero_centre = settings.lifting_line;
     loop.damped = 0;
     loop.patience = settings.patience;
     loop.improvement = settings.improvement;
     loop.anderson_depth = settings.anderson_depth;
     loop.anderson_mixing = settings.anderson_mixing;
     loop.pseudo_time_step = settings.pseudo_time_step;
+    loop.falls_back = settings.loop == VSM_NEWTON ? settings.newton_falls_back
+                                                  : settings.anderson_falls_back;
     const Field &bound = net.field("circulation"), &wake = net.field(SOLVED.front());
     induced.resize(3, n);
     auto is_physical = [&](const double *found) {
@@ -415,13 +422,8 @@ void VortexWing::solve(const WingFlow &flow, const LiftSampler &sample) {
             for (int axis = 0; axis < 3; axis++) induced(axis, panel) = tried[wake.at(axis, panel)];
         return below_onset(n, induced.data(), flow.inflow.data());
     };
-    bool falls_back = settings.loop == VSM_NEWTON ? settings.newton_falls_back
-                                                  : settings.anderson_falls_back;
-    SequenceReport report = solve_in_turn(
-        wing, loop,
-        {settings.loop, settings.max_iterations, settings.newton_iterations, settings.relaxation,
-         falls_back, settings.atol, settings.lifting_line},
-        gamma.data(), panels, std::cref(is_physical));
+    CirculationReport report =
+        vsm::solve(wing, loop, gamma.data(), panels, std::cref(is_physical));
     if (!report.converged) {
         bool ran_out = report.loop == VSM_NEWTON ? report.iterations == settings.newton_iterations
                                                  : report.iterations == settings.max_iterations;
