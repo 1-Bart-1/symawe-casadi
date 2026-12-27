@@ -183,28 +183,19 @@ int vsm_coefficients(int n, vsm_directions directions, const vsm_polar *polars, 
     });
 }
 
-void vsm_default_circulation_settings(int sequence, vsm_circulation_settings *settings) {
-    bool alone = sequence == VSM_ONE_LOOP, as_julia = sequence == VSM_AS_JULIA;
+void vsm_default_circulation_settings(vsm_circulation_settings *settings) {
     *settings = {.loop = VSM_RELAXED,
                  .max_iterations = 5000,
-                 .anderson_iterations = 5000,
-                 .newton_iterations = 5000,
                  .tolerance = 1e-6,
                  .smallest_circulation = 0,
-                 .atol = 0,
-                 .unrelaxed = as_julia,
-                 .relaxation = alone ? 0.03 : 0,
-                 .anderson_relaxation = as_julia ? 0.03 : 0,
-                 .at_aero_centre = 0,
+                 .unrelaxed = 0,
+                 .relaxation = 0.03,
                  .damped = 1,
                  .patience = 0,
                  .improvement = 0.05,
                  .anderson_depth = 5,
                  .anderson_mixing = 1,
-                 .pseudo_time_step = 0.03,
-                 .falls_back = 0,
-                 .retried_above = alone ? INFINITY : as_julia ? 1e-3 : 0,
-                 .physical_only = as_julia};
+                 .pseudo_time_step = 0.03};
 }
 
 int vsm_solve_circulation(int n, vsm_directions directions, const vsm_wing_flow *flow,
@@ -215,13 +206,7 @@ int vsm_solve_circulation(int n, vsm_directions directions, const vsm_wing_flow 
         PanelFlow panels(n);
         Numbers wide(panels.target.size(), 0.0);
         std::copy_n(circulation, n, wide.data());
-        auto is_physical = [&](const double *found) {
-            std::vector<double> induced(size_t(3) * n, 0.0);
-            if (vsm_add_induced(n, n, {}, flow->induction, found, induced.data()))
-                throw std::runtime_error(last_error());
-            return below_onset(n, induced.data(), flow->inflow);
-        };
-        *report = solve(given.wing, *settings, wide.data(), panels, is_physical);
+        *report = solve(given.wing, *settings, wide.data(), panels);
         std::copy_n(wide.data(), n, circulation);
         std::copy_n(panels.alpha.data(), n, alpha);
         std::copy_n(panels.speed.data(), n, speed);

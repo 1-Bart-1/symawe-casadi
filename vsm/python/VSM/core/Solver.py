@@ -8,8 +8,7 @@ from . import library
 from .Panel import row_of
 from .symbolic import SymbolicSections
 
-LOOPS = {"base": library.RELAXED, "anderson": library.ANDERSON,
-         "non_linear": library.NEWTON, "casadi_newton": library.NEWTON}
+LOOPS = ("base", "non_linear", "casadi_newton", "anderson")
 
 
 class Solver(SymbolicSections):
@@ -162,55 +161,60 @@ class Solver(SymbolicSections):
         return np.zeros(self.n_panels)
 
     def run_loops(self, initial):
-        """Run the loop chosen and, where it fails and may be followed, the relaxed one, which
-        runs once more with less relaxation where it fails too."""
-        loop = LOOPS[self.gamma_loop_type]
-        found = self.iterate(
-            initial, loop=loop,
-            falls_back=(self.anderson_fallback_to_base if loop == library.ANDERSON
-                        else self.newton_fallback_to_base))
-        report = self._report
-        self.last_fallback = report.loop != loop
-        if self.last_fallback:
-            logging.info("%s did not converge; fell back to the base loop", self.gamma_loop_type)
-        if report.retried:
-            logging.info("Ran again with half the relaxation_factor or the stable one = %s",
-                         report.relaxation)
-        return found
+        """Run the loop chosen and, where it fails and may be followed, the relaxed one."""
+        self.last_fallback = False
+        if self.gamma_loop_type != "base":
+            is_anderson = self.gamma_loop_type == "anderson"
+            loop = (self.gamma_loop_anderson if is_anderson else self.gamma_loop_casadi_newton
+                    if self.gamma_loop_type == "casadi_newton" else self.gamma_loop_non_linear)
+            found = loop(initial)
+            may_follow = (self.anderson_fallback_to_base if is_anderson
+                          else self.newton_fallback_to_base)
+            if found[0] or not may_follow:
+                return found
+            logging.info("%s did not converge; falling back to the base loop",
+                         self.gamma_loop_type)
+            self.last_fallback = True
+        found = self.gamma_loop(initial)
+        if found[0]:
+            return found
+        stable = 0.8 * self.compute_relaxation_factor_limit()
+        again = min(0.5, stable / self.relaxation_factor_used)
+        logging.info("Running again with half the relaxation_factor or the stable one = %s",
+                     again * self.relaxation_factor_used)
+        return self.gamma_loop(initial, extra_relaxation_factor=again)
 
     def gamma_loop(self, gamma_initial, extra_relaxation_factor=1.0):
         """The relaxed iteration: whether it converged, and the circulation, angle of attack
         [rad] and speed across the span of each panel."""
-        return self.iterate(gamma_initial, loop=library.RELAXED, retried_above=np.inf,
-                            relaxation=self.relaxation_factor_used * extra_relaxation_factor)
+        return self.iterate(
+            gamma_initial, loop=library.RELAXED, max_iterations=self.max_iterations,
+            relaxation=self.relaxation_factor_used * extra_relaxation_factor)
 
     def gamma_loop_anderson(self, gamma_initial):
         """As `gamma_loop`, each step mixed from the last ones (Walker and Ni 2011)."""
-        return self.iterate(gamma_initial, loop=library.ANDERSON)
+        return self.iterate(
+            gamma_initial, loop=library.ANDERSON, relaxation=self.relaxation_factor_used,
+            max_iterations=min(self.max_iterations, self.anderson_max_iterations),
+            anderson_depth=max(1, self.anderson_depth), anderson_mixing=self.anderson_beta)
 
     def gamma_loop_casadi_newton(self, gamma_initial):
         """As `gamma_loop`, by Newton's method."""
-        return self.iterate(gamma_initial, loop=library.NEWTON)
+        found = self.iterate(gamma_initial, loop=library.NEWTON,
+                             max_iterations=self.newton_max_iterations,
+                             pseudo_time_step=self.newton_pseudo_time_step)
+        self.last_newton_evaluations = self._report.evaluations
+        return found
 
     gamma_loop_non_linear = gamma_loop_casadi_newton
 
     def iterate(self, gamma_initial, **settings):
-        """Solve from `gamma_initial` with this solver's settings, but for those given."""
-        own = dict(
-            max_iterations=self.max_iterations,
-            anderson_iterations=min(self.max_iterations, self.anderson_max_iterations),
-            newton_iterations=self.newton_max_iterations, tolerance=self.allowed_error,
-            relaxation=self.relaxation_factor_used,
-            at_aero_centre=self.aerodynamic_model_type == "LLT",
-            patience=self.stagnation_patience, improvement=self.stagnation_rtol,
-            anderson_depth=max(1, self.anderson_depth), anderson_mixing=self.anderson_beta,
-            pseudo_time_step=self.newton_pseudo_time_step)
-        settings = library.Settings(**{**own, **settings})
+        settings = library.Settings(
+            tolerance=self.allowed_error, patience=self.stagnation_patience,
+            improvement=self.stagnation_rtol, **settings)
         gamma, alpha, speed, report = self._flow.solve(settings, gamma_initial)
         self._report = report
         self.last_iterations, self.last_stagnated = report.iterations, bool(report.stagnated)
-        if report.loop == library.NEWTON:
-            self.last_newton_evaluations = report.evaluations
         if not report.converged:
             logging.warning("NOT Converged after %s iterations", report.iterations)
         return bool(report.converged), gamma, alpha, speed

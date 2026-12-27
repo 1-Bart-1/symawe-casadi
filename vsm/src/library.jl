@@ -331,42 +331,19 @@ end
 Base.unsafe_convert(::Type{Ptr{PolarPointers}}, row::PolarRow) = pointer(row.pointers)
 
 """`struct vsm_circulation_settings`."""
-struct CirculationSettings
-    loop::Cint
-    max_iterations::Cint
-    anderson_iterations::Cint
-    newton_iterations::Cint
-    tolerance::Cdouble
-    smallest_circulation::Cdouble
-    atol::Cdouble
-    unrelaxed::Cint
-    relaxation::Cdouble
-    anderson_relaxation::Cdouble
-    at_aero_centre::Cint
-    damped::Cint
-    patience::Cint
-    improvement::Cdouble
-    anderson_depth::Cint
-    anderson_mixing::Cdouble
-    pseudo_time_step::Cdouble
-    falls_back::Cint
-    retried_above::Cdouble
-    physical_only::Cint
-end
-
-"""
-    CirculationSettings(; settings...)
-
-The library's settings of a solve whose loops follow one another as in VortexStepMethod.jl
-6.3.1, `VSM_AS_JULIA`, but for the `settings` given.
-"""
-function CirculationSettings(; settings...)
-    default = Ref{CirculationSettings}()
-    @ccall library.vsm_default_circulation_settings(2::Cint,
-        default::Ptr{CirculationSettings})::Cvoid
-    names = fieldnames(CirculationSettings)
-    held = NamedTuple{names}(ntuple(i -> getfield(default[], i), Val(length(names))))
-    return CirculationSettings(merge(held, values(settings))...)
+@with_kw struct CirculationSettings
+    loop::Cint = 0
+    max_iterations::Cint = 5000
+    tolerance::Cdouble = 1e-6
+    smallest_circulation::Cdouble = 0.0
+    unrelaxed::Cint = 0
+    relaxation::Cdouble = 0.03
+    damped::Cint = 1
+    patience::Cint = 0
+    improvement::Cdouble = 0.05
+    anderson_depth::Cint = 5
+    anderson_mixing::Cdouble = 1.0
+    pseudo_time_step::Cdouble = 0.03
 end
 
 """`struct vsm_circulation_report`."""
@@ -376,10 +353,6 @@ struct CirculationReport
     evaluations::Cint
     stagnated::Cint
     change::Cdouble
-    loop::Cint
-    relaxation::Cdouble
-    retried::Cint
-    physical::Cint
 end
 
 """`struct vsm_wing_flow`."""
@@ -564,6 +537,19 @@ function solve_circulation(flow::WingFlow{T}, settings::CirculationSettings, sta
         circulation::Ptr{Cdouble}, alpha::Ptr{Cdouble}, speed::Ptr{Cdouble},
         report::Ptr{CirculationReport})::Cint)
     return (; circulation, alpha, speed, report=report[])
+end
+
+"""
+    relaxation_limit(flow::WingFlow, at_aero_centre) -> Float64
+
+The largest relaxation factor the relaxed loop converges with in attached flow, its
+velocities taken at the aerodynamic centres or else at the control points.
+"""
+function relaxation_limit(flow::WingFlow, at_aero_centre)
+    limit = Ref(0.0)
+    checked(@ccall library.vsm_relaxation_limit(flow.panels.count::Cint,
+        flow::Ptr{FlowPointers}, at_aero_centre::Cint, limit::Ptr{Cdouble})::Cint)
+    return limit[]
 end
 
 # ---- loads ----

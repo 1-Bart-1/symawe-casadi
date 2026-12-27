@@ -18,16 +18,15 @@ namespace vsm {
 
 using Eigen::Matrix3Xd;
 
-/// What the loops of the circulation go by where nothing else is said: they follow one another
-/// as in VortexStepMethod.jl.
+/// What the loops of the circulation go by where nothing else is said.
 inline vsm_circulation_settings default_loop() {
     vsm_circulation_settings loop;
-    vsm_default_circulation_settings(VSM_AS_JULIA, &loop);
+    vsm_default_circulation_settings(&loop);
     return loop;
 }
 
 /// How the circulation is solved, by default by relaxed fixed-point iteration: the loops follow
-/// one another as `default_loop` says, and a root counts only where every panel induces less
+/// one another as `LoopSequence` says, and a root counts only where every panel induces less
 /// than the inflow it meets.
 struct VortexSettings {
     /// Under-relaxation factor of the relaxed loop's update [-], or 0 for 0.8 of the largest

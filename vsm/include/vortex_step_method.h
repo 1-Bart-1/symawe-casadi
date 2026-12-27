@@ -176,56 +176,24 @@ VSM_API int vsm_coefficients(int n, vsm_directions directions, const struct vsm_
 
 enum vsm_loop { VSM_RELAXED, VSM_ANDERSON, VSM_NEWTON };
 
-/* How a circulation is solved. The first `loop` runs and, where it is not the relaxed one,
- * fails and `falls_back`, the relaxed one after it. A relaxed loop that fails with a relaxation
- * above `retried_above` runs once more, with half of it or, where that is less, the stable one:
- * 0.8 of `vsm_relaxation_limit`. Every loop starts from the same circulation. */
 struct vsm_circulation_settings {
-    int loop;
-    int max_iterations, anderson_iterations, newton_iterations; /* of each loop */
+    int loop, max_iterations;
     double tolerance;            /* on the largest change over the largest circulation */
     double smallest_circulation; /* [m^2/s] the least the change is compared with */
-    double atol;                 /* [m^2/s] change that Newton's method may stop at as well */
     int unrelaxed;               /* whether the change is that before relaxation */
-    double relaxation;           /* of the relaxed loop, 0 for the stable one */
-    double anderson_relaxation;  /* of the accelerated loop, 0 for that of the relaxed one */
-    int at_aero_centre;          /* where the induction is taken, for the stable relaxation */
+    double relaxation;
     int damped;                  /* whether the relaxed loop damps an oscillating change */
     int patience;                /* iterations without improvement to stop at, 0 for never */
     double improvement;          /* the share by which the change must fall in them */
     int anderson_depth;
     double anderson_mixing;
     double pseudo_time_step;     /* of Newton's method where it stalls */
-    int falls_back;
-    double retried_above;        /* infinity for a relaxed loop that is never run again */
-    int physical_only; /* whether a root counts only where each panel induces less than it meets */
 };
-
-/* What the settings are before a caller's own: one loop alone, or a solve as one of the two
- * packages before this one runs it.
- *
- *                       VSM_ONE_LOOP   VSM_AS_PYTHON   VSM_AS_JULIA
- *   unrelaxed           0              0               1
- *   relaxation          0.03           0               0
- *   anderson_relaxation 0              0               0.03
- *   retried_above       infinity       0               0.001
- *   physical_only       0              0               1
- */
-enum vsm_sequence {
-    VSM_ONE_LOOP,
-    VSM_AS_PYTHON, /* the Vortex-Step-Method package of Python, 2.3.0 */
-    VSM_AS_JULIA   /* VortexStepMethod.jl 6.3.1 */
-};
-VSM_API void vsm_default_circulation_settings(int sequence,
-                                              struct vsm_circulation_settings *settings);
+VSM_API void vsm_default_circulation_settings(struct vsm_circulation_settings *settings);
 
 struct vsm_circulation_report {
-    int converged, iterations, evaluations, stagnated; /* of the last loop run */
-    double change;     /* the last, as the tolerance is compared with */
-    int loop;          /* the last one run */
-    double relaxation; /* its own */
-    int retried;       /* whether it is a relaxed loop run again */
-    int physical;      /* 0 where it found a root that does not count for `physical_only` */
+    int converged, iterations, evaluations, stagnated;
+    double change; /* the last, as the tolerance is compared with */
 };
 
 struct vsm_wing_flow {
@@ -237,10 +205,9 @@ struct vsm_wing_flow {
     const double *viscosity; /* (1) factor of the artificial one past stall, NULL for none */
 };
 
-/* Solve the `circulation` (n) [m^2/s] by the loops of the settings, starting from what it
- * holds, and the angle of attack [rad] and speed across the span [m/s] it was last evaluated
- * at. Not converging is no failure: see the report. Derivatives are those of the converged
- * solution. */
+/* Solve the `circulation` (n) [m^2/s], starting from what it holds, and the angle of attack
+ * [rad] and speed across the span [m/s] it was last evaluated at. Not converging is no
+ * failure: see the report. Derivatives are those of the converged solution. */
 VSM_API int vsm_solve_circulation(int n, vsm_directions directions,
                                   const struct vsm_wing_flow *flow,
                                   const struct vsm_circulation_settings *settings,

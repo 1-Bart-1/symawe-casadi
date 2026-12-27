@@ -329,6 +329,19 @@ MatrixXd balance_jacobian(const WingInFlow &wing, const double *circulation,
     return jacobian;
 }
 
+CirculationReport solve(const WingInFlow &wing, const CirculationSettings &settings,
+                        double *circulation, PanelFlow &flow) {
+    if (settings.loop != VSM_NEWTON && !(settings.relaxation > 0))
+        throw std::invalid_argument("the relaxation has to be above 0");
+    Solver solver(wing, settings, flow);
+    switch (settings.loop) {
+    case VSM_RELAXED: return solver.relaxed(circulation);
+    case VSM_ANDERSON: return solver.anderson(circulation);
+    case VSM_NEWTON: return solver.newton(circulation);
+    }
+    throw std::invalid_argument("there is no such loop");
+}
+
 bool below_onset(int n, const double *induced, const double *inflow) {
     using Vectors = Eigen::Map<const Eigen::Matrix3Xd>;
     return (Vectors(induced, 3, n).colwise().norm().array()
@@ -336,51 +349,34 @@ bool below_onset(int n, const double *induced, const double *inflow) {
         .all();
 }
 
-CirculationReport solve(const WingInFlow &wing, CirculationSettings settings,
-                        double *circulation, PanelFlow &flow,
-                        const std::function<bool(const double *)> &is_physical) {
-    constexpr double STABLE_SHARE = 0.8; ///< of the largest relaxation that converges
-    const CirculationSettings asked = settings;
-    if (!(asked.relaxation >= 0 && asked.anderson_relaxation >= 0))
-        throw std::invalid_argument("a relaxation may not be below 0");
-    if (asked.loop < VSM_RELAXED || asked.loop > VSM_NEWTON)
-        throw std::invalid_argument("there is no such loop");
+SequenceReport solve_in_turn(const WingInFlow &wing, CirculationSettings settings,
+                             const LoopSequence &sequence, double *circulation, PanelFlow &flow,
+                             const std::function<bool(const double *)> &is_physical) {
     const Numbers start(circulation, circulation + flow.target.size());
-    auto stable = [&] { return STABLE_SHARE * relaxation_limit(wing, asked.at_aero_centre); };
+    auto stable = [&] { return 0.8 * relaxation_limit(wing, sequence.at_aero_centre); };
     auto run = [&](int loop, double relaxation) {
-        const int most[] = {asked.max_iterations, asked.anderson_iterations,
-                            asked.newton_iterations};
         settings.loop = loop;
-        settings.max_iterations = most[loop];
+        settings.max_iterations =
+            loop == VSM_NEWTON ? sequence.newton_iterations : sequence.max_iterations;
         settings.relaxation = relaxation;
         std::ranges::copy(start, circulation);
-        Solver solver(wing, settings, flow);
-        CirculationReport report = loop == VSM_RELAXED    ? solver.relaxed(circulation)
-                                   : loop == VSM_ANDERSON ? solver.anderson(circulation)
-                                                          : solver.newton(circulation);
-        report.loop = loop;
-        report.relaxation = relaxation;
-        double largest = asked.smallest_circulation;
+        SequenceReport report{solve(wing, settings, circulation, flow), loop, relaxation, true};
+        double largest = settings.smallest_circulation;
         for (int i = 0; i < wing.n; i++) largest = std::max(largest, std::fabs(circulation[i]));
-        double within = asked.atol + asked.tolerance * largest;
+        double within = sequence.atol + settings.tolerance * largest;
         bool is_root = report.converged || (loop == VSM_NEWTON && report.change * largest < within);
-        report.physical = !is_root || !asked.physical_only || is_physical(circulation);
+        report.physical = !is_root || is_physical(circulation);
         report.converged = is_root && report.physical;
         return report;
     };
-    auto relaxed = [&] { return asked.relaxation > 0 ? asked.relaxation : stable(); };
-    if (asked.loop == VSM_NEWTON || asked.loop == VSM_ANDERSON) {
-        double own = asked.anderson_relaxation;
-        CirculationReport report =
-            run(asked.loop, asked.loop == VSM_NEWTON || own > 0 ? own : relaxed());
-        if (report.converged || !asked.falls_back) return report;
+    if (sequence.loop != VSM_RELAXED) {
+        SequenceReport report = run(sequence.loop, LoopSequence::ACCELERATED_RELAXATION);
+        if (report.converged || !sequence.falls_back) return report;
     }
-    double relaxation = relaxed();
-    CirculationReport report = run(VSM_RELAXED, relaxation);
-    if (!report.converged && relaxation > asked.retried_above) {
+    double relaxation = sequence.relaxation > 0 ? sequence.relaxation : stable();
+    SequenceReport report = run(VSM_RELAXED, relaxation);
+    if (!report.converged && relaxation > LoopSequence::LEAST_RETRIED)
         report = run(VSM_RELAXED, std::min(relaxation / 2, stable()));
-        report.retried = 1;
-    }
     return report;
 }
 

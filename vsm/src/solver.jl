@@ -798,10 +798,9 @@ end
 Converge the circulation distribution and leave it in `solver.lr.gamma_new`, without
 turning it into forces. Builds the AIC matrices, starts from `gamma_distribution` (or an
 elliptical/zero guess when it is `nothing`) and iterates as `solver.solver_type` says. A
-`LOOP` that fails to converge with a relaxation factor above 0.001 retries once with half
-of it, or with 0.8 times the largest that is stable in attached flow where that is less;
-`NONLIN` and `ANDERSON` hand over to it where their `_fallback_to_base` is set. The
-circulation half of
+`LOOP` that fails to converge retries once with half the relaxation factor, or with 0.8
+times the largest that is stable in attached flow where that is less; `NONLIN` and
+`ANDERSON` hand over to it where their `_fallback_to_base` is set. The circulation half of
 [`solve!`](@ref), paired with [`calc_forces!`](@ref). Returns `nothing`.
 """
 function solve_base!(solver::Solver{P, U, T}, body_aero::BodyAerodynamics,
@@ -835,40 +834,52 @@ function solve_base!(solver::Solver{P, U, T}, body_aero::BodyAerodynamics,
     start = solver.br.gamma_initial
     start .= plain_value.(gamma_initial)
 
-    gamma_loop!(solver, body_aero, flow, start; log)
+    (; solver_type) = solver
+    if solver_type != LOOP
+        gamma_loop!(solver, body_aero, flow, start, solver_type; log)
+        falls_back = solver_type == NONLIN ? solver.newton_fallback_to_base :
+            solver.anderson_fallback_to_base
+        solver.lr.converged || !falls_back || (solver_type = LOOP)
+    end
+    if solver_type == LOOP
+        relaxation_factor = isnothing(solver.relaxation_factor) ?
+            0.8 * relaxation_limit(flow, solver.aerodynamic_model_type == LLT) :
+            plain_value(solver.relaxation_factor)
+        gamma_loop!(solver, body_aero, flow, start, LOOP; relaxation_factor, log)
+        if !solver.lr.converged && relaxation_factor > 1e-3
+            log && @warn "Running again with half the relaxation_factor or the stable one"
+            gamma_loop!(solver, body_aero, flow, start, LOOP; log,
+                relaxation_factor=min(relaxation_factor / 2, 0.8 * relaxation_limit(flow,
+                    solver.aerodynamic_model_type == LLT)))
+        end
+    end
     return nothing
 end
 
 """
-    circulation_settings(solver::Solver)
+    circulation_settings(solver::Solver, solver_type, relaxation_factor)
 
-The library's settings of a solve by the loops of `solver`.
+The settings of `solver` for the library's loop of `solver_type`.
 """
-function circulation_settings(solver::Solver)
-    (; solver_type) = solver
-    return CirculationSettings(;
-        loop=solver_type == LOOP ? 0 : solver_type == ANDERSON ? 1 : 2,
-        max_iterations=solver.max_iterations, anderson_iterations=solver.max_iterations,
-        newton_iterations=solver.newton_max_iterations,
+function circulation_settings(solver::Solver, solver_type, relaxation_factor)
+    loop = solver_type == LOOP ? 0 : solver_type == ANDERSON ? 1 : 2
+    return CirculationSettings(; loop,
+        max_iterations=solver_type == NONLIN ? solver.newton_max_iterations :
+            solver.max_iterations,
         tolerance=plain_value(solver.rtol),
         smallest_circulation=plain_value(solver.tol_reference_error),
-        atol=plain_value(solver.atol),
-        relaxation=isnothing(solver.relaxation_factor) ? 0.0 :
-            plain_value(solver.relaxation_factor),
-        at_aero_centre=solver.aerodynamic_model_type == LLT,
+        unrelaxed=1, relaxation=relaxation_factor,
         patience=solver.stagnation_patience, improvement=solver.stagnation_rtol,
         anderson_depth=solver.anderson_depth, anderson_mixing=solver.anderson_beta,
-        pseudo_time_step=solver.newton_pseudo_time_step,
-        falls_back=solver_type == NONLIN ? solver.newton_fallback_to_base :
-            solver.anderson_fallback_to_base)
+        pseudo_time_step=solver.newton_pseudo_time_step)
 end
 
 """
-    gamma_loop!(solver::Solver, body_aero::BodyAerodynamics, flow::WingFlow, gamma_initial;
-                log=false)
+    gamma_loop!(solver::Solver, body_aero::BodyAerodynamics, flow::WingFlow, gamma_initial,
+                solver_type; relaxation_factor=0.03, log=false)
 
-Solve the circulation of the panels in `flow` from `gamma_initial` [m²/s] by the loops of
-`solver` and leave it with the flow it causes in `solver.lr`, see [`LoopResult`](@ref).
+Solve the circulation of the panels in `flow` from `gamma_initial` [m²/s] and leave it with
+the flow it causes in `solver.lr`, see [`LoopResult`](@ref).
 
 All loops converge on the fixed-point residual `F(gamma) - gamma` relative to the largest
 circulation, below `solver.rtol`; `NONLIN` also accepts what adds `solver.atol` to that. A
@@ -876,25 +887,32 @@ root counts as converged only where it is physical: every panel's induced speed 
 onset speed.
 """
 function gamma_loop!(solver::Solver{P, U, T}, body_aero::BodyAerodynamics, flow::WingFlow,
-        gamma_initial; log=false) where {P, U, T}
+        gamma_initial, solver_type; relaxation_factor=0.03, log=false) where {P, U, T}
     (; lr) = solver
     (; arrays) = body_aero
     (; circulation, alpha, speed, report) = solve_circulation(flow,
-        circulation_settings(solver), gamma_initial, arrays)
+        circulation_settings(solver, solver_type, relaxation_factor), gamma_initial, arrays)
     unpack!(lr.gamma_new, circulation)
     unpack!(lr.alpha_dist, alpha)
     unpack!(lr.v_rel_dist, speed)
     velocity = copyto!(arrays(:velocity, 3P), flow.inflow)
     add_induced!(T, velocity, flow.induction, circulation)
+    is_below_onset = true
     for i in 1:P
-        lr.v_span_dist[i] = dot(packed_vector(T, velocity, i),
-            packed_vector(T, flow.panels.y, i))
+        at_panel = packed_vector(T, velocity, i)
+        lr.v_span_dist[i] = dot(at_panel, packed_vector(T, flow.panels.y, i))
+        onset = packed_vector(Float64, flow.inflow, i)
+        is_below_onset &= norm(packed_vector(Float64, velocity, i) - onset) < norm(onset)
     end
     lr.iterations, lr.change = report.iterations, report.change
-    lr.stagnated, lr.relaxation_factor = report.stagnated != 0, report.relaxation
-    lr.physical, lr.converged = report.physical != 0, report.converged != 0
-    log && report.retried != 0 &&
-        @warn "Ran again with half the relaxation_factor or the stable one"
+    lr.stagnated, lr.relaxation_factor = report.stagnated != 0, relaxation_factor
+
+    largest = max(maximum(abs, view(circulation, :, 1)),
+        plain_value(solver.tol_reference_error))
+    is_root = report.converged != 0 || (solver_type == NONLIN &&
+        report.change * largest < solver.atol + solver.rtol * largest)
+    lr.physical = !is_root || is_below_onset
+    lr.converged = is_root && lr.physical
     if log && lr.converged
         @info "Converged after $(lr.iterations) iterations"
     elseif log

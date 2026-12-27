@@ -54,53 +54,6 @@ WingFlow curved_wing_in(double incidence) {
     return flow;
 }
 
-/// A wing in its flow as the C functions take it.
-struct GivenToC {
-    GivenToC(const WingFlow &flow, const Tabulated &polar, bool lifting_line, double viscosity)
-        : arrays(11, MatrixXd(3, N)), induction(3 * N * N),
-          polars(N, {int(polar.alpha.size()), 0, polar.alpha.data(), polar.cl.data(),
-                     polar.cd.data(), polar.cm.data()}),
-          viscosity(viscosity) {
-        double **places[] = {&panels.x, &panels.y, &panels.z, &panels.chord, &panels.width,
-                             &panels.aero_centre, &panels.control_point, &panels.bound_1,
-                             &panels.bound_2, &panels.te_1, &panels.te_2};
-        for (int k = 0; k < 11; k++) *places[k] = arrays[k].data();
-        int failed = vsm_make_panels(N, {}, flow.le.data(), flow.te.data(), 0.25, 0.75, &panels);
-        failed |= vsm_induction(lifting_line ? VSM_WITHOUT_BOUND : VSM_WITHOUT_OWN_2D, N, N, {},
-                                lifting_line ? panels.aero_centre : panels.control_point,
-                                &panels, flow.inflow.data(), &core, induction.data());
-        if (failed) throw std::runtime_error(vsm_last_error());
-        wing = {induction.data(), flow.inflow.data(), panels.x, panels.z, panels.chord,
-                panels.width, polars.data(), viscosity > 0 ? &this->viscosity : nullptr};
-    }
-    GivenToC(const GivenToC &) = delete;
-
-    /// How a solve from no circulation with `settings` went, and the `circulation` it found.
-    vsm_circulation_report solve(const vsm_circulation_settings &settings,
-                                 VectorXd &circulation) const {
-        vsm_circulation_report report;
-        VectorXd alpha(N), speed(N);
-        circulation = VectorXd::Zero(N);
-        if (vsm_solve_circulation(N, {}, &wing, &settings, circulation.data(), alpha.data(),
-                                  speed.data(), &report))
-            throw std::runtime_error(vsm_last_error());
-        return report;
-    }
-
-    std::vector<MatrixXd> arrays;
-    vsm_panels panels;
-    std::vector<double> induction;
-    std::vector<vsm_polar> polars;
-    double viscosity, core = 0.05;
-    vsm_wing_flow wing;
-};
-
-vsm_circulation_settings settings_as(int sequence) {
-    vsm_circulation_settings settings;
-    vsm_default_circulation_settings(sequence, &settings);
-    return settings;
-}
-
 /// The circulation that the C functions find, with a `centre_velocity` to fill what it induces
 /// at the aerodynamic centres, the bound vortex curved as it is, and with a `leg_force` to fill
 /// the force on the legs to the trailing edge in air of the density 1.
@@ -108,17 +61,32 @@ VectorXd by_the_c_functions(const WingFlow &flow, const Tabulated &polar,
                             bool lifting_line = false, double viscosity = 0,
                             MatrixXd *centre_velocity = nullptr,
                             MatrixXd *leg_force = nullptr, MatrixXd *induced = nullptr) {
-    GivenToC given(flow, polar, lifting_line, viscosity);
-    const vsm_panels &panels = given.panels;
-    std::vector<double> &induction = given.induction;
-    double core = given.core;
-    vsm_circulation_settings settings = settings_as(VSM_ONE_LOOP);
+    std::vector<MatrixXd> arrays(11, MatrixXd(3, N));
+    vsm_panels panels;
+    double **places[] = {&panels.x, &panels.y, &panels.z, &panels.chord, &panels.width,
+                         &panels.aero_centre, &panels.control_point, &panels.bound_1,
+                         &panels.bound_2, &panels.te_1, &panels.te_2};
+    for (int k = 0; k < 11; k++) *places[k] = arrays[k].data();
+    std::vector<double> induction(3 * N * N);
+    std::vector<vsm_polar> polars(N, {int(polar.alpha.size()), 0, polar.alpha.data(),
+                                      polar.cl.data(), polar.cd.data(), polar.cm.data()});
+    vsm_circulation_settings settings;
+    vsm_default_circulation_settings(&settings);
     settings.loop = VSM_NEWTON;
     settings.tolerance = 1e-13;
-    VectorXd circulation;
-    if (!given.solve(settings, circulation).converged)
-        throw std::runtime_error("the circulation did not converge");
-    int failed = 0;
+    vsm_circulation_report report;
+    double core = 0.05;
+    VectorXd circulation = VectorXd::Zero(N), alpha(N), speed(N);
+    int failed = vsm_make_panels(N, {}, flow.le.data(), flow.te.data(), 0.25, 0.75, &panels);
+    failed |= vsm_induction(lifting_line ? VSM_WITHOUT_BOUND : VSM_WITHOUT_OWN_2D, N, N, {},
+                            lifting_line ? panels.aero_centre : panels.control_point, &panels,
+                            flow.inflow.data(), &core, induction.data());
+    vsm_wing_flow given{induction.data(), flow.inflow.data(), panels.x, panels.z, panels.chord,
+                        panels.width, polars.data(), viscosity > 0 ? &viscosity : nullptr};
+    failed |= vsm_solve_circulation(N, {}, &given, &settings, circulation.data(), alpha.data(),
+                                    speed.data(), &report);
+    if (failed) throw std::runtime_error(vsm_last_error());
+    if (!report.converged) throw std::runtime_error("the circulation did not converge");
     if (induced) {
         *induced = MatrixXd::Zero(3, N);
         if (vsm_add_induced(N, N, {}, induction.data(), circulation.data(), induced->data()))
@@ -254,77 +222,6 @@ void check_the_loops(const VortexSettings &settings, const LiftTable &lift, cons
     short_of.atol = VortexSettings{}.atol;
     expect_below("circulation that Newton's method stops at by its absolute tolerance",
                  gap_with(short_of), short_of.atol);
-}
-
-/// What `vsm_solve_circulation` does after its first loop, by the settings that the two
-/// packages before this one differ in.
-void check_the_sequence_of_the_c_function(const Tabulated &polar) {
-    const WingFlow flow = curved_wing_in(0.12);
-    const GivenToC given(flow, polar, false, 0);
-    VectorXd expected, found;
-    vsm_circulation_settings exact = settings_as(VSM_ONE_LOOP);
-    exact.loop = VSM_NEWTON;
-    exact.tolerance = 1e-13;
-    expect("Newton's method alone converges", given.solve(exact, expected).converged);
-    auto gap = [&] { return (found - expected).cwiseAbs().maxCoeff(); };
-
-    for (int sequence : {VSM_AS_PYTHON, VSM_AS_JULIA}) {
-        std::string as = sequence == VSM_AS_PYTHON ? " as Python" : " as Julia";
-        vsm_circulation_settings hasty = settings_as(sequence);
-        hasty.tolerance = 1e-12;
-        hasty.max_iterations = hasty.anderson_iterations = 20000;
-        hasty.relaxation = 1.9;
-        vsm_circulation_report report = given.solve(hasty, found);
-        expect("a relaxed loop that fails runs again" + as,
-               report.converged && report.retried && report.relaxation < 0.95);
-        expect_below("circulation of the loop run again" + as, gap(), 1e-9);
-
-        hasty.loop = VSM_ANDERSON;
-        report = given.solve(hasty, found);
-        if (sequence == VSM_AS_JULIA)
-            expect("the accelerated loop has a relaxation of its own as Julia",
-                   report.converged && report.loop == VSM_ANDERSON && report.relaxation == 0.03);
-        else
-            expect("the accelerated loop takes the relaxed one's relaxation as Python",
-                   report.loop == VSM_ANDERSON && report.relaxation == 1.9);
-
-        vsm_circulation_settings stuck = settings_as(sequence);
-        stuck.loop = VSM_NEWTON;
-        stuck.tolerance = 1e-12;
-        stuck.newton_iterations = 1;
-        stuck.max_iterations = 20000;
-        report = given.solve(stuck, found);
-        expect("Newton's method fails alone" + as, !report.converged && report.loop == VSM_NEWTON);
-        stuck.falls_back = 1;
-        report = given.solve(stuck, found);
-        expect("the relaxed loop follows Newton's method" + as,
-               report.converged && report.loop == VSM_RELAXED);
-        expect_below("circulation of the relaxed loop after Newton's method" + as, gap(), 1e-9);
-    }
-
-    vsm_circulation_settings slow = settings_as(VSM_AS_JULIA);
-    slow.relaxation = 1e-3;
-    slow.max_iterations = 50;
-    expect("a loop that fails at a relaxation of 0.001 is not run again as Julia",
-           !given.solve(slow, found).retried);
-    slow.retried_above = settings_as(VSM_AS_PYTHON).retried_above;
-    expect("and is as Python", given.solve(slow, found).retried);
-    vsm_circulation_settings alone = settings_as(VSM_ONE_LOOP);
-    alone.relaxation = 1.9;
-    expect("one loop alone is not run again",
-           !given.solve(alone, found).converged && !given.solve(alone, found).retried);
-
-    WingFlow lull = flow;
-    lull.inflow.col(N / 2) *= 0.02;
-    const GivenToC induced_more(lull, polar, false, 0);
-    for (int sequence : {VSM_AS_PYTHON, VSM_AS_JULIA}) {
-        vsm_circulation_settings settings = settings_as(sequence);
-        settings.loop = VSM_NEWTON;
-        vsm_circulation_report report = induced_more.solve(settings, found);
-        bool counts = sequence == VSM_AS_PYTHON;
-        expect("a root where a panel induces more than its inflow counts as Python, not as Julia",
-               report.converged == counts && report.physical == counts);
-    }
 }
 
 /// A straight wing whose sections lift so much whatever their angle that its circulation
@@ -516,7 +413,6 @@ int main() {
 
     check_the_loops(settings, plan->lift, flow, expected);
     check_that_a_root_is_physical(settings, polar);
-    check_the_sequence_of_the_c_function(polar);
     check_the_reader();
 
     VortexSettings at_the_centres = settings;

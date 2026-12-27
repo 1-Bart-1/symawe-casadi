@@ -4,7 +4,6 @@
 
 ### Added
 
-- The loops of a wing's solve follow one another in one place, `vsm_solve_circulation` of the solver package's C functions: the loop chosen, the relaxed one after it where it fails and may be followed, and a relaxed loop that fails once more with less relaxation. The Python and the Julia solver package and the kite library all call it. `vsm_default_circulation_settings` gives the settings with which it goes as the Python package 2.3.0 or as VortexStepMethod.jl 6.3.1, and the report says which loop ran last, with what relaxation, and whether it was run again.
 - Recordings of SymbolicAWEModels.jl and tests against them for a wing of plates, rigid wings without aerodynamics, holding their forces and linearized, a line with a law of strain and tubes that soften: `tests/test_agreement.py`.
 - Examples of the kite library: the nineteen of SymbolicAWEModels.jl under the same names in Julia, seven of them in Python, each run by a test; `examples/README.md` lists them side by side.
 - A flight log as the `SysLog` of KiteUtils.jl, in Julia with KiteUtils loaded: `keep_log!(model, SysLog)`, `SysLog(model, log)`, `save_log(path, syslog)` and `load_log(SysLog, path)` for its Arrow file.
