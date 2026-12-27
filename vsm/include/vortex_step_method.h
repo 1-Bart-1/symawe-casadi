@@ -1,0 +1,274 @@
+/* The Vortex-Step-Method as C functions.
+ *
+ * A wing is a row of `n` panels between `n + 1` sections; panel k lies between the sections k
+ * and k + 1. Vectors are three numbers in a row in the caller's frame, arrays run over them
+ * first and then over the panels, SI units. A panel's axes are `x` along its chord, `y` along
+ * its span from section k + 1 to section k and `z` normal to both.
+ *
+ * Every array of doubles that a function with an argument `directions` takes or fills in holds
+ * derivatives behind the values, see `vsm_directions`.
+ *
+ * Functions return 0, or -1 with the reason in `vsm_last_error`. */
+#ifndef VORTEX_STEP_METHOD_H
+#define VORTEX_STEP_METHOD_H
+
+#if defined(_WIN32)
+#define VSM_API __declspec(dllexport)
+#else
+#define VSM_API __attribute__((visibility("default")))
+#endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+VSM_API const char *vsm_version(void);
+/* Why the last call of this thread failed. */
+VSM_API const char *vsm_last_error(void);
+
+/* The directions derivatives are taken in. An array holds the values and then, one after the
+ * other, their derivatives in each of `first` directions. Where `second` is not 0 all of that is
+ * followed by its own derivative in each of `second` more directions, so that the array ends in
+ * second derivatives. */
+typedef struct {
+    int first, second;
+} vsm_directions;
+
+/* ---- Geometry ---- */
+
+enum vsm_spacing {
+    VSM_UNIFORM, /* along the quarter-chord line */
+    VSM_COSINE,
+    VSM_SPLIT /* each given panel into equal ones */
+};
+
+/* Lay `n_panels` + 1 sections over the `n_given` ones. The section `left`[k] and the next, at
+ * the shares `weight`[k] and 1 - `weight`[k], are what section k lies between. `billowing` is
+ * how much shorter than its arc the straight trailing edge of a given panel is, below 1; it
+ * needs VSM_SPLIT and turns the chords in between about the leading edge. */
+VSM_API int vsm_refine(int n_given, const double *le, const double *te, int n_panels, int spacing,
+                       double billowing, double *le_out, double *te_out, int *left, double *weight);
+
+/* Between which two of `n_given` sections each of `n` others lies, by the nearest point of the
+ * line through the given quarter chords: `left`[k] and the next, at the shares `weight`[k] and
+ * 1 - `weight`[k]. The first and the last are those of the given ones. */
+VSM_API int vsm_follow_sections(int n_given, const double *le_given, const double *te_given,
+                                int n, const double *le, const double *te, int *left,
+                                double *weight);
+
+/* ---- Slices of a wing's surface ---- */
+
+/* Triangles between vertices [m], x from the leading to the trailing edge, y along the span and z
+ * up. */
+struct vsm_surface_mesh {
+    int n_vertices, n_faces;
+    const double *vertices; /* (3, n_vertices) */
+    const int *faces;       /* (3, n_faces) vertices of each, from 0 */
+};
+
+/* March the leading edge from the middle of the span to both tips in steps of the arc length
+ * `step`. Receives the `count` of stations along y and, of each, both edges, a `point` in the
+ * plane of its cut and the `tangent` of the leading edge, all (3, `capacity`). */
+VSM_API int vsm_march_edges(const struct vsm_surface_mesh *mesh, double step, int capacity,
+                            int *count, double *le, double *te, double *point, double *tangent);
+
+/* Which of `n_stations` marched ones are nearest to `n` spread evenly along the quarter-chord line,
+ * seen along the chord. Those with a chord below `least_chord` of the longest are left out, and
+ * the outermost lie `wingtip_distance` further inboard. */
+VSM_API int vsm_spread_stations(int n_stations, const double *le, const double *te, int n,
+                                double wingtip_distance, double least_chord, int *stations);
+
+/* The `axes` (3, 3) of the slice through a chord across a leading edge along `tangent`: along the
+ * chord, along the span and up. All 0 where the leading edge runs along x. */
+VSM_API int vsm_slice_axes(const double *le, const double *te, const double *tangent,
+                           double *axes);
+
+/* The slice at one station: its outline (3, n_outline) [m] and, over the chord and in Selig order,
+ * its contour of `n_contour` nodes. Both numbers are 0 where it closes to no airfoil. The arrays,
+ * of `capacity` points, are filled only if they hold them all. */
+VSM_API int vsm_slice(const struct vsm_surface_mesh *mesh, const double *le, const double *te,
+                      const double *point, const double *tangent, int capacity, int *n_outline,
+                      double *outline, int *n_contour, double *x, double *y);
+
+/* Turn the chords of `n_sections` about the local span through their leading edge by `angle`
+ * [rad], nose up. */
+VSM_API int vsm_twist(int n_sections, vsm_directions directions, const double *le, const double *te,
+                      const double *angle, double *te_out);
+
+struct vsm_panels {
+    double *x, *y, *z;                    /* (3, n) axes */
+    double *chord, *width;                /* (n) [m], both square to the other */
+    double *aero_centre, *control_point;  /* (3, n) */
+    double *bound_1, *bound_2;            /* (3, n) ends of the bound vortex */
+    double *te_1, *te_2;                  /* (3, n) where the wake leaves */
+};
+
+/* Panels between sections, their bound vortex at the share `aero_centre` of the chord and the
+ * circulation solved at the share `control_point`. */
+VSM_API int vsm_make_panels(int n, vsm_directions directions, const double *le, const double *te,
+                            double aero_centre, double control_point, struct vsm_panels *out);
+
+/* Move the wake's start, and the control points with it, to where legs from the bound vortex
+ * square to it reach the trailing edge, or legs along `direction` where one is given. */
+VSM_API int vsm_turn_legs(int n, vsm_directions directions, const double *te, double aero_centre,
+                          double control_point, const double *direction, struct vsm_panels *panels);
+
+/* ---- Induced velocity ---- */
+
+enum vsm_filament {
+    VSM_BOUND,   /* `shape` is the core radius over the length */
+    VSM_TRAILED, /* `shape` is the speed [m/s] its core has grown at */
+    VSM_WAKE     /* from `start` to infinity along the unit vector `end`; `shape` as above */
+};
+
+/* Velocity (3, n) at `n` points of as many vortices of unit circulation. */
+VSM_API int vsm_filament_velocity(int filament, int n, vsm_directions directions,
+                                  const double *point, const double *start, const double *end,
+                                  const double *shape, double *velocity);
+
+enum vsm_rings {
+    VSM_WHOLE,
+    VSM_WITHOUT_BOUND,    /* what a point on the bound vortex sees */
+    VSM_WITHOUT_OWN_2D    /* less, at point k, the 2-D vortex along the bound one of ring k */
+};
+
+/* Velocity at `n_points` points of the unit circulation of each of `n` panels, whose wake
+ * leaves along `inflow` (3, n) and whose bound vortex has a core of `core_fraction` (1) times its
+ * length: (n, n_points, 3), the panel running first. */
+VSM_API int vsm_induction(int rings, int n_points, int n, vsm_directions directions,
+                          const double *point, const struct vsm_panels *panels,
+                          const double *inflow, const double *core_fraction, double *induction);
+
+/* Velocity (3, n_points) that the `circulation` (n) of the panels causes at the points of an
+ * `induction`, added to what `velocity` holds. */
+VSM_API int vsm_add_induced(int n_points, int n, vsm_directions directions, const double *induction,
+                            const double *circulation, double *velocity);
+
+/* Where along the chord, as shares of it, the `n_strips` strips lie that the bound vorticity
+ * of a thin airfoil is spread over, and the share of it that each has. */
+VSM_API int vsm_chord_strips(int n_strips, double *chordwise, double *share);
+
+/* What to add to the induction without bound vortices at the aerodynamic centres for the bound
+ * vortex being curved, swept or cut by oblique ribs: (n, n, 3). The bound vorticity is spread
+ * over the `n_strips` strips at `chordwise` with their `share` of it, which add up to 1, or
+ * with `n_strips` 0 over the 24 of `vsm_chord_strips`. */
+VSM_API int vsm_curved_bound_induction(int n, vsm_directions directions,
+                                       const struct vsm_panels *panels, const double *inflow,
+                                       double aero_centre, const double *core_fraction,
+                                       int n_strips, const double *chordwise,
+                                       const double *share, double *induction);
+
+/* ---- Circulation ---- */
+
+/* Coefficients over the angle of attack: `n` values at the angles `alpha` [rad], linear in
+ * between and level beyond, or without `alpha` the `n` coefficients of polynomials in it,
+ * lowest power first. With `has_derivatives` the coefficients hold directions too. Past
+ * `stall_angle` [rad] either side of zero, unless that is 0, polynomials give way to a lift
+ * coefficient of 2 cos(alpha) sin(alpha)^2 and a drag coefficient of 2 sin(alpha)^3. */
+struct vsm_polar {
+    int n, has_derivatives;
+    const double *alpha, *cl, *cd, *cm;
+    double stall_angle;
+};
+
+VSM_API int vsm_coefficients(int n, vsm_directions directions, const struct vsm_polar *polars,
+                             const double *alpha, double *cl, double *cd, double *cm);
+
+enum vsm_loop { VSM_RELAXED, VSM_ANDERSON, VSM_NEWTON };
+
+struct vsm_circulation_settings {
+    int loop, max_iterations;
+    double tolerance;            /* on the largest change over the largest circulation */
+    double smallest_circulation; /* [m^2/s] the least the change is compared with */
+    int unrelaxed;               /* whether the change is that before relaxation */
+    double relaxation;
+    int damped;                  /* whether the relaxed loop damps an oscillating change */
+    int patience;                /* iterations without improvement to stop at, 0 for never */
+    double improvement;          /* the share by which the change must fall in them */
+    int anderson_depth;
+    double anderson_mixing;
+    double pseudo_time_step;     /* of Newton's method where it stalls */
+};
+VSM_API void vsm_default_circulation_settings(struct vsm_circulation_settings *settings);
+
+struct vsm_circulation_report {
+    int converged, iterations, evaluations, stagnated;
+    double change; /* the last, as the tolerance is compared with */
+};
+
+struct vsm_wing_flow {
+    const double *induction;        /* (n, n, 3) at the control points */
+    const double *inflow;           /* (3, n) [m/s] */
+    const double *x, *z;            /* (3, n) */
+    const double *chord, *width;    /* (n) [m] */
+    const struct vsm_polar *polars; /* (n) */
+    const double *viscosity; /* (1) factor of the artificial one past stall, NULL for none */
+};
+
+/* Solve the `circulation` (n) [m^2/s], starting from what it holds, and the angle of attack
+ * [rad] and speed across the span [m/s] it was last evaluated at. Not converging is no
+ * failure: see the report. Derivatives are those of the converged solution. */
+VSM_API int vsm_solve_circulation(int n, vsm_directions directions,
+                                  const struct vsm_wing_flow *flow,
+                                  const struct vsm_circulation_settings *settings,
+                                  double *circulation, double *alpha, double *speed,
+                                  struct vsm_circulation_report *report);
+
+/* The circulation (n) that the lift at `alpha` and `speed` asks for, smoothed along the span by
+ * the artificial viscosity where a panel is past stall. */
+VSM_API int vsm_target_circulation(int n, const struct vsm_wing_flow *flow, const double *alpha,
+                                   const double *speed, double *target);
+
+/* The largest relaxation the relaxed loop converges with in attached flow. */
+VSM_API int vsm_relaxation_limit(int n, const struct vsm_wing_flow *flow, int at_aero_centre,
+                                 double *limit);
+
+/* ---- Loads ---- */
+
+/* Angle of attack [rad] and speed across the span [m/s] of the velocities (3, n). */
+VSM_API int vsm_section_flow(int n, vsm_directions directions, const double *velocity,
+                             const double *x, const double *z, double *alpha, double *speed);
+
+struct vsm_section_loads {
+    double *cl, *cd, *cm;  /* (n) of the polars, `cm` with the flow's curvature */
+    double *friction_drag, *friction_span; /* (n) coefficients of the spanwise flow's friction */
+    double *force;         /* (3, n) [N] at the aerodynamic centres */
+    double *moment;        /* (3, n) [N m] about them */
+};
+
+/* Loads at the angle `alpha` and `speed`, turned by the angle `direction` [rad], in air of the
+ * density `rho` (1) and the dynamic `viscosity` (1). `velocity` (3, n) adds the friction of the
+ * flow along the span, `pitch_rate` (n) [rad/s] the moment of pitching; either may be left out. */
+VSM_API int vsm_make_section_loads(int n, vsm_directions directions,
+                                   const struct vsm_panels *panels, const struct vsm_polar *polars,
+                                   const double *alpha, const double *speed,
+                                   const double *direction, const double *velocity,
+                                   const double *pitch_rate, const double *rho,
+                                   const double *viscosity, struct vsm_section_loads *out);
+
+/* The legs of the `n` panels of one wing from bound vortex to trailing edge and the points at
+ * the share `along` of them, (3, n + 1). */
+VSM_API int vsm_legs(int n, vsm_directions directions, const struct vsm_panels *panels,
+                     double along, double *leg, double *point);
+
+/* Force (3, n + 1) [N] on those legs in the inflow (3, n) of the panels and the velocity
+ * `induced` (3, n + 1) at the points, where it acts. */
+VSM_API int vsm_leg_forces(int n, vsm_directions directions, const double *leg,
+                           const double *inflow, const double *induced, const double *circulation,
+                           const double *rho, double *force);
+
+/* Induced `drag` (1) [N] of all the panels, with the trailing edge points `te_1` and `te_2` (3, n),
+ * in the uniform inflow `inflow` (3) from their wakes far behind. */
+VSM_API int vsm_trefftz_drag(int n, vsm_directions directions, const double *te_1,
+                             const double *te_2, const double *inflow,
+                             const double *circulation, const double *rho, double *drag);
+
+/* Force (3, n) [N] on `n` cables in the inflow (3, n); friction runs from `end_1` to `end_2`. */
+VSM_API int vsm_cable_drag(int n, vsm_directions directions, const double *end_1,
+                           const double *end_2, const double *diameter, const double *inflow,
+                           double cd, double cf, const double *rho, double *force);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

@@ -15,62 +15,78 @@ namespace {
 
 constexpr int MAX_NODE_WIDTH = 16;
 
-inline int stride_of(int width) { return width == 3 ? 4 : width; }
+/// Numbers from one column of a block of `rows` rows to the next.
+inline int stride_of(int rows) { return rows == 3 ? 4 : rows; }
+
+/// Whether the products of a row of a block of `inner` columns with a column of one of
+/// `columns` columns are summed before they are subtracted, and not subtracted one by one.
+inline bool sums_first(int inner, int columns) { return inner == 3 && stride_of(columns) == 4; }
 
 /// c -= a b for blocks a (rows x inner) and b (inner x columns).
 inline void subtract_product(int rows, int inner, int columns, const double *__restrict a,
                              const double *__restrict b, double *__restrict c) {
-    int across = stride_of(inner), along = stride_of(columns);
-    if (along == 4) {
-        for (int i = 0; i < rows; i++, a += across) {
-            quad sum = load(c + 4 * i);
-            if (inner == 3)
-                sum -= a[0] * load(b) + a[1] * load(b + 4) + a[2] * load(b + 8);
+    int down = stride_of(rows), between = stride_of(inner);
+    bool grouped = sums_first(inner, columns);
+    if (down == 4) {
+        for (int j = 0; j < columns; j++, b += between) {
+            quad sum = load(c + 4 * j);
+            if (grouped)
+                sum -= load(a) * b[0] + load(a + 4) * b[1] + load(a + 8) * b[2];
             else
-                for (int k = 0; k < inner; k++) sum -= a[k] * load(b + 4 * k);
-            store(c + 4 * i, sum);
+                for (int k = 0; k < inner; k++) sum -= load(a + 4 * k) * b[k];
+            store(c + 4 * j, sum);
         }
         return;
     }
-    for (int i = 0; i < rows; i++)
-        for (int k = 0; k < inner; k++)
-            for (int j = 0; j < columns; j++)
-                c[i * along + j] -= a[i * across + k] * b[k * along + j];
+    for (int j = 0; j < columns; j++, b += between, c += down)
+        for (int i = 0; i < rows; i++) {
+            if (grouped)
+                c[i] -= a[i] * b[0] + a[down + i] * b[1] + a[2 * down + i] * b[2];
+            else
+                for (int k = 0; k < inner; k++) c[i] -= a[k * down + i] * b[k];
+        }
 }
 
 /// y -= a x for a block a (rows x columns).
 inline void subtract_applied(int rows, int columns, const double *__restrict a,
                              const double *__restrict x, double *__restrict y) {
-    if (columns == 3) {
-        for (int i = 0; i < rows; i++, a += 4) y[i] -= a[0] * x[0] + a[1] * x[1] + a[2] * x[2];
+    int down = stride_of(rows);
+    if (rows == 3 && columns == 3) {
+        quad sum = load(a) * x[0] + load(a + 4) * x[1] + load(a + 8) * x[2];
+        for (int i = 0; i < 3; i++) y[i] -= sum[i];
         return;
     }
-    for (int i = 0; i < rows; i++, a += stride_of(columns))
-        for (int k = 0; k < columns; k++) y[i] -= a[k] * x[k];
+    for (int i = 0; i < rows; i++) {
+        if (columns == 3)
+            y[i] -= a[i] * x[0] + a[down + i] * x[1] + a[2 * down + i] * x[2];
+        else
+            for (int k = 0; k < columns; k++) y[i] -= a[k * down + i] * x[k];
+    }
 }
 
 /// Invert the `n` x `n` block `a` in place by Gauss-Jordan with row pivoting.
 void invert_by_elimination(int n, double *a) {
-    int along = stride_of(n);
+    int down = stride_of(n);
+    auto at = [&](int i, int j) -> double & { return a[j * down + i]; };
     int swapped[MAX_NODE_WIDTH];
     for (int k = 0; k < n; k++) {
         int pivot = k;
         for (int i = k + 1; i < n; i++)
-            if (std::fabs(a[i * along + k]) > std::fabs(a[pivot * along + k])) pivot = i;
+            if (std::fabs(at(i, k)) > std::fabs(at(pivot, k))) pivot = i;
         swapped[k] = pivot;
-        if (pivot != k) std::swap_ranges(a + k * along, a + k * along + n, a + pivot * along);
-        double scale = 1 / a[k * along + k];
-        a[k * along + k] = 1;
-        for (int j = 0; j < n; j++) a[k * along + j] *= scale;
+        for (int j = 0; pivot != k && j < n; j++) std::swap(at(k, j), at(pivot, j));
+        double scale = 1 / at(k, k);
+        at(k, k) = 1;
+        for (int j = 0; j < n; j++) at(k, j) *= scale;
         for (int i = 0; i < n; i++) {
             if (i == k) continue;
-            double factor = a[i * along + k];
-            a[i * along + k] = 0;
-            for (int j = 0; j < n; j++) a[i * along + j] -= factor * a[k * along + j];
+            double factor = at(i, k);
+            at(i, k) = 0;
+            for (int j = 0; j < n; j++) at(i, j) -= factor * at(k, j);
         }
     }
     for (int k = n - 1; k >= 0; k--)
-        for (int i = 0; i < n; i++) std::swap(a[i * along + k], a[i * along + swapped[k]]);
+        for (int i = 0; i < n; i++) std::swap(at(i, k), at(i, swapped[k]));
 }
 
 /// Invert the `n` x `n` block `a` in place, a 3 x 3 one by its cofactors.
@@ -83,14 +99,17 @@ inline void invert(int n, double *a) {
         invert_by_elimination(n, a);
         return;
     }
-    double x0 = a[5] * a[10] - a[6] * a[9], x1 = a[6] * a[8] - a[4] * a[10],
-           x2 = a[4] * a[9] - a[5] * a[8];
-    double scale = 1 / (a[0] * x0 + a[1] * x1 + a[2] * x2);
-    double inverse[12] = {
-        x0, a[2] * a[9] - a[1] * a[10], a[1] * a[6] - a[2] * a[5], 0,
-        x1, a[0] * a[10] - a[2] * a[8], a[2] * a[4] - a[0] * a[6], 0,
-        x2, a[1] * a[8] - a[0] * a[9],  a[0] * a[5] - a[1] * a[4], 0};
-    for (int i = 0; i < 12; i++) a[i] = scale * inverse[i];
+    // row i, column j of the block
+    const double m[3][3] = {{a[0], a[4], a[8]}, {a[1], a[5], a[9]}, {a[2], a[6], a[10]}};
+    double x0 = m[1][1] * m[2][2] - m[1][2] * m[2][1], x1 = m[1][2] * m[2][0] - m[1][0] * m[2][2],
+           x2 = m[1][0] * m[2][1] - m[1][1] * m[2][0];
+    double scale = 1 / (m[0][0] * x0 + m[0][1] * x1 + m[0][2] * x2);
+    double inverse[3][3] = {
+        {x0, m[0][2] * m[2][1] - m[0][1] * m[2][2], m[0][1] * m[1][2] - m[0][2] * m[1][1]},
+        {x1, m[0][0] * m[2][2] - m[0][2] * m[2][0], m[0][2] * m[1][0] - m[0][0] * m[1][2]},
+        {x2, m[0][1] * m[2][0] - m[0][0] * m[2][1], m[0][0] * m[1][1] - m[0][1] * m[1][0]}};
+    for (int j = 0; j < 3; j++)
+        for (int i = 0; i < 3; i++) a[4 * j + i] = scale * inverse[i][j];
 }
 
 /// The nodes coupled to each node by its column (`below`) and by its row (`right`).
@@ -167,7 +186,7 @@ BlockLU::BlockLU(const Indices &widths, const Indices &rows, const Indices &colu
     auto place = [&](int i, int j) {
         long block = size;
         blocks[key(i, j)] = block;
-        size += widths[i] * stride_of(widths[j]);
+        size += stride_of(widths[i]) * widths[j];
         return block;
     };
     std::vector<Indices> all_below, all_right;
@@ -195,7 +214,7 @@ BlockLU::BlockLU(const Indices &widths, const Indices &rows, const Indices &colu
     }
     auto slot = [&](int row, int column) {
         int i = node[row], j = node[column];
-        return blocks.at(key(i, j)) + within[row] * stride_of(widths[j]) + within[column];
+        return blocks.at(key(i, j)) + within[column] * stride_of(widths[i]) + within[row];
     };
     for (size_t e = 0; e < rows.size(); e++) slots.push_back(slot(rows[e], columns[e]));
     for (size_t i = 0; i < node.size(); i++) diagonal_slots.push_back(slot(i, i));
@@ -207,7 +226,7 @@ void BlockLU::factor(double *f) const {
         double *pivot = f + diagonal[k];
         invert(width[k], pivot);
         for (int i = below_pointer[k]; i < below_pointer[k + 1]; i++) {
-            int rows = width[below_node[i]], numbers = rows * stride_of(width[k]);
+            int rows = width[below_node[i]], numbers = stride_of(rows) * width[k];
             double *block = f + below_block[i], scaled[MAX_NODE_WIDTH * MAX_NODE_WIDTH];
             std::fill_n(scaled, numbers, 0.0);
             subtract_product(rows, width[k], width[k], block, pivot, scaled);

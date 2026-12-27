@@ -1,0 +1,9 @@
+wings:
+  - name: V3_Kite
+    geometry_file: data/cfd_aero_geometry.yaml
+    n_panels: 72
+    spanwise_panel_distribution: BILLOWING
+    spanwise_direction: [0.0, 1.0, 0.0]
+    remove_nan: true
+    use_prior_polar: true
+    billowing_percentage: 5

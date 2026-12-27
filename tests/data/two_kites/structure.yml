@@ -1,0 +1,69 @@
+metadata:
+  name: "two kites"
+  description: ""
+  note: ""
+  awesIO_version: "0.1.0"
+  schema: "structure_schema.yml"
+  n_points: 26
+  connectivity_sha: "c154154b03e1bfb5fa317f280617939cdc262e039a1f0ad444e291c7a1987d14"
+materials:
+  headers: ["name", "law", "parameters"]
+  units: ["-", "-", "-"]
+  data:
+    - ["line", "linear", {"density": 0.0, "youngs_modulus": 1000000000.0}]
+points:
+  headers: ["name", "fixed", "body", "pos_ENU", "extra_mass", "body_frame_damping"]
+  units: ["-", "-", "-", "m", "kg", "1/s"]
+  data:
+    - ["ground", true, null, [0.0, 0.0, 0.0], 0.0, 0]
+    - ["tied", false, null, [0.0, 0.0, 1.0], 1.0, 0]
+    - ["rib0_0", false, null, [2.663175911166535, 4.941293088598988, 100.0227344350553], 1.0, 0]
+    - ["rib0_1", false, null, [3.3294758476133275, 5.176370882292451, 100.16123651302965], 1.0, 0]
+    - ["rib0_te", false, null, [3.773675805244523, 5.333089411421426, 100.25357123167922], 1.0, 0]
+    - ["rib1_0", false, null, [3.0, 4.0, 100.0], 1.0, 0]
+    - ["rib1_1", false, null, [3.6662999364467925, 4.2350777936934625, 100.13850207797435], 1.0, 0]
+    - ["rib1_te", false, null, [4.1104998940779875, 4.3917963228224375, 100.23083679662392], 1.0, 0]
+    - ["rib2_0", false, null, [3.336824088833465, 3.058706911401012, 99.9772655649447], 1.0, 0]
+    - ["rib2_1", false, null, [4.003124025280258, 3.2937847050944744, 100.11576764291905], 1.0, 0]
+    - ["rib2_te", false, null, [4.447323982911453, 3.45050323422345, 100.20810236156862], 1.0, 0]
+    - ["mast", false, null, [2.913175911166535, 3.9570841744112846, 100.4905301310952], 1.0, 0]
+    - ["bob", false, null, [3.0, 4.0, 98.0], 2.0, [4.0, 0.0, 1.0]]
+    - ["ground_b", true, null, [300.0, 2000.0, 0.0], 0.0, 0]
+    - ["tied_b", false, null, [300.0, 2000.0, 1.0], 1.0, 0]
+    - ["rib0_0_b", false, null, [302.66317591116655, 2004.941293088599, 100.0227344350553], 1.0, 0]
+    - ["rib0_1_b", false, null, [303.1073758687977, 2005.098011617728, 100.11506915370487], 1.0, 0]
+    - ["rib0_te_b", false, null, [303.4035091738852, 2005.2024906371473, 100.17662563280457], 1.0, 0]
+    - ["rib1_0_b", false, null, [303.0, 2004.0, 100.0], 1.0, 0]
+    - ["rib1_1_b", false, null, [303.4441999576312, 2004.156718529129, 100.09233471864957], 1.0, 0]
+    - ["rib1_te_b", false, null, [303.74033326271865, 2004.2611975485484, 100.15389119774927], 1.0, 0]
+    - ["rib2_0_b", false, null, [303.33682408883345, 2003.058706911401, 99.9772655649447], 1.0, 0]
+    - ["rib2_1_b", false, null, [303.78102404646467, 2003.21542544053, 100.06960028359427], 1.0, 0]
+    - ["rib2_te_b", false, null, [304.0771573515521, 2003.3199044599494, 100.13115676269399], 1.0, 0]
+    - ["mast_b", false, null, [302.91317591116655, 2003.9570841744112, 100.4905301310952], 1.0, 0]
+    - ["bob_b", false, null, [303.0, 2004.0, 98.0], 2.0, [2.5, 2.5, 2.5]]
+segments:
+  headers: ["name", "points", "drag_coeff", "rest_length", "diameter", "material"]
+  units: ["-", "-", "-", "m", "m", "-"]
+  data:
+    - ["line", ["ground", "tied"], 0.958, 1.0, 0.001, "line"]
+    - ["bridle", ["rib1_0", "bob"], 0.958, 2.0, 0.002, "line"]
+    - ["line_b", ["ground_b", "tied_b"], 0.958, 1.0, 0.001, "line"]
+    - ["bridle_b", ["rib1_0_b", "bob_b"], 0.958, 2.0, 0.002, "line"]
+tethers:
+  headers: ["name", "start_point", "end_point", "segments"]
+  units: ["-", "-", "-", "-"]
+  data:
+    - ["line", "ground", "tied", ["line"]]
+    - ["line_b", "ground_b", "tied_b", ["line_b"]]
+winches:
+  headers: ["name", "tethers", "winch_point", "drum_radius", "gear_ratio", "inertia_total", "coulomb_friction", "viscous_coefficient", "brake", "init_vel"]
+  units: ["-", "-", "-", "m", "-", "kg*m^2", "N", "N*s/m", "-", "m/s"]
+  data:
+    - ["winch", ["line"], "ground", 0.1, 1.0, 0.05, 0.0, 0.0, true, 0.0]
+    - ["winch_b", ["line_b"], "ground_b", 0.1, 1.0, 0.05, 0.0, 0.0, true, 0.0]
+wings:
+  headers: ["name", "pos_ENU", "Q_KA2ENU", "dynamics_type", "origin_idx", "z_ref_points", "y_ref_points", "aero_mode"]
+  units: ["-", "m", "-", "-", "-", "-", "-", "-"]
+  data:
+    - ["wing", [1.3322676295501878e-15, 0.0, 0.0], [1.0, 0.0, -6.259852968732168e-18, 0.0], "PARTICLE_DYNAMICS", "rib1_0", ["rib1_0", "mast"], ["rib2_0", "rib0_0"], "continuous"]
+    - ["wing_b", [0.0, 0.0, 0.0], [1.0, 0.0, -5.147219123266265e-18, 0.0], "PARTICLE_DYNAMICS", "rib1_0_b", ["rib1_0_b", "mast_b"], ["rib2_0_b", "rib0_0_b"], "continuous"]

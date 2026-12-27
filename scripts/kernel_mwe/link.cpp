@@ -1,7 +1,7 @@
 /// The one kernel of the chain: a spring-damper link between two point masses.
 #include "kernel.hpp"
 
-using namespace symawe;
+using namespace vsm;
 
 const Define chain_link{{
     "link",

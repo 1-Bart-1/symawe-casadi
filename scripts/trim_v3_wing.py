@@ -48,12 +48,12 @@ def main(run_dir, out_dir="results/v3"):
     result = {}
     for name, model in (("frozen", frozen), ("vsm", coupled)):
         start = time.process_time()
-        trimmed = model.find_trim(x, p)
+        trimmed, found = model.find_equilibrium(x, p, hold_pose=False, rtol=1e-8)
         cpu = time.process_time() - start
         left = np.abs(coupled.evaluate(trimmed, p, "d.vel")["d.vel"]).max()
         moved = np.abs(model.part(trimmed - x, "x.pos")).max()
         result[name] = dict(cpu=cpu, moved=float(moved), left_with_vsm=float(left))
-        print(name, result[name])
+        print(name, result[name], "converged" if found.converged else "not converged")
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "v3_wing_trim.json").write_text(json.dumps(result, indent=1))

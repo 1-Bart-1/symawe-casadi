@@ -1,0 +1,37 @@
+metadata:
+  name: pulley
+  description: ''
+  note: ''
+  awesIO_version: 0.1.0
+  schema: structure_schema.yml
+  n_points: 4
+  connectivity_sha: d1550e354812aacfc28c14f92c68e3dbd3c3be5763b99cd97ef98f987d418cde
+
+materials:
+  headers: [name, law, parameters]
+  units: ['-', '-', '-']
+  data:
+    - [rope, linear, {density: 724.0, youngs_modulus: 39788735.772973835}]
+
+points:
+  headers: [name, fixed, body, pos_ENU, extra_mass]
+  units: ['-', '-', '-', m, kg]
+  data:
+    - [anchor1, true, null, [0.0, 0.0, 2.0], null]
+    - [anchor2, true, null, [2.0, 0.0, 2.0], null]
+    - [pulley_pt, false, null, [0.1, 0.0, 1.0], 0.1]
+    - [mass, false, null, [0.1, 0.0, 0.0], 0.1]
+
+segments:
+  headers: [name, points, diameter, material, unit_damping]
+  units: ['-', '-', m, '-', N*s]
+  data:
+    - [seg1, [pulley_pt, anchor1], 0.004, rope, 50.0]
+    - [seg2, [pulley_pt, anchor2], 0.004, rope, 50.0]
+    - [seg3, [pulley_pt, mass], 0.004, rope, 50.0]
+
+pulleys:
+  headers: [name, segments, type]
+  units: ['-', '-', '-']
+  data:
+    - [pulley, [seg1, seg2], DYNAMIC]

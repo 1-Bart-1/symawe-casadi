@@ -1,0 +1,38 @@
+metadata:
+  name: cantilever_saturating
+  description: ''
+  note: ''
+  awesIO_version: 0.1.0
+  schema: structure_schema.yml
+  n_points: 1
+  connectivity_sha: a9560f0f60f599f4d06bb3817a6e68aefd7524db9ad8f4f8041e82fcb187d32c
+
+materials:
+  headers: [name, law, parameters]
+  units: ['-', '-', '-']
+  data:
+    - [breukels2011, breukels2011, {C1: 6582.82, C2: -272.43, C3: 40852.38, C4: 14.31, C5: 271865251.42, C6: 215.93, C7: 14021.79, C8: -589.05, C9: 322.55, C10: 0.0239, C11: 5.3833, C12: 0.0461, C13: 1467.0, C14: 40.908, C15: -191.8, C16: 47.406, C17: -17703.0, C18: 358.05, C19: 0.0918}]
+
+points:
+  headers: [name, fixed, body, pos_ENU]
+  units: ['-', '-', '-', m]
+  data:
+    - [ground, true, null, [0.0, 0.0, 0.0]]
+
+segments:
+  headers: [name, points]
+  units: ['-', '-']
+  data: []
+
+bodies:
+  headers: [name, pos_ENU, Q_KA2ENU, extra_mass, extra_inertia_KA, fixed]
+  units: ['-', m, '-', kg, kg*m^2, '-']
+  data:
+    - [root, [0.0, 0.0, 0.0], [1, 0, 0, 0], 0.2, [[0.01, 0.0, 0.0], [0.0, 0.01, 0.0], [0.0, 0.0, 0.01]], true]
+    - [tip, [1.0, 0.0, 0.0], [1, 0, 0, 0], 0.2, [[0.01, 0.0, 0.0], [0.0, 0.01, 0.0], [0.0, 0.0, 0.01]], false]
+
+tubes:
+  headers: [name, bodies, pressure, material, torsion_law, damping, model, bending_law, diameter]
+  units: ['-', '-', Pa, '-', '-', s, '-', '-', m]
+  data:
+    - [tube, [root, tip], 30000.0, breukels2011, breukels, 0.05, timoshenko_energy, saturating, 0.15]

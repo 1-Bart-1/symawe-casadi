@@ -25,25 +25,12 @@ import time
 from pathlib import Path
 
 import numpy as np
-import yaml
-
 from symawe_casadi import Model, System
+from symawe_casadi.documents import load, rows, table, with_metadata
 
 DT = 0.05
 LINE_DAMPING = 0.01
 N_STEPS = 3
-
-
-def rows(document, block):
-    """The rows of a `block` of a structure document as dictionaries by header."""
-    table = document.get(block) or {"headers": [], "data": []}
-    return [dict(zip(table["headers"], row)) for row in table["data"]]
-
-
-def set_rows(document, block, changed):
-    """Put `rows` that were changed, or given new columns, back in the document."""
-    document[block] = {"headers": list(changed[0]) if changed else [],
-                       "data": [list(row.values()) for row in changed]}
 
 
 def held_wing_structure(document):
@@ -54,18 +41,21 @@ def held_wing_structure(document):
         held = {point["body"] for point in points if point["name"] in top}
         for body in bodies:
             body["fixed"] = body.get("fixed", False) or body["name"] in held
-        set_rows(document, "bodies", bodies)
+        document["bodies"] = table("bodies", bodies)
     else:
         wing = {name for strut in rows(document, "spanwise_stations") for name in strut["points"]}
         for point in points:
             point["fixed"] = point.get("fixed", False) or point["name"] in wing
-        set_rows(document, "points", points)
+        document["points"] = table("points", points)
     place = {point["name"]: np.array(point["pos_ENU"]) for point in points}
     for segment in segments:
         start, end = (place[name] for name in segment["points"])
         segment.update(rest_length=float(np.linalg.norm(end - start)), unit_damping=None,
                        damping_per_stiffness=LINE_DAMPING)
-    set_rows(document, "segments", segments)
+    document["segments"] = table("segments", segments)
+    document["tethers"] = table("tethers", [
+        {header: value for header, value in tether.items() if not header.startswith("init_")}
+        for tether in rows(document, "tethers")])
     return document
 
 
@@ -90,8 +80,8 @@ def copies(document, n, spacing=50.0):
                 if "pos_ENU" in row:
                     copy["pos_ENU"] = (np.array(row["pos_ENU"]) + [0, k * spacing, 0]).tolist()
                 copied.append(copy)
-        set_rows(grown, block, copied)
-    return grown
+        grown[block] = table(block, copied)
+    return with_metadata(grown)
 
 
 def grown_structure(document, settings, how, n):
@@ -100,8 +90,8 @@ def grown_structure(document, settings, how, n):
     system = System(json.dumps(document), settings)
     {"lines": system.split_lines, "beam": system.split_tubes, "kites": lambda n: None}[how](n)
     system.remove_wing()
-    grown = yaml.safe_load(system.document(f"v3_{how}_{n}"))
-    grown["winches"]["data"] = []
+    grown = load(system.document(f"v3_{how}_{n}"))
+    grown.pop("winches", None)
     if how == "kites":
         grown = copies(grown, n)
     return System(json.dumps(grown), settings)
@@ -129,7 +119,7 @@ def measure(system):
 def main(structure, settings, out_dir, how, *sizes):
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    held = held_wing_structure(yaml.safe_load(Path(structure).read_text()))
+    held = held_wing_structure(load(Path(structure).read_text()))
     settings = Path(settings).read_text()
     with open(out_dir / f"scaling_python_{how}.csv", "w", newline="") as file:
         writer = None

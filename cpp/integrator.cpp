@@ -1,15 +1,38 @@
 #include "integrator.hpp"
 
+#ifdef __APPLE__ // macOS before 10.12 has no clock_gettime
+#include <mach/mach.h>
+#include <pthread.h>
+#else
 #include <time.h>
+#endif
 
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <string>
 
 namespace symawe {
 namespace {
 
+/// [s] of processor time this thread has used.
+double thread_seconds() {
+#ifdef __APPLE__
+    thread_basic_info_data_t used;
+    mach_msg_type_number_t count = THREAD_BASIC_INFO_COUNT;
+    thread_info(pthread_mach_thread_np(pthread_self()), THREAD_BASIC_INFO,
+                reinterpret_cast<thread_info_t>(&used), &count);
+    return used.user_time.seconds + used.system_time.seconds
+           + 1e-6 * (used.user_time.microseconds + used.system_time.microseconds);
+#else
+    timespec time;
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time);
+    return time.tv_sec + 1e-9 * time.tv_nsec;
+#endif
+}
+
 constexpr double FIRST_STEP = 1e-4; ///< [s] tried at the start of a flight
+constexpr int MOST_TRIES = 100000;  ///< step sizes tried before one call to advance gives up
 
 /// Steinebach's coefficients (BIT Numerical Mathematics 63, 2023), in the form whose stages
 /// need no product with the Jacobian.
@@ -70,14 +93,15 @@ int extent_of(const std::vector<const Field *> &fields) {
 
 /// The state's, parameters' and rates' fields of a network the driver can step.
 struct SteppingPlan::Shape {
-    std::vector<const Field *> states, parameters, rates;
+    std::vector<const Field *> states, parameters, constants, rates;
     Indices widths; ///< of the nodes of the LU, one per column of the state
 
     explicit Shape(const Network &network)
         : states(network.fields_of("x.")), parameters(network.fields_of("p.")),
-          rates(network.fields_of("d.")) {
+          constants(network.fields_of("c.")), rates(network.fields_of("d.")) {
         std::vector<const Field *> given = states;
-        given.insert(given.end(), parameters.begin(), parameters.end());
+        for (const auto *more : {&parameters, &constants})
+            given.insert(given.end(), more->begin(), more->end());
         bool alike = !states.empty()
                      && std::ranges::equal(states, rates, [](const Field *x, const Field *d) {
                             return x->name.substr(2) == d->name.substr(2) && x->size == d->size
@@ -85,8 +109,8 @@ struct SteppingPlan::Shape {
                         });
         if (!alike || !in_one_run(given, 0) || !in_one_run(rates, rates[0]->offset))
             throw std::invalid_argument(
-                "the driver steps a network that begins with its fields x.* and p.*, with d.* "
-                "in the order of x.*, each added in columns");
+                "the driver steps a network that begins with its fields x.*, p.* and c.*, with "
+                "d.* in the order of x.*, each added in columns");
         for (const Field *field : states) widths.insert(widths.end(), field->count, field->size);
     }
 };
@@ -95,23 +119,22 @@ SteppingPlan::SteppingPlan(const Network &network) : SteppingPlan(network, Shape
 
 SteppingPlan::SteppingPlan(const Network &network, const Shape &shape)
     : n_states(extent_of(shape.states)), n_parameters(extent_of(shape.parameters)),
-      rate_offset(shape.rates[0]->offset), network(network, n_states + n_parameters),
-      rate_stages(stages_leading_to(network, network.names_of("d."))),
+      n_constants(extent_of(shape.constants)), rate_offset(shape.rates[0]->offset),
+      network(network, n_states + n_parameters + n_constants),
       jacobian(network, network.names_of("x."), network.names_of("d.")),
-      lu(shape.widths, jacobian.rows, jacobian.columns) {}
+      lu(shape.widths, jacobian.rows, jacobian.columns) {
+    for (Resting resting = 0; resting < 1u << network.idle_stages.size(); resting++)
+        rates.push_back(pass_to(network, network.names_of("d."), resting));
+}
 
 Integrator::Integrator(std::shared_ptr<const SteppingPlan> plan)
-    : plan(std::move(plan)), network_values(this->plan->network.values()),
+    : plan(std::move(plan)),
+      network_values{this->plan->network.values(), this->plan->network.values()},
       pool(this->plan->jacobian.pool()), jacobian_blocks(this->plan->lu.size, 0.0),
       factors(this->plan->lu.size), at_start(this->plan->n_states),
       next(this->plan->n_states), stages(long(STAGES) * this->plan->n_states) {}
 
-double Integrator::now() const {
-    if (!timed) return 0;
-    timespec time;
-    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time);
-    return time.tv_sec + 1e-9 * time.tv_nsec;
-}
+double Integrator::now() const { return timed ? thread_seconds() : 0; }
 
 void Integrator::start(Tolerances wanted) {
     tolerances = wanted;
@@ -120,24 +143,26 @@ void Integrator::start(Tolerances wanted) {
     seconds = {};
 }
 
-void Integrator::set_parameters(const double *p) {
-    std::copy_n(p, plan->n_parameters, network_values.data() + plan->n_states);
+void Integrator::use(const double *p) {
+    given = p;
+    if (!given) return;
+    double *to = std::copy_n(p, plan->n_parameters, values() + plan->n_states);
+    std::copy_n(own_numbers() + plan->n_parameters, plan->n_constants, to);
 }
 
 const double *Integrator::rate(const double *x) {
     double since = now();
-    std::copy_n(x, plan->n_states, network_values.data());
-    plan->network.reset(network_values.data());
-    plan->network.run(plan->rate_stages, network_values.data());
+    std::copy_n(x, plan->n_states, values());
+    plan->network.run(plan->rates[resting], values());
     evaluations.rates++;
     add_time(Part::RIGHT_HAND_SIDE, since);
-    return network_values.data() + plan->rate_offset;
+    return values() + plan->rate_offset;
 }
 
 void Integrator::differentiate() {
     double since = now();
     const Derivative &jacobian = plan->jacobian;
-    jacobian.evaluate(plan->network, network_values.data(), pool.data());
+    jacobian.evaluate(plan->network, values(), pool.data(), resting);
     for (size_t k = 0; k < jacobian.rows.size(); k++)
         jacobian_blocks[plan->lu.slots[k]] = jacobian.entry(pool.data(), k);
     evaluations.jacobians++;
@@ -147,6 +172,12 @@ void Integrator::differentiate() {
 SparseMatrix Integrator::jacobian() {
     differentiate();
     return plan->jacobian.matrix(pool.data());
+}
+
+void Integrator::add_jacobian(const Indices &slots, double *values) {
+    differentiate();
+    for (size_t k = 0; k < slots.size(); k++)
+        values[slots[k]] += plan->jacobian.entry(pool.data(), k);
 }
 
 /// Factor `shift` I - J.
@@ -194,7 +225,10 @@ double Integrator::try_step(double h, const double *x) {
 void Integrator::advance(double *x, double duration) {
     double time = 0;
     bool moved = true;
-    while (duration - time > 1e-12 * duration) {
+    for (int tries = 0; duration - time > 1e-12 * duration; tries++) {
+        if (tries == MOST_TRIES)
+            throw std::runtime_error("the step did not end in " + std::to_string(MOST_TRIES)
+                                     + " tries");
         double left = duration - time;
         double h = step_size >= left ? left : std::min(step_size, left / 2);
         if (moved) {

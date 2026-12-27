@@ -1,5 +1,5 @@
 [build-system]
-requires = ["scikit-build-core>=0.10"]
+requires = ["scikit-build-core>=0.11"]
 build-backend = "scikit_build_core.build"
 
 [project]
@@ -7,12 +7,18 @@ name = "symawe-casadi"
 version = "0.1.0"
 description = "Kite system models from awesIO structure documents: flown, linearized and trimmed by one compiled library"
 readme = "README.md"
+license = "LGPL-3.0-only"
+license-files = ["LICENSE", "NOTICE", "vsm/LICENSE-MIT", "vsm/data/neuralfoil/LICENSE"]
 requires-python = ">=3.11"
 dependencies = ["numpy", "scipy"]
 
 [project.optional-dependencies]
-test = ["pytest", "pyyaml"]
+documents = ["pyyaml"]
+test = ["pytest", "pytest-xdist", "filelock", "psutil", "pyyaml", "awesio"]
 figures = ["matplotlib"]
+
+[project.scripts]
+symawe-convert-settings = "symawe_casadi.convert_settings:run"
 
 [tool.scikit-build]
 minimum-version = "build-system.requires"
@@ -22,6 +28,17 @@ install.components = ["python"]
 wheel.packages = ["python/symawe_casadi"]
 wheel.py-api = "py3"
 build-dir = "build/python"
+
+[tool.scikit-build.cmake.define]
+VSM_ARCH = { env = "VSM_ARCH", default = "native" }
+SYMAWE_CASADI_LIBRARY = { env = "SYMAWE_CASADI_LIBRARY", default = "" }
+
+[tool.uv.sources]
+# the commit of schema/structure_schema.yml
+awesio = { git = "https://github.com/1-Bart-1/awesIO", rev = "b2ec826a45a1a9fa72f117cfe7303488d9a87012" }
+
+[tool.uv.workspace]
+members = ["vsm"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

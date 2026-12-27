@@ -1,0 +1,6 @@
+# The kite of two plates as a rigid wing.
+system:
+    sim_settings: "settings.yml"
+    structural_geometry: "rigid_structure.yml"
+    aero_geometry: "aero_geometry.yaml"
+    vsm_settings: "vsm_settings.yaml"

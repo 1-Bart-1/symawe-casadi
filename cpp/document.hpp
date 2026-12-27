@@ -1,8 +1,8 @@
 /// YAML and JSON documents, read with an error that says where a value is wrong.
 #pragma once
 
-#include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -12,19 +12,45 @@
 
 namespace symawe {
 
+using Node = ryml::ConstNodeRef;
+
+/// What a value without quotes is, by its text; a value in quotes is a string.
+enum class Kind { NONE, BOOLEAN, NUMBER, STRING, LIST, MAP };
+Kind kind_of(Node node);
+/// The number that a value without quotes is, if it is one.
+std::optional<double> number_in(Node node);
+/// A value as YAML on one line, which is JSON too where its strings are in quotes.
+std::string flow_text(Node node);
+/// A text in quotes, as YAML and JSON read it.
+std::string quoted(const std::string &text);
+/// A number that reads back as it is, and as a float in YAML 1.1 and 1.2 alike.
+std::string yaml(double number);
+
+/// The key of a node of a map, and a text, as strings.
+std::string key_of(Node node);
+std::string string_of(ryml::csubstr text);
+/// The value of a map under `key`, invalid where there is none.
+Node entry(Node map, std::string_view key);
+/// The rule that a rule of a schema refers to by `$ref`, invalid where it does not.
+Node referred(Node rule);
+
 /// A value of a document, which may not be there; reading one that is not throws.
+///
+/// With the `rule` of a schema for it, a value that is not there is the rule's `default`, if it
+/// has one, and so are those of a map below it.
 class Value {
 public:
-    Value(ryml::ConstNodeRef node, std::string where) : node(node), where(std::move(where)) {}
+    Value(Node node, std::string where, Node rule = {});
 
-    /// Whether the document has this value, and not as null.
+    /// Whether the document or the schema has this value, and not as null.
     bool given() const;
+    Node raw() const { return node; }
+    const std::string &place() const { return where; }
     /// The value of a map under `key`.
     Value operator[](const std::string &key) const;
     std::vector<Value> items() const;
-    /// The items of a list, as the parser holds them.
-    std::vector<ryml::ConstNodeRef> children() const;
     bool is_list() const;
+    bool is_map() const;
 
     double number() const;
     double number(double otherwise) const { return given() ? number() : otherwise; }
@@ -38,42 +64,25 @@ public:
     [[noreturn]] void refuse(const std::string &problem) const;
 
 private:
-    double number_of(ryml::ConstNodeRef scalar) const;
+    double number_of(Node scalar) const;
 
-    ryml::ConstNodeRef node;
+    Node node;
     std::string where;
+    Node rule;
 };
 
 /// A YAML or JSON document.
 class Document {
 public:
-    /// Parse `text`; `name` stands for it in errors.
-    Document(std::string_view text, const std::string &name);
-    Value operator[](const std::string &key) const { return root[key]; }
+    /// Parse `text`; `name` stands for it in errors, and `rule` has the defaults of its values.
+    Document(std::string_view text, const std::string &name, Node rule = {});
+    Value operator[](const std::string &key) const { return whole[key]; }
+    const Value &root() const { return whole; }
 
 private:
     std::unique_ptr<ryml::Tree> tree;
-    Value root;
+    Value whole;
 };
-
-/// One block of a structure document: rows of values under named headers. A block the
-/// document does not have is empty.
-class Table {
-public:
-    Table(const Document &document, const std::string &block);
-    int size() const { return rows.size(); }
-    /// The value of `row` under `header`, not given where the block has no such header.
-    Value at(int row, const std::string &header) const;
-    /// The row each name under the header `name` stands in.
-    std::map<std::string, int> index() const;
-
-private:
-    std::string block;
-    std::map<std::string, int> headers;
-    std::vector<std::vector<ryml::ConstNodeRef>> rows;
-};
-
-/// The entry of `index` that `name` names; throws where there is none.
-int find(const std::map<std::string, int> &index, const Value &name);
 
 } // namespace symawe
+

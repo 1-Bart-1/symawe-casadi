@@ -1,0 +1,59 @@
+#!/bin/bash
+set -euo pipefail
+
+usage="Usage: ./bin/try <platform> <command>
+Run the command in bash on one of GitHub's computers, on the files of the last commit here,
+print what it printed and end as it ended. The platform is x86_64-linux-gnu,
+aarch64-linux-gnu, x86_64-apple-darwin, aarch64-apple-darwin or x86_64-w64-mingw32. The
+computer has uv, the compiler for laws of one's own, Julia where the command names julia,
+and the libraries that the last run of the workflow CI built for the platform from the
+same sources: where no run has, push to a pull request first. It runs for whoever may push
+to the repository, on a branch try/<platform> there, and its log is as public as the
+repository is."
+
+[[ $# == 2 && $1 != -* ]] || { echo "$usage"; exit 1; }
+target=$1 command=$2
+cd "$(dirname "$0")/.."
+
+runner=$(sed -n "s/.*{runner: \([^,]*\), target: $target}.*/\1/p" .github/workflows/CI.yml |
+    head -n 1)
+[[ -n $runner ]] || { echo "the workflow CI tests on no platform $target" >&2; exit 1; }
+
+mapfile -t sources < <(cat deps/sources.txt; sed 's|^|vsm/|' vsm/deps/sources.txt)
+sources+=(deps vsm/deps bin/build_libraries)
+libraries=""
+while read -r run commit; do
+    if git cat-file -e "$commit^{commit}" 2> /dev/null &&
+        git diff --quiet "$commit" HEAD -- "${sources[@]}"; then
+        libraries=$run
+        break
+    fi
+done < <(gh api "repos/{owner}/{repo}/actions/artifacts?name=libraries-$target" --jq \
+    '.artifacts[] | select(.expired | not) | "\(.workflow_run.id) \(.workflow_run.head_sha)"')
+[[ -n $libraries ]] ||
+    { echo "no run of CI built the libraries of these sources for $target" >&2; exit 1; }
+
+branch=try/$target
+parent=HEAD
+git fetch --quiet origin "$branch" 2> /dev/null && parent=FETCH_HEAD
+message="ci: try on $target
+
+runner: $runner
+target: $target
+libraries: $libraries
+
+$command"
+commit=$(git commit-tree "HEAD^{tree}" -p "$parent" -m "$message")
+git push --quiet origin "$commit:refs/heads/$branch"
+
+run=""
+for _ in {1..12}; do
+    run=$(gh api "repos/{owner}/{repo}/actions/runs?head_sha=$commit" \
+        --jq '.workflow_runs[0].id // empty')
+    [[ -n $run ]] && break
+    sleep 5
+done
+[[ -n $run ]] || { echo "GitHub started no run for $commit" >&2; exit 1; }
+gh run watch "$run" --interval 30 > /dev/null
+gh run view "$run" --log | awk -F '\t' '$2 == "Run the command"' | cut -f 3- | cut -d ' ' -f 2-
+[[ $(gh run view "$run" --json conclusion --jq .conclusion) == success ]]

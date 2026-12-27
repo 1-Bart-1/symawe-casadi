@@ -1,0 +1,5 @@
+#!/bin/bash -eu
+# Start Julia on this package, with any arguments given.
+
+cd "$(dirname "$0")/.."
+exec julia --project=. --threads=auto "$@"
