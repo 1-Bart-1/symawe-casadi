@@ -526,7 +526,8 @@ public:
 
     /// Keep a log of the flight from here on, of `fields` besides the state or of all.
     Log keep_log(const std::optional<std::vector<std::string>> &fields = {}) {
-        std::vector<const char *> names = pointers(fields.value_or(std::vector<std::string>{}));
+        std::vector<const char *> names;
+        if (fields) names = pointers(*fields);
         const char *none = nullptr;
         check(symawe_keep_log(get(), !fields ? nullptr : names.empty() ? &none : names.data(),
                               int(names.size())));

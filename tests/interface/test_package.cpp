@@ -86,6 +86,11 @@ void check_the_numbers(sc::Model &model) {
 
 void check_a_flight(sc::Model &model, const std::string &folder) {
     sc::Numbers start = model.state();
+    std::vector<std::string> chosen =
+        model.keep_log({{"tension", "wing_pos", "aero_force_b"}}).fields();
+    for (const char *name : {"tension", "wing_pos", "aero_force_b"})
+        check(std::find(chosen.begin(), chosen.end(), name) != chosen.end(),
+              "a log has the fields asked for");
     sc::Log log = model.keep_log();
     model.start();
     sc::Table states = model.fly(3, STEP);
