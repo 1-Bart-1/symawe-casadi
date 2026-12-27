@@ -9,12 +9,16 @@
 
 namespace vsm {
 
+/// The `Size` of a `Jet` of no more than `most` slabs, two or more, which keeps them in itself.
+constexpr int at_most(int most) { return -most; }
+
 /// A number and its first and second derivatives, in the slabs of an array of one number. `Size`
-/// is how many those are, where that is known when compiling.
+/// is how many those are, where that or the most of them is known when compiling.
 template <int Size = Eigen::Dynamic>
 class Jet {
 public:
-    using Slabs = Eigen::Array<double, Size, 1>;
+    using Slabs = Eigen::Array<double, (Size > 0 ? Size : Eigen::Dynamic), 1, Eigen::ColMajor,
+                               (Size < Eigen::Dynamic ? -Size : Size), 1>;
 
     Jet(Directions directions, Slabs slabs) : directions(directions), slabs(std::move(slabs)) {}
     /// A constant, in the directions of `like`.

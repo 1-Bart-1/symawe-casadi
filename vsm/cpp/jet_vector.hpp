@@ -86,7 +86,9 @@ public:
 /// Call `action` with the `Slabs` of `directions`, which are one without any.
 template <typename Action>
 void with_slabs(Directions directions, Action &&action) {
+    constexpr int FEW = 16;
     if (directions.first == 0 && directions.second == 0) action(Slabs<1>(directions));
+    else if (slab_count(directions) <= FEW) action(Slabs<at_most(FEW)>(directions));
     else action(Slabs<Eigen::Dynamic>(directions));
 }
 
