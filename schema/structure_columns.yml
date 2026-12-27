@@ -142,8 +142,7 @@ columns:
       read: false
     chord:
       description: >
-        Vector to the trailing edge in the wing's frame, for a station whose points do not give
-        it.
+        Vector to the trailing edge of the station's flat plate in the wing's frame.
       unit: m
       value: {$ref: "#/definitions/vec3"}
     y_airf:
@@ -314,7 +313,9 @@ columns:
       unit: 1/s
       value: {$ref: "#/definitions/per_axis", default: [0, 150, 0]}
     group_points_moment:
-      description: Whether the loads on the points of its stations turn a rigid wing, as they do.
+      description: >
+        Whether the loads on the points of its stations turn a rigid wing. They always do, so
+        only `true` is accepted.
       unit: "-"
       value: {enum: [true]}
       read: false

@@ -58,10 +58,10 @@ def recorded_state(model, recording, entry):
 
 
 def recorded_rates(model, recording, entry):
-    """The rates that SymbolicAWEModels.jl gave at an `entry`, as those fields `d.*` of
-    `model` that have rows."""
+    """The rates that SymbolicAWEModels.jl gave at an `entry`, as the fields `d.*` of `model`
+    that have rows, without that of its turning stations."""
     rates = {f"d.{key}": rows_of(model, recording, f"x.{key}", rate)
-             for key, rate in entry["rates"].items() if f"d.{key}" in model.fields}
+             for key, rate in entry["rates"].items() if key != "station_twist_vel"}
     return {field: rate for field, rate in rates.items() if rate.size}
 
 

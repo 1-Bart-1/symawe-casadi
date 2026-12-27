@@ -264,8 +264,8 @@ struct PlatePolar {
 struct Station {
     std::string name;
     std::vector<int> points;
-    Vector3d leading_edge; ///< [m], as the chord and span in the wing's body frame, untwisted
-    Vector3d chord;        ///< [m], to the trailing edge
+    Vector3d leading_edge = Vector3d::Zero(); ///< [m], as the vectors below in the wing's frame
+    Vector3d chord = Vector3d::Zero(); ///< [m] of its plate, untwisted, to the trailing edge
     Vector3d spanwise;     ///< unit vector
     double twist = 0;      ///< [rad], nose up
     double area = 0;       ///< [m^2] of its plate

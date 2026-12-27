@@ -567,9 +567,11 @@ private:
                         .area = at("area").number(),
                         .wing = index};
         if (station.points.empty()) at("points").refuse("must name a point");
-        if (plates && (station.points.size() != 1 || !at("chord").given() || !(station.area > 0)))
+        if (at("chord").given() && plates) station.chord = vector_of<3>(at("chord"));
+        if (plates && !(station.points.size() == 1 && station.chord.norm() > 0 && station.area > 0))
             at("name").refuse("is a plate, which has one point, a chord and an area");
-        place_station(station, wing.body, at("chord"), at("y_airf"));
+        station.spanwise = vector_of<3>(at("y_airf")).normalized();
+        if (wing.body >= 0) place_station(station, wing.body, at("points"));
         system.stations.push_back(station);
     }
 
@@ -591,27 +593,17 @@ private:
         system.flaps.push_back(flap);
     }
 
-    /// Give a station on `body` its chord, or that from the first of its points to the last, and
-    /// its span.
-    void place_station(Station &station, int body, const Value &chord, const Value &spanwise) {
-        std::vector<Vector3d> places;
+    /// Let the `points` of a station ride `body`, its leading edge at the first of them.
+    void place_station(Station &station, int body, const Value &points) {
         for (int k : station.points) {
             Point &point = system.points[k];
-            if (body < 0) {
-                places.push_back(Vector3d::Zero());
-                continue;
-            }
             if (point.station >= 0 || point.tube >= 0 || (point.body >= 0 && point.body != body))
-                chord.refuse("belongs to a station whose point " + point.name
-                             + " rides something else");
+                points.refuse("name " + point.name + ", which rides something else");
             point.body = body, point.station = system.stations.size();
-            Eigen::Quaterniond turned = quaternion_of(system.bodies[body].quat);
-            places.push_back(turned.conjugate() * (point.pos - system.bodies[body].pos));
         }
-        station.leading_edge = places.front();
-        station.chord = chord.given() ? vector_of<3>(chord) : places.back() - places.front();
-        if (!(station.chord.norm() > 0)) chord.refuse("must be given for a station of one point");
-        station.spanwise = vector_of<3>(spanwise).normalized();
+        const Body &wing = system.bodies[body];
+        station.leading_edge = quaternion_of(wing.quat).conjugate()
+                               * (system.points[station.points.front()].pos - wing.pos);
     }
 
     /// The wings with their stations, each about the point it hangs from.

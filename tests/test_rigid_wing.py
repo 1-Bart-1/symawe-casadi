@@ -55,6 +55,13 @@ def test_a_twisted_section_turns_its_points_about_its_leading_edge_nose_up():
     np.testing.assert_allclose(flat - le, TURNED.apply([CHORD, 0, 0]), atol=1e-12)
 
 
+def test_a_section_of_one_point_holds_it_in_place_whatever_its_twist():
+    model = Model(wing_of(station=dict(points=["le"], twist=0.3)))
+    pos = model.evaluate(model.state(), model.parameters(), "pos")["pos"]
+    np.testing.assert_allclose(pos[model.names("pos").index("le")],
+                               HIGH + TURNED.apply([-0.4, 0.3, 0.1]))
+
+
 def test_the_points_of_a_twisted_section_move_as_they_are_placed():
     model = Model(wing_of(station=dict(twist=0.4)))
     noise = np.random.default_rng(4)
@@ -273,8 +280,7 @@ def test_the_air_drags_a_line_from_a_rigid_wing_by_the_speed_of_both_its_ends():
 @pytest.mark.parametrize("station, wing, message", [
     (dict(type="DYNAMIC"), {}, "is DYNAMIC, a station that its loads turn, .* make it STATIC"),
     (dict(type="KINEMATIC"), {}, "is a flap"),
-    ({}, dict(group_points_moment=False), "group_points_moment"),
-    (dict(points=["le"]), {}, "must be given for a station of one point")])
+    ({}, dict(group_points_moment=False), "group_points_moment")])
 def test_a_station_that_cannot_be_is_refused(station, wing, message):
     with pytest.raises(LibraryError, match=message):
         wing_of(station=station, **wing)
