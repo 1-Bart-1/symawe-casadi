@@ -47,6 +47,7 @@ public:
     Jet operator+(const Jet &other) const { return {directions, slabs + other.slabs}; }
     Jet operator-(const Jet &other) const { return {directions, slabs - other.slabs}; }
     Jet operator*(const Jet &other) const {
+        if constexpr (Size == 1) return {directions, slabs * other.slabs};
         Jet product(0, *this);
         for_products(directions, [&](int slab, int one, int another) {
             product.slabs(slab) += slabs(one) * other.slabs(another);
@@ -85,7 +86,8 @@ Jet<Size> pow(const Jet<Size> &base, double exponent) {
 }
 template <int Size>
 Jet<Size> sqrt(const Jet<Size> &square) {
-    return pow(square, 0.5);
+    double root = std::sqrt(square.value()), slope = 0.5 * root / square.value();
+    return square.mapped(root, slope, -0.5 * slope / square.value());
 }
 
 inline double value_of(double number) { return number; }
