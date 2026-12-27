@@ -324,67 +324,15 @@ function reinit!(body_aero::BodyAerodynamics{P, W, T};
 end
 
 """
-    reference_velocity(va_input, n_panels, panel_areas=nothing)
+    reference_velocity(body_aero::BodyAerodynamics, panels::PanelArrays) -> SVector
 
-Return a single reference velocity vector from uniform or distributed inflow.
-For distributed inflow, the speed is area-weighted RMS and the direction is
-the area-weighted mean direction.
+The wind that the coefficients of `body_aero` are over: the one it was given, or of one per
+panel their [`mean_wind`](@ref).
 """
-@inline function reference_velocity(
-    va_input::AbstractVector,
-    n_panels::Int,
-    panel_areas::Union{Nothing, AbstractVector}=nothing
-)
-    length(va_input) == 3 ||
-        throw(ArgumentError("va_vec must be shape (3,) or va_vec_dist ($(n_panels), 3); " *
-                            "got length $(length(va_input))"))
-    T = eltype(va_input)
-    return MVector{3, T}(va_input[1], va_input[2], va_input[3])
-end
-
-@inline function reference_velocity(
-    va_input::AbstractMatrix,
-    n_panels::Int,
-    panel_areas::Union{Nothing, AbstractVector}=nothing
-)
-    size(va_input) == (n_panels, 3) ||
-        throw(ArgumentError("va_vec must be shape (3,) or va_vec_dist ($(n_panels), 3); " *
-                            "got $(size(va_input))"))
-    if !isnothing(panel_areas)
-        length(panel_areas) == n_panels ||
-            throw(ArgumentError(
-                "panel_areas must be shape ($(n_panels),), " *
-                "got length $(length(panel_areas))"))
-    end
-
-    T = promote_type(eltype(va_input),
-                     isnothing(panel_areas) ? Float64 : eltype(panel_areas))
-    total_area = zero(T)
-    weighted_speed_sq = zero(T)
-    direction = zeros(MVector{3, T})
-    @inbounds for i in 1:n_panels
-        area_i = isnothing(panel_areas) ? one(T) : T(panel_areas[i])
-        va1 = va_input[i, 1]
-        va2 = va_input[i, 2]
-        va3 = va_input[i, 3]
-        speed_i = sqrt(va1^2 + va2^2 + va3^2)
-        total_area += area_i
-        weighted_speed_sq += area_i * speed_i^2
-        direction[1] += area_i * va1
-        direction[2] += area_i * va2
-        direction[3] += area_i * va3
-    end
-    total_area > 0.0 || throw(ArgumentError("Total panel area must be positive."))
-
-    reference_speed = sqrt(weighted_speed_sq / total_area)
-    direction_norm = norm(direction)
-    if direction_norm <= 0.0
-        direction .= (one(T), zero(T), zero(T))
-        direction_norm = one(T)
-    end
-
-    return direction ./ direction_norm .* reference_speed
-end
+reference_velocity(body_aero::BodyAerodynamics, panels::PanelArrays{T}) where {T} =
+    body_aero.has_distributed_va ?
+        mean_wind(panels, pack_inflow(body_aero), body_aero.arrays) :
+        SVector{3, T}(getfield(body_aero, :va_vec))
 
 """
     running_panels(body_aero::BodyAerodynamics, wing_idx)
@@ -539,13 +487,11 @@ points measured along that wing's `spanwise_direction` from the wing's mid-span.
 function calculate_circulation_distribution_elliptical_wing(gamma_i,
         body_aero::BodyAerodynamics, gamma_0=1.0)
     for (wing_idx, wing) in enumerate(body_aero.wings)
-        lo, hi = spanwise_extent(wing)
-        axis = normalize(wing.spanwise_direction)
-        for i in panel_range(body_aero, wing_idx)
-            span_position = dot(body_aero.panels[i].control_point, axis) - (lo + hi) / 2
-            # Clamped: a control point can lie outside the span of the unrefined sections
-            gamma_i[i] = gamma_0 * sqrt(max(0.0, 1 - (2span_position / (hi - lo))^2))
-        end
+        own = panel_range(body_aero, wing_idx)
+        control_points = pack_vectors(panel -> panel.control_point,
+            view(body_aero.panels, own))
+        gamma_i[own] .= elliptic_circulation(control_points, edge_points([wing]),
+            pack_span(wing.spanwise_direction, body_aero.arrays, wing_idx), gamma_0)
     end
     return nothing
 end
@@ -675,158 +621,6 @@ const BRIDLE_DRAG_COEFFICIENT = 1.1
 "Friction coefficient of the flow along a bridle line."
 const BRIDLE_FRICTION_COEFFICIENT = 0.01
 
-@inline function intersect_line_with_plane(
-    x_cp, f_unit, plane_point, plane_normal; tol=1e-6
-)
-    numerator = plane_normal[1]*(plane_point[1]-x_cp[1]) +
-                plane_normal[2]*(plane_point[2]-x_cp[2]) +
-                plane_normal[3]*(plane_point[3]-x_cp[3])
-    denominator = dot(plane_normal, f_unit)
-    abs(denominator) < tol && return nothing
-    λ = numerator / denominator
-    return SVector{3}(x_cp[1] + λ*f_unit[1],
-                      x_cp[2] + λ*f_unit[2],
-                      x_cp[3] + λ*f_unit[3])
-end
-
-@inline function point_in_quad(pt, corners)
-    return point_in_triangle(pt, corners, 1, 2, 3) ||
-           point_in_triangle(pt, corners, 1, 3, 4)
-end
-
-@inline function point_in_triangle(
-    pt, corners, c0, c1, c2; tol=1e-8
-)
-    uu = 0.0; uv = 0.0; vv = 0.0; wu = 0.0; wv = 0.0
-    @inbounds for k in 1:3
-        uk = corners[k, c1] - corners[k, c0]
-        vk = corners[k, c2] - corners[k, c0]
-        wk = pt[k] - corners[k, c0]
-        uu += uk * uk
-        uv += uk * vk
-        vv += vk * vk
-        wu += wk * uk
-        wv += wk * vk
-    end
-
-    denom = uv * uv - uu * vv
-    abs(denom) < 1e-12 && return false
-
-    s = (uv * wv - vv * wu) / denom
-    t = (uv * wu - uu * wv) / denom
-    return (s >= -tol) && (t >= -tol) && (s + t <= 1 + tol)
-end
-
-"""
-    find_center_of_pressure!(center_of_pressure, body_aero::BodyAerodynamics, force,
-                             moment, reference_point; force_tol=1e-12)
-
-Set `center_of_pressure` to the first point where the line of action of `force` and
-`moment` about `reference_point` crosses a panel, or to `NaN` where it crosses none.
-"""
-function find_center_of_pressure!(
-    center_of_pressure,
-    body_aero::BodyAerodynamics,
-    force,
-    moment,
-    reference_point;
-    force_tol::Float64 = 1e-12
-)
-    F = force
-    M0 = moment
-    r0 = reference_point
-    F_norm_sq = dot(F, F)
-    center_of_pressure .= NaN
-    # Treat near-zero forces as "CoP undefined"
-    if !(isfinite(F_norm_sq)) || F_norm_sq ≤ force_tol^2
-        return center_of_pressure
-    end
-
-    on_line = SVector{3}(r0) + cross(SVector{3}(F), SVector{3}(M0)) / F_norm_sq
-    f_unit = SVector{3}(F) / sqrt(F_norm_sq)
-    for panel in body_aero.panels
-        corners = panel.corner_points
-        corner = SVector{3}(corners[1, 1], corners[2, 1], corners[3, 1])
-        normal = cross(SVector{3}(corners[1, 2], corners[2, 2], corners[3, 2]) - corner,
-            SVector{3}(corners[1, 3], corners[2, 3], corners[3, 3]) - corner)
-        iszero(norm(normal)) && continue
-        intersection = intersect_line_with_plane(on_line, f_unit, corner,
-            normal / norm(normal))
-        if !isnothing(intersection) && point_in_quad(intersection, corners)
-            center_of_pressure .= intersection
-            return center_of_pressure
-        end
-    end
-    return center_of_pressure
-end
-
-"""
-    compute_panel_center_of_pressures!(panel_cp_locations, body_aero::BodyAerodynamics,
-                                       f_distribution, m_distribution, reference_point)
-
-Set each entry of `panel_cp_locations` to the point on its panel's chord, clamped between
-leading and trailing edge, where the panel's column of `f_distribution` gives its column of
-`m_distribution` about `reference_point`; to the aerodynamic center where that force has
-no finite component normal to the chord.
-"""
-function compute_panel_center_of_pressures!(
-    panel_cp_locations,
-    body_aero::BodyAerodynamics,
-    f_distribution::AbstractMatrix,
-    m_distribution::AbstractMatrix,
-    reference_point
-)
-    for i in eachindex(body_aero.panels)
-        panel = body_aero.panels[i]
-        @views F = f_distribution[:, i]
-        @views M_ref = m_distribution[:, i]
-        ac = panel.aero_center
-        chord_dir = panel.x_airf
-        span_dir = panel.y_airf
-        c = panel.chord
-
-        # Guard against non-finite forces and near-zero forces
-        if !all(isfinite, F) || dot(F, F) ≤ 1e-24
-            panel_cp_locations[i] .= ac
-            continue
-        end
-
-        # cross(r, F) where r = ac - reference_point
-        rx = ac[1]-reference_point[1]
-        ry = ac[2]-reference_point[2]
-        rz = ac[3]-reference_point[3]
-        crx = ry*F[3] - rz*F[2]
-        cry = rz*F[1] - rx*F[3]
-        crz = rx*F[2] - ry*F[1]
-
-        # m_pitch = dot(M_ref - cross(r,F), span_dir)
-        m_pitch = (M_ref[1]-crx)*span_dir[1] +
-                  (M_ref[2]-cry)*span_dir[2] +
-                  (M_ref[3]-crz)*span_dir[3]
-
-        # F_perp_mag = dot(cross(chord_dir, F), span_dir)
-        cx = chord_dir[2]*F[3] - chord_dir[3]*F[2]
-        cy = chord_dir[3]*F[1] - chord_dir[1]*F[3]
-        cz = chord_dir[1]*F[2] - chord_dir[2]*F[1]
-        F_perp_mag = cx*span_dir[1] + cy*span_dir[2] +
-                     cz*span_dir[3]
-
-        if abs(F_perp_mag) < 1e-12
-            panel_cp_locations[i] .= ac
-            continue
-        end
-
-        ac_share = body_aero.aerodynamic_center_location
-        lever = clamp(m_pitch / F_perp_mag, -ac_share * c, (1 - ac_share) * c)
-        panel_cp_locations[i] .= (
-            ac[1] + lever*chord_dir[1],
-            ac[2] + lever*chord_dir[2],
-            ac[3] + lever*chord_dir[3])
-    end
-
-    return panel_cp_locations
-end
-
 """
     set_pitch_rate_dist!(body_aero, omega)
 
@@ -914,17 +708,6 @@ function turn_legs_downstream!(body_aero::BodyAerodynamics)
 end
 
 """
-    prescribed_va_directions(va, spanwise)
-
-Lift and side unit vectors, `(; dir_lift, dir_side)`, of inflow `va` on a wing along
-`spanwise`: lift normal to both, side normal to lift and `va`.
-"""
-@inline function prescribed_va_directions(va, spanwise)
-    dir_lift = normalize(cross(va, spanwise))
-    return (; dir_lift, dir_side=cross(dir_lift, va) / norm(va))
-end
-
-"""
     set_va!(body_aero::BodyAerodynamics, va_vec::VelVector, omega=zeros(MVec3);
             reference_point=body_aero.reference_point)
 
@@ -949,9 +732,13 @@ function set_va!(body_aero::BodyAerodynamics{P, W, T}, va_vec::AbstractVector,
     set_pitch_rate_dist!(body_aero, omega)
     body_aero.leg_direction == STREAMWISE && reset_legs!(body_aero)
 
-    for panel in body_aero.panels
-        panel.va_vec .= va_vec .-
-            omega × (panel.control_point .- body_aero.reference_point)
+    (; arrays, panels) = body_aero
+    point = pack_vectors!(arrays(:control_point, 3P), panel -> panel.control_point, panels)
+    inflow = turning_inflow!(T, arrays(:inflow, 3P), point, pack!(arrays(:wind, 3), va_vec),
+        pack!(arrays(:rates, 3), body_aero.omega),
+        pack!(arrays(:about, 3), body_aero.reference_point))
+    for (i, panel) in enumerate(panels)
+        panel.va_vec .= packed_vector(T, inflow, i)
     end
     body_aero.leg_direction == STREAMWISE && turn_legs_downstream!(body_aero)
     getfield(body_aero, :va_vec) .= va_vec
@@ -996,15 +783,6 @@ function set_va!(body_aero::BodyAerodynamics, va_vec_dist::AbstractMatrix;
     body_aero.has_distributed_va = true
     return nothing
 end
-
-"""
-    apparent_wind(alpha, beta, va)
-
-Apparent wind vector in the body frame [m/s] at angle of attack `alpha` [rad], sideslip
-`beta` [rad] and apparent wind speed `va` [m/s].
-"""
-apparent_wind(alpha, beta, va) =
-    va .* [cos(alpha) * cos(beta), sin(beta), sin(alpha) * cos(beta)]
 
 """
     set_va!(body_aero::BodyAerodynamics, settings::VSMSettings)

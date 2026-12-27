@@ -61,7 +61,8 @@ needed by `KiteModels.jl`.
   force term
 - `alpha_uncorrected`::Vector{Float64}: Angle of attack of each panel at its evaluation
   point, before the aerodynamic-center correction [rad]
-- `va_ref_vec`::MVec3: Area-weighted reference inflow velocity [m/s]
+- `va_ref_vec`::MVec3: The wind the coefficients are over: the uniform one, without the
+  turning of the body, or the area-weighted mean of an inflow by panel [m/s]
 - `q_ref`: Dynamic pressure of `va_ref_vec` [Pa]
 - `rey`: Reynolds number of `va_ref_vec` on the reference chord [-]
 - `area_all_panels`: Sum of the panel areas [m²]
@@ -546,7 +547,7 @@ function calc_forces!(solver::Solver{P, U, T}, body_aero::BodyAerodynamics;
 
     (; projected_area, c_ref) = body_aero
     va_ref_vec = sol.va_ref_vec
-    va_ref_vec .= reference_velocity(sol.va_vec_dist, P, sol.panel_area_dist)
+    va_ref_vec .= reference_velocity(body_aero, packed)
     va_ref = norm(va_ref_vec)
     va_ref > 0.0 || throw(ArgumentError("Reference freestream magnitude must be positive."))
     q_ref = 0.5 * density * va_ref^2
@@ -679,56 +680,72 @@ sized(matrix::Matrix, n_columns) =
 
 Fill the fields of `sol` that `calc_only_f_and_gamma` skips: `wing_span`,
 `aspect_ratio_projected`, `drag_induced_trefftz`, both centers of pressure, and `lift`,
-`drag`, `side`, `cl`, `cd`, `cs` and their `_distribution`s, which project the panel forces
-`sol.f_body_3D` on the lift, drag and side directions of the reference inflow
-`sol.va_ref_vec` and of each panel's own inflow.
+`drag`, `side`, `cl`, `cd` and `cs`, what the whole `sol.force` has along and across the
+reference inflow `sol.va_ref_vec`, and their `_distribution`s, the same of each panel's
+force `sol.f_body_3D` in its own inflow.
 """
-function analysis_fields!(sol::VSMSolution, body_aero::BodyAerodynamics, density,
-        reference_point)
-    reference_spanwise = SVector{3}(body_aero.wings[1].spanwise_direction)
-    sol.wing_span = calculate_span(body_aero.wings, reference_spanwise)
+function analysis_fields!(sol::VSMSolution, body_aero::BodyAerodynamics{P, W, T}, density,
+        reference_point) where {P, W, T}
+    (; arrays) = body_aero
+    reference_spanwise = body_aero.wings[1].spanwise_direction
+    sol.wing_span = calculate_span(body_aero.wings, reference_spanwise, arrays)
     sol.aspect_ratio_projected = sol.wing_span^2 / sol.projected_area
-    find_center_of_pressure!(sol.center_of_pressure, body_aero, sol.force, sol.moment,
-        reference_point)
-    compute_panel_center_of_pressures!(sol.panel_cp_locations, body_aero, sol.f_body_3D,
-        sol.m_body_3D, reference_point)
-    va_ref = SVector{3}(sol.va_ref_vec)
-    va_ref_unit = va_ref / norm(va_ref)
-    reference_dirs = prescribed_va_directions(va_ref, reference_spanwise)
-    lift = drag = side = zero(sol.q_ref)
-    for (wing_idx, wing) in enumerate(body_aero.wings)
-        spanwise_unit = SVector{3}(wing.spanwise_direction)
-        for i in panel_range(body_aero, wing_idx)
-            force = SVector{3}(sol.f_body_3D[1, i], sol.f_body_3D[2, i],
-                sol.f_body_3D[3, i])
-            panel_va = SVector{3}(sol.va_vec_dist[i, 1], sol.va_vec_dist[i, 2],
-                sol.va_vec_dist[i, 3])
-            va_panel = norm(panel_va)
-            panel_drag = dot(force, panel_va) / va_panel
-            wing_dirs = prescribed_va_directions(panel_va, spanwise_unit)
-            body_dirs = prescribed_va_directions(panel_va, reference_spanwise)
-
-            lift += dot(force, body_dirs.dir_lift) *
-                dot(body_dirs.dir_lift, reference_dirs.dir_lift)
-            drag += panel_drag * dot(panel_va, va_ref_unit) / va_panel
-            side += dot(force, body_dirs.dir_side) *
-                dot(body_dirs.dir_side, reference_dirs.dir_side)
-
-            q_area = dynamic_pressure(density, density, va_panel) * sol.panel_area_dist[i]
-            sol.cl_distribution[i] = dot(force, wing_dirs.dir_lift) / q_area
-            sol.cd_distribution[i] = panel_drag / q_area
-            sol.cs_distribution[i] = dot(force, wing_dirs.dir_side) / q_area
+    force, moment = pack!(arrays(:whole_force, 3), sol.force),
+        pack!(arrays(:whole_moment, 3), sol.moment)
+    about = pack!(arrays(:about, 3), reference_point)
+    corners = arrays(:corners, 12P)
+    for (i, panel) in enumerate(body_aero.panels)
+        for (k, number) in enumerate(panel.corner_points)
+            store!(corners, 12(i - 1) + k, number)
         end
     end
-    for force in eachcol(sol.bridle_line_forces)
-        lift += dot(force, reference_dirs.dir_lift)
-        drag += dot(force, va_ref_unit)
-        side += dot(force, reference_dirs.dir_side)
+    sol.center_of_pressure .= centre_of_pressure(corners, force, moment, about, arrays)
+    centres = panel_centres_of_pressure(pack_panels(body_aero),
+        body_aero.aerodynamic_center_location,
+        pack!(arrays(:panel_force, 3P), sol.f_body_3D),
+        pack!(arrays(:panel_moment, 3P), sol.m_body_3D), about, arrays)
+    for i in 1:P
+        sol.panel_cp_locations[i] .= packed_vector(T, centres, i)
     end
+    panel_share!(sol, body_aero, density)
+    whole = load_components(force, pack!(arrays(:whole_inflow, 3), sol.va_ref_vec),
+        pack_span(reference_spanwise, arrays), arrays)
+    lift, drag, side = packed_number(T, whole.lift, 1), packed_number(T, whole.drag, 1),
+        packed_number(T, whole.side, 1)
     leave_wake!(sol.wake, body_aero, sol.gamma_distribution, density)
     q_area_ref = sol.q_ref * sol.projected_area
     sol.lift, sol.drag, sol.side = lift, drag, side
     sol.cl, sol.cd, sol.cs = lift / q_area_ref, drag / q_area_ref, side / q_area_ref
+    return nothing
+end
+
+"""
+    panel_share!(sol::VSMSolution, body_aero::BodyAerodynamics, density)
+
+Fill `cl_distribution`, `cd_distribution` and `cs_distribution` of `sol` with what the force
+of each panel has along and across its own inflow.
+"""
+function panel_share!(sol::VSMSolution, body_aero::BodyAerodynamics{P, W, T}, density
+        ) where {P, W, T}
+    (; arrays) = body_aero
+    for (wing_idx, wing) in enumerate(body_aero.wings)
+        own = panel_range(body_aero, wing_idx)
+        force = arrays(:own_force, 3length(own), wing_idx)
+        inflow = arrays(:own_inflow, 3length(own), wing_idx)
+        for (place, i) in enumerate(own), axis in 1:3
+            store!(force, 3(place - 1) + axis, sol.f_body_3D[axis, i])
+            store!(inflow, 3(place - 1) + axis, sol.va_vec_dist[i, axis])
+        end
+        shares = load_components(force, inflow,
+            pack_span(wing.spanwise_direction, arrays, wing_idx), arrays, wing_idx)
+        for (place, i) in enumerate(own)
+            speed = norm(packed_vector(T, inflow, place))
+            load = dynamic_pressure(density, density, speed) * sol.panel_area_dist[i]
+            sol.cl_distribution[i] = packed_number(T, shares.lift, place) / load
+            sol.cd_distribution[i] = packed_number(T, shares.drag, place) / load
+            sol.cs_distribution[i] = packed_number(T, shares.side, place) / load
+        end
+    end
     return nothing
 end
 

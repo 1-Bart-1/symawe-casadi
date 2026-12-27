@@ -155,6 +155,20 @@ function without_derivatives(what, number)
 end
 
 """
+    pack_span(direction, arrays, part=0)
+
+The `direction` of a span in `arrays`, which the library takes
+[`without_derivatives`](@ref).
+"""
+function pack_span(direction, arrays, part=0)
+    packed = arrays(:span, 3, part)
+    for axis in 1:3
+        store!(packed, axis, without_derivatives("the direction of the span", direction[axis]))
+    end
+    return packed
+end
+
+"""
     unpack!(array, packed)
 
 Fill `array` with the numbers of a `packed` one, see [`pack!`](@ref).
@@ -671,4 +685,142 @@ function cable_drag(::Type{T}, end_1, end_2, diameter, inflow, cd, cf, rho,
         diameter::Ptr{Cdouble}, inflow::Ptr{Cdouble}, cd::Cdouble, cf::Cdouble,
         rho::Ptr{Cdouble}, force::Ptr{Cdouble})::Cint)
     return force
+end
+
+# ---- whole wings ----
+
+"""
+    apparent_wind(alpha, beta, va)
+
+Apparent wind vector in the body frame [m/s] at angle of attack `alpha` [rad], sideslip
+`beta` [rad] and apparent wind speed `va` [m/s].
+"""
+function apparent_wind(alpha, beta, va)
+    T = float(promote_type(typeof(alpha), typeof(beta), typeof(va)))
+    wind = empty_pack(T, 3)
+    checked(@ccall library.vsm_wind(directions_of(T)::Directions,
+        pack(T, (va,))::Ptr{Cdouble}, pack(T, (alpha,))::Ptr{Cdouble},
+        pack(T, (beta,))::Ptr{Cdouble}, wind::Ptr{Cdouble})::Cint)
+    return Vector(packed_vector(T, wind, 1))
+end
+
+"""
+    turning_inflow!(T, inflow, point, wind, rates, about) -> inflow
+
+Packed inflow at the points of a body that turns at `rates` [rad/s] about the point `about`,
+in one `wind` or one for each point.
+"""
+function turning_inflow!(::Type{T}, inflow, point, wind, rates, about) where {T}
+    checked(@ccall library.vsm_inflow((size(point, 1) ÷ 3)::Cint,
+        directions_of(T)::Directions, point::Ptr{Cdouble}, (size(wind, 1) ÷ 3)::Cint,
+        wind::Ptr{Cdouble}, rates::Ptr{Cdouble}, about::Ptr{Cdouble},
+        inflow::Ptr{Cdouble})::Cint)
+    return inflow
+end
+
+"""
+    mean_wind(panels::PanelArrays, inflow, arrays=PackedArrays{T}()) -> SVector
+
+The one wind that stands for the packed `inflow` of `panels`: along its mean over their
+area, as fast as its root mean square over it.
+"""
+function mean_wind(panels::PanelArrays{T}, inflow, arrays=PackedArrays{T}()) where {T}
+    wind = arrays(:mean_wind, 3)
+    checked(@ccall library.vsm_mean_wind(panels.count::Cint, directions_of(T)::Directions,
+        inflow::Ptr{Cdouble}, panels.chord::Ptr{Cdouble}, panels.width::Ptr{Cdouble},
+        wind::Ptr{Cdouble})::Cint)
+    return packed_vector(T, wind, 1)
+end
+
+"""
+    extent(points, direction, arrays::PackedArrays)
+
+How far the packed `points` reach along the packed `direction`.
+"""
+function extent(points, direction, arrays::PackedArrays{T}) where {T}
+    found = arrays(:extent, 1)
+    checked(@ccall library.vsm_extent((size(points, 1) ÷ 3)::Cint,
+        directions_of(T)::Directions, points::Ptr{Cdouble}, direction::Ptr{Cdouble},
+        found::Ptr{Cdouble})::Cint)
+    return packed_number(T, found, 1)
+end
+
+"""
+    wing_area(le, te, normal)
+
+The area between two edges of 3-vectors, seen along `normal`.
+"""
+function wing_area(le, te, normal)
+    T = eltype(first(le))
+    area = empty_pack(T, 1)
+    checked(@ccall library.vsm_wing_area(length(le)::Cint, directions_of(T)::Directions,
+        pack_vectors(identity, le)::Ptr{Cdouble}, pack_vectors(identity, te)::Ptr{Cdouble},
+        Vector{Float64}(normal)::Ptr{Cdouble}, area::Ptr{Cdouble})::Cint)
+    return packed_number(T, area, 1)
+end
+
+"""
+    load_components(force, inflow, spanwise, arrays::PackedArrays, part=0)
+        -> (; lift, drag, side)
+
+What each packed `force` has along its `inflow`, the drag, square to that and to `spanwise`,
+the lift, and square to both, the side force; all packed, in `arrays`.
+"""
+function load_components(force, inflow, spanwise, arrays::PackedArrays{T}, part=0
+        ) where {T}
+    n = size(force, 1) ÷ 3
+    lift, drag = arrays(:lift, n, part), arrays(:drag, n, part)
+    side = arrays(:side, n, part)
+    checked(@ccall library.vsm_load_components(n::Cint, directions_of(T)::Directions,
+        force::Ptr{Cdouble}, inflow::Ptr{Cdouble}, spanwise::Ptr{Cdouble},
+        lift::Ptr{Cdouble}, drag::Ptr{Cdouble}, side::Ptr{Cdouble})::Cint)
+    return (; lift, drag, side)
+end
+
+"""
+    centre_of_pressure(corners, force, moment, about, arrays::PackedArrays) -> SVector
+
+Where the line that the packed `force` acts along, given its `moment` about the point
+`about`, first meets a panel with the packed `corners`, four each; `NaN` where it meets
+none.
+"""
+function centre_of_pressure(corners, force, moment, about, arrays::PackedArrays{T}
+        ) where {T}
+    centre = arrays(:centre_of_pressure, 3)
+    checked(@ccall library.vsm_centre_of_pressure((size(corners, 1) ÷ 12)::Cint,
+        directions_of(T)::Directions, corners::Ptr{Cdouble}, force::Ptr{Cdouble},
+        moment::Ptr{Cdouble}, about::Ptr{Cdouble}, centre::Ptr{Cdouble})::Cint)
+    return packed_vector(T, centre, 1)
+end
+
+"""
+    panel_centres_of_pressure(panels::PanelArrays, aero_centre, force, moment, about,
+                              arrays::PackedArrays)
+
+Packed points on the chords of the `panels` where the force of each alone has the pitching
+part of its `moment` about the point `about`, in `arrays`.
+"""
+function panel_centres_of_pressure(panels::PanelArrays{T}, aero_centre, force, moment,
+        about, arrays::PackedArrays{T}) where {T}
+    centre = arrays(:panel_centres, 3panels.count)
+    checked(@ccall library.vsm_panel_centres_of_pressure(panels.count::Cint,
+        directions_of(T)::Directions, panels::Ptr{PanelPointers}, aero_centre::Cdouble,
+        force::Ptr{Cdouble}, moment::Ptr{Cdouble}, about::Ptr{Cdouble},
+        centre::Ptr{Cdouble})::Cint)
+    return centre
+end
+
+"""
+    elliptic_circulation(point, edge, spanwise, peak) -> Vector{Float64}
+
+An elliptic circulation of `peak` [m²/s] for the packed control points `point` of a wing,
+over how far its packed points `edge` reach along the packed `spanwise`.
+"""
+function elliptic_circulation(point, edge, spanwise, peak)
+    circulation = zeros(size(point, 1) ÷ 3)
+    checked(@ccall library.vsm_elliptic_circulation(length(circulation)::Cint,
+        point::Ptr{Cdouble}, (size(edge, 1) ÷ 3)::Cint, edge::Ptr{Cdouble},
+        spanwise::Ptr{Cdouble}, plain_value(peak)::Cdouble,
+        circulation::Ptr{Cdouble})::Cint)
+    return circulation
 end

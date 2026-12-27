@@ -1197,24 +1197,23 @@ function lay_refined_sections!(wing::AbstractWing{T}; reuse_aero_data::Bool=fals
 end
 
 """
-    spanwise_extent(wing::AbstractWing)
-    spanwise_extent(wings, spanwise_direction)
+    edge_points(wings::AbstractVector{<:AbstractWing{T}}, arrays=PackedArrays{T}(), part=0)
 
-Lowest and highest projection of the unrefined sections' LE and TE points on `wing`'s
-`spanwise_direction`, or of all `wings` on `spanwise_direction`, as `(lo, hi)` [m].
+The packed leading and trailing edge points of the unrefined sections of `wings`, in
+`arrays`.
 """
-function spanwise_extent(wings, spanwise_direction)
-    axis = SVector{3}(spanwise_direction) / norm(spanwise_direction)
-    lo, hi = Inf, -Inf
+function edge_points(wings::AbstractVector{<:AbstractWing{T}}, arrays=PackedArrays{T}(),
+        part=0) where {T}
+    n_sections = sum(wing -> length(wing.unrefined_sections), wings)
+    points = arrays(:edge_points, 6n_sections, part)
+    place = 0
     for wing in wings, section in wing.unrefined_sections
-        for point in (section.LE_point, section.TE_point)
-            distance = dot(point, axis)
-            lo, hi = min(lo, distance), max(hi, distance)
+        for point in (section.LE_point, section.TE_point), axis in 1:3
+            store!(points, place += 1, point[axis])
         end
     end
-    return lo, hi
+    return points
 end
-spanwise_extent(wing::AbstractWing) = spanwise_extent((wing,), wing.spanwise_direction)
 
 """
     calculate_span(wing::AbstractWing)
@@ -1223,61 +1222,19 @@ spanwise_extent(wing::AbstractWing) = spanwise_extent((wing,), wing.spanwise_dir
 Extent [m] of the unrefined sections of `wing` along its spanwise direction, or of all
 `wings` together along `spanwise_direction`.
 """
-function calculate_span(wings, spanwise_direction)
-    lo, hi = spanwise_extent(wings, spanwise_direction)
-    return hi - lo
-end
-calculate_span(wing::AbstractWing) = calculate_span((wing,), wing.spanwise_direction)
-
-# Project point onto plane
-@inline function project_onto_plane!(point_proj, point, normal)
-    point_proj .= point .- (point ⋅ normal) .* normal
-    return nothing
-end
+calculate_span(wings::AbstractVector{<:AbstractWing{T}}, spanwise_direction,
+    arrays=PackedArrays{T}()) where {T} =
+    extent(edge_points(wings, arrays), pack_span(spanwise_direction, arrays), arrays)
+calculate_span(wing::AbstractWing) = calculate_span([wing], wing.spanwise_direction)
 
 """
     calculate_projected_area(wing::AbstractWing, z_plane_vector=[0.0, 0.0, 1.0])
 
-Calculate projected wing area onto plane defined by normal vector.
-
-Returns:
-    Float64: Projected area
+Area [m²] of the unrefined sections of `wing` projected along `z_plane_vector`.
 """
-function calculate_projected_area(wing::AbstractWing{T},
-                                z_plane_vector=[0.0, 0.0, 1.0]) where T
-    # Normalize plane normal vector
-    z_plane_vector = z_plane_vector ./ norm(z_plane_vector)
-
-    LE_current_proj = zeros(MVector{3, T})
-    TE_current_proj = zeros(MVector{3, T})
-    LE_next_proj = zeros(MVector{3, T})
-    TE_next_proj = zeros(MVector{3, T})
-
-    # Calculate area by decomposing each projected panel quadrilateral
-    # into two triangles: (A, B, C) and (A, C, D).
-    projected_area = zero(T)
-    for i in 1:(length(wing.unrefined_sections)-1)
-        # Get section points
-        LE_current = wing.unrefined_sections[i].LE_point
-        TE_current = wing.unrefined_sections[i].TE_point
-        LE_next = wing.unrefined_sections[i+1].LE_point
-        TE_next = wing.unrefined_sections[i+1].TE_point
-        
-        # Project points
-        project_onto_plane!(LE_current_proj, LE_current, z_plane_vector)
-        project_onto_plane!(TE_current_proj, TE_current, z_plane_vector)
-        project_onto_plane!(LE_next_proj, LE_next, z_plane_vector)
-        project_onto_plane!(TE_next_proj, TE_next, z_plane_vector)
-        
-        # Two triangles: A=LE_i, B=TE_i, C=TE_{i+1}, D=LE_{i+1}
-        projected_area += 0.5 *
-            norm(cross(TE_current_proj - LE_current_proj, TE_next_proj - LE_current_proj))
-        projected_area += 0.5 *
-            norm(cross(TE_next_proj - LE_current_proj, LE_next_proj - LE_current_proj))
-    end
-    
-    return projected_area
-end
+calculate_projected_area(wing::AbstractWing, z_plane_vector=[0.0, 0.0, 1.0]) =
+    wing_area([section.LE_point for section in wing.unrefined_sections],
+        [section.TE_point for section in wing.unrefined_sections], z_plane_vector)
 
 # Add span property to Wing struct
 Base.propertynames(w::AbstractWing) = (fieldnames(typeof(w))..., :span)

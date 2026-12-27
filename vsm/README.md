@@ -45,7 +45,7 @@ flowchart LR
     solver --> c["C: include/"]
 ```
 
-`include/vortex_step_method.h` and `include/vsm_airfoil.h` describe the C functions. They keep no state between calls, and those of the solver return derivatives with their results, in the directions the caller gives, and second derivatives where a second set of directions is given. The two packages hold what a compiled library is no help with: reading files, sections and wings as objects, tables and plots.
+`include/vortex_step_method.h` and `include/vsm_airfoil.h` describe the C functions. They keep no state between calls, and those of the solver return derivatives with their results, in the directions the caller gives, and second derivatives where a second set of directions is given.
 
 ## What differs
 
@@ -54,15 +54,17 @@ flowchart LR
 Numbers that change:
 
 - `lift`, `drag` and `side` are the components of the total force. They were sums of components each panel took along its own inflow, which is not the same where the inflow varies along the span or the wing rotates: 4e-5 of the force in the V3 kite's yaw test.
+- `va_initialize` with both an angle of attack and a sideslip gives a wind of the speed asked for. It was faster: by 0.01 % at 5° and 10°, by 0.2 % at 15° and 15°.
 - `compute_panel_center_of_pressures` honours a `reference_point` other than the origin.
 - `gamma_initial_distribution_type="previous"` starts from the last circulation.
 - The stalled part of a polar is found from all its peaks, and polars on different angles are blended on all the angles of both.
 - `gamma_loop_type="non_linear"` is Newton's method, no longer Broyden's.
+- `center_of_pressure` is an array of NaN where the force acts beside the wing. It was `None`.
 - NeuralFoil's coefficients agree with the package `neuralfoil` 0.3.3 to 2e-5.
 
 New: `Wing.twist`, `Wing.billowing_percentage`, a pitch rate along the span, and all outputs for bodies of several wings. The inflow is kept when a body is turned or its points are moved.
 
-Kept: every public name of every module with its parameters and defaults, which `tests/test_public_names.py` holds to the source of 2.3.0. `assemble_curved_bound_correction_AIC` of `VSM.core.utils` refuses strip weights that do not add up to 1.
+Kept: the public names of every module with their parameters and defaults, which `tests/test_public_names.py` holds to the source of 2.3.0, but for `intersect_line_with_plane`, `point_in_quad` and `point_in_triangle` of `VSM.core.utils`, steps of the centre of pressure that the library takes. `assemble_curved_bound_correction_AIC` of `VSM.core.utils` refuses strip weights that do not add up to 1.
 
 Gone: the dependencies on `numba`, `screeninfo` and `neuralfoil`, and the examples that do not run with 2.3.0 itself: `aoa_correction_test`, `attitude_and_yaw_rate_optimize`, `cmz_sensitivity_default`, `fit_polynomials_polars`, `sensitivity` and `testing_center_of_pressure_calculation` of the V3 kite and `aoa_correction_V3_and_Belloc`, which call an older interface or read files that the package does not hold. Airfoils of type `masure_regression` still work, with the models from [Zenodo](https://doi.org/10.5281/zenodo.16925758) in the folder given as `ml_models_dir`.
 
@@ -71,6 +73,8 @@ Gone: the dependencies on `numba`, `screeninfo` and `neuralfoil`, and the exampl
 With default options the forces are now those of the Python package with both of its corrections off. They change by up to 1 % on straight wings and by 0.6 to 2.8 % on swept wings and the V3 kite, because vortex cores and wakes grow as in the Python package and the angle of attack is taken square to the bound vortex. [Switching from 6.3.1](docs/src/switching.md) has the table and the changes in behaviour.
 
 A `solve!` takes less time than in 6.3.1: 0.3 to 0.6 of it from a cold start and 0.4 to 0.85 with `use_gamma_prev` (20 to 100 panels, default loop), and allocates nothing; `examples/bench_solve.jl` repeats the measurement. The Python package solves the V3 kite of `examples/python/TUDELFT_V3_KITE/benchmark_runtime.py` in 12 ms where 2.3.0 takes 94 ms.
+
+The coefficients of a turning body in a uniform wind are over that wind, and `lift`, `drag` and `side` are the components of the whole force in it, both as in the Python package. 6.3.1 took the mean speed of the panels, their turning included, and added up what each panel's force has in its own inflow.
 
 The two corrections are off in Julia and on in Python, as they were: `correct_aoa` and `is_with_attached_trailed_force` switch them.
 

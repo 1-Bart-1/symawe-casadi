@@ -5,9 +5,9 @@ Aerodynamic coefficients `[CFx, CFy, CFz, CMx, CMy, CMz]` of `body_aero` at angl
 `alpha` [rad], sideslip `beta` [rad], apparent wind speed `va` [m/s] and rotation rate
 `body_aero.omega` [rad/s], and their derivatives: `dalpha` and `dbeta` [1/rad], and `dp`,
 `dq`, `dr` with respect to p̂ = pb/2V, q̂ = q c_ref/2V and r̂ = rb/2V, where p, q, r are the
-rates about body x, y, z, b the wing span, c_ref `body_aero.c_ref` and V is `va`, not the
-area-weighted panel inflow speed the coefficients are normalised by. Moments are about,
-and the body turns about, `solver.reference_point`. `kwargs` go to [`linearize`](@ref).
+rates about body x, y, z, b the wing span, c_ref `body_aero.c_ref` and V is `va`. Moments
+are about, and the body turns about, `solver.reference_point`. `kwargs` go to
+[`linearize`](@ref).
 Leaves `body_aero` at this inflow with `body_aero.reference_point = solver.reference_point`.
 
 Returns `(coeffs, dalpha, dbeta, dp, dq, dr, converged)`.
