@@ -138,16 +138,18 @@ jobs:
       - uses: ./.github/actions/prepare
         with:
           target: ${{ matrix.platform.target }}
-      - name: Build the tests on the compiled libraries
+      - run: echo "CMAKE_PREFIX_PATH=$(pwd -W 2>/dev/null || pwd)/compiled" >> "$GITHUB_ENV"
+      - name: Test the solver on the compiled library
         run: |
-          prefix=$(pwd -W 2>/dev/null || pwd)/compiled
-          cmake -S vsm/tests/interface -B build/vsm -DCMAKE_PREFIX_PATH="$prefix"
+          cmake -S vsm/tests/interface -B build/vsm
           cmake --build build/vsm --parallel 4
-          cmake -S tests/interface -B build/kite -DCMAKE_PREFIX_PATH="$prefix"
+          ctest --test-dir build/vsm --output-on-failure --parallel 4
+      - name: Test the kite library on the compiled library
+        if: ${{ !cancelled() }}
+        run: |
+          cmake -S tests/interface -B build/kite
           cmake --build build/kite --parallel 4
-      - run: ctest --test-dir build/vsm --output-on-failure --parallel 4
-      - if: ${{ !cancelled() }}
-        run: ctest --test-dir build/kite --output-on-failure --parallel 4
+          ctest --test-dir build/kite --output-on-failure --parallel 4
   packaged:
     name: Python 3.13, ${{ matrix.tests }}, ${{ matrix.platform.target }}
     needs: libraries

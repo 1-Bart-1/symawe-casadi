@@ -6,9 +6,9 @@ if(TARGET vortex_step_method::vortex_step_method) # part of this build
 endif()
 get_filename_component(vortex_step_method_NETWORKS ${CMAKE_CURRENT_LIST_DIR}/../neuralfoil ABSOLUTE)
 get_filename_component(vortex_step_method_prefix ${CMAKE_CURRENT_LIST_DIR}/../../.. ABSOLUTE)
-find_library(vortex_step_method_LIBRARY NO_DEFAULT_PATH REQUIRED PATHS
-  ${vortex_step_method_prefix}/lib ${vortex_step_method_prefix}/bin
-  NAMES vortex_step_method libvortex_step_method.dll)
+find_file(vortex_step_method_LIBRARY libvortex_step_method${CMAKE_SHARED_LIBRARY_SUFFIX}
+  NO_DEFAULT_PATH REQUIRED
+  PATHS ${vortex_step_method_prefix}/lib ${vortex_step_method_prefix}/bin)
 add_library(vortex_step_method::vortex_step_method SHARED IMPORTED)
 set_target_properties(vortex_step_method::vortex_step_method PROPERTIES
   IMPORTED_LOCATION ${vortex_step_method_LIBRARY}

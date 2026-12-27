@@ -15,8 +15,7 @@ endif()
 # beside the package in a wheel, under the prefix of an archive
 find_path(symawe_casadi_INCLUDE_DIR symawe_casadi.h REQUIRED NO_DEFAULT_PATH
   PATHS ${symawe_casadi_root}/include ${symawe_casadi_root}/../../include)
-find_library(symawe_casadi_LIBRARY NO_DEFAULT_PATH
-  NAMES symawe_casadi libsymawe_casadi.dll
+find_file(symawe_casadi_LIBRARY libsymawe_casadi${CMAKE_SHARED_LIBRARY_SUFFIX} NO_DEFAULT_PATH
   PATHS ${symawe_casadi_root} ${symawe_casadi_root}/../../lib ${symawe_casadi_root}/../../bin)
 set(symawe_casadi_NETWORKS ${symawe_casadi_root}/neuralfoil)
 if(symawe_casadi_LIBRARY AND NOT TARGET symawe_casadi::symawe_casadi)
