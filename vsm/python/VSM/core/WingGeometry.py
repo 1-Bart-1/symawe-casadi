@@ -156,25 +156,15 @@ class Wing:
     @property
     def span(self):
         """Extent [m] of the sections along `spanwise_direction`."""
-        places = np.concatenate(self.edges()) @ (
-            self.spanwise_direction / np.linalg.norm(self.spanwise_direction))
-        return np.max(places) - np.min(places)
+        return library.extent(self.edges(), self.spanwise_direction)
 
     def compute_projected_area(self, z_plane_vector=(0.0, 0.0, 1.0)):
         """Area [m^2] of the wing projected along `z_plane_vector`."""
-        normal = np.asarray(z_plane_vector, float) / np.linalg.norm(z_plane_vector)
-        return area_between(*(edge - np.outer(edge @ normal, normal) for edge in self.edges()))
+        return library.wing_area(*self.edges(), z_plane_vector)
 
     def compute_flat_area(self):
         """Area [m^2] of the wing's surface."""
-        return area_between(*self.edges())
-
-
-def area_between(le, te):
-    """Area of the quadrilaterals between consecutive points of two edges, as two triangles."""
-    diagonal = te[1:] - le[:-1]
-    return 0.5 * float(np.linalg.norm(np.cross(te[:-1] - le[:-1], diagonal), axis=1).sum()
-                       + np.linalg.norm(np.cross(diagonal, le[1:] - le[:-1]), axis=1).sum())
+        return library.wing_area(*self.edges())
 
 
 def warn_if_doubling_back(line):

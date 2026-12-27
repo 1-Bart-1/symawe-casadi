@@ -297,3 +297,77 @@ def cable_drag(end_1, end_2, diameter, inflow, cd, cf, rho):
     call("vsm_cable_drag", len(end_1), NO_DIRECTIONS, end_1, vectors(end_2), numbers(diameter),
          vectors(inflow), float(cd), float(cf), numbers(rho), force)
     return force
+
+
+def wind(speed, alpha, beta):
+    """The wind of a speed [m/s] at the angles of attack and sideslip [rad]."""
+    found = np.zeros(3)
+    call("vsm_wind", NO_DIRECTIONS, numbers(speed), numbers(alpha), numbers(beta), found)
+    return found
+
+
+def inflow(points, wind, rates, about):
+    """The inflow at each of the `points` of a body turning at `rates` [rad/s] about a point, in
+    one wind or one for each."""
+    points, winds = vectors(points), vectors(wind)
+    found = np.zeros_like(points)
+    call("vsm_inflow", len(points), NO_DIRECTIONS, points, len(winds), winds, numbers(rates),
+         numbers(about), found)
+    return found
+
+
+def mean_wind(inflow, chord, width):
+    """The one wind that stands for the inflow of the panels: along its mean over their area, as
+    fast as its root mean square over it."""
+    found = np.zeros(3)
+    call("vsm_mean_wind", len(inflow), NO_DIRECTIONS, vectors(inflow), numbers(chord),
+         numbers(width), found)
+    return found
+
+
+def extent(points, direction):
+    """How far the points reach along `direction`."""
+    points, found = np.concatenate([vectors(some) for some in points]), np.zeros(1)
+    call("vsm_extent", len(points), NO_DIRECTIONS, points, numbers(direction), found)
+    return float(found[0])
+
+
+def wing_area(le, te, normal=None):
+    """The area between two edges seen along `normal`, or without one that of the surface."""
+    le, found = vectors(le), np.zeros(1)
+    call("vsm_wing_area", len(le), NO_DIRECTIONS, le, vectors(te),
+         None if normal is None else numbers(normal), found)
+    return float(found[0])
+
+
+def load_components(force, inflow, spanwise):
+    """Lift, drag and side force, a row each, of every force in its inflow."""
+    force = vectors(force)
+    found = np.zeros((3, len(force)))
+    call("vsm_load_components", len(force), NO_DIRECTIONS, force, vectors(inflow),
+         numbers(spanwise), *found)
+    return found
+
+
+def centre_of_pressure(corners, force, moment, about):
+    """Where the line the `force` acts along first meets a panel, not a number where none."""
+    corners, found = np.ascontiguousarray(corners, float).reshape(-1, 4, 3), np.zeros(3)
+    call("vsm_centre_of_pressure", len(corners), NO_DIRECTIONS, corners, numbers(force),
+         numbers(moment), numbers(about), found)
+    return found
+
+
+def panel_centres_of_pressure(panels, aero_centre, force, moment, about):
+    """Where on each chord the force of its panel alone has the pitching part of its moment."""
+    found = np.zeros((panels.n, 3))
+    call("vsm_panel_centres_of_pressure", panels.n, NO_DIRECTIONS, byref(panels),
+         float(aero_centre), vectors(force), vectors(moment), numbers(about), found)
+    return found
+
+
+def elliptic_circulation(points, edges, spanwise, peak):
+    """An ellipse of `peak` over how far the `edges` of a wing reach along `spanwise`."""
+    points, edges, found = vectors(points), np.concatenate(edges), np.zeros(len(points))
+    call("vsm_elliptic_circulation", len(points), points, len(edges), vectors(edges),
+         numbers(spanwise), float(peak), found)
+    return found

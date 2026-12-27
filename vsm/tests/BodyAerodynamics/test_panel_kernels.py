@@ -72,6 +72,8 @@ def test_solve_outputs_match_reference_commit(reference, case, is_aoa_corrected)
     projected = projections(reference, prefix) if case == "v3_yaw_rate" else {}
     for key, value in outputs.items():
         ref = projected.get(key, reference[prefix + key])
+        if key == "center_of_pressure" and ref.shape == ():  # it had None where there is none
+            ref = np.full(3, ref)
         assert value.shape == ref.shape, key
         moved = case == "v3_yaw_rate" and key == "panel_cp_locations"
         if moved or not ref.size:

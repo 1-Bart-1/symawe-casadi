@@ -15,8 +15,10 @@ from tests.public_names import names_of
 
 THEIRS = json.loads((Path(__file__).parent / "data" / "names_2_3_0.json").read_text())
 OURS = names_of()
-# the two vectors that 2.3.0 compiles its products with when it is loaded
-NOT_KEPT = {("VSM.core", "a"), ("VSM.core", "b")}
+# the two vectors that 2.3.0 compiles its products with when it is loaded, and the steps of
+# finding the centre of pressure, which the library takes
+NOT_KEPT = {("VSM.core", "a"), ("VSM.core", "b"), ("VSM.core.utils", "intersect_line_with_plane"),
+            ("VSM.core.utils", "point_in_quad"), ("VSM.core.utils", "point_in_triangle")}
 
 
 def same_default(theirs, ours):

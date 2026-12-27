@@ -28,6 +28,13 @@ POLAR = np.column_stack(
 )
 
 
+def recorded_wind(speed, alpha, beta):
+    """The wind of the angles [deg] as `va_initialize` took it in the reference, which is not of
+    the length `speed` where neither angle is zero."""
+    alpha, beta = np.radians(alpha), np.radians(beta)
+    return speed * np.array([np.cos(alpha) * np.cos(beta), np.sin(beta), np.sin(alpha)])
+
+
 def _wing_body(leading_edges, chord_vector, n_panels):
     wing = Wing(n_panels=n_panels, spanwise_panel_distribution="uniform")
     for le in leading_edges:
@@ -49,7 +56,7 @@ def swept_body(n_panels=16):
     body = _wing_body(
         [np.array([sweep * abs(y), y, 0.0]) for y in ys], np.array([1.0, 0.0, 0.0]), n_panels
     )
-    body.va_initialize(15.0, 6.0, 2.0)
+    body.va = recorded_wind(15.0, 6.0, 2.0)
     return body
 
 
@@ -64,7 +71,8 @@ def arc_body(n_panels=16):
 
 def v3_body(n_panels=20, yaw_rate=0.0):
     body = BodyAerodynamics.instantiate(n_panels=n_panels, file_path=V3_FILE)
-    body.va_initialize(10.0, 8.0, 3.0, np.array([0.0, 0.0, yaw_rate]))
+    BodyAerodynamics.va.fset(body, recorded_wind(10.0, 8.0, 3.0),
+                             body_rates=np.array([0.0, 0.0, yaw_rate]))
     return body
 
 

@@ -100,26 +100,3 @@ def perpendicular_leg_end_points(bound_nodes, te_nodes, chord_dir, chords, ac_fr
                       aero_centre=0.5 * (bound[:-1] + bound[1:]))
     library.turn_legs(panels, te, ac_fraction, 0.5 * (1 + ac_fraction), direction)
     return np.vstack([panels["te_1"], panels["te_2"][-1:]])
-
-
-def intersect_line_with_plane(x_cp, F_unit, plane_point, plane_normal):
-    """Where the line through `x_cp` along `F_unit` meets a plane; None where it is parallel."""
-    across = np.dot(plane_normal, F_unit)
-    if np.abs(across) < 1e-6:
-        return None
-    return x_cp + np.dot(plane_normal, plane_point - x_cp) / across * F_unit
-
-
-def point_in_triangle(pt, v0, v1, v2, tol=1e-8):
-    """Whether `pt`, in the plane of the triangle, lies in it."""
-    sides = np.column_stack([v1 - v0, v2 - v0])
-    square = sides.T @ sides
-    if np.abs(np.linalg.det(square)) < 1e-12:
-        return False
-    s, t = np.linalg.solve(square, sides.T @ (pt - v0))
-    return bool(s >= -tol and t >= -tol and s + t <= 1 + tol)
-
-
-def point_in_quad(pt, corners):
-    return (point_in_triangle(pt, corners[0], corners[1], corners[2])
-            or point_in_triangle(pt, corners[0], corners[2], corners[3]))

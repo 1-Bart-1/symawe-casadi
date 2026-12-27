@@ -301,6 +301,66 @@ VSM_API int vsm_cable_drag(int n, vsm_directions directions, const double *end_1
                            const double *end_2, const double *diameter, const double *inflow,
                            double cd, double cf, const double *rho, double *force);
 
+/* ---- Whole wings ---- */
+
+/* The `wind` (3) [m/s] of a `speed` (1) at the angles of attack `alpha` (1) and sideslip `beta`
+ * (1) [rad]: speed [cos(alpha) cos(beta), sin(beta), sin(alpha) cos(beta)]. */
+VSM_API int vsm_wind(vsm_directions directions, const double *speed, const double *alpha,
+                     const double *beta, double *wind);
+
+/* The inflow (3, n) at the points (3, n) of a body that turns at `rates` (3) [rad/s] about the
+ * point `about` (3), in the wind (3, n_winds), one for all points or one for each. */
+VSM_API int vsm_inflow(int n, vsm_directions directions, const double *point, int n_winds,
+                       const double *wind, const double *rates, const double *about,
+                       double *inflow);
+
+/* The one `wind` (3) that stands for the inflow (3, n) of panels: along its mean over their area,
+ * as fast as its root mean square over it. */
+VSM_API int vsm_mean_wind(int n, vsm_directions directions, const double *inflow,
+                          const double *chord, const double *width, double *wind);
+
+/* How far (1) [m] the points (3, n) reach along `direction` (3). */
+VSM_API int vsm_extent(int n, vsm_directions directions, const double *points,
+                       const double *direction, double *extent);
+
+/* The `area` (1) [m^2] between the edges (3, n_sections) of a wing, seen along `normal` (3), or
+ * without one that of its surface. */
+VSM_API int vsm_wing_area(int n_sections, vsm_directions directions, const double *le,
+                          const double *te, const double *normal, double *area);
+
+/* The sum (3) of the forces (3, n) at `point` (3, n) and that of their moments about the point
+ * `about` (3), with the moments (3, n) of their own unless `moment` is NULL. */
+VSM_API int vsm_sum_loads(int n, vsm_directions directions, const double *point,
+                          const double *force, const double *moment, const double *about,
+                          double *total_force, double *total_moment);
+
+/* What each force (3, n) has along its inflow (3, n), the `drag` (n), square to that and to
+ * `spanwise` (3), the `lift` (n), and square to both, the `side` force (n). */
+VSM_API int vsm_load_components(int n, vsm_directions directions, const double *force,
+                                const double *inflow, const double *spanwise, double *lift,
+                                double *drag, double *side);
+
+/* Where the line that `force` (3) acts along, given its `moment` (3) about the point `about` (3),
+ * first meets one of `n` panels, whose `corners` (3, 4, n) go round each: `centre` (3), not a
+ * number where it meets none. */
+VSM_API int vsm_centre_of_pressure(int n, vsm_directions directions, const double *corners,
+                                   const double *force, const double *moment,
+                                   const double *about, double *centre);
+
+/* Where on each chord the `force` (3, n) of its panel alone has the pitching part of its `moment`
+ * (3, n) about the point `about` (3): `centre` (3, n), kept between the edges, and at the
+ * aerodynamic centre, at the share `aero_centre` of the chord, where no force is square to it. */
+VSM_API int vsm_panel_centres_of_pressure(int n, vsm_directions directions,
+                                          const struct vsm_panels *panels, double aero_centre,
+                                          const double *force, const double *moment,
+                                          const double *about, double *centre);
+
+/* An elliptic `circulation` (n) of `peak` [m^2/s] for the panels of one wing with their control
+ * points at `point` (3, n), over how far its `n_edges` points `edge` (3, n_edges) reach along
+ * `spanwise` (3); 0 beyond them. */
+VSM_API int vsm_elliptic_circulation(int n, const double *point, int n_edges, const double *edge,
+                                     const double *spanwise, double peak, double *circulation);
+
 #ifdef __cplusplus
 }
 #endif
