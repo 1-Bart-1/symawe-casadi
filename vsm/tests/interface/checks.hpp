@@ -64,7 +64,6 @@ struct PanelArrays {
 /// Run `tests` one after the other; how many checks failed.
 inline int run(std::initializer_list<std::function<void()>> tests) {
     for (const auto &test : tests) {
-        std::cerr << "starting a test" << std::endl;
         try {
             test();
         } catch (const std::exception &error) {

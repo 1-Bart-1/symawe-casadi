@@ -29,19 +29,12 @@ foreach(file v3/v3_conditions v3/v3_flight agreement/v3_past_stall)
     OUTPUT_FILE ${unpacked}/${name}.json COMMAND_ERROR_IS_FATAL ANY)
 endforeach()
 
-# Run a program with the arguments after it, which finds the library on Windows' path.
-function(add_program_test name program)
-  add_test(NAME ${name} COMMAND ${program} ${ARGN})
-  if(WIN32)
-    set_tests_properties(${name} PROPERTIES ENVIRONMENT_MODIFICATION
-      "PATH=path_list_prepend:$<TARGET_FILE_DIR:symawe_casadi>")
-  endif()
-endfunction()
+include(${root}/vsm/tests/interface/program_test.cmake)
 
 function(add_interface_test name)
   add_executable(test_kite_${name} test_${name}.cpp)
   target_link_libraries(test_kite_${name} PRIVATE symawe_casadi)
-  add_program_test(${name} test_kite_${name} ${ARGN})
+  add_program_test(${name} symawe_casadi test_kite_${name} ${ARGN})
 endfunction()
 
 add_interface_test(package ${v3} ${unpacked}/v3_conditions.json ${unpacked})
@@ -60,8 +53,10 @@ if(NOT symawe_casadi_DIR)
   set(symawe_casadi_DIR ${root}/cmake)
 endif()
 add_subdirectory(${root}/examples/cpp example)
-add_program_test(example fly_kite ${root}/examples/data/2plate_kite/system.yaml
-  ${root}/vsm/data/neuralfoil)
+add_program_test(example symawe_casadi fly_kite
+  ${root}/examples/data/2plate_kite/system.yaml ${root}/vsm/data/neuralfoil)
 add_subdirectory(${root}/examples/own_laws own_laws)
+set_target_properties(own_laws PROPERTIES # beside its test, where Windows looks for it
+  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 add_interface_test(own_laws ${v3} ${unpacked}/v3_conditions.json)
 target_link_libraries(test_kite_own_laws PRIVATE own_laws)

@@ -150,20 +150,6 @@ jobs:
           cmake -S tests/interface -B build/kite
           cmake --build build/kite --parallel 4
           ctest --test-dir build/kite --output-on-failure --parallel 4 --timeout 600
-      - name: Where the polar tests stop on Windows (temporary)
-        if: ${{ failure() && runner.os == 'Windows' }}
-        run: |
-          /c/msys64/usr/bin/pacman.exe -S --noconfirm --needed mingw-w64-x86_64-gdb
-          export PATH="$(ls -d "$PWD"/compiled/*/bin):$PATH"
-          build/vsm/test_polars.exe &
-          pid=$!
-          timeout 60 tail --pid=$pid -f /dev/null || true
-          if kill -0 $pid 2>/dev/null; then
-            timeout 300 gdb --batch -p "$(cat /proc/$pid/winpid)" -ex "thread apply all bt" || true
-            kill -9 $pid
-          else
-            wait $pid && echo "ran to its end" || echo "exit $?"
-          fi
   packaged:
     name: Python 3.13, ${{ matrix.tests }}, ${{ matrix.platform.target }}
     needs: libraries

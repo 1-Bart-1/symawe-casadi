@@ -14,19 +14,12 @@ if(NOT TARGET vortex_step_method)
   enable_testing()
 endif()
 
-# Run a program with the arguments after it, which finds the library on Windows' path.
-function(add_program_test name program)
-  add_test(NAME ${name} COMMAND ${program} ${ARGN})
-  if(WIN32)
-    set_tests_properties(${name} PROPERTIES ENVIRONMENT_MODIFICATION
-      "PATH=path_list_prepend:$<TARGET_FILE_DIR:vortex_step_method>")
-  endif()
-endfunction()
+include(program_test.cmake)
 
 function(add_interface_test name)
   add_executable(test_${name} ${ARGN})
   target_link_libraries(test_${name} PRIVATE vortex_step_method)
-  add_program_test(${name} test_${name} ${${name}_arguments})
+  add_program_test(${name} vortex_step_method test_${name} ${${name}_arguments})
 endfunction()
 
 add_interface_test(headers test_headers.c)
@@ -51,4 +44,4 @@ if(NOT vortex_step_method_DIR)
   set(vortex_step_method_DIR ${vsm}/cmake)
 endif()
 add_subdirectory(${vsm}/examples/cpp example)
-add_program_test(example wing)
+add_program_test(example vortex_step_method wing)
