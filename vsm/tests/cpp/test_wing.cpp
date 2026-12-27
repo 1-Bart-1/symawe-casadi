@@ -4,38 +4,16 @@
 #include <array>
 #include <cmath>
 #include <functional>
-#include <iostream>
-#include <stdexcept>
-#include <vector>
 
+#include "checks.hpp"
 #include "vortex_step_method.h"
 
 namespace {
 
 using Vector = std::array<double, 3>;
-using Numbers = std::vector<double>;
 
 constexpr double ROUNDING = 1e-12;
 constexpr vsm_directions NONE = {0, 0};
-
-int n_failed = 0;
-
-void check(bool holds, const char *what) {
-    if (holds) return;
-    n_failed++;
-    std::cout << "FAILED: " << what << "\n";
-}
-
-void checked(int status) {
-    if (status) throw std::runtime_error(vsm_last_error());
-}
-
-double gap(const Numbers &one, const Numbers &other) {
-    double largest = one.size() == other.size() ? 0 : INFINITY;
-    for (size_t k = 0; k < one.size() && k < other.size(); k++)
-        largest = std::max(largest, std::abs(one[k] - other[k]));
-    return largest;
-}
 
 Numbers wind_at(double speed, double alpha, double beta) {
     Numbers wind(3);
@@ -51,6 +29,31 @@ void check_the_wind() {
           "the wind has the angle of attack asked for with sideslip");
     check(std::abs(std::asin(wind[1] / 12) - 0.2) < ROUNDING,
           "the wind has the sideslip asked for");
+}
+
+void check_the_order_of_sections() {
+    // round an arc with its tips upright, where z alone gives no order
+    Numbers sorted, le(21);
+    for (int k = 0; k < 7; k++) {
+        double angle = 1.5 - k * 3.0 / 6;
+        for (double number : {0.1 * k, 4 * std::sin(angle), 4 * std::cos(angle)})
+            sorted.push_back(number);
+    }
+    std::vector<int> mixed = {3, 0, 6, 2, 5, 1, 4}, order(7);
+    for (int k = 0; k < 7; k++) std::copy_n(&sorted[3 * mixed[k]], 3, &le[3 * k]);
+    Vector left = {0, 1, 0}, right = {0, -1, 0};
+    auto places = [&](const Vector &spanwise) {
+        checked(vsm_order_sections(7, le.data(), spanwise.data(), order.data()));
+        std::vector<int> found;
+        for (int i : order) found.push_back(mixed[i]);
+        return found;
+    };
+    check(places(left) == std::vector<int>{0, 1, 2, 3, 4, 5, 6},
+          "sections given in any order are put in that along the wing");
+    check(places(right) == std::vector<int>{6, 5, 4, 3, 2, 1, 0},
+          "the first section is the farthest along the direction of the span");
+    check(vsm_order_sections(3, Numbers(9, 1.0).data(), left.data(), order.data()) == -1,
+          "sections that coincide are refused");
 }
 
 void check_the_inflow() {
@@ -320,19 +323,9 @@ void check_all_derivatives() {
 } // namespace
 
 int main() {
-    try {
-        check_the_wind();
-        check_the_inflow();
-        check_the_mean_wind();
-        check_the_size();
-        check_the_sum_of_loads();
-        check_the_load_components();
-        check_the_centre_of_pressure();
-        check_the_centres_of_the_panels();
-        check_the_elliptic_circulation();
-        check_all_derivatives();
-    } catch (const std::exception &error) {
-        check(false, error.what());
-    }
-    return n_failed;
+    return run({check_the_wind, check_the_order_of_sections, check_the_inflow,
+                check_the_mean_wind, check_the_size, check_the_sum_of_loads,
+                check_the_load_components, check_the_centre_of_pressure,
+                check_the_centres_of_the_panels, check_the_elliptic_circulation,
+                check_all_derivatives});
 }

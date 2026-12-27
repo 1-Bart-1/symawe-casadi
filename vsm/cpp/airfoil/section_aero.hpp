@@ -18,6 +18,11 @@ struct GridPlace {
 /// The place of `value` in ascending `grid`, extrapolated beyond its ends.
 GridPlace place_in(const VectorXd &grid, double value);
 
+/// Whether two grids hold the same angles, which `==` tells only of grids as long.
+inline bool same_grid(const VectorXd &one, const VectorXd &other) {
+    return one.size() == other.size() && one == other;
+}
+
 /// The contour of an airfoil with the pressure and friction coefficient at its nodes.
 struct SurfaceState {
     Contour contour;

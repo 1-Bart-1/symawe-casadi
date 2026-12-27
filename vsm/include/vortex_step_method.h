@@ -42,6 +42,10 @@ enum vsm_spacing {
     VSM_SPLIT /* each given panel into equal ones */
 };
 
+/* The sections with the leading edges `le` in their order along a wing: the one farthest along
+ * `spanwise`, then always the nearest that is left. `order`[k] is the one at place k. */
+VSM_API int vsm_order_sections(int n, const double *le, const double *spanwise, int *order);
+
 /* Lay `n_panels` + 1 sections over the `n_given` ones. The section `left`[k] and the next, at
  * the shares `weight`[k] and 1 - `weight`[k], are what section k lies between. `billowing` is
  * how much shorter than its arc the straight trailing edge of a given panel is, below 1; it

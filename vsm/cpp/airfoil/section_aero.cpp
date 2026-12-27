@@ -95,7 +95,8 @@ SurfaceState SectionAero::at(double alpha, double delta) const {
 }
 
 SectionAero SectionAero::blended(const SectionAero &other, double share) const {
-    if (alpha != other.alpha || delta != other.delta || n_nodes() != other.n_nodes())
+    if (!same_grid(alpha, other.alpha) || !same_grid(delta, other.delta)
+        || n_nodes() != other.n_nodes())
         throw std::invalid_argument("two airfoils on different grids cannot be blended");
     auto blend = [&](const MatrixXd &own, const MatrixXd &others) -> MatrixXd {
         return share * own + (1 - share) * others;

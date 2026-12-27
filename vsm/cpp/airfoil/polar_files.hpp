@@ -3,6 +3,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include "section_aero.hpp"
 
@@ -17,10 +18,16 @@ struct PolarTable {
     /// so beyond the outermost deflections. Beyond the outermost angles lift and moment stay as
     /// they are, and the drag goes on linearly, not below zero.
     PolarTable at(const VectorXd &alpha, const VectorXd &delta) const;
+    /// `share` of this table and the rest of `other`, on the angles of both.
+    PolarTable blended(const PolarTable &other, double share) const;
 };
 
+/// The different ones of `angles` [rad], rising; those closer than round-off are one.
+VectorXd different_angles(std::vector<double> angles);
+
 /// The coefficients of a polar in `path`, .arrow or else CSV with a line of names, in any order:
-/// `alpha`, `cl`, `cd` and `cm` and, for a table over deflections, `delta`. What is not a number
+/// `alpha`, `cl`, `cd` and `cm`, or names that hold these as `CmPitch` does, and, for a table over
+/// deflections, `delta`. What is not a number
 /// is filled in from its neighbours, or left out where there is one deflection.
 PolarTable read_polar(const std::string &path);
 
@@ -29,7 +36,7 @@ PolarTable read_polar(const std::string &path);
 PolarTable read_polar_matrices(const std::string &cl, const std::string &cd,
                                const std::string &cm);
 
-/// The nodes of a .dat file, its lines of two numbers.
+/// The nodes of a .dat file, its lines that begin with two numbers.
 Contour read_contour(const std::string &path);
 
 /// The surface of the airfoil of `contour`, a .dat file with further ones beside it for its

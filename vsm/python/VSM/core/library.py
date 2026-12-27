@@ -126,6 +126,15 @@ def numbers(values):
     return np.ascontiguousarray(values, float).ravel()
 
 
+def order_sections(le, spanwise):
+    """The indices of the sections with the leading edges `le` from the one farthest along
+    `spanwise` on, each followed by the nearest that is left."""
+    le = vectors(le)
+    order = np.zeros(len(le), np.int32)
+    call("vsm_order_sections", len(le), le, numbers(spanwise), order)
+    return order
+
+
 def refine(le, te, n_panels, spacing, billowing=0.0):
     """Edges of `n_panels` + 1 sections over the given ones; the index of the given section
     before each and that section's share."""
