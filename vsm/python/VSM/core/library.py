@@ -93,6 +93,65 @@ class SectionLoads(ctypes.Structure):
                 ("cl", "cd", "cm", "friction_drag", "friction_span", "force", "moment")]
 
 
+class Arrays(ctypes.Structure):
+    """A structure that keeps the arrays it points to, None where it has none."""
+
+    def __init__(self, **given):
+        self.kept = {name: numbers(values) for name, values in given.items()
+                     if dict(self._fields_)[name] is c_void_p and values is not None}
+        super().__init__(**{name: self.kept[name].ctypes.data if name in self.kept else value
+                            for name, value in given.items()})
+
+
+class Wings(Arrays):
+    _fields_ = [("n", c_int), ("n_wings", c_int), ("wing_panels", c_void_p),
+                ("panels", POINTER(Panels)), ("polars", POINTER(Polar)), ("corners", c_void_p),
+                ("trailing_edge", c_void_p), ("aero_centre", c_double),
+                ("control_point", c_double), ("spanwise", c_void_p), ("area", c_void_p),
+                ("chord", c_void_p), ("n_cables", c_int), ("cable_1", c_void_p),
+                ("cable_2", c_void_p), ("cable_diameter", c_void_p), ("cable_cd", c_double),
+                ("cable_cf", c_double)]
+
+
+class Onset(Arrays):
+    _fields_ = [("n_winds", c_int), *((name, c_void_p) for name in
+                                      ("wind", "rates", "about", "pitch_rate", "inflow"))]
+
+
+class WingSettings(Arrays):
+    _fields_ = [("loops", Settings), *((name, c_void_p) for name in
+                                       ("core_fraction", "stall_viscosity", "rho", "viscosity",
+                                        "moment_point")),
+                *((name, c_int) for name in ("turns_at_aero_centre", "with_leg_forces",
+                                             "with_span_friction", "with_pitching"))]
+
+
+class WingState(Arrays):
+    _fields_ = [(name, c_void_p) for name in ("circulation", "alpha", "speed", "velocity")]
+
+
+class WingLoads(Arrays):
+    _fields_ = [(name, c_void_p) for name in
+                ("inflow", "direction", "cl", "cd", "cm", "section_force", "section_moment",
+                 "force", "moment", "leg_force", "leg_point", "cable_force", "cable_point",
+                 "total_force", "total_moment", "wind", "force_coefficient",
+                 "moment_coefficient", "lift", "drag", "side", "own_lift", "own_drag",
+                 "own_side", "induced_drag", "centre_of_pressure", "centres_of_pressure")]
+
+    def __init__(self, n, n_wings, n_cables):
+        shapes = dict.fromkeys(dict(self._fields_), (n, 3))
+        shapes |= dict.fromkeys(("direction", "cl", "cd", "cm", "own_lift", "own_drag",
+                                 "own_side"), (n,))
+        shapes |= dict.fromkeys(("lift", "drag", "side", "induced_drag"), (1,))
+        shapes |= dict.fromkeys(("total_force", "total_moment", "wind", "force_coefficient",
+                                 "moment_coefficient", "centre_of_pressure"), (3,))
+        shapes |= dict.fromkeys(("leg_force", "leg_point"), (n + n_wings, 3))
+        shapes |= dict.fromkeys(("cable_force", "cable_point"), (n_cables, 3))
+        found = {name: np.zeros(shape) for name, shape in shapes.items()}
+        super().__init__(**found)
+        self.found = found
+
+
 def find_library():
     kind = {"win32": "dll", "darwin": "dylib"}.get(sys.platform, "so")
     return (os.environ.get("VORTEX_STEP_METHOD_LIBRARY")
@@ -306,6 +365,14 @@ def cable_drag(end_1, end_2, diameter, inflow, cd, cf, rho):
     call("vsm_cable_drag", len(end_1), NO_DIRECTIONS, end_1, vectors(end_2), numbers(diameter),
          vectors(inflow), float(cd), float(cf), numbers(rho), force)
     return force
+
+
+def load_wings(wings, onset, settings, state):
+    """What the library finds of the loads of `wings` that fly as `state` says, by name."""
+    loads = WingLoads(wings.n, wings.n_wings, wings.n_cables)
+    call("vsm_load_wings", NO_DIRECTIONS, byref(wings), byref(onset), byref(settings),
+         byref(state), byref(loads))
+    return loads.found
 
 
 def wind(speed, alpha, beta):

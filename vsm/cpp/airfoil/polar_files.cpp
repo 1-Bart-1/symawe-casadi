@@ -302,7 +302,6 @@ Contour read_contour(const std::string &path) {
             if (!along || !up || !std::isfinite(*along) || !std::isfinite(*up)) continue;
             x.push_back(*along), y.push_back(*up);
         }
-        if (x.empty()) throw std::invalid_argument("there are no coordinates");
         int n = x.size();
         return Contour{Eigen::Map<VectorXd>(x.data(), n), Eigen::Map<VectorXd>(y.data(), n)};
     });

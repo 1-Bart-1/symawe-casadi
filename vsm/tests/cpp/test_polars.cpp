@@ -158,6 +158,10 @@ void check_contour_files() {
         check(gap(x, {1, 0.5, 0}) + gap(y, {0, 0.1, 0}) == 0,
               "the nodes of a contour are its lines of two numbers");
     }
+    File nodeless("nodeless.dat", "a section\nNaN NaN\n");
+    int count = -1;
+    checked(vsm_read_contour(nodeless.path.c_str(), 0, &count, nullptr, nullptr));
+    check(count == 0, "a contour without coordinates has no nodes");
 }
 
 } // namespace

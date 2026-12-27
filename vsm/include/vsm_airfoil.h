@@ -231,8 +231,8 @@ VSM_API int vsm_read_polar_matrices(const char *cl, const char *cd, const char *
 VSM_API int vsm_grid_of(const vsm_polar_table *table, struct vsm_polar_grid *polar);
 VSM_API void vsm_free_polar_table(vsm_polar_table *table);
 
-/* The nodes of a .dat file, its lines that begin with two numbers. Receives their `count` and the
- * first `capacity` of them. */
+/* The nodes of a .dat file, its lines that begin with two numbers. Receives their `count`, 0
+ * where there are none, and the first `capacity` of them. */
 VSM_API int vsm_read_contour(const char *path, int capacity, int *count, double *x, double *y);
 
 /* ---- Surfaces ---- */

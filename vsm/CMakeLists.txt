@@ -26,8 +26,8 @@ include(cmake/library.cmake)
 add_library(vsm_core STATIC
   engine/compiled_network.cpp engine/elimination.cpp engine/network.cpp cpp/circulation.cpp
   cpp/instances.cpp cpp/loads.cpp cpp/panels.cpp cpp/sections.cpp cpp/surface_mesh.cpp
-  cpp/vortex_wing.cpp cpp/wing.cpp cpp/airfoil/arrow.cpp cpp/airfoil/interface.cpp cpp/airfoil/kulfan.cpp
-  cpp/airfoil/live_polars.cpp cpp/airfoil/neuralfoil.cpp cpp/airfoil/npz.cpp
+  cpp/vortex_wing.cpp cpp/wing.cpp cpp/wings_solved.cpp cpp/airfoil/arrow.cpp
+  cpp/airfoil/interface.cpp cpp/airfoil/kulfan.cpp cpp/airfoil/live_polars.cpp cpp/airfoil/neuralfoil.cpp cpp/airfoil/npz.cpp
   cpp/airfoil/polar_files.cpp cpp/airfoil/section_aero.cpp cpp/airfoil/shrink_wrap.cpp
   cpp/airfoil/surface_pressure.cpp)
 target_include_directories(vsm_core PUBLIC engine cpp include)
@@ -66,7 +66,7 @@ if(VSM_TESTS)
   add_executable(test_vortex_wing tests/cpp/test_vortex_wing.cpp)
   target_link_libraries(test_vortex_wing PRIVATE vsm_core)
   add_test(NAME vortex_wing COMMAND test_vortex_wing)
-  foreach(name wing polars) # on the library as it is shipped
+  foreach(name wing polars wings_solved) # on the library as it is shipped
     add_executable(test_${name} tests/cpp/test_${name}.cpp)
     target_include_directories(test_${name} PRIVATE include)
     target_compile_features(test_${name} PRIVATE cxx_std_20)

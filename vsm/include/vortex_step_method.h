@@ -365,6 +365,85 @@ VSM_API int vsm_panel_centres_of_pressure(int n, vsm_directions directions,
 VSM_API int vsm_elliptic_circulation(int n, const double *point, int n_edges, const double *edge,
                                      const double *spanwise, double peak, double *circulation);
 
+/* ---- Wings solved ---- */
+
+struct vsm_wings {
+    int n, n_wings;
+    const int *wing_panels;          /* (n_wings) how many of the `n` panels each has, in turn */
+    const struct vsm_panels *panels; /* (n) those of one wing beside each other along its span */
+    const struct vsm_polar *polars;  /* (n) */
+    const double *corners;           /* (3, 4, n) that go round each, NULL for no centres of
+                                      * pressure */
+    const double *trailing_edge;     /* (3, n + n_wings) of the sections, for legs that follow the
+                                      * mean inflow where it lets them, NULL for those given */
+    double aero_centre, control_point; /* shares of the chord as for `vsm_make_panels` */
+    const double *spanwise;          /* (3) what lift is square to */
+    const double *area, *chord;      /* (1) that coefficients are over */
+    int n_cables;                    /* that hang under the wings, the arrays NULL for none */
+    const double *cable_1, *cable_2; /* (3, n_cables) lower and upper end [m] */
+    const double *cable_diameter;    /* (n_cables) [m] */
+    double cable_cd, cable_cf;
+};
+
+/* The wind that wings which turn at `rates` (3) [rad/s] about the point `about` (3) meet. */
+struct vsm_onset {
+    int n_winds;              /* 1, or n for one of each panel */
+    const double *wind;       /* (3, n_winds) [m/s] */
+    const double *rates, *about;
+    const double *pitch_rate; /* (n) [rad/s] of each panel, NULL for that of `rates` */
+    const double *inflow;     /* (3, n) [m/s] the panels meet, NULL for that at their control
+                               * points */
+};
+
+struct vsm_wing_settings {
+    struct vsm_circulation_settings loops;
+    const double *core_fraction;   /* (1) of the bound vortices */
+    const double *stall_viscosity; /* (1) factor of the artificial one, NULL for none */
+    const double *rho, *viscosity; /* (1) of the air */
+    const double *moment_point;    /* (3) that moments are about */
+    int turns_at_aero_centre; /* whether forces follow the flow there, not at the control point */
+    int with_leg_forces, with_span_friction, with_pitching;
+};
+
+/* How the `n` panels fly: read by `vsm_load_wings`, and filled by `vsm_solve_wings` from the
+ * `circulation` it finds there on. */
+struct vsm_wing_state {
+    double *circulation;   /* (n) [m^2/s] */
+    double *alpha, *speed; /* (n) [rad] and across the span [m/s] */
+    double *velocity;      /* (3, n) [m/s] at the points the circulation is solved at */
+};
+
+/* What is found of the loads. Any pointer may be NULL. */
+struct vsm_wing_loads {
+    double *inflow;                /* (3, n) */
+    double *direction;             /* (n) [rad] that turns the forces */
+    double *cl, *cd, *cm;          /* (n) of the polars, with friction along the span and pitching */
+    double *section_force, *section_moment; /* (3, n) about the aerodynamic centres, no legs */
+    double *force, *moment;        /* (3, n) with half of the legs beside, about `moment_point` */
+    double *leg_force, *leg_point; /* (3, n + n_wings) */
+    double *cable_force, *cable_point; /* (3, n_cables) */
+    double *total_force, *total_moment; /* (3) */
+    double *wind;                  /* (3) that stands for the inflow, as `vsm_mean_wind` */
+    double *force_coefficient, *moment_coefficient; /* (3) */
+    double *lift, *drag, *side;    /* (1) [N] of the total force in that wind */
+    double *own_lift, *own_drag, *own_side; /* (n) coefficients of `section_force` in its inflow */
+    double *induced_drag;          /* (1) [N] of `vsm_trefftz_drag`, NaN but in one wind */
+    double *centre_of_pressure;    /* (3) */
+    double *centres_of_pressure;   /* (3, n) of the panels */
+};
+
+/* The loads of wings whose panels fly as `state` says. */
+VSM_API int vsm_load_wings(vsm_directions directions, const struct vsm_wings *wings,
+                           const struct vsm_onset *onset, const struct vsm_wing_settings *settings,
+                           const struct vsm_wing_state *state, const struct vsm_wing_loads *loads);
+
+/* Solve the circulation of wings and find their loads. Not converging is no failure. */
+VSM_API int vsm_solve_wings(vsm_directions directions, const struct vsm_wings *wings,
+                            const struct vsm_onset *onset,
+                            const struct vsm_wing_settings *settings,
+                            const struct vsm_wing_state *state, const struct vsm_wing_loads *loads,
+                            struct vsm_circulation_report *report);
+
 #ifdef __cplusplus
 }
 #endif
