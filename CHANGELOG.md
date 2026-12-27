@@ -87,8 +87,7 @@
 ### Changed
 
 - BREAKING: `compute_trim_angle` and `compute_rigid_body_stability_derivatives` of the Python solver package take no steps of differences or numbers of bisections (`derivative_step`, `max_bisection_iter`, `step_sizes`), nor does `build_malz_coeff_table_from_solver` (`beta_step_deg`, `p_hat_step`, `q_hat_step`, `r_hat_step`), and `central_diff` is gone: the derivatives are those of the solved flow itself. `stability_derivatives` and `trim_angle` of the Julia package take no `backend` for the same reason. All refuse a solve that does not converge.
-- Julia solver package: `LivePolars` keeps, deforms and samples its airfoils in the library, a `deepcopy` apart from the original (`vsm_copy_live_polars`); its `offsets` have to lie on both sides of zero, and its fields of scratch are gone.
-- BREAKING: Julia solver package: `BodyAerodynamics` has no fields `AIC_aero_center` and `cache`, scratch of its own load calculation.
+- Julia solver package: `LivePolars` keeps, deforms and samples its airfoils in the library, a `deepcopy` apart from the original (`vsm_copy_live_polars`); its `offsets` have to lie on both sides of zero.
 - Julia solver package: `cl_distribution`, `cd_distribution` and `cs_distribution` are of the panels' sections, without the force on the trailed vortices' legs, as in the Python package.
 - `reposition` moves a fixed point that is among the `points` of a transform, in the model's own memory, as `reposition!` of SymbolicAWEModels.jl does; it refused such a transform before.
 - `vsm_curved_bound_induction` takes the strips of the chord, `n_strips`, `chordwise` and `share`, or 0 and null pointers for the 24 of a thin airfoil.
