@@ -346,8 +346,8 @@ typedef struct {
 /* The model's own, which last as long as it. */
 SYMAWE_API symawe_run_settings *symawe_run(symawe_model *model);
 
-/* Begin a flight at the state `x`; a step's error is held to a tenth of the tolerances. A
- * `warm` one takes the wing's circulation from where the model was last evaluated, as at the state that
+/* Begin a flight at the state `x`; a step's error is held to a tenth of the tolerances. A `warm`
+ * one takes the wing's circulation from where the model was last evaluated, as at the state that
  * `symawe_find_equilibrium` found; others solve it from none. */
 SYMAWE_API int symawe_start(symawe_model *model, const double *x, double abstol, double reltol,
                             int warm);
