@@ -15,15 +15,17 @@ namespace {
 using Points = Eigen::Map<const Eigen::Matrix3Xd>;
 
 /// The directions that lift, drag and side force of an inflow act along.
+template <int Size>
 struct LoadAxes {
-    JetVector lift, drag, side;
+    JetVector<Size> lift, drag, side;
 };
 
-LoadAxes load_axes(const JetVector &inflow, const JetVector &spanwise) {
-    JetVector across = cross(inflow, spanwise);
+template <int Size>
+LoadAxes<Size> load_axes(const JetVector<Size> &inflow, const JetVector<Size> &spanwise) {
+    JetVector<Size> across = cross(inflow, spanwise);
     if (!(across.value().norm() > 0))
         throw std::invalid_argument("the inflow runs along the span: lift has no direction");
-    JetVector lift = unit(across), drag = unit(inflow);
+    JetVector<Size> lift = unit(across), drag = unit(inflow);
     return {lift, drag, cross(lift, drag)};
 }
 
@@ -40,8 +42,9 @@ bool lies_in(const Vector3d &point, const Vector3d &corner, const Vector3d &one,
 }
 
 /// The area of the triangle between two sides; 0 without derivatives where it has none.
-Jet<> triangle(const JetVector &one, const JetVector &other) {
-    JetVector normal = cross(one, other);
+template <int Size>
+Jet<Size> triangle(const JetVector<Size> &one, const JetVector<Size> &other) {
+    JetVector<Size> normal = cross(one, other);
     return normal.value().norm() > 0 ? norm(normal) * 0.5 : normal.x * 0;
 }
 
@@ -53,11 +56,12 @@ using namespace vsm;
 int vsm_wind(vsm_directions directions, const double *speed, const double *alpha,
              const double *beta, double *wind) {
     return guarded([&] {
-        Slabs slabs(directions);
-        Jet<> attack = slabs.number(alpha, 1, 0), sideslip = slabs.number(beta, 1, 0);
-        JetVector direction{cos(attack) * cos(sideslip), sin(sideslip),
-                            sin(attack) * cos(sideslip)};
-        slabs.write(direction * slabs.number(speed, 1, 0), wind, 1, 0);
+        with_slabs(directions, [&](const auto &slabs) {
+            auto attack = slabs.number(alpha, 1, 0), sideslip = slabs.number(beta, 1, 0);
+            JetVector direction{cos(attack) * cos(sideslip), sin(sideslip),
+                                sin(attack) * cos(sideslip)};
+            slabs.write(direction * slabs.number(speed, 1, 0), wind, 1, 0);
+        });
     });
 }
 
@@ -66,30 +70,32 @@ int vsm_inflow(int n, vsm_directions directions, const double *point, int n_wind
     return guarded([&] {
         if (n_winds != 1 && n_winds != n)
             throw std::invalid_argument("the wind is one for all points or one for each");
-        Slabs slabs(directions);
-        JetVector turning = slabs.vector(rates, 1, 0), centre = slabs.vector(about, 1, 0);
-        for (int i = 0; i < n; i++)
-            slabs.write(slabs.vector(wind, n_winds, n_winds == 1 ? 0 : i)
-                            - cross(turning, slabs.vector(point, n, i) - centre),
-                        inflow, n, i);
+        with_slabs(directions, [&](const auto &slabs) {
+            auto turning = slabs.vector(rates, 1, 0), centre = slabs.vector(about, 1, 0);
+            for (int i = 0; i < n; i++)
+                slabs.write(slabs.vector(wind, n_winds, n_winds == 1 ? 0 : i)
+                                - cross(turning, slabs.vector(point, n, i) - centre),
+                            inflow, n, i);
+        });
     });
 }
 
 int vsm_mean_wind(int n, vsm_directions directions, const double *inflow, const double *chord,
                   const double *width, double *wind) {
     return guarded([&] {
-        Slabs slabs(directions);
-        Jet<> area = slabs.zero(), squares = area;
-        JetVector mean = slabs.zeros();
-        for (int i = 0; i < n; i++) {
-            Jet<> own = slabs.number(chord, n, i) * slabs.number(width, n, i);
-            JetVector flow = slabs.vector(inflow, n, i);
-            area = area + own, squares = squares + own * dot(flow, flow);
-            mean = mean + flow * own;
-        }
-        if (!(mean.value().norm() > 0))
-            throw std::invalid_argument("the mean inflow to the panels has no direction");
-        slabs.write(mean * (sqrt(squares / area) / norm(mean)), wind, 1, 0);
+        with_slabs(directions, [&](const auto &slabs) {
+            auto area = slabs.zero(), squares = area;
+            auto mean = slabs.zeros();
+            for (int i = 0; i < n; i++) {
+                auto own = slabs.number(chord, n, i) * slabs.number(width, n, i);
+                auto flow = slabs.vector(inflow, n, i);
+                area = area + own, squares = squares + own * dot(flow, flow);
+                mean = mean + flow * own;
+            }
+            if (!(mean.value().norm() > 0))
+                throw std::invalid_argument("the mean inflow to the panels has no direction");
+            slabs.write(mean * (sqrt(squares / area) / norm(mean)), wind, 1, 0);
+        });
     });
 }
 
@@ -97,13 +103,14 @@ int vsm_extent(int n, vsm_directions directions, const double *points, const dou
                double *extent) {
     return guarded([&] {
         if (n < 1) throw std::invalid_argument("there is no point");
-        Slabs slabs(directions);
-        Vector3d along = Eigen::Map<const Vector3d>(direction).normalized();
-        Eigen::VectorXd places = Points(points, 3, n).transpose() * along;
-        int first, last;
-        places.minCoeff(&first), places.maxCoeff(&last);
-        slabs.write(dot(slabs.vector(points, n, last) - slabs.vector(points, n, first),
-                        slabs.constant(along)), extent, 1, 0);
+        with_slabs(directions, [&](const auto &slabs) {
+            Vector3d along = Eigen::Map<const Vector3d>(direction).normalized();
+            Eigen::VectorXd places = Points(points, 3, n).transpose() * along;
+            int first, last;
+            places.minCoeff(&first), places.maxCoeff(&last);
+            slabs.write(dot(slabs.vector(points, n, last) - slabs.vector(points, n, first),
+                            slabs.constant(along)), extent, 1, 0);
+        });
     });
 }
 
@@ -111,20 +118,21 @@ int vsm_wing_area(int n_sections, vsm_directions directions, const double *le, c
                   const double *normal, double *area) {
     return guarded([&] {
         if (n_sections < 2) throw std::invalid_argument("a wing needs two sections");
-        Slabs slabs(directions);
-        Vector3d across = Vector3d::Zero();
-        if (normal) across = Eigen::Map<const Vector3d>(normal).normalized();
-        auto seen = [&](const double *edge, int section) {
-            JetVector point = slabs.vector(edge, n_sections, section);
-            return point - slabs.constant(across) * dot(point, slabs.constant(across));
-        };
-        Jet<> sum = slabs.zero();
-        for (int k = 0; k + 1 < n_sections; k++) {
-            JetVector corner = seen(le, k), diagonal = seen(te, k + 1) - corner;
-            sum = sum + triangle(seen(te, k) - corner, diagonal)
-                  + triangle(diagonal, seen(le, k + 1) - corner);
-        }
-        slabs.write(sum, area, 1, 0);
+        with_slabs(directions, [&](const auto &slabs) {
+            Vector3d across = Vector3d::Zero();
+            if (normal) across = Eigen::Map<const Vector3d>(normal).normalized();
+            auto seen = [&](const double *edge, int section) {
+                auto point = slabs.vector(edge, n_sections, section);
+                return point - slabs.constant(across) * dot(point, slabs.constant(across));
+            };
+            auto sum = slabs.zero();
+            for (int k = 0; k + 1 < n_sections; k++) {
+                auto corner = seen(le, k), diagonal = seen(te, k + 1) - corner;
+                sum = sum + triangle(seen(te, k) - corner, diagonal)
+                      + triangle(diagonal, seen(le, k + 1) - corner);
+            }
+            slabs.write(sum, area, 1, 0);
+        });
     });
 }
 
@@ -132,15 +140,16 @@ int vsm_load_components(int n, vsm_directions directions, const double *force,
                         const double *inflow, const double *spanwise, double *lift, double *drag,
                         double *side) {
     return guarded([&] {
-        Slabs slabs(directions);
-        JetVector span = slabs.constant(Eigen::Map<const Vector3d>(spanwise));
-        for (int i = 0; i < n; i++) {
-            LoadAxes axes = load_axes(slabs.vector(inflow, n, i), span);
-            JetVector own = slabs.vector(force, n, i);
-            slabs.write(dot(own, axes.lift), lift, n, i);
-            slabs.write(dot(own, axes.drag), drag, n, i);
-            slabs.write(dot(own, axes.side), side, n, i);
-        }
+        with_slabs(directions, [&](const auto &slabs) {
+            auto span = slabs.constant(Eigen::Map<const Vector3d>(spanwise));
+            for (int i = 0; i < n; i++) {
+                auto axes = load_axes(slabs.vector(inflow, n, i), span);
+                auto own = slabs.vector(force, n, i);
+                slabs.write(dot(own, axes.lift), lift, n, i);
+                slabs.write(dot(own, axes.drag), drag, n, i);
+                slabs.write(dot(own, axes.side), side, n, i);
+            }
+        });
     });
 }
 
@@ -149,29 +158,31 @@ int vsm_centre_of_pressure(int n, vsm_directions directions, const double *corne
                            double *centre) {
     return guarded([&] {
         constexpr double SMALLEST_FORCE = 1e-12, PARALLEL = 1e-6;
-        Slabs slabs(directions);
-        slabs.write(slabs.constant(Vector3d::Constant(NAN)), centre, 1, 0);
-        JetVector total = slabs.vector(force, 1, 0);
-        if (!(total.value().norm() > SMALLEST_FORCE)) return;
-        JetVector turned = cross(total, slabs.vector(moment, 1, 0));
-        JetVector on_line = slabs.vector(about, 1, 0) + turned * dot(total, total).inverse();
-        JetVector along = unit(total);
-        for (int i = 0; i < n; i++) {
-            std::array<Vector3d, 4> own;
-            for (int k = 0; k < 4; k++) own[k] = slabs.vector(corners, 4 * n, 4 * i + k).value();
-            JetVector corner = slabs.vector(corners, 4 * n, 4 * i);
-            JetVector normal = cross(slabs.vector(corners, 4 * n, 4 * i + 1) - corner,
-                                     slabs.vector(corners, 4 * n, 4 * i + 2) - corner);
-            double size = normal.value().norm();
-            Jet<> across = dot(normal, along);
-            if (!(size > 0) || std::abs(across.value()) < PARALLEL * size) continue;
-            JetVector met = on_line + along * (dot(normal, corner - on_line) / across);
-            if (!lies_in(met.value(), own[0], own[1], own[2])
-                && !lies_in(met.value(), own[0], own[2], own[3]))
-                continue;
-            slabs.write(met, centre, 1, 0);
-            return;
-        }
+        with_slabs(directions, [&](const auto &slabs) {
+            slabs.write(slabs.constant(Vector3d::Constant(NAN)), centre, 1, 0);
+            auto total = slabs.vector(force, 1, 0);
+            if (!(total.value().norm() > SMALLEST_FORCE)) return;
+            auto turned = cross(total, slabs.vector(moment, 1, 0));
+            auto on_line = slabs.vector(about, 1, 0) + turned * dot(total, total).inverse();
+            auto along = unit(total);
+            for (int i = 0; i < n; i++) {
+                std::array<Vector3d, 4> own;
+                for (int k = 0; k < 4; k++)
+                    own[k] = slabs.vector(corners, 4 * n, 4 * i + k).value();
+                auto corner = slabs.vector(corners, 4 * n, 4 * i);
+                auto normal = cross(slabs.vector(corners, 4 * n, 4 * i + 1) - corner,
+                                    slabs.vector(corners, 4 * n, 4 * i + 2) - corner);
+                double size = normal.value().norm();
+                auto across = dot(normal, along);
+                if (!(size > 0) || std::abs(across.value()) < PARALLEL * size) continue;
+                auto met = on_line + along * (dot(normal, corner - on_line) / across);
+                if (!lies_in(met.value(), own[0], own[1], own[2])
+                    && !lies_in(met.value(), own[0], own[2], own[3]))
+                    continue;
+                slabs.write(met, centre, 1, 0);
+                return;
+            }
+        });
     });
 }
 
@@ -180,20 +191,21 @@ int vsm_panel_centres_of_pressure(int n, vsm_directions directions, const vsm_pa
                                   const double *about, double *centre) {
     return guarded([&] {
         constexpr double SMALLEST_FORCE = 1e-12;
-        Slabs slabs(directions);
-        JetVector origin = slabs.vector(about, 1, 0);
-        for (int i = 0; i < n; i++) {
-            JetVector x = slabs.vector(panels->x, n, i), y = slabs.vector(panels->y, n, i);
-            JetVector from = slabs.vector(panels->aero_centre, n, i);
-            JetVector own = slabs.vector(force, n, i);
-            slabs.write(from, centre, n, i);
-            Jet<> across = dot(cross(x, own), y), chord = slabs.number(panels->chord, n, i);
-            if (!std::isfinite(across.value()) || std::abs(across.value()) < SMALLEST_FORCE)
-                continue;
-            Jet<> pitching = dot(slabs.vector(moment, n, i) - cross(from - origin, own), y);
-            Jet<> along = clamped(pitching / (across * chord), -aero_centre, 1 - aero_centre);
-            slabs.write(from + x * (along * chord), centre, n, i);
-        }
+        with_slabs(directions, [&](const auto &slabs) {
+            auto origin = slabs.vector(about, 1, 0);
+            for (int i = 0; i < n; i++) {
+                auto x = slabs.vector(panels->x, n, i), y = slabs.vector(panels->y, n, i);
+                auto from = slabs.vector(panels->aero_centre, n, i);
+                auto own = slabs.vector(force, n, i);
+                slabs.write(from, centre, n, i);
+                auto across = dot(cross(x, own), y), chord = slabs.number(panels->chord, n, i);
+                if (!std::isfinite(across.value()) || std::abs(across.value()) < SMALLEST_FORCE)
+                    continue;
+                auto pitching = dot(slabs.vector(moment, n, i) - cross(from - origin, own), y);
+                auto along = clamped(pitching / (across * chord), -aero_centre, 1 - aero_centre);
+                slabs.write(from + x * (along * chord), centre, n, i);
+            }
+        });
     });
 }
 

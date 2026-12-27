@@ -150,11 +150,13 @@ Array at_aero_centres(int n, const std::vector<Indices> &rows, const vsm_panels 
 }
 
 /// Wings in a wind, and how they are solved.
+template <int Size>
 class Flight {
 public:
-    Flight(Directions directions, const vsm_wings &wings, const vsm_onset &onset,
+    Flight(Slabs<Size> numbers, const vsm_wings &wings, const vsm_onset &onset,
            const vsm_wing_settings &settings)
-        : directions(directions), wings(wings), onset(onset), settings(settings), n(wings.n),
+        : numbers(numbers), directions(numbers.directions), wings(wings),
+          onset(onset), settings(settings), n(wings.n),
           rows(rows_of(n, wings.n_wings, wings.wing_panels, *wings.panels)),
           moved(*wings.panels, n, all(n), directions), panels(moved.view()),
           inflow(slabs(3, n, directions)) {
@@ -198,11 +200,10 @@ private:
     /// Let the legs of the vortices follow the mean inflow, where it lets them reach the edge.
     void turn_legs() {
         constexpr double STILL = 1e-3; // of the panels' speed, a mean without a direction
-        Slabs numbers(directions);
-        JetVector sum = numbers.zeros();
+        JetVector<Size> sum = numbers.zeros();
         double speeds = 0;
         for (int i = 0; i < n; i++) {
-            JetVector own = numbers.vector(inflow.data(), n, i);
+            JetVector<Size> own = numbers.vector(inflow.data(), n, i);
             sum = sum + own, speeds += own.value().norm();
         }
         if (sum.value().norm() < STILL * speeds) return;
@@ -276,9 +277,8 @@ private:
     Array pitch_rates() const {
         if (onset.pitch_rate)
             return {onset.pitch_rate, onset.pitch_rate + n * slab_count(directions)};
-        Slabs numbers(directions);
         Array found = slabs(1, n, directions);
-        JetVector rates = numbers.vector(onset.rates, 1, 0);
+        JetVector<Size> rates = numbers.vector(onset.rates, 1, 0);
         for (int i = 0; i < n; i++)
             numbers.write(dot(rates, numbers.vector(panels.y, n, i)), found.data(), n, i);
         return found;
@@ -286,10 +286,9 @@ private:
 
     /// The moments of the sections about the point that all are about.
     Array about_point(Array moments) const {
-        Slabs numbers(directions);
-        JetVector point = numbers.vector(settings.moment_point, 1, 0);
+        JetVector<Size> point = numbers.vector(settings.moment_point, 1, 0);
         for (int i = 0; i < n; i++) {
-            JetVector arm = numbers.vector(panels.aero_centre, n, i) - point;
+            JetVector<Size> arm = numbers.vector(panels.aero_centre, n, i) - point;
             numbers.write(numbers.vector(moments.data(), n, i)
                               + cross(arm, numbers.vector(section_force.data(), n, i)),
                           moments.data(), n, i);
@@ -299,9 +298,8 @@ private:
 
     /// Add the forces on the legs of the vortices, half to each panel beside.
     void load_legs(const vsm_wing_state &state, const vsm_wing_loads &out) {
-        Slabs numbers(directions);
         int n_sections = n + wings.n_wings;
-        JetVector about = numbers.vector(settings.moment_point, 1, 0);
+        JetVector<Size> about = numbers.vector(settings.moment_point, 1, 0);
         double along = (wings.control_point - wings.aero_centre) / (1 - wings.aero_centre);
         for (int wing = 0; wing < wings.n_wings; wing++) {
             const Indices &own = rows[wing];
@@ -321,9 +319,9 @@ private:
             int first = std::min(own.front(), own.back()) + wing;
             bool runs_on = own.front() <= own.back();
             for (int k = 0; k <= count; k++) {
-                JetVector load = numbers.vector(on_leg.data(), count + 1, k);
-                JetVector at = numbers.vector(point.data(), count + 1, k);
-                JetVector turning = cross(at - about, load);
+                JetVector<Size> load = numbers.vector(on_leg.data(), count + 1, k);
+                JetVector<Size> at = numbers.vector(point.data(), count + 1, k);
+                JetVector<Size> turning = cross(at - about, load);
                 int before = std::max(k - 1, 0), after = std::min(k, count - 1);
                 for (int beside : {own[before], own[after]}) { // twice the one at a tip
                     add(load * 0.5, force, beside);
@@ -336,8 +334,7 @@ private:
         }
     }
 
-    void add(const JetVector &more, Array &to, int panel) const {
-        Slabs numbers(directions);
+    void add(const JetVector<Size> &more, Array &to, int panel) const {
         numbers.write(numbers.vector(to.data(), n, panel) + more, to.data(), n, panel);
     }
 
@@ -354,10 +351,9 @@ private:
 
     /// The loads of the cables and the sums of all.
     void add_up(const vsm_wing_loads &out) {
-        Slabs numbers(directions);
         int n_cables = wings.n_cables;
-        JetVector forces = numbers.zeros(), moments = forces;
-        JetVector about = numbers.vector(settings.moment_point, 1, 0);
+        JetVector<Size> forces = numbers.zeros(), moments = forces;
+        JetVector<Size> about = numbers.vector(settings.moment_point, 1, 0);
         for (int i = 0; i < n; i++) {
             forces = forces + numbers.vector(force.data(), n, i);
             moments = moments + numbers.vector(moment.data(), n, i);
@@ -374,7 +370,7 @@ private:
                                 wings.cable_diameter, met.data(), wings.cable_cd, wings.cable_cf,
                                 settings.rho, on_cable.data()));
             for (int i = 0; i < n_cables; i++) {
-                JetVector own = numbers.vector(on_cable.data(), n_cables, i);
+                JetVector<Size> own = numbers.vector(on_cable.data(), n_cables, i);
                 forces = forces + own;
                 moments =
                     moments + cross(numbers.vector(middle.data(), n_cables, i) - about, own);
@@ -385,10 +381,10 @@ private:
         numbers.write(forces, total_force.data(), 1, 0);
         numbers.write(moments, total_moment.data(), 1, 0);
         copy_out(total_force, out.total_force), copy_out(total_moment, out.total_moment);
-        JetVector flow = numbers.vector(wind.data(), 1, 0);
-        Jet<> load = dot(flow, flow) * numbers.number(settings.rho, 1, 0) * 0.5
+        JetVector<Size> flow = numbers.vector(wind.data(), 1, 0);
+        Jet<Size> load = dot(flow, flow) * numbers.number(settings.rho, 1, 0) * 0.5
                      * numbers.number(wings.area, 1, 0);
-        Jet<> per_force = load.inverse(), per_moment =
+        Jet<Size> per_force = load.inverse(), per_moment =
                                               (load * numbers.number(wings.chord, 1, 0)).inverse();
         if (out.force_coefficient) numbers.write(forces * per_force, out.force_coefficient, 1, 0);
         if (out.moment_coefficient)
@@ -405,7 +401,6 @@ private:
             copy_out(lift, out.lift), copy_out(drag, out.drag), copy_out(side, out.side);
         }
         if (!out.own_lift && !out.own_drag && !out.own_side) return;
-        Slabs numbers(directions);
         Array lift = slabs(1, n, directions), drag = lift, side = lift;
         for (int wing = 0; wing < wings.n_wings; wing++) {
             const Indices &own = rows[wing];
@@ -419,10 +414,10 @@ private:
             put(up.data(), lift.data(), own, 1), put(along.data(), drag.data(), own, 1);
             put(across.data(), side.data(), own, 1);
         }
-        Jet<> half_rho = numbers.number(settings.rho, 1, 0) * 0.5;
+        Jet<Size> half_rho = numbers.number(settings.rho, 1, 0) * 0.5;
         for (int i = 0; i < n; i++) {
-            JetVector flow = numbers.vector(inflow.data(), n, i);
-            Jet<> per = (dot(flow, flow) * half_rho * numbers.number(panels.chord, n, i)
+            JetVector<Size> flow = numbers.vector(inflow.data(), n, i);
+            Jet<Size> per = (dot(flow, flow) * half_rho * numbers.number(panels.chord, n, i)
                          * numbers.number(panels.width, n, i)).inverse();
             for (Array *share : {&lift, &drag, &side})
                 numbers.write(numbers.number(share->data(), n, i) * per, share->data(), n, i);
@@ -450,6 +445,7 @@ private:
             std::fill_n(drag, slab_count(directions), std::numeric_limits<double>::quiet_NaN());
     }
 
+    Slabs<Size> numbers;
     Directions directions;
     const vsm_wings &wings;
     const vsm_onset &onset;
@@ -481,15 +477,21 @@ int vsm_aero_centre_induction(int n, int n_wings, const int *wing_panels,
 int vsm_load_wings(vsm_directions directions, const vsm_wings *wings, const vsm_onset *onset,
                    const vsm_wing_settings *settings, const vsm_wing_state *state,
                    const vsm_wing_loads *loads) {
-    return guarded([&] { Flight(directions, *wings, *onset, *settings).load(*state, *loads); });
+    return guarded([&] {
+        with_slabs(directions, [&](const auto &numbers) {
+            Flight(numbers, *wings, *onset, *settings).load(*state, *loads);
+        });
+    });
 }
 
 int vsm_solve_wings(vsm_directions directions, const vsm_wings *wings, const vsm_onset *onset,
                     const vsm_wing_settings *settings, const vsm_wing_state *state,
                     const vsm_wing_loads *loads, vsm_circulation_report *report) {
     return guarded([&] {
-        Flight flight(directions, *wings, *onset, *settings);
-        flight.solve(*state, *report);
-        flight.load(*state, *loads);
+        with_slabs(directions, [&](const auto &numbers) {
+            Flight flight(numbers, *wings, *onset, *settings);
+            flight.solve(*state, *report);
+            flight.load(*state, *loads);
+        });
     });
 }
