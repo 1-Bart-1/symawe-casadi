@@ -228,6 +228,21 @@ void check_square_legs_at_a_kink() {
           "legs that cross are refused");
 }
 
+/// A leg of a wing swept by 75 degrees runs on over the other half's trailing edge.
+void check_legs_that_meet_the_trailing_edge_twice() {
+    Edges edges = kinked_wing(40, 75 * PI / 180);
+    PanelArrays first = turned_panels_of(edges);
+    for (int k = 0; k < 40; k++)
+        check(first.view.te_1[3 * k + 1] > first.view.te_2[3 * k + 1],
+              "legs that end where they first meet the trailing edge do not cross");
+    for (int shift = 1; shift <= 20; shift++) {
+        Edges moved = edges;
+        for (Numbers *edge : {&moved.le, &moved.te})
+            for (double &number : *edge) number += 3e-15 * std::sin(1000 * number + shift);
+        check(apart(turned_panels_of(moved), first) < 1e-9, "whatever the rounding");
+    }
+}
+
 void check_legs_along_the_wind() {
     Edges edges = straight_wing(16, 0.4);
     Vector wind = wind_at(5, 0), aside = wind_at(5, 15);
@@ -273,5 +288,6 @@ int main() {
                 check_the_frame_of_a_swept_twisted_panel, check_the_flow_in_a_flat_section,
                 check_the_flow_across_a_swept_twisted_panel, check_legs_that_are_ribs,
                 check_square_legs_of_skewed_ribs, check_square_legs_at_a_kink,
-                check_legs_along_the_wind, check_legs_of_a_swept_wing});
+                check_legs_that_meet_the_trailing_edge_twice, check_legs_along_the_wind,
+                check_legs_of_a_swept_wing});
 }

@@ -104,6 +104,8 @@
 ### Fixed
 
 - Python solver package: the coefficients in the aircraft frame (`compute_aircraft_frame_coeffs_from_solver`, `build_malz_coeff_table_from_solver`) are found; they passed rates by names that `va_initialize` does not have. A lifting line of several wings sees the bound vortices of the other wings.
+- `VSM.convergence_analysis` and `VSM.sensitivity_analysis` run: they called `va_initialize` and `instantiate` with arguments these do not have.
+- `vsm_turn_legs`: a leg square to the bound vortex ends where it first meets the trailing edge. On a wing swept by 75 degrees rounding chose among several crossings, and could refuse the wing.
 - Julia solver package: `generate_polar_data`, which `plot_polars` draws, gives a wind with both an angle of attack and a sideslip the speed asked for.
 - Polars on grids of different lengths were compared past the end of the shorter one, in the solver package and the kite library.
 - Julia solver package: sections in any order are sorted along the wing, not by their y alone, and polars on different angles are blended on all the angles of both. Angles with equal steps that began elsewhere were taken for the same; others were refused.

@@ -15,6 +15,10 @@ from .WingGeometry import Wing
 LEG_DIRECTIONS = ("rib", "perpendicular", "streamwise")
 
 
+YAW_PITCH_ROLL_AXES = np.eye(3)[::-1]
+"The axes of a yaw, a pitch and a roll rate, in this order."
+
+
 class BodyAerodynamics:
     """One or more `wings`, and the bridle lines [first end, second end, diameter] under them.
 

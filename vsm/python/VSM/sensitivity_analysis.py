@@ -4,7 +4,7 @@ from pathlib import Path
 import pandas as pd
 import matplotlib.pyplot as plt
 from VSM.core.WingGeometry import Wing
-from VSM.core.BodyAerodynamics import BodyAerodynamics
+from VSM.core.BodyAerodynamics import YAW_PITCH_ROLL_AXES, BodyAerodynamics
 from VSM.core.Solver import Solver
 from VSM.plotting import plot_polars, plot_distribution
 from VSM.plot_styling import set_plot_style
@@ -115,9 +115,8 @@ def testing_single_solver_setting(
                     Umag,
                     alpha,
                     side_slip,
-                    yaw_rate,
-                    pitch_rate,
-                    roll_rate,
+                    body_rates=[yaw_rate, pitch_rate, roll_rate],
+                    body_axis=YAW_PITCH_ROLL_AXES,
                 )
                 begin_time = time.time()
                 results_list.append(solver.solve(body_aero))
@@ -260,9 +259,8 @@ def testing_n_panels_effect(
                     Umag,
                     alpha,
                     side_slip,
-                    yaw_rate,
-                    pitch_rate,
-                    roll_rate,
+                    body_rates=[yaw_rate, pitch_rate, roll_rate],
+                    body_axis=YAW_PITCH_ROLL_AXES,
                 )
                 begin_time = time.time()
                 results_list.append(solver.solve(body_aero))
@@ -352,7 +350,6 @@ def testing_all_solver_settings(
         n_panels=n_panels,
         file_path=geometry_path,
         spanwise_panel_distribution=spanwise_panel_distribution,
-        is_with_bridles=False,
     )
 
     for parameter, value_list in zip(parameter_list, value_list_list):

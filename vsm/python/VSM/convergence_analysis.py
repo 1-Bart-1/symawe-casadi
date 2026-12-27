@@ -2,7 +2,7 @@ import numpy as np
 import time as time
 from pathlib import Path
 from VSM.core.WingGeometry import Wing
-from VSM.core.BodyAerodynamics import BodyAerodynamics
+from VSM.core.BodyAerodynamics import YAW_PITCH_ROLL_AXES, BodyAerodynamics
 from VSM.core.Solver import Solver
 from VSM.plotting import plot_polars, plot_distribution
 from VSM.plot_styling import set_plot_style
@@ -33,16 +33,14 @@ def generate_n_panel_sensitivity_df(
             n_panels=n_panels,
             file_path=config_path,
             spanwise_panel_distribution=spanwise_panel_distribution,
-            is_with_bridles=False,
         )
         # Initialize the aerodynamic model with the test conditions.
         body_aero.va_initialize(
             Umag,
             angle_of_attack,
             side_slip,
-            yaw_rate,
-            pitch_rate,
-            roll_rate,
+            body_rates=[yaw_rate, pitch_rate, roll_rate],
+            body_axis=YAW_PITCH_ROLL_AXES,
         )
 
         # Run the solver and measure runtime.
