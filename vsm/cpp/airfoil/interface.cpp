@@ -567,6 +567,13 @@ int vsm_make_live_polars(const vsm_neuralfoil *network, int n_panels, const doub
     });
 }
 
+int vsm_copy_live_polars(const vsm_live_polars *live, vsm_live_polars **copy) {
+    return guarded([&] {
+        checked(copy, "place for the live polars") =
+            new vsm_live_polars{checked(live, "live polars").live};
+    });
+}
+
 void vsm_free_live_polars(vsm_live_polars *live) { delete live; }
 
 int vsm_deform_live_polars(vsm_live_polars *handle, const double *deflection) {

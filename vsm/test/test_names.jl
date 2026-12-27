@@ -5,7 +5,7 @@ const FIELDS_NOT_KEPT = Dict(
     :BodyAerodynamics => [:work_vectors, :AIC_aero_center, :cache],
     :LivePolars => [:knots, :inputs, :pressure_inputs, :work, :reynolds, :alpha_at,
                     :sample_cl, :sample_cd, :sample_cm, :sample_confidence, :ue_upper,
-                    :ue_lower, :arc, :pressure_scratch],
+                    :ue_lower, :arc, :pressure_scratch, :residual, :weight_delta],
     :NeuralFoilModel => [:weights, :biases, :layer_indices, :mean_inputs, :inv_cov_inputs,
                          :n_inputs],
     :Solver => [:nonlin_jac, :nonlin_residual, :nonlin_residual_perturbed,

@@ -1,20 +1,12 @@
-"""Tests for ``gamma_loop_type="casadi_newton"``: the exact-Jacobian Newton /
-pseudo-transient circulation solve.
-
-Contract: same fixed point as ``base`` (to base's own converged residual),
-far fewer iterations, an assembled Jacobian that matches finite differences
-of the numpy residual, and convergence where the plain loops fail.
-"""
-
-from pathlib import Path
+"""The CasADi function of the circulation's residual and its Jacobian, and what
+``gamma_loop_type="casadi_newton"`` adds to the library's Newton method, tested in C++."""
 
 import numpy as np
 import pytest
 
-
 casadi = pytest.importorskip("casadi")
 
-from tests import oracle
+from tests import oracle  # noqa: E402
 from VSM.core.Solver import Solver  # noqa: E402
 from tests.Solver.test_solver import (  # noqa: E402,F401
     _rectangular_body,
@@ -78,61 +70,6 @@ def _assembled_residual_and_jacobian(solver: Solver, gamma: np.ndarray):
     return gamma - h, jac
 
 
-@pytest.mark.parametrize("with_viscosity", [False, True])
-def test_casadi_newton_matches_base_attached(body_aero, with_viscosity):
-    """Attached flow: the Newton root is the base loop's fixed point, in a
-    handful of iterations instead of ~1000. Agreement is bounded by BASE's
-    converged residual: at allowed_error 1e-8 base stops at a relaxed error
-    of 1e-8, i.e. a true residual of 1e-6 relative to peak circulation."""
-    base = Solver(
-        relaxation_factor=0.01,  # the ~1000-iteration reference of the docstring
-        gamma_loop_type="base", allowed_error=1e-8, is_with_artificial_viscosity=with_viscosity
-    )
-    body_aero.va_initialize(Umag=10.0, angle_of_attack=5.0)
-    res_base = base.solve(body_aero)
-
-    newton = Solver(
-        gamma_loop_type="casadi_newton",
-        allowed_error=1e-8,
-        is_with_artificial_viscosity=with_viscosity,
-        newton_fallback_to_base=False,
-    )
-    body_aero.va_initialize(Umag=10.0, angle_of_attack=5.0)
-    res_newton = newton.solve(body_aero)
-
-    assert res_newton["gamma_converged"]
-    assert not newton.last_fallback
-    peak = np.max(np.abs(res_base["gamma_distribution"]))
-    np.testing.assert_allclose(
-        res_newton["gamma_distribution"],
-        res_base["gamma_distribution"],
-        atol=2e-6 * peak,
-    )
-    assert np.isclose(res_newton["cl"], res_base["cl"], atol=1e-5)
-    assert newton.last_iterations <= 10
-    assert newton.last_iterations * 20 < base.last_iterations
-
-
-def test_casadi_newton_residual_is_tighter_than_base():
-    """The stopping rule is the UN-relaxed residual, so at the same
-    allowed_error the Newton solution satisfies the fixed point ~1e-2 x
-    tighter than base's relaxed stopping rule."""
-    body = _rectangular_body(16, _stalled_polar_data())
-    tol = 1e-8
-    out = {}
-    for kind in ("base", "casadi_newton"):
-        body.va_initialize(Umag=10.0, angle_of_attack=6.0)
-        # explicit 0.01 so base's relaxed stopping rule is the 100x looser one
-        # this test asserts against (the default is the adaptive factor)
-        solver = Solver(gamma_loop_type=kind, allowed_error=tol, relaxation_factor=0.01)
-        res = solver.solve(body)
-        gamma = np.asarray(res["gamma_distribution"], dtype=float)
-        residual = _numpy_residual(solver, gamma)
-        out[kind] = np.max(np.abs(residual)) / np.max(np.abs(gamma))
-    assert out["casadi_newton"] < tol
-    assert out["casadi_newton"] < 1e-2 * out["base"]
-
-
 @pytest.mark.parametrize(
     "with_viscosity, angle_of_attack", [(False, 5.0), (True, 5.0), (True, 18.0)]
 )
@@ -178,73 +115,6 @@ def test_casadi_newton_residual_and_jacobian_match_numpy(with_viscosity, angle_o
     np.testing.assert_allclose(jac, jac_fd, atol=1e-7, rtol=1e-7)
 
 
-def test_casadi_newton_converges_post_stall_with_viscosity():
-    """Deep post-stall with the Li/Gaunaa viscosity: converges to a genuine
-    root (true residual below tolerance) and to a smooth distribution."""
-    body = _rectangular_body(20, _stalled_polar_data())
-    body.va_initialize(Umag=10.0, angle_of_attack=18.0)
-    solver = Solver(
-        gamma_loop_type="casadi_newton",
-        allowed_error=1e-8,
-        is_with_artificial_viscosity=True,
-        newton_fallback_to_base=False,
-    )
-    res = solver.solve(body)
-    assert res["gamma_converged"]
-    gamma = np.asarray(res["gamma_distribution"], dtype=float)
-    peak = np.max(np.abs(gamma))
-    assert np.max(np.abs(_numpy_residual(solver, gamma))) / peak < 1e-8
-    sawtooth = np.mean(np.abs(gamma[:-2] - 2 * gamma[1:-1] + gamma[2:])) / peak
-    assert sawtooth < 0.05
-
-    # Same fixed point as the base loop from the same (cold) seed.
-    body.va_initialize(Umag=10.0, angle_of_attack=18.0)
-    base = Solver(gamma_loop_type="base", allowed_error=1e-8, is_with_artificial_viscosity=True)
-    res_base = base.solve(body)
-    assert res_base["gamma_converged"]
-    np.testing.assert_allclose(gamma, res_base["gamma_distribution"], atol=2e-6 * peak)
-
-
-def test_casadi_newton_converges_where_relaxed_picard_cannot():
-    """Without viscosity the post-stall fixed-point map is expansive: base and
-    Anderson exhaust their budgets. The root still exists and Newton finds it.
-    (10 panels: with the inner-velocity circulation map, Gamma = 0.5 |V_inner|
-    c Cl, the 20-panel unregularized post-stall root is not reached by Newton
-    either; the regularized loop converges there in a handful of steps.)"""
-    body = _rectangular_body(10, _stalled_polar_data())
-    body.va_initialize(Umag=10.0, angle_of_attack=18.0)
-    # explicit 0.01: with the adaptive default the relaxed loop happens to reach
-    # this post-stall root too, which is not the situation the test is about
-    base = Solver(
-        gamma_loop_type="base", allowed_error=1e-8, max_iterations=2000, relaxation_factor=0.01
-    )
-    assert not base.solve(body)["gamma_converged"]
-
-    body.va_initialize(Umag=10.0, angle_of_attack=18.0)
-    newton = Solver(
-        gamma_loop_type="casadi_newton", allowed_error=1e-8, newton_fallback_to_base=False
-    )
-    res = newton.solve(body)
-    assert res["gamma_converged"]
-    gamma = np.asarray(res["gamma_distribution"], dtype=float)
-    assert np.max(np.abs(_numpy_residual(newton, gamma))) / np.max(np.abs(gamma)) < 1e-8
-
-
-def test_casadi_newton_seed_is_respected_and_zero_iterations_at_root(body_aero):
-    """A converged circulation passed as the seed is recognised as the root
-    without a single Newton step (the trim solvers warm-start this way)."""
-    solver = Solver(gamma_loop_type="casadi_newton", allowed_error=1e-8)
-    body_aero.va_initialize(Umag=10.0, angle_of_attack=5.0)
-    res = solver.solve(body_aero)
-    gamma = np.asarray(res["gamma_distribution"], dtype=float)
-    body_aero.va_initialize(Umag=10.0, angle_of_attack=5.0)
-    res2 = solver.solve(body_aero, gamma_distribution=gamma)
-    assert res2["gamma_converged"]
-    assert solver.last_iterations == 0
-    assert solver.last_newton_evaluations == 1
-    np.testing.assert_allclose(res2["gamma_distribution"], gamma, atol=1e-12)
-
-
 def test_casadi_function_is_kept_per_polar_set(body_aero):
     """Another inflow takes the same function, other polars take another."""
     solver = Solver()
@@ -257,42 +127,6 @@ def test_casadi_function_is_kept_per_polar_set(body_aero):
     first = function_of(body_aero)
     assert function_of(body_aero) is first
     assert function_of(_rectangular_body(4, _stalled_polar_data())) is not first
-
-
-def test_casadi_newton_per_panel_polars_match_shared_grid_path():
-    """Panels carrying different alpha grids take the per-panel interpolant
-    branch; it must give the same root as the shared-grid 2-D interpolant."""
-    from VSM.core.BodyAerodynamics import BodyAerodynamics
-    from VSM.core.WingGeometry import Wing
-
-    polar = _stalled_polar_data()
-    # Same physics, resampled onto a different grid for the odd sections.
-    alpha_fine = np.deg2rad(np.arange(-10.0, 41.0, 0.5))
-    polar_fine = np.column_stack(
-        [alpha_fine] + [np.interp(alpha_fine, polar[:, 0], polar[:, k]) for k in (1, 2, 3)]
-    )
-    n = 8
-    ys = np.linspace(-4.0, 4.0, n + 1)
-
-    def make(mixed):
-        wing = Wing(n_panels=n, spanwise_panel_distribution="uniform")
-        for i, y in enumerate(ys):
-            table = polar_fine if (mixed and i % 2) else polar
-            wing.add_section(np.array([0.0, y, 0.0]), np.array([1.0, y, 0.0]), table)
-        return BodyAerodynamics([wing])
-
-    out = []
-    for mixed in (False, True):
-        body = make(mixed)
-        body.va_initialize(Umag=10.0, angle_of_attack=6.0)
-        solver = Solver(gamma_loop_type="casadi_newton", allowed_error=1e-10)
-        res = solver.solve(body)
-        assert res["gamma_converged"]
-        out.append(np.asarray(res["gamma_distribution"], dtype=float))
-    # The resampled table is the same piecewise-linear function, so the
-    # interpolated Cl agrees to rounding wherever the panel polars are
-    # interpolated (VSM averages section polars onto panels).
-    np.testing.assert_allclose(out[0], out[1], rtol=1e-6, atol=1e-9)
 
 
 def test_casadi_panel_function_polar_outputs_match_tables():
@@ -369,7 +203,3 @@ def test_casadi_newton_fallback_to_base_flag(body_aero):
     res = solver_nofb.solve(body_aero)
     assert not res["gamma_converged"]
     assert not solver_nofb.last_fallback
-
-
-if __name__ == "__main__":
-    pytest.main([__file__])

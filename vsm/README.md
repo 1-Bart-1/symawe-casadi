@@ -75,7 +75,7 @@ Numbers that change:
 
 New: `Wing.twist`, `Wing.billowing_percentage`, a pitch rate along the span, and all outputs for bodies of several wings. The inflow is kept when a body is turned or its points are moved.
 
-Kept: the public names of every module with their parameters and defaults, which `tests/test_public_names.py` holds to the source of 2.3.0, but for `intersect_line_with_plane`, `point_in_quad` and `point_in_triangle` of `VSM.core.utils`, steps of the centre of pressure that the library takes. `assemble_curved_bound_correction_AIC` of `VSM.core.utils` refuses strip weights that do not add up to 1.
+Kept: the public names of every module with their parameters and defaults, which `tests/test_public_names.py` holds to the source of 2.3.0, but for `intersect_line_with_plane`, `point_in_quad` and `point_in_triangle` of `VSM.core.utils`, steps of the centre of pressure that the library takes. Gone are also the steps of differences of the stability functions (`derivative_step`, `step_sizes` and the like), whose derivatives are exact. `assemble_curved_bound_correction_AIC` of `VSM.core.utils` refuses strip weights that do not add up to 1.
 
 Gone: the dependencies on `numba`, `screeninfo` and `neuralfoil`, and the examples that do not run with 2.3.0 itself: `aoa_correction_test`, `attitude_and_yaw_rate_optimize`, `cmz_sensitivity_default`, `fit_polynomials_polars`, `sensitivity` and `testing_center_of_pressure_calculation` of the V3 kite and `aoa_correction_V3_and_Belloc`, which call an older interface or read files that the package does not hold. Airfoils of type `masure_regression` still work, with the models from [Zenodo](https://doi.org/10.5281/zenodo.16925758) in the folder given as `ml_models_dir`.
 
@@ -93,6 +93,7 @@ The two corrections are off in Julia and on in Python, as they were: `correct_ao
 
 ```bash
 cmake -S vsm -B build/vsm -G Ninja -DVSM_TESTS=ON && cmake --build build/vsm && ctest --test-dir build/vsm
+cmake -S vsm/tests/interface -B build/interface -DCMAKE_PREFIX_PATH=<unpacked library archive>   # the same tests on a compiled library
 VORTEX_STEP_METHOD_LIBRARY=$PWD/build/vsm/libvortex_step_method.so PYTHONPATH=vsm/python pytest -c vsm/pyproject.toml vsm/tests -n auto
 ```
 

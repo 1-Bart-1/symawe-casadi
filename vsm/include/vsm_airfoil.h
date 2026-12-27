@@ -263,6 +263,8 @@ typedef struct vsm_live_polars vsm_live_polars;
 VSM_API int vsm_make_live_polars(const vsm_neuralfoil *network, int n_panels,
                                  const double *airfoils, int n_offsets, const double *offsets,
                                  double n_crit, int n_stations, vsm_live_polars **live);
+/* Another handle of the same airfoils as they are now, deformed and sampled apart from `live`. */
+VSM_API int vsm_copy_live_polars(const vsm_live_polars *live, vsm_live_polars **copy);
 VSM_API void vsm_free_live_polars(vsm_live_polars *live);
 
 /* Move both surfaces of each airfoil as given by its column of `deflection`

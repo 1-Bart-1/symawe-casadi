@@ -1,11 +1,12 @@
-"""Geometry and solver cases for the force-law regression in
-``test_panel_kernels.py``.
+"""Geometry and solver cases of the reference that whole solves are compared with, a few of them
+in ``test_panel_kernels.py`` and all in ``tests/interface/test_solved_wings.cpp``.
 
 ``python tests/BodyAerodynamics/panel_kernel_cases.py OUT.npz`` writes every
 numeric output of ``Solver.solve`` for every case. The committed reference
 ``data/panel_kernel_reference.npz`` was written with VSM at ``1201f6f``, the
 last commit before the force law moved into ``VSM.core.panel_kernels``, so
-the regression test pins the refactor to the original per-panel loop.
+the comparison pins them to the original per-panel loop. Single numbers are arrays of one, as the
+reader in C++ takes them.
 """
 
 import sys
@@ -95,7 +96,7 @@ def numeric_outputs(results: dict) -> dict:
     out = {}
     for key, value in results.items():
         try:
-            array = np.asarray(value, dtype=float)
+            array = np.atleast_1d(np.asarray(value, dtype=float))
         except (TypeError, ValueError):
             continue
         out[key] = array

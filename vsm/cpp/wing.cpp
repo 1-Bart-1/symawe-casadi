@@ -128,23 +128,6 @@ int vsm_wing_area(int n_sections, vsm_directions directions, const double *le, c
     });
 }
 
-int vsm_sum_loads(int n, vsm_directions directions, const double *point, const double *force,
-                  const double *moment, const double *about, double *total_force,
-                  double *total_moment) {
-    return guarded([&] {
-        Slabs slabs(directions);
-        JetVector forces = slabs.zeros(), moments = forces, centre = slabs.vector(about, 1, 0);
-        for (int i = 0; i < n; i++) {
-            JetVector own = slabs.vector(force, n, i);
-            forces = forces + own;
-            moments = moments + cross(slabs.vector(point, n, i) - centre, own);
-            if (moment) moments = moments + slabs.vector(moment, n, i);
-        }
-        slabs.write(forces, total_force, 1, 0);
-        slabs.write(moments, total_moment, 1, 0);
-    });
-}
-
 int vsm_load_components(int n, vsm_directions directions, const double *force,
                         const double *inflow, const double *spanwise, double *lift, double *drag,
                         double *side) {

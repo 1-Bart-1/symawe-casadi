@@ -4,7 +4,7 @@ Copied from `tests/verification_cases` of
 [ocayon/Vortex-Step-Method](https://github.com/ocayon/Vortex-Step-Method) at
 commit `c82d521` (MIT licence). Angles in degrees.
 
-| File | Contents | Python source |
+| File | Contents | Source there |
 | --- | --- | --- |
 | `clarky_polar.csv` | Clark Y 2D section polar, CFD to 18°, polynomial fit above | `curved_wing/polars/clarky_maneia.csv`, first of its three identical 20–32° blocks |
 | `curved_wing_rans.csv` | curved Clark Y wing, 3D RANS (Maneia) | `curved_wing/polars/curved_wing_polars_maneia.csv` |

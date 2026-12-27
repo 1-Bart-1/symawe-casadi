@@ -48,7 +48,7 @@ void check_an_elliptic_wing() {
 
 void check_the_parts_of_a_body() {
     vsm::Wing wing = rectangle();
-    check(wing.n_panels() == 20 && std::abs(wing.area() - 8) < 1e-12, "a wing has its area");
+    check(wing.n_panels() == 20 && std::abs(wing.area - 8) < 1e-12, "a wing has its area");
     vsm::Body body({wing});
     check(std::abs(body.span() - 8) < 1e-12 && std::abs(body.chord - 1) < 1e-12,
           "a body has the span and chord of its wing");
@@ -82,6 +82,49 @@ void check_stability() {
           "an airfoil without moment trims where it has no lift");
 }
 
+void check_winds_and_loads() {
+    vsm::Wing wing = rectangle(4, 6);
+    vsm::Layout layout;
+    layout.cables = {{{0.2, 0, -5}, {0.3, 0, -1}, 0.01}};
+    vsm::Body body({wing}, layout);
+    vsm::Solution found = vsm::solve(body, {.speed = 20, .alpha = 0.1});
+    vsm::Vector wind;
+    double speed = 20, alpha = 0.1, beta = 0;
+    vsm::check(vsm_wind({0, 0}, &speed, &alpha, &beta, wind.data()));
+    for (int n_winds : {1, 6}) {
+        vsm::Flight blown;
+        blown.winds.assign(n_winds, wind);
+        vsm::Solution same = vsm::solve(body, blown);
+        check(gap(same.circulation, found.circulation) < 1e-12, "a wind may be given as a vector");
+    }
+    vsm::Vector sum = {};
+    for (const Numbers *forces : {&found.panel_force, &found.cable_force})
+        for (size_t k = 0; k < forces->size(); k++) sum[k % 3] += (*forces)[k];
+    check(found.cable_force.size() == 3 && std::abs(sum[0] - found.force[0]) < 1e-9
+              && std::abs(sum[2] - found.force[2]) < 1e-9,
+          "the forces of the panels and the cables add up to that of all");
+    check(found.leg_force.size() == 21 && found.leg_point[1] * found.leg_point[19] < 0,
+          "each section has the force on its legs, from tip to tip");
+    vsm::Settings no_legs;
+    no_legs.with_leg_forces = false;
+    Numbers centres =
+        vsm::solve(body, {.speed = 20, .alpha = 0.1}, no_legs).panel_centres_of_pressure;
+    for (int k = 0; k < 6; k++)
+        check(std::abs(centres[3 * k] - 0.25) < 1e-9,
+              "without a moment or legs a section is loaded at a quarter of its chord");
+    vsm::Settings pitching;
+    pitching.with_pitching = true;
+    vsm::Flight turning = {.speed = 20, .alpha = 0.1}, by_panel = turning;
+    turning.rates = {0, 2, 0}, by_panel.rates = turning.rates;
+    by_panel.pitch_rates = Numbers(6, 2.0);
+    vsm::Solution whole = vsm::solve(body, turning, pitching);
+    check(gap(vsm::solve(body, by_panel, pitching).cm, whole.cm) < 1e-12,
+          "panels that pitch as the wing does are the wing");
+    by_panel.pitch_rates[2] = 0;
+    check(gap(vsm::solve(body, by_panel, pitching).cm, whole.cm) > 1e-4,
+          "each panel pitches at its own rate");
+}
+
 void check_what_is_refused() {
     auto refused = [](auto &&action) {
         try {
@@ -96,6 +139,12 @@ void check_what_is_refused() {
     check(refused([] { vsm::NeuralFoil("nowhere"); }), "so is a network that is not there");
     check(refused([] { vsm::solve(vsm::Body({rectangle()}), {.speed = 15}, {}, {1.0}); }),
           "so is a circulation of another number of panels");
+    vsm::Flight gusts;
+    gusts.winds = {{10, 0, 1}, {10, 0, 2}};
+    check(refused([&] { vsm::solve(vsm::Body({rectangle()}), gusts); }),
+          "so are winds of another number of panels");
+    check(refused([&] { vsm::stability(vsm::Body({rectangle()}), gusts); }),
+          "so is the stability in several winds");
 }
 
 void check_airfoils() {
@@ -121,6 +170,6 @@ void check_airfoils() {
 } // namespace
 
 int main() {
-    return run({check_an_elliptic_wing, check_the_parts_of_a_body, check_stability,
-                check_what_is_refused, check_airfoils});
+    return run({check_an_elliptic_wing, check_the_parts_of_a_body, check_winds_and_loads,
+                check_stability, check_what_is_refused, check_airfoils});
 }

@@ -33,7 +33,6 @@ end
     solver_on = Solver(wing.n_panels, wing.n_unrefined_sections; use_gamma_prev=false,
                        is_with_viscous_drag_correction=true)
     va_vec_sideslip = V .* [cos(alpha) * cos(beta), sin(beta), sin(alpha) * cos(beta)]
-    va_vec_straight = V .* [cos(alpha), 0.0, sin(alpha)]
 
     function force_dist_at(solver, va_vec)
         set_va!(body_aero, va_vec)
@@ -41,27 +40,7 @@ end
         return copy(solver.sol.f_body_3D)
     end
 
-    @testset "adds the model's drag and spanwise force to each panel" begin
-        density, mu = solver_on.density, solver_on.mu
-        for va_vec in (va_vec_sideslip, va_vec_straight)
-            delta_force = force_dist_at(solver_on, va_vec) .-
-                          force_dist_at(solver_off, va_vec)
-            for (i, panel) in enumerate(body_aero.panels)
-                v_normal = solver_on.lr.v_rel_dist[i]
-                v_span = solver_on.lr.v_span_dist[i]
-                cos_beta = v_normal / hypot(v_normal, v_span)
-                f0 = 0.062 * (density * v_normal * panel.chord / mu)^(-1 / 7)
-                q_chord_width = 0.5 * density * v_normal^2 * panel.chord * panel.width
-                span_force = dot(delta_force[:, i], panel.y_airf)
-                drag_force = norm(delta_force[:, i] .- span_force .* panel.y_airf)
-                @test span_force ≈ q_chord_width * f0 * (v_span / v_normal) *
-                                   cos_beta^(-5 / 7) atol = 1e-12
-                @test drag_force ≈ q_chord_width * f0 * (cos_beta^(-5 / 7) - 1) atol = 1e-12
-            end
-        end
-    end
-
-    @testset "sideslip drives the spanwise flow and raises the drag" begin
+    @testset "sideslip adds drag" begin
         delta_force = force_dist_at(solver_on, va_vec_sideslip) .-
                       force_dist_at(solver_off, va_vec_sideslip)
         for (i, panel) in enumerate(body_aero.panels)

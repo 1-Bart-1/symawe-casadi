@@ -2,10 +2,9 @@
 
 Contract:
 
-* moving the force law into the kernels changed no output: every numeric
-  result of ``Solver.solve`` equals the one of VSM ``1201f6f`` (the commit
-  before the move) to round-off, for ``is_aoa_corrected`` True and False, on
-  a straight, a swept, a curved (arc) wing and the LEI V3 kite;
+* every numeric result of ``Solver.solve`` equals the one of VSM ``1201f6f`` (the commit
+  before the force law moved into the kernels) to round-off, on a straight wing and the LEI
+  V3 kite; C++ compares all cases;
 * the public quarter-chord induction matrices are the ones the force
   directions are computed from;
 * every kernel gives the same numbers with ``xp=casadi`` as with
@@ -14,13 +13,12 @@ Contract:
   per-panel forces of ``compute_results``.
 """
 
-from pathlib import Path
 
 import numpy as np
 import pytest
 
 
-from tests.BodyAerodynamics.panel_kernel_cases import CASES, REFERENCE_FILE, run_case, v3_body, arc_body  # noqa: E402
+from tests.BodyAerodynamics.panel_kernel_cases import REFERENCE_FILE, run_case, v3_body, arc_body  # noqa: E402
 from VSM.core import panel_kernels  # noqa: E402
 from VSM.core.Solver import Solver  # noqa: E402
 from VSM.core import library  # noqa: E402
@@ -41,18 +39,19 @@ def reference():
 def projections(reference, prefix):
     """Lift, drag and side force as components of the total force. The reference summed those of
     each panel along its own inflow and lost what one adds to another."""
-    force = np.array([reference[prefix + key] for key in _FORCE_KEYS])
+    force = np.array([reference[prefix + key][0] for key in _FORCE_KEYS])
     along = reference[prefix + "va_ref"] / np.linalg.norm(reference[prefix + "va_ref"])
     lift = np.cross(along, [0.0, 1.0, 0.0])
     lift /= np.linalg.norm(lift)
     found = dict(zip(("lift", "drag", "side"),
                      np.array([lift, along, np.cross(lift, along)]) @ force))
     load = reference[prefix + "q_ref"] * reference[prefix + "projected_area"]
-    return found | {f"c{key[0]}": value / load for key, value in found.items()}
+    return {key: np.atleast_1d(value) for key, value in
+            (found | {f"c{key[0]}": value / load for key, value in found.items()}).items()}
 
 
-@pytest.mark.parametrize("is_aoa_corrected", [True, False])
-@pytest.mark.parametrize("case", list(CASES))
+@pytest.mark.parametrize("case, is_aoa_corrected", [("straight", True), ("v3_viscous_noAT", False),
+                                                    ("v3_yaw_rate", True)])
 def test_solve_outputs_match_reference_commit(reference, case, is_aoa_corrected):
     """Every numeric output equals VSM 1201f6f to round-off, but for `projections` and the panels' centres of
     pressure, which it took about the origin instead of the reference point. Entries that
@@ -67,13 +66,13 @@ def test_solve_outputs_match_reference_commit(reference, case, is_aoa_corrected)
     family_scale = {
         "force": np.abs(reference[prefix + "F_distribution"]).sum(axis=0).max(),
         "moment": np.abs(reference[prefix + "M_distribution"]).sum(axis=0).max(),
-        "other": max(abs(float(reference[prefix + k])) for k in ("cl", "cd")),
+        "other": max(abs(reference[prefix + k][0]) for k in ("cl", "cd")),
     }
     projected = projections(reference, prefix) if case == "v3_yaw_rate" else {}
     for key, value in outputs.items():
         ref = projected.get(key, reference[prefix + key])
-        if key == "center_of_pressure" and ref.shape == ():  # it had None where there is none
-            ref = np.full(3, ref)
+        if key == "center_of_pressure" and ref.shape == (1,):  # it had None where there is none
+            ref = np.full(3, ref[0])
         assert value.shape == ref.shape, key
         moved = case == "v3_yaw_rate" and key == "panel_cp_locations"
         if moved or not ref.size:
@@ -86,13 +85,6 @@ def test_solve_outputs_match_reference_commit(reference, case, is_aoa_corrected)
             family = "other"
         scale = max(np.max(np.abs(ref)), 1e-3 * family_scale[family])
         np.testing.assert_allclose(value, ref, rtol=0.0, atol=RTOL * scale, err_msg=key)
-
-
-def test_centres_of_pressure_do_not_depend_on_the_reference_point():
-    body = v3_body()
-    located = [Solver(reference_point=point).solve(body)["panel_cp_locations"]
-               for point in ([0.0, 0.0, 0.0], [1.0, -2.0, 7.0])]
-    np.testing.assert_allclose(*located, atol=1e-9)
 
 
 # ------------------------------------------------------ quarter-chord induction

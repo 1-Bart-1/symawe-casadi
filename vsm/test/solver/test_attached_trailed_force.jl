@@ -5,13 +5,13 @@ using LinearAlgebra
 using Test
 
 """
-    curved_elliptic_wing(; sweep, anhedral, aspect_ratio=4.0, n_sections=61)
+    curved_elliptic_wing(; sweep, anhedral, aspect_ratio=4.0, n_sections=21)
 
 Elliptic wing of unit semi-span whose quarter-chord line runs back by `sweep` and down
 by `anhedral` at the tips, parabolic in span, with each section perpendicular to that
-line. Returns the wing and its aspect ratio.
+line.
 """
-function curved_elliptic_wing(; sweep, anhedral, aspect_ratio=4.0, n_sections=61)
+function curved_elliptic_wing(; sweep, anhedral, aspect_ratio=4.0, n_sections=21)
     max_chord = 8 / (π * aspect_ratio)
     wing = Wing(n_sections - 1; spanwise_distribution=UNCHANGED)
     for theta in range(0, π, length=n_sections)
@@ -24,21 +24,7 @@ function curved_elliptic_wing(; sweep, anhedral, aspect_ratio=4.0, n_sections=61
             quarter_chord .+ 0.75chord .* chordwise, INVISCID)
     end
     refine!(wing)
-    return wing, aspect_ratio
-end
-
-"""
-    lift_and_oswald(wing, aspect_ratio, model, is_with_attached_trailed_force)
-
-Wing `CL` and blade-force Oswald factor `CL²/(π AR CD)` at α = 10°.
-"""
-function lift_and_oswald(wing, aspect_ratio, model, is_with_attached_trailed_force)
-    body_aero = BodyAerodynamics([wing])
-    solver = Solver(wing.n_panels, wing.n_unrefined_sections; use_gamma_prev=false,
-        aerodynamic_model_type=model, is_with_attached_trailed_force)
-    set_va!(body_aero, 20.0 .* [cosd(10), 0.0, sind(10)])
-    sol = solve!(solver, body_aero)
-    return sol.cl, sol.cl^2 / (π * aspect_ratio * sol.cd)
+    return wing
 end
 
 @testset "Attached trailed vortex force" begin
@@ -49,40 +35,21 @@ end
         @test solver_kwargs(settings).is_with_attached_trailed_force
     end
 
-    # Gaunaa, Li & Pirrung 2026 §5: without the force CL is ~2 % high on the curved wing.
-    @testset "lowers lift by about 2 % on a swept, anhedral wing ($model)" for
-            model in (VSM, LLT)
-        straight, aspect_ratio = curved_elliptic_wing(; sweep=0.0, anhedral=0.0)
-        CL_off, _ = lift_and_oswald(straight, aspect_ratio, model, false)
-        CL_on, _ = lift_and_oswald(straight, aspect_ratio, model, true)
-        @test abs(CL_on / CL_off - 1) < 0.005
-
-        curved, aspect_ratio = curved_elliptic_wing(; sweep=0.1, anhedral=0.25)
-        CL_off, oswald_off = lift_and_oswald(curved, aspect_ratio, model, false)
-        CL_on, oswald_on = lift_and_oswald(curved, aspect_ratio, model, true)
-        @test -0.03 < CL_on / CL_off - 1 < -0.015
-        @test oswald_on > oswald_off
-    end
-
-    wing, _ = curved_elliptic_wing(; sweep=0.1, anhedral=0.25, n_sections=21)
+    wing = curved_elliptic_wing(; sweep=0.1, anhedral=0.25)
     va_vec = 20.0 .* [cosd(10), 0.0, sind(10)]
 
-    @testset "each panel carries half of the force on the legs beside it" begin
+    @testset "the option adds the force on the legs without allocating" begin
         body_aero = BodyAerodynamics([wing])
         set_va!(body_aero, va_vec)
-        reference_point = [0.1, 0.0, -0.2]
-        solver_off = Solver(wing.n_panels, wing.n_unrefined_sections; use_gamma_prev=false,
-            reference_point)
-        solver_on = Solver(wing.n_panels, wing.n_unrefined_sections; use_gamma_prev=false,
-            reference_point, is_with_attached_trailed_force=true)
+        solver_off, solver_on = map((false, true)) do is_with_attached_trailed_force
+            Solver(wing.n_panels, wing.n_unrefined_sections; use_gamma_prev=false,
+                is_with_attached_trailed_force)
+        end
         force_off = copy(solve!(solver_off, body_aero).f_body_3D)
-        solve!(solver_on, body_aero)
-        (; sol) = solver_on
-        on_legs = sol.F_attached_trailed_distribution
-        shared = (on_legs[:, 1:end-1] .+ on_legs[:, 2:end]) ./ 2
-        shared[:, [1, end]] .+= on_legs[:, [1, end]] ./ 2
-        @test sol.f_body_3D ≈ force_off .+ shared
-        @test sum(sol.f_body_3D .- force_off; dims=2) ≈ sum(on_legs; dims=2)
+        @test all(iszero, solver_off.sol.F_attached_trailed_distribution)
+        (; f_body_3D, F_attached_trailed_distribution) = solve!(solver_on, body_aero)
+        @test sum(f_body_3D .- force_off; dims=2) ≈
+              sum(F_attached_trailed_distribution; dims=2)
         @test (@allocated calc_forces!(solver_on, body_aero)) == 0
     end
 

@@ -64,39 +64,16 @@ they are the two shape freedoms a chord-referenced deflection cannot resolve.
 function deform_kulfan(basis::KulfanBasis, base::KulfanParameters,
                        upper_deflection::AbstractVector,
                        lower_deflection::AbstractVector)
-    out = KulfanParameters(copy(base.upper_weights), copy(base.lower_weights),
-                           base.leading_edge_weight, base.TE_thickness)
-    return deform_kulfan!(out, basis, base, upper_deflection, lower_deflection,
-                          similar(basis.x))
-end
-
-"""
-    deform_kulfan!(out, basis, base, upper_deflection, lower_deflection, residual)
-        -> out
-
-[`deform_kulfan`](@ref) written into the shape `out` already is, with `residual` as the
-scratch [`chord_residual!`](@ref) fills — the form a live polar refreshes a panel's shape
-with, since it neither allocates nor replaces the object the panel points at.
-"""
-function deform_kulfan!(out::KulfanParameters, basis::KulfanBasis,
-                        base::KulfanParameters, upper_deflection::AbstractVector,
-                        lower_deflection::AbstractVector, residual::AbstractVector)
-    length(base.upper_weights) == basis.n_weights || throw(ArgumentError(
-        "KulfanBasis has $(basis.n_weights) weights, airfoil has " *
-        "$(length(base.upper_weights))."))
-    (length(upper_deflection) == length(basis.x) &&
-     length(lower_deflection) == length(basis.x)) || throw(ArgumentError(
-        "Deflections must be sampled on the basis' $(length(basis.x)) stations."))
-    out.leading_edge_weight = base.leading_edge_weight
-    out.TE_thickness = base.TE_thickness
-    for (weights, base_weights, deflection) in
-            ((out.upper_weights, base.upper_weights, upper_deflection),
-             (out.lower_weights, base.lower_weights, lower_deflection))
-        chord_residual!(residual, basis, deflection)
-        mul!(weights, basis.projection, residual)
-        weights .+= base_weights
-    end
-    return out
+    n_stations = length(basis.x)
+    length(upper_deflection) == length(lower_deflection) == n_stations || throw(
+        ArgumentError("Deflections must be sampled on the basis' $n_stations stations."))
+    airfoil = write_airfoil!(zeros(2basis.n_weights + 2, 1), 1, base)
+    deformed = similar(airfoil)
+    checked_input(@ccall library.vsm_deform_airfoil(n_stations::Cint,
+        basis.n_weights::Cint, basis.ridge::Cdouble, airfoil::Ptr{Cdouble},
+        dense(upper_deflection)::Ptr{Cdouble}, dense(lower_deflection)::Ptr{Cdouble},
+        deformed::Ptr{Cdouble})::Cint)
+    return read_airfoil!(deepcopy(base), deformed, 1)
 end
 
 """
@@ -159,10 +136,6 @@ end
 
 deform_kulfan(basis::KulfanBasis, base::KulfanParameters,
               camber::AbstractVector) = deform_kulfan(basis, base, camber, camber)
-
-deform_kulfan!(out::KulfanParameters, basis::KulfanBasis, base::KulfanParameters,
-               camber::AbstractVector, residual::AbstractVector) =
-    deform_kulfan!(out, basis, base, camber, camber, residual)
 
 """
     control_point_deflection(basis, fractions, deflections) -> Vector

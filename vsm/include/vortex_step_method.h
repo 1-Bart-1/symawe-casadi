@@ -343,12 +343,6 @@ VSM_API int vsm_extent(int n, vsm_directions directions, const double *points,
 VSM_API int vsm_wing_area(int n_sections, vsm_directions directions, const double *le,
                           const double *te, const double *normal, double *area);
 
-/* The sum (3) of the forces (3, n) at `point` (3, n) and that of their moments about the point
- * `about` (3), with the moments (3, n) of their own unless `moment` is NULL. */
-VSM_API int vsm_sum_loads(int n, vsm_directions directions, const double *point,
-                          const double *force, const double *moment, const double *about,
-                          double *total_force, double *total_moment);
-
 /* What each force (3, n) has along its inflow (3, n), the `drag` (n), square to that and to
  * `spanwise` (3), the `lift` (n), and square to both, the `side` force (n). */
 VSM_API int vsm_load_components(int n, vsm_directions directions, const double *force,

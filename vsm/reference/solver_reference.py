@@ -2,14 +2,14 @@
 
     python vsm/reference/solver_reference.py <src of Vortex-Step-Method>
 
-Writes test/solver/python_reference.yaml, which the tests of the Julia package hold it to.
+Writes tests/data/solver_reference.csv, a case, a quantity and its numbers in each line, which
+holds the solves in C++ and those of the Julia package.
 """
 
 import sys
 from pathlib import Path
 
 import numpy as np
-import yaml
 
 sys.path.insert(0, sys.argv[1])
 from VSM.core.AirfoilAerodynamics import AirfoilAerodynamics
@@ -91,7 +91,7 @@ def solve(wing, inflow, rates=None, body=None, **settings):
         answer["drag_induced_trefftz"] = found["drag_induced_trefftz"]
     if len(found["bridle_line_forces"]):
         answer["bridle_line_forces"] = found["bridle_line_forces"]
-    return {name: np.asarray(values, dtype=float).tolist() for name, values in answer.items()}
+    return {name: np.ravel(np.asarray(values, float)).tolist() for name, values in answer.items()}
 
 
 PLAIN = {"is_aoa_corrected": False, "is_with_attached_trailed_vortex_force": False}
@@ -122,7 +122,9 @@ reference = {
         is_with_attached_trailed_vortex_force=False,
     ),
     "stalled plate": solve(stalling_plate(), stalled),
-    "stalled plate, plain forces": solve(stalling_plate(), stalled, **PLAIN),
+    "stalled plate with plain forces": solve(stalling_plate(), stalled, **PLAIN),
 }
-path = Path(__file__).parents[1] / "test" / "solver" / "python_reference.yaml"
-path.write_text(yaml.safe_dump(reference, default_flow_style=None, width=100))
+path = Path(__file__).parents[1] / "tests" / "data" / "solver_reference.csv"
+path.write_text("".join(f"{case},{name},{','.join(map(repr, values))}\n"
+                        for case, answer in sorted(reference.items())
+                        for name, values in answer.items() if values))

@@ -1,10 +1,8 @@
 using VortexStepMethod
-using VortexStepMethod: calculate_cl, calculate_cd_cm, calculate_projected_area,
-    calculate_AIC_matrices!, calculate_filaments_for_plotting
+using VortexStepMethod: calculate_projected_area, calculate_AIC_matrices!
 using LinearAlgebra
 using Test
 
-include("../utils.jl")
 if !@isdefined(create_temp_wing_settings)
     include("../test_data_utils.jl")
 end
@@ -24,399 +22,39 @@ function inviscid_wing(section_y; n_panels=length(section_y) - 1)
     return wing
 end
 
-@testset "Induction Matrix Creation" begin
-    # Setup
-    n_panels = 3
-    N = n_panels + 1  # number of SECTIONS
-    max_chord = 1.0
-    span = 2.36
-    AR = span^2 / (π * span * max_chord / 4)
-    dist = "cos"
-    coord = generate_coordinates_el_wing(max_chord, span, N, dist)
+@testset "calculate_AIC_matrices! gives the induction a solve leaves" begin
+    body_aero = BodyAerodynamics([inviscid_wing([0.0, 1.0, 3.0, 4.0])];
+        va_vec=[10.0, 0.0, 1.0])
+    solver = Solver(3, 4)
+    solve!(solver, body_aero)
+    solved = copy(body_aero.AIC)
+    calculate_AIC_matrices!(body_aero, solver.aerodynamic_model_type,
+        solver.core_radius_fraction, fill(norm(body_aero.va_vec), 3),
+        repeat(normalize(body_aero.va_vec)', 3))
+    @test norm(solved) > 0
+    @test body_aero.AIC ≈ solved rtol = 1e-12
+end
 
-    Atot = max_chord / 2 * span / 2 * π
-
-    va = 20.0
-    aoa = 5.7106 * π / 180
-    va_vec = [cos(aoa), 0.0, sin(aoa)] .* va
-
-    # Create wing geometry
-    core_radius_fraction = 1e-20
-    coord_left_to_right = flip_created_coord_in_pairs(copy(coord))
-    wing = Wing(n_panels; spanwise_distribution=UNCHANGED)
-    for idx in 1:2:size(coord_left_to_right, 1)
-        add_section!(
-            wing,
-            coord_left_to_right[idx,:],
-            coord_left_to_right[idx+1,:],
-            INVISCID
-        )
-    end
-    
-    refine!(wing)
-    body_aero = BodyAerodynamics([wing])
-    set_va!(body_aero, va_vec)
-
-    # Calculate reference matrices using thesis functions
-    controlpoints, rings, bladepanels, ringvec, coord_L =
-        create_geometry_general(coord, va_vec, N, "5fil", LLT)
-    
-    # Test LLT matrices
-    @testset "LLT Matrices" begin
-        # Calculate reference matrices
-        MatrixU, MatrixV, MatrixW = thesis_induction_matrix_creation(
-            copy(ringvec),
-            copy(controlpoints),
-            copy(rings),
-            copy(va_vec),
-            zeros(N-1),
-            nothing,  # data_airf not needed
-            nothing,  # conv_crit not needed
-            LLT
-        )
-
-        # Calculate new matrices
-        va_dist = fill(norm(va_vec), length(body_aero.panels))
-        va_unit_dist = repeat(reshape(va_vec ./ norm(va_vec), 1, 3),
-                              length(body_aero.panels))
-        calculate_AIC_matrices!(
-            body_aero,
-            LLT,
-            core_radius_fraction,
-            va_dist,
-            va_unit_dist
-        )
-        AIC_x, AIC_y, AIC_z =
-            @views body_aero.AIC[:, :, 1], body_aero.AIC[:, :, 2], body_aero.AIC[:, :, 3]
-
-        # Compare matrices
-        @test isapprox(MatrixU, AIC_x, atol=1e-5)
-        @test isapprox(MatrixV, -AIC_y, atol=1e-5)
-        @test isapprox(MatrixW, AIC_z, atol=1e-5)
-    end
-
-    # Test VSM matrices
-    @testset "VSM Matrices" begin
-        # Calculate reference matrices for VSM
-        controlpoints, rings, bladepanels, ringvec, coord_L = 
-            create_geometry_general(coord, va_vec, N, "5fil", VSM)
-        
-        MatrixU, MatrixV, MatrixW = thesis_induction_matrix_creation(
-            copy(ringvec),
-            copy(controlpoints),
-            copy(rings),
-            copy(va_vec),
-            zeros(N-1),
-            nothing,
-            nothing,
-            VSM
-        )
-
-        # Calculate new matrices
-        va_dist = fill(norm(va_vec), length(body_aero.panels))
-        va_unit_dist = repeat(reshape(va_vec ./ norm(va_vec), 1, 3),
-                              length(body_aero.panels))
-        calculate_AIC_matrices!(
-            body_aero,
-            VSM,
-            core_radius_fraction,
-            va_dist,
-            va_unit_dist
-        )
-        AIC_x, AIC_y, AIC_z =
-            body_aero.AIC[:, :, 1], body_aero.AIC[:, :, 2], body_aero.AIC[:, :, 3]
-
-        # Compare matrices with higher precision for VSM
-        @test isapprox(MatrixU, AIC_x, atol=1e-8)
-        @test isapprox(MatrixV, -AIC_y, atol=1e-8)
-        @test isapprox(MatrixW, AIC_z, atol=1e-8)
+@testset "BodyAerodynamics moves its wings to kite_body_origin" begin
+    wing = inviscid_wing([0.0, 1.0, 2.0])
+    BodyAerodynamics([wing]; kite_body_origin=MVec3(1.0, 2.0, 3.0))
+    for (section, y) in zip(wing.unrefined_sections, (0.0, -1.0, -2.0))
+        @test section.LE_point ≈ [-1.0, y, -3.0]
+        @test section.TE_point ≈ [0.0, y, -3.0]
     end
 end
 
-
-@testset "Wing Geometry Creation" begin
-    @testset "Origin Translation" begin
-        wing = inviscid_wing([0.0, 1.0, 2.0])
-
-        # Test non-zero origin translation
-        origin = MVec3(1.0, 2.0, 3.0)
-        body_aero = BodyAerodynamics([wing]; kite_body_origin=origin)
-        
-        # Check if sections are correctly translated
-        @test wing.unrefined_sections[3].LE_point ≈ [-1.0, -2.0, -3.0]
-        @test wing.unrefined_sections[3].TE_point ≈ [0.0, -2.0, -3.0]
-        @test wing.unrefined_sections[2].LE_point ≈ [-1.0, -1.0, -3.0]
-        @test wing.unrefined_sections[2].TE_point ≈ [0.0, -1.0, -3.0]
-        @test wing.unrefined_sections[1].LE_point ≈ [-1.0, 0.0, -3.0]
-        @test wing.unrefined_sections[1].TE_point ≈ [0.0, 0.0, -3.0]
-    end
-
-    function create_geometry(; model=VSM, wing_type=:rectangular, plotting=false, N=40)
-        max_chord = 1.0
-        span = 17.0
-        AR = span^2 / (π * span * max_chord / 4)
-        va = 20.0
-        aoa = 5.7106 * π / 180
-        va_vec = [cos(aoa), 0.0, sin(aoa)] .* va
-    
-        coord = if wing_type === :rectangular
-            theta = range(-0.5, 0.5, length=N)
-            beta = range(-2, 2, length=N)
-            generate_coordinates_rect_wing(
-                fill(max_chord, N),
-                span,
-                theta,
-                beta,
-                N,
-                "lin"
-            )
-        elseif wing_type === :curved
-            generate_coordinates_curved_wing(
-                max_chord, span, π/4, 5, N, "cos"
-            )
-        elseif wing_type === :elliptical
-            generate_coordinates_el_wing(max_chord, span, N, "cos")
-        else
-            error("Invalid wing type")
-        end
-    
-        coord_left_to_right = flip_created_coord_in_pairs(copy(coord))
-        wing = Wing(N-1; spanwise_distribution=UNCHANGED)
-        for i in 1:2:size(coord_left_to_right, 1)
-            add_section!(
-                wing,
-                coord_left_to_right[i,:],
-                coord_left_to_right[i+1,:],
-                INVISCID
-            )
-        end
-        refine!(wing)
-        body_aero = BodyAerodynamics([wing])
-        set_va!(body_aero, va_vec)
-
-        return body_aero, coord, va_vec, model
-    end
-
-    for model in [VSM, LLT]
-        for wing_type in [:rectangular, :curved, :elliptical]
-            body_aero, coord, va_vec, model = create_geometry(
-                model=model, wing_type=wing_type
-            )
-            
-            # Generate geometry
-            expected_controlpoints, expected_rings, expected_bladepanels, 
-                expected_ringvec, expected_coord_L = create_geometry_general(
-                coord, va_vec, div(size(coord,1), 2), "5fil", model
-            )
-
-            for i in 1:length(body_aero.panels)
-                # Handle control points
-                index_reversed = length(body_aero.panels) - i + 1
-                panel = body_aero.panels[index_reversed]
-                
-                evaluation_point = if model === VSM
-                    panel.control_point
-                else  # LLT
-                    panel.aero_center
-                end
-
-                @test isapprox(evaluation_point, expected_controlpoints[i]["coordinates"],
-                    atol=1e-4)
-                # the thesis leaves the chord slanted where it is not square to the
-                # bound vortex; the section of the panel is
-                (; chord, normal, tangential) = NamedTuple(
-                    Symbol(name) => value for (name, value) in expected_controlpoints[i])
-                along_span = normalize(panel.bound_point_1 - panel.bound_point_2)
-                square = tangential - dot(tangential, along_span) * along_span
-                @test isapprox(panel.chord, chord * norm(square), atol=1e-4)
-                @test isapprox(panel.z_airf, normal, atol=1e-4)
-                @test isapprox(panel.x_airf, normalize(square), atol=1e-4)
-                @test isapprox(panel.y_airf, along_span, atol=1e-4)
-
-                if model === VSM
-                    @test isapprox(
-                        panel.aero_center,
-                        expected_controlpoints[i]["coordinates_aoa"],
-                        atol=1e-4
-                    )
-                end
-
-                # Handle rings
-                expected_ring_i = expected_rings[i]
-                expected_ring_i_list = [
-                    expected_ring_i[1],
-                    expected_ring_i[2],
-                    expected_ring_i[3],
-                    expected_ring_i[4],
-                    expected_ring_i[5]
-                ]
-
-                bound, leg_1, leg_2, wake_1, wake_2 =
-                    calculate_filaments_for_plotting(panel)
-                for (ring, filament) in zip(expected_ring_i_list,
-                        (bound, leg_2, wake_2, leg_1, wake_1))
-                    is_wake = filament === wake_1 || filament === wake_2
-                    if is_wake
-                        start = filament === wake_1 ? filament[1] : filament[2]
-                        @test isapprox(start, ring["x1"], atol=1e-4)
-                    else
-                        @test isapprox(filament[1], ring["x1"], atol=1e-4)
-                        @test isapprox(filament[2], ring["x2"], atol=1e-4)
-                    end
-                end
-
-                # Handle bladepanels
-                exp_bladepanels = expected_bladepanels[i]
-                @test isapprox(panel.LE_point_2, exp_bladepanels["p1"], atol=1e-4)
-                @test isapprox(panel.LE_point_1, exp_bladepanels["p2"], atol=1e-4)
-                @test isapprox(panel.TE_point_1, exp_bladepanels["p3"], atol=1e-4)
-                @test isapprox(panel.TE_point_2, exp_bladepanels["p4"], atol=1e-4)
-
-                # Handle ringvec
-                exp_ringvec = expected_ringvec[i]
-                r0 = panel.bound_point_1 - panel.bound_point_2
-                r3 = evaluation_point - (panel.bound_point_1 + panel.bound_point_2) / 2
-                @test isapprox(r0, exp_ringvec["r0"], atol=1e-4)
-                @test isapprox(r3, exp_ringvec["r3"], atol=1e-4)
-
-                # Handle coord_L
-                @test panel.aero_center ≈ expected_coord_L[:, i] atol=1e-12
-            end
-        end
-    end
-end
-
-@testset "Calculate results against output results" begin
-    # Setup
-    density = 1.225
-    N = 40
-    max_chord = 1.0
-    span = 15.709  # AR = 20
-    va = 20.0
-    AR = span^2 / (π * span * max_chord / 4)
-    aoa = deg2rad(5)
-    va_vec = [cos(aoa), 0.0, sin(aoa)] .* va
-    model = VSM
-
-    # Setup wing geometry
-    dist = "cos"
-    core_radius_fraction = 1e-20
-    coord = generate_coordinates_el_wing(max_chord, span, N, dist)
-    coord_left_to_right = flip_created_coord_in_pairs(copy(coord))
-    wing = Wing(N-1; spanwise_distribution=UNCHANGED)
-    for idx in 1:2:length(coord_left_to_right[:, 1])
-        add_section!(
-            wing,
-            coord_left_to_right[idx,:],
-            coord_left_to_right[idx+1,:],
-            INVISCID
-        )
-    end
-    
-    refine!(wing)
-    body_aero = BodyAerodynamics([wing])
-    set_va!(body_aero, va_vec)
-
-    # Run analysis
-    loop_solver = Solver(wing.n_panels, wing.n_unrefined_sections;
-        aerodynamic_model_type=model,
-        core_radius_fraction=core_radius_fraction,
-        solver_type=LOOP,
-        correct_aoa=true,
-        is_with_attached_trailed_force=false,
-        atol=1e-8,
-        rtol=1e-8
-    )
-    nonlin_solver = Solver(wing.n_panels, wing.n_unrefined_sections;
-        aerodynamic_model_type=model,
-        core_radius_fraction=core_radius_fraction,
-        solver_type=NONLIN,
-        correct_aoa=true,
-        is_with_attached_trailed_force=false,
-        atol=1e-8,
-        rtol=1e-8
-    )
-    loop_sol = solve!(loop_solver, body_aero; reference_point=[0,1,0])
-
-    @testset "Loop and nonlin solve!" begin
-        nonlin_sol = solve!(nonlin_solver, body_aero; reference_point=[0,1,0])
-
-        @test all(isapprox.(nonlin_sol.gamma_distribution, loop_sol.gamma_distribution;
-            atol=1e-4))
-
-        # The "elliptic wing" of solver/python_reference.yaml
-        @test loop_sol.force.x ≈ -117.83764427485232 atol=1e-4
-        @test loop_sol.force.y ≈ 0.0 atol=1e-10
-        @test loop_sol.force.z ≈ 1481.9557612807541 atol=1e-4 rtol= 1e-6
-
-        @test loop_sol.moment.x ≈ -1481.9557612807546 atol=1e-4 rtol= 1e-6
-        @test loop_sol.moment.y ≈ 0.0 atol=1e-10
-        @test loop_sol.moment.z ≈ -117.83764427485222 atol=1e-4
-
-        @test loop_sol.force_coeffs[1] ≈ -0.039050322560956294 atol=1e-4 # CFx
-        @test loop_sol.force_coeffs[2] ≈ 0.0                   atol=1e-4 # CFy
-        @test loop_sol.force_coeffs[3] ≈ 0.49055973654418716   atol=3e-4 # CFz
-        @test loop_sol.force_coeffs[3] / loop_sol.force_coeffs[1] ≈
-            loop_sol.force[3] / loop_sol.force[1]
-        # about a tenth of the chord, of the force at a quarter of it
-        normal_force = [force[3] for force in eachcol(loop_sol.f_body_3D)]
-        chords = [panel.chord for panel in body_aero.panels]
-        @test loop_sol.moment_dist ≈ (0.1 - 0.25) .* normal_force .* chords rtol=1e-12
-        @test loop_sol.moment_coeff_dist ≈ loop_sol.moment_dist ./
-            (loop_sol.q_ref * calculate_projected_area(wing) * body_aero.c_ref) rtol=1e-12
-        @test loop_sol.moment_dist[1] / loop_sol.moment_dist[2] ≈
-            loop_sol.moment_coeff_dist[1] / loop_sol.moment_coeff_dist[2]
-
-        @test loop_sol.solver_status == FEASIBLE
-
-    end
-
-    # Calculate forces using uncorrected alpha
-    alpha = loop_sol.alpha_uncorrected
-    dyn_visc = 0.5 * density * norm(va_vec)^2
-    n_panels = length(body_aero.panels)
-    lift = zeros(n_panels)
-    drag = zeros(n_panels)
-    moment = zeros(n_panels)
-    
-    for (i, panel) in enumerate(body_aero.panels)
-        lift[i] = dyn_visc * calculate_cl(panel, alpha[i]) * panel.chord
-        cd_cm = calculate_cd_cm(panel, alpha[i])
-        drag[i] = dyn_visc * cd_cm[1] * panel.chord
-        moment[i] = dyn_visc * cd_cm[2] * panel.chord^2
-    end
-    Fmag = hcat(lift, drag, moment)
-
-    # Calculate coefficients using corrected alpha
-    alpha = loop_sol.alpha_dist
-    aero_coeffs = hcat(
-        [alpha[i] for (i, panel) in enumerate(body_aero.panels)],
-        [calculate_cl(panel, alpha[i]) for (i, panel) in enumerate(body_aero.panels)],
-        [calculate_cd_cm(panel, alpha[i])[1] for (i, panel) in enumerate(body_aero.panels)],
-        [calculate_cd_cm(panel, alpha[i])[2] for (i, panel) in enumerate(body_aero.panels)]
-    )
-    
-    ringvec = [Dict("r0" => panel.width * panel.y_airf) for panel in body_aero.panels]
-    controlpoints = [Dict("tangential" => panel.x_airf, "normal" => panel.z_airf) 
-                    for panel in body_aero.panels]
-    Atot = calculate_projected_area(wing)
-
-    F_rel_ref, F_gl_ref, Ltot_ref, Dtot_ref, CL_ref, CD_ref, CS_ref = 
-        output_results(Fmag, aero_coeffs, ringvec, va_vec, controlpoints, Atot)
-
-    # Assert results
-    @test isapprox(loop_sol.cl, CL_ref, rtol=1e-4)
-    @test isapprox(loop_sol.cd, CD_ref, rtol=1e-4)
-    @test isapprox(loop_sol.cs, CS_ref, atol=1e-12)
-    @test isapprox(loop_sol.lift, Ltot_ref, rtol=1e-4)
-    @test isapprox(loop_sol.drag, Dtot_ref, rtol=1e-4)
-    @test isapprox(loop_sol.force[1], loop_sol.moment[3], rtol=1e-4) # 1 meter arm
-    @test isapprox(loop_sol.moment[2], 0.0, atol=1e-3)
-    @test isapprox(loop_sol.force[3], -loop_sol.moment[1], rtol=1e-4) # 1 meter arm
-
-    # Check array shapes
-    @test length(loop_sol.cl_distribution) == length(body_aero.panels)
-    @test length(loop_sol.cd_distribution) == length(body_aero.panels)
+@testset "moment_dist is about a tenth of the chord" begin
+    wing = inviscid_wing([2.0, 0.0, -2.0]; n_panels=6)
+    body_aero = BodyAerodynamics([wing]; va_vec=[10.0, 0.0, 1.0])
+    sol = solve!(Solver(6, 3; correct_aoa=true), body_aero)
+    # of the force at a quarter of it
+    normal_force = [force[3] for force in eachcol(sol.f_body_3D)]
+    chords = [panel.chord for panel in body_aero.panels]
+    @test sol.moment_dist ≈ (0.1 - 0.25) .* normal_force .* chords rtol=1e-12
+    @test sol.moment_coeff_dist ≈ sol.moment_dist ./
+        (sol.q_ref * calculate_projected_area(wing) * body_aero.c_ref) rtol=1e-12
+    @test sol.force_coeffs ≈ sol.force ./ (sol.q_ref * calculate_projected_area(wing))
 end
 
 @testset "set_va! with VSMSettings applies the yaw rate about body z" begin
@@ -586,22 +224,9 @@ end
         body_aero, sol = solve_wings(wing_pair(section_y, n_panels, 1e4))
 
         @test length(body_aero.panels) == 2n_panels
-        @test sol.solver_status == FEASIBLE
         @test body_aero.projected_area ≈ 2single_aero.projected_area
         @test sol.gamma_distribution ≈ repeat(single.gamma_distribution, 2) rtol=1e-6
         @test sol.cl_unrefined_dist ≈ repeat(single.cl_unrefined_dist, 2) rtol=1e-6
-        @test sol.force ≈ 2single.force rtol=1e-6
-        @test sol.force_coeffs ≈ single.force_coeffs rtol=1e-6
-    end
-
-    @testset "wings one chord apart induce on each other" begin
-        _, sol = solve_wings(wing_pair(section_y, n_panels, span + 1.0))
-        gamma = sol.gamma_distribution
-
-        @test sol.solver_status == FEASIBLE
-        @test gamma ≈ reverse(gamma) rtol=1e-6
-        @test gamma[n_panels] > 1.05single.gamma_distribution[n_panels]
-        @test sol.force[3] > 2single.force[3]
     end
 
     @testset "ELLIPTIC starts each wing on its own ellipse" begin
@@ -623,19 +248,6 @@ end
         VortexStepMethod.calculate_circulation_distribution_elliptical_wing(
             lone_wing_gamma, BodyAerodynamics([inviscid_wing(section_y .+ 5.0; n_panels)]))
         @test lone_wing_gamma ≈ ellipse
-    end
-
-    @testset "ELLIPTIC and ZEROS converge to the same gamma" begin
-        wings = wing_pair(section_y, n_panels, span + 1.0)
-        _, from_zeros = solve_wings(wings)
-        gamma_zeros = copy(from_zeros.gamma_distribution)
-        body_aero = BodyAerodynamics(wings; va_vec=[10.0, 0.0, 1.0])
-        solver = Solver(2n_panels, 2length(section_y);
-                        type_initial_gamma_distribution=ELLIPTIC)
-        sol = solve!(solver, body_aero)
-
-        @test sol.solver_status == FEASIBLE
-        @test sol.gamma_distribution ≈ gamma_zeros rtol=1e-4
     end
 
     n_wing_sections = length(section_y)

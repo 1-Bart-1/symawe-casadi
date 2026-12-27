@@ -1,14 +1,18 @@
-/// Polars and contours through the C functions: read from files and blended.
+/// Polars and contours through the C functions: read from files, blended, and flown on a wing.
 #include <filesystem>
 #include <fstream>
 #include <string>
 
 #include "checks.hpp"
+#include "vortex_step_method.hpp"
 #include "vsm_airfoil.h"
+
+namespace vsm = vortex_step_method;
 
 namespace {
 
-constexpr double DEGREE = 3.14159265358979323846 / 180;
+constexpr double PI = 3.14159265358979323846;
+constexpr double DEGREE = PI / 180;
 constexpr double ROUNDING = 1e-12;
 
 /// A polar with arrays of its own.
@@ -164,10 +168,93 @@ void check_contour_files() {
     check(count == 0, "a contour without coordinates has no nodes");
 }
 
+constexpr double RHO = 1.225;
+
+/// Lift by `slope` and constant drag and moment from -20 to 30 degrees.
+vsm::Polar linear_polar(double slope, double cd, double cm) {
+    vsm::Polar polar = {vsm::range(-20 * DEGREE, 30 * DEGREE, 50), {}, Numbers(51, cd),
+                        Numbers(51, cm)};
+    for (double alpha : polar.alpha) polar.cl.push_back(slope * alpha);
+    return polar;
+}
+
+/// Three panels of 1 m by 1 m, the two sections of the wing at positive y with the polar `left`.
+vsm::Body three_panels(const vsm::Polar &left, const vsm::Polar &right) {
+    std::vector<vsm::Section> sections;
+    for (double y : {1.5, 0.5, -0.5, -1.5})
+        sections.push_back({{0, y, 0}, {1, y, 0}, y > 0 ? left : right});
+    return vsm::Body({vsm::Wing(sections, {.n_panels = 3, .spacing = VSM_SPLIT})});
+}
+
+vsm::Settings close_settings() {
+    vsm::Settings settings = {.loops = vsm::loops(VSM_AS_JULIA)};
+    settings.loops.tolerance = 1e-10;
+    return settings;
+}
+
+constexpr double SPEED = 15, ALPHA = 5 * DEGREE;
+
+void check_the_polars_of_panels() {
+    vsm::Body body = three_panels(linear_polar(4 * PI, 0.1, -0.02),
+                                  linear_polar(2 * PI, 0.05, -0.01));
+    vsm::Solution found = vsm::solve(body, {.speed = SPEED, .alpha = ALPHA}, close_settings());
+    check(found.converged(), "a wing with two polars is solved");
+    Numbers cl = {4 * PI, 3 * PI, 2 * PI};
+    for (int k = 0; k < 3; k++) cl[k] *= found.alpha[k];
+    check(gap(found.cl, cl) < 1e-8 && gap(found.cd, {0.1, 0.075, 0.05}) < 1e-10
+              && gap(found.cm, {-0.02, -0.015, -0.01}) < 1e-10,
+          "each panel flies on the mean of its two sections' polars");
+    check(found.moment[0] > 0, "the side at positive y that lifts more rolls the wing about x");
+}
+
+/// `body` with the polynomial 2 pi alpha for lift alone on each panel.
+vsm::Solution solved_without_table(const vsm::Body &body) {
+    vsm::Solution found = {};
+    vsm::Settings settings = close_settings();
+    vsm_wing_settings with = settings.view();
+    size_t n = body.n_panels();
+    Numbers velocity(3 * n), lift = {0, 2 * PI}, none = {0, 0};
+    found.circulation = found.alpha = found.speed = found.cl = Numbers(n);
+    found.panel_force = Numbers(3 * n);
+    vsm::Vector wind = {SPEED * std::cos(ALPHA), 0, SPEED * std::sin(ALPHA)}, still = {};
+    vsm_onset onset = {1, wind.data(), still.data(), still.data(), nullptr, nullptr};
+    vsm_wing_state state = {found.circulation.data(), found.alpha.data(), found.speed.data(),
+                            velocity.data()};
+    vsm_wing_loads loads = {};
+    loads.cl = found.cl.data(), loads.force = found.panel_force.data();
+    std::vector<vsm_polar> polars(n, {2, 0, nullptr, lift.data(), none.data(), none.data(), 0});
+    body.view([&](vsm_wings wings) {
+        wings.polars = polars.data();
+        checked(vsm_solve_wings({0, 0}, &wings, &onset, &with, &state, &loads, &found.report));
+    });
+    return found;
+}
+
+void check_a_table_of_thin_airfoil_theory() {
+    vsm::Polar polar = linear_polar(2 * PI, 0.05, 0);
+    vsm::Body body = three_panels(polar, polar);
+    vsm::Solution table = vsm::solve(body, {.speed = SPEED, .alpha = ALPHA}, close_settings());
+    vsm::Solution theory = solved_without_table(body);
+    check(table.converged() && theory.converged(), "both are solved");
+    check(gap(table.circulation, theory.circulation) < 1e-12 * theory.circulation[1]
+              && gap(table.cl, theory.cl) < 1e-12 * theory.cl[1]
+              && gap(table.speed, theory.speed) < 1e-12 * SPEED,
+          "a table of thin airfoil theory lifts as the theory");
+    check(gap(table.cd, {0.05, 0.05, 0.05}) < ROUNDING, "it has its own drag");
+    for (int k = 0; k < 3; k++) {
+        const double *with = &table.panel_force[3 * k], *without = &theory.panel_force[3 * k];
+        double more = std::hypot(with[0] - without[0], with[1] - without[1], with[2] - without[2]);
+        double drag = 0.05 * 0.5 * RHO * table.speed[k] * table.speed[k];
+        check(std::abs(more / drag - 1) < 1e-8, "which is all that its panels have more of");
+    }
+    check(std::abs(table.moment[0]) < 1e-10, "a symmetric wing does not roll");
+}
+
 } // namespace
 
 int main() {
     return run({check_a_blend_on_the_same_angles, check_a_blend_on_other_angles,
                 check_angles_that_do_not_ascend, check_polar_files, check_files_of_matrices,
-                check_blended_surfaces, check_contour_files});
+                check_blended_surfaces, check_contour_files, check_the_polars_of_panels,
+                check_a_table_of_thin_airfoil_theory});
 }

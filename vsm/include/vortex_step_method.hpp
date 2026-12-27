@@ -218,6 +218,8 @@ public:
         check(vsm_order_sections(n, flat(front).data(), spanwise.data(), order.data()));
         front.clear();
         for (int k : order) front.push_back(given[k].le), rear.push_back(given[k].te);
+        Vector up = {0, 0, 1};
+        check(vsm_wing_area(n, {0, 0}, flat(front).data(), flat(rear).data(), up.data(), &area));
         Numbers weight(left.size());
         check(vsm_refine(n, flat(front).data(), flat(rear).data(), paneling.n_panels,
                          paneling.spacing, paneling.billowing, le.data(), te.data(), left.data(),
@@ -236,15 +238,8 @@ public:
 
     int n_panels() const { return int(polars.size()); }
 
-    /// The area between its edges, seen along z.
-    double area() const {
-        Vector up = {0, 0, 1};
-        double found = 0;
-        check(vsm_wing_area(n_panels() + 1, {0, 0}, le.data(), te.data(), up.data(), &found));
-        return found;
-    }
-
     Vector spanwise;
+    double area = 0; ///< between the edges of the sections given, seen along z
     Numbers le, te; ///< (3, n_panels + 1)
     std::vector<Polar> polars;
 };
@@ -276,7 +271,7 @@ public:
     explicit Body(const std::vector<Wing> &wings, const Layout &layout = {})
         : layout(layout), area(0), chord(0) {
         for (const Wing &wing : wings) {
-            counts.push_back(wing.n_panels()), area += wing.area();
+            counts.push_back(wing.n_panels()), area += wing.area;
             trailing_edge.insert(trailing_edge.end(), wing.te.begin(), wing.te.end());
             spanwise.insert(spanwise.end(), wing.spanwise.begin(), wing.spanwise.end());
             polars.insert(polars.end(), wing.polars.begin(), wing.polars.end());
@@ -309,6 +304,7 @@ public:
     }
 
     int n_panels() const { return int(polars.size()); }
+    int n_wings() const { return int(counts.size()); }
 
     /// How far the wings reach along the span of the first.
     double span() const {
@@ -386,8 +382,14 @@ struct Settings {
 struct Flight {
     double speed = 0, alpha = 0, beta = 0;
     Vector rates = {0, 0, 0}, about = {0, 0, 0};
+    std::vector<Vector> winds = {}; ///< in place of the speed and angles, one or one of each panel
+    Numbers pitch_rates = {};       ///< of each panel, in place of that of `rates`
 
+    /// The flight of a wing that is one body in one wind.
     vsm_condition view() const {
+        if (!winds.empty() || !pitch_rates.empty())
+            throw Error("stability and trims are of one wind, by its speed and angles, and of a "
+                        "body that turns as a whole");
         return {speed, alpha, beta, {rates[0], rates[1], rates[2]},
                 {about[0], about[1], about[2]}};
     }
@@ -404,6 +406,12 @@ struct Solution {
     Numbers circulation, alpha, speed;        ///< of the panels [m^2/s], [rad], [m/s]
     Numbers cl, cd, cm;                       ///< of the panels, by their polars
     Numbers panel_force, panel_moment;        ///< (3, panels)
+    Numbers panel_lift, panel_drag, panel_side; ///< coefficients of the sections, without legs
+    Numbers panel_centres_of_pressure;        ///< (3, panels)
+    Numbers inflow;                           ///< (3, panels) [m/s] without what vortices induce
+    Numbers velocity;                         ///< (3, panels) [m/s] where the wings are solved
+    Numbers leg_force, leg_point;             ///< (3, panels + wings) from tip to tip of each
+    Numbers cable_force, cable_point;         ///< (3, cables)
 
     bool converged() const { return report.converged; }
 };
@@ -411,19 +419,34 @@ struct Solution {
 /// Solve wings from the circulation `start` on, by default none.
 inline Solution solve(const Body &body, const Flight &flight, const Settings &settings = {},
                       const Numbers &start = {}) {
-    size_t n = body.n_panels();
+    size_t n = body.n_panels(), n_sections = n + body.n_wings();
+    size_t n_cables = body.layout.cables.size(), n_winds = std::max<size_t>(flight.winds.size(), 1);
     if (!start.empty() && start.size() != n) throw Error("the circulation is one of each panel");
-    Numbers none(n), vectors(3 * n), velocity(3 * n);
+    if (n_winds != 1 && n_winds != n) throw Error("the winds are one or one of each panel");
+    if (!flight.pitch_rates.empty() && flight.pitch_rates.size() != n)
+        throw Error("the pitch rates are one of each panel");
+    Numbers none(n), vectors(3 * n);
     Solution found = {};
     found.circulation = start.empty() ? none : start;
-    for (Numbers *own : {&found.alpha, &found.speed, &found.cl, &found.cd, &found.cm}) *own = none;
-    found.panel_force = found.panel_moment = vectors;
-    Vector wind;
-    check(vsm_wind({0, 0}, &flight.speed, &flight.alpha, &flight.beta, wind.data()));
-    vsm_onset onset = {1, wind.data(), flight.rates.data(), flight.about.data(), nullptr, nullptr};
+    for (Numbers *own : {&found.alpha, &found.speed, &found.cl, &found.cd, &found.cm,
+                         &found.panel_lift, &found.panel_drag, &found.panel_side})
+        *own = none;
+    for (Numbers *own : {&found.panel_force, &found.panel_moment, &found.inflow, &found.velocity,
+                         &found.panel_centres_of_pressure})
+        *own = vectors;
+    found.leg_force = found.leg_point = Numbers(3 * n_sections);
+    found.cable_force = found.cable_point = Numbers(3 * n_cables);
+    Numbers wind = flat(flight.winds);
+    if (wind.empty()) {
+        wind.resize(3);
+        check(vsm_wind({0, 0}, &flight.speed, &flight.alpha, &flight.beta, wind.data()));
+    }
+    vsm_onset onset = {int(n_winds), wind.data(), flight.rates.data(), flight.about.data(),
+                       flight.pitch_rates.empty() ? nullptr : flight.pitch_rates.data(), nullptr};
     vsm_wing_state state = {found.circulation.data(), found.alpha.data(), found.speed.data(),
-                            velocity.data()};
+                            found.velocity.data()};
     vsm_wing_loads loads = {};
+    loads.inflow = found.inflow.data();
     loads.cl = found.cl.data(), loads.cd = found.cd.data(), loads.cm = found.cm.data();
     loads.force = found.panel_force.data(), loads.moment = found.panel_moment.data();
     loads.total_force = found.force.data(), loads.total_moment = found.moment.data();
@@ -432,6 +455,11 @@ inline Solution solve(const Body &body, const Flight &flight, const Settings &se
     loads.lift = &found.lift, loads.drag = &found.drag, loads.side = &found.side;
     loads.induced_drag = &found.induced_drag;
     loads.centre_of_pressure = found.centre_of_pressure.data();
+    loads.centres_of_pressure = found.panel_centres_of_pressure.data();
+    loads.own_lift = found.panel_lift.data(), loads.own_drag = found.panel_drag.data();
+    loads.own_side = found.panel_side.data();
+    loads.leg_force = found.leg_force.data(), loads.leg_point = found.leg_point.data();
+    loads.cable_force = found.cable_force.data(), loads.cable_point = found.cable_point.data();
     vsm_wing_settings with = settings.view();
     body.view([&](const vsm_wings &wings) {
         check(vsm_solve_wings({0, 0}, &wings, &onset, &with, &state, &loads, &found.report));

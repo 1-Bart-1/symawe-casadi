@@ -11,7 +11,7 @@ and turn one into coordinates with `AirfoilAero.kulfan_to_coordinates`.
 
 Mutable, so a live polar source can rewrite one shape every solve instead of building a
 new one, and the panel pointing at it follows without being told
-(`AirfoilAero.deform_kulfan!`). That also makes a panel's `live_shape` the very object it
+(`AirfoilAero.refresh_live_polars!`). That also makes a panel's `live_shape` the very object it
 was sampled from rather than a copy that compares equal to it.
 
 # Fields

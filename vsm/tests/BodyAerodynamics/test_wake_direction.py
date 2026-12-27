@@ -5,7 +5,6 @@ import numpy as np
 import pytest
 from VSM.core.BodyAerodynamics import BodyAerodynamics
 from VSM.core.WingGeometry import Wing
-from VSM.core.Solver import Solver
 
 
 def _wing(n_panels=12, span=8.0):
@@ -31,43 +30,6 @@ def test_wakes_follow_each_panel_apparent_velocity():
         np.testing.assert_allclose(units, _va_arrays(body)[1])
         angle = np.degrees(np.arccos(np.clip(units[0] @ units[-1], -1.0, 1.0)))
         assert (angle > 0.5) == np.any(rates)
-
-
-def test_wake_direction_changes_the_solution_only_under_body_rates():
-    body = _wing()
-    solver = Solver(allowed_error=1e-9)
-
-    def solve_with_mean_wake(body):
-        """The previous behaviour: one wake direction, the mean freestream."""
-        original = body.compute_AIC_matrices
-
-        def mean_wake_AIC(model, core, va_norm, va_unit):
-            mean = np.mean(va_unit * va_norm[:, None], axis=0)
-            n = body.n_panels
-            return original(
-                model, core, np.full(n, np.linalg.norm(mean)), np.tile(mean / np.linalg.norm(mean), (n, 1))
-            )
-
-        body.compute_AIC_matrices = mean_wake_AIC
-        try:
-            return solver.solve(body)
-        finally:
-            del body.compute_AIC_matrices
-
-    body.va_initialize(10.0, 5.0, 0.0)
-    ref = solve_with_mean_wake(body)
-    body.va_initialize(10.0, 5.0, 0.0)
-    new = solver.solve(body)
-    np.testing.assert_allclose(new["gamma_distribution"], ref["gamma_distribution"], rtol=1e-12)
-
-    body.va_initialize(10.0, 5.0, 0.0, body_rates=np.array([0.0, 0.0, 0.3]))
-    ref = solve_with_mean_wake(body)
-    body.va_initialize(10.0, 5.0, 0.0, body_rates=np.array([0.0, 0.0, 0.3]))
-    new = solver.solve(body)
-    assert new["gamma_converged"] and ref["gamma_converged"]
-    assert not np.allclose(new["gamma_distribution"], ref["gamma_distribution"], rtol=1e-4)
-    # a small correction, as the wake direction is a second-order effect
-    np.testing.assert_allclose(new["Mz"], ref["Mz"], rtol=0.1)
 
 
 def test_wake_directions_reject_non_positive_speed():

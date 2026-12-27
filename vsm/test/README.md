@@ -25,15 +25,14 @@ When adding test data for a new source module:
 
 ## Structure
 
+What a solve has to give is tested in C++, in `../tests/interface`; here is what this package adds.
+
 A directory per part of the package, with the data its tests read beside them:
 
 - `library/`: what goes to the compiled solver and back, and `src/panel_aerodynamics.jl`
   against it
 - `body_aerodynamics/`, `panel/`, `wing_geometry/`, `yaml_geometry/`, `settings/`, `solver/`:
   the files of the same name in `src/`
-- `solver/python_reference.yaml`: answers of the Python package 2.3.0, written by
-  `reference/solver_reference.py`
 - `airfoil_aero/`, `obj_adapter/`, `surfplan/`, `ram_geometry/`: airfoils and geometry files
-- `verification/`: wings against theory, CFD and RANS
 - `plotting/`: the Makie extension
-- `test_data_utils.jl`, `utils.jl`, `thesis_oriol_cayon.jl`: shared helpers
+- `test_data_utils.jl`, `utils.jl`: shared helpers

@@ -29,14 +29,51 @@ tip crossing into stall stays inside it.
 end
 
 """
+    LiveHandle(network, airfoils, settings, n_stations)
+
+The library's live polars of the `airfoils`, a column each. A `deepcopy` is deformed and
+sampled apart from the original.
+"""
+mutable struct LiveHandle
+    pointer::Ptr{Cvoid}
+
+    function LiveHandle(pointer::Ptr{Cvoid})
+        free(handle) =
+            @ccall library.vsm_free_live_polars(handle.pointer::Ptr{Cvoid})::Cvoid
+        return finalizer(free, new(pointer))
+    end
+end
+
+function LiveHandle(model::NeuralFoilModel, airfoils::Matrix{Float64},
+                    settings::LivePolarSettings, n_stations::Int)
+    (; offsets, n_crit) = settings
+    made = Ref{Ptr{Cvoid}}(C_NULL)
+    checked_input(@ccall library.vsm_make_live_polars(network(model)::Ptr{Cvoid},
+        size(airfoils, 2)::Cint, airfoils::Ptr{Cdouble}, length(offsets)::Cint,
+        offsets::Ptr{Cdouble}, n_crit::Cdouble, n_stations::Cint,
+        made::Ptr{Ptr{Cvoid}})::Cint)
+    return LiveHandle(made[])
+end
+
+Base.unsafe_convert(::Type{Ptr{Cvoid}}, handle::LiveHandle) = handle.pointer
+
+function Base.deepcopy_internal(handle::LiveHandle, seen::IdDict)
+    return get!(seen, handle) do
+        copied = Ref{Ptr{Cvoid}}(C_NULL)
+        checked(@ccall library.vsm_copy_live_polars(handle::Ptr{Cvoid},
+            copied::Ptr{Ptr{Cvoid}})::Cint)
+        LiveHandle(copied[])
+    end
+end
+
+"""
     LivePolars(base; settings=LivePolarSettings(), n_stations=60)
 
 Live polar source for a wing whose panels each carry one undeformed airfoil in `base`.
-Holds the fixed CST basis, the per-panel reference angles, the network's name and every
-buffer a refresh needs, so that a refresh allocates nothing. Drive it with
-[`refresh_live_polars!`](@ref).
+The library deforms and samples them; the storage of what it takes and gives is held here,
+so that a refresh allocates nothing. Drive it with [`refresh_live_polars!`](@ref).
 """
-mutable struct LivePolars
+struct LivePolars
     "Sampling configuration."
     settings::LivePolarSettings
     "The fixed CST basis every panel's deflection is projected onto."
@@ -51,45 +88,44 @@ mutable struct LivePolars
     confidence::Vector{Float64}
     "The network the settings name."
     model::NeuralFoilModel
-    "Every sample of every panel, those of one panel after the other."
-    samples::AirfoilCases
-    "What the last refresh found at the samples."
-    sampled::AirfoilResponse
-    "Every panel at the angle its surface pressure is wanted at."
-    surfaces::AirfoilCases
-    "What the last surface-pressure pass found of them."
-    surface_flow::AirfoilResponse
-    "The network's station x/c, the axis a surface reconstruction reads."
-    stations::Vector{Float64}
-    "The representable part of one panel's deflection."
-    residual::Vector{Float64}
-    "One panel's weight change off its base shape."
-    weight_delta::Vector{Float64}
+    "Reynolds number of the last refresh, per panel."
+    panel_reynolds::Vector{Float64}
+    "What the last refresh found, a matrix (samples × panels) each."
+    sampled::@NamedTuple{alpha::Matrix{Float64}, cl::Matrix{Float64},
+                         cd::Matrix{Float64}, cm::Matrix{Float64}}
+    "The deflections and the airfoils as the library takes and gives them."
+    columns::@NamedTuple{deflection::Matrix{Float64}, airfoils::Matrix{Float64}}
+    "The library's live polars."
+    handle::LiveHandle
 end
 
 function LivePolars(base::AbstractVector{KulfanParameters};
                     settings::LivePolarSettings=LivePolarSettings(),
                     n_stations::Int=60)
-    offsets = settings.offsets
-    length(offsets) >= 2 || throw(ArgumentError(
-        "LivePolars needs at least two sample offsets; got $(length(offsets))."))
-    issorted(offsets) || throw(ArgumentError(
-        "LivePolars needs ascending sample offsets."))
-    first(offsets) <= 0 <= last(offsets) || throw(ArgumentError(
-        "LivePolars sample offsets must straddle zero, so the reference angle lies " *
-        "inside the sampled range; got $(rad2deg.(extrema(offsets))) deg."))
-    n_panels, n_cases = length(base), length(base) * length(offsets)
-    n_weights = length(base[1].upper_weights)
+    n_panels, n_samples = length(base), length(settings.offsets)
+    airfoils = zeros(2NEURALFOIL_WEIGHTS + 2, n_panels)
+    for (panel, params) in enumerate(base)
+        write_airfoil!(airfoils, panel, params)
+    end
     model = load_neuralfoil_model(settings.model_size; weights_dir=settings.weights_dir)
-    stations = neuralfoil_stations(model)
-    deformed = [KulfanParameters(copy(p.upper_weights), copy(p.lower_weights),
-                                 p.leading_edge_weight, p.TE_thickness) for p in base]
-    return LivePolars(settings, KulfanBasis(; n_stations, n_weights), collect(base),
-                      deformed, zeros(n_panels), zeros(n_panels), model,
-                      AirfoilCases(n_cases), AirfoilResponse(n_cases),
-                      AirfoilCases(n_panels), AirfoilResponse(n_panels, length(stations)),
-                      stations, zeros(n_stations), zeros(n_weights))
+    handle = LiveHandle(model, airfoils, settings, n_stations)
+    samples() = zeros(n_samples, n_panels)
+    return LivePolars(settings, KulfanBasis(; n_stations), collect(base), deepcopy(base),
+                      zeros(n_panels), zeros(n_panels), model, zeros(n_panels),
+                      (alpha=samples(), cl=samples(), cd=samples(), cm=samples()),
+                      (; deflection=zeros(n_stations, n_panels), airfoils), handle)
 end
+
+"The numbers of a quantity given per panel or as one for all of them."
+per_panel(quantity::Number, n_panels) = fill(Float64(quantity), n_panels)
+function per_panel(quantity::AbstractVector, n_panels)
+    length(quantity) == n_panels || throw(ArgumentError(
+        "$(length(quantity)) numbers for $n_panels panels."))
+    return collect(Float64, quantity)
+end
+
+"Where each of the `contours` starts once they follow each other, counted from 0."
+contour_starts(contours) = Cint[0; cumsum(length.(contours))]
 
 """
     panel_kulfan_parameters(panels; delta=0.0) -> Vector{KulfanParameters}
@@ -123,12 +159,10 @@ about how the panel is really behaving, so this is the diagnostic a caller's sol
 reports or refreshes on. Asymmetric offsets are measured by their shorter side.
 """
 function polar_drift(live::LivePolars, alpha::AbstractVector)
-    length(alpha) == length(live.alpha_ref) || throw(ArgumentError(
-        "polar_drift: $(length(alpha)) angles for $(length(live.alpha_ref)) panels."))
-    offsets = live.settings.offsets
-    reach = min(-first(offsets), last(offsets))
-    return maximum(i -> abs(alpha[i] - live.alpha_ref[i]),
-                   eachindex(alpha, live.alpha_ref)) / reach
+    drift = Ref(0.0)
+    checked(@ccall library.vsm_live_polar_drift(live.handle::Ptr{Cvoid},
+        per_panel(alpha, length(live.base))::Ptr{Cdouble}, drift::Ptr{Cdouble})::Cint)
+    return drift[]
 end
 
 """
@@ -143,16 +177,24 @@ Each entry keeps the object it already was, its weights overwritten, so a panel 
 one from an earlier refresh follows the current shape and no frame allocates a new one.
 """
 function deform_live_shapes!(live::LivePolars, deflection)
-    for i in eachindex(live.base)
-        shape, base = live.deformed[i], live.base[i]
-        if isnothing(deflection)
-            shape.upper_weights .= base.upper_weights
-            shape.lower_weights .= base.lower_weights
-            shape.leading_edge_weight = base.leading_edge_weight
-            shape.TE_thickness = base.TE_thickness
-        else
-            deform_kulfan!(shape, live.basis, base, deflection[i], live.residual)
+    columns = live.columns
+    if isnothing(deflection)
+        checked(@ccall library.vsm_deform_live_polars(live.handle::Ptr{Cvoid},
+            C_NULL::Ptr{Cdouble})::Cint)
+    else
+        n_stations = size(columns.deflection, 1)
+        for (panel, column) in enumerate(eachcol(columns.deflection))
+            length(deflection[panel]) == n_stations || throw(ArgumentError(
+                "Deflections must be sampled on the basis' $n_stations stations."))
+            column .= deflection[panel]
         end
+        checked(@ccall library.vsm_deform_live_polars(live.handle::Ptr{Cvoid},
+            columns.deflection::Ptr{Cdouble})::Cint)
+    end
+    checked(@ccall library.vsm_live_airfoils(live.handle::Ptr{Cvoid},
+        columns.airfoils::Ptr{Cdouble})::Cint)
+    for (panel, shape) in enumerate(live.deformed)
+        read_airfoil!(shape, columns.airfoils, panel)
     end
     return live.deformed
 end
@@ -207,33 +249,19 @@ function refresh_live_polars!(live::LivePolars, panels, alpha_ref, reynolds;
     length(panels) == n_panels || throw(ArgumentError(
         "refresh_live_polars!: $(length(panels)) panels for $n_panels base airfoils."))
     live.alpha_ref .= alpha_ref
+    live.panel_reynolds .= reynolds
     deform_live_shapes!(live, deflection)
-    (; samples, sampled) = live
-    (; offsets, n_crit) = live.settings
-    n_samples = length(offsets)
-    fill!(samples.n_crit, n_crit)
-    samples_of(panel) = ((panel - 1) * n_samples + 1):(panel * n_samples)
+    (; alpha, cl, cd, cm) = live.sampled
+    checked(@ccall library.vsm_sample_live_polars(live.handle::Ptr{Cvoid},
+        live.alpha_ref::Ptr{Cdouble}, live.panel_reynolds::Ptr{Cdouble},
+        alpha::Ptr{Cdouble}, cl::Ptr{Cdouble}, cd::Ptr{Cdouble}, cm::Ptr{Cdouble},
+        live.confidence::Ptr{Cdouble})::Cint)
     for i in 1:n_panels
-        for (case, offset) in zip(samples_of(i), offsets)
-            write_airfoil!(samples.airfoils, case, live.deformed[i])
-            samples.alpha[case] = live.alpha_ref[i] + offset
-            samples.reynolds[case] = per_panel(reynolds, i)
-        end
+        set_polar!(panels[i], view(alpha, :, i), view(cl, :, i), view(cd, :, i),
+                   view(cm, :, i); shape=live.deformed[i])
     end
-    evaluate!(sampled, live.model, samples)
-    for i in 1:n_panels
-        range = samples_of(i)
-        live.confidence[i] = minimum(view(sampled.confidence, range))
-        set_polar!(panels[i], view(samples.alpha, range), view(sampled.cl, range),
-                   view(sampled.cd, range), view(sampled.cm, range);
-                   shape=live.deformed[i])
-    end
-    return minimum(sampled.confidence)
+    return minimum(live.confidence)
 end
-
-"What panel `i` has of a quantity given `per_panel` or as one number for all of them."
-per_panel(quantity::Number, i) = quantity
-per_panel(quantity::AbstractVector, i) = quantity[i]
 
 """
     live_xfoil_solver(live::LivePolars) -> XFoilSolver
@@ -333,20 +361,19 @@ function refresh_live_pressure!(cp, live::LivePolars, contour_x, contour_y,
         length(leading_edge) == n_panels ||
         throw(ArgumentError("refresh_live_pressure!: $(length(cp)) pressure and " *
             "$(length(contour_x)) contour entries for $n_panels panels."))
+    all(length(x) == length(y) for (x, y) in zip(contour_x, contour_y)) || throw(
+        ArgumentError("refresh_live_pressure!: a contour with more x than y or fewer."))
     all(leading_edge[i] == argmin(contour_x[i]) for i in 1:n_panels) || throw(ArgumentError(
         "refresh_live_pressure!: a leading edge that is not the foremost node."))
-    (; surfaces, surface_flow) = live
-    fill!(surfaces.n_crit, live.settings.n_crit)
-    surfaces.alpha .= alpha
-    surfaces.reynolds .= reynolds
+    start = contour_starts(contour_x)
+    pressure = zeros(last(start))
+    checked_input(@ccall library.vsm_live_pressure(live.handle::Ptr{Cvoid},
+        start::Ptr{Cint}, reduce(vcat, contour_x; init=Float64[])::Ptr{Cdouble},
+        reduce(vcat, contour_y; init=Float64[])::Ptr{Cdouble},
+        per_panel(alpha, n_panels)::Ptr{Cdouble},
+        per_panel(reynolds, n_panels)::Ptr{Cdouble}, pressure::Ptr{Cdouble})::Cint)
     for i in 1:n_panels
-        write_airfoil!(surfaces.airfoils, i, live.deformed[i])
-    end
-    evaluate!(surface_flow, live.model, surfaces)
-    for i in 1:n_panels
-        contour_pressure!(cp[i], contour_x[i], contour_y[i], live.stations,
-                          view(surface_flow.ue_upper, :, i),
-                          view(surface_flow.ue_lower, :, i))
+        cp[i] .= view(pressure, (start[i] + 1):start[i + 1])
     end
     return cp
 end
@@ -366,7 +393,7 @@ function live_surface_friction!(cf, contour_x, reynolds)
         "live_surface_friction!: $(length(cf)) friction and " *
         "$(length(contour_x)) contour entries."))
     for i in eachindex(cf)
-        flat_plate_cf!(cf[i], contour_x[i], per_panel(reynolds, i))
+        flat_plate_cf!(cf[i], contour_x[i], reynolds isa Number ? reynolds : reynolds[i])
     end
     return cf
 end
@@ -388,8 +415,8 @@ function live_shape_offset!(offset, live::LivePolars, shape)
         "live_shape_offset!: $(length(offset)) offset and $(length(shape)) shape " *
         "entries for $(length(live.base)) panels."))
     for i in eachindex(live.base)
-        live.weight_delta .= live.deformed[i].upper_weights .- live.base[i].upper_weights
-        mul!(offset[i], shape[i], live.weight_delta)
+        mul!(offset[i], shape[i],
+             live.deformed[i].upper_weights .- live.base[i].upper_weights)
     end
     return offset
 end

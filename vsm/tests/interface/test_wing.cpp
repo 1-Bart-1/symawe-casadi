@@ -100,19 +100,6 @@ void check_the_size() {
     check(std::abs(extent - 2 - drop) < ROUNDING, "the span is measured along its direction");
 }
 
-void check_the_sum_of_loads() {
-    Numbers point = {0, 1, 0, 0, -1, 0}, force = {0, 0, 5, 1, 0, 3}, own = {0, 1, 0, 0, 2, 0};
-    Numbers total(3), moment(3);
-    Vector about = {0, 0, 0}, elsewhere = {0, 1, 0};
-    checked(vsm_sum_loads(2, NONE, point.data(), force.data(), own.data(), about.data(),
-                          total.data(), moment.data()));
-    check(gap(total, {1, 0, 8}) < ROUNDING, "the forces of the panels add up");
-    check(gap(moment, {2, 3, 1}) < ROUNDING, "their moments add up with those of their own");
-    checked(vsm_sum_loads(2, NONE, point.data(), force.data(), nullptr, elsewhere.data(),
-                          total.data(), moment.data()));
-    check(gap(moment, {-6, 0, 2}) < ROUNDING, "the moment is about the point asked for");
-}
-
 void check_the_load_components() {
     Vector spanwise = {0, 1, 0};
     Numbers inflow = {3, 0, 4}, force = {1, 2, 3}, lift(1), drag(1), side(1);
@@ -263,13 +250,6 @@ void check_all_derivatives() {
                               part(x, d, 8, 2).data(), out.data()));
         return out;
     });
-    check_derivatives("the sum of loads", {0, 1, 0, 0, -1, 0, 1, 2, 5, 1, 0, 3, 0.1, 0.2, 0.3}, 3,
-                      [](const Numbers &x, vsm_directions d) {
-        Numbers force(3 * slab_count(d)), moment = force;
-        checked(vsm_sum_loads(2, d, part(x, d, 0, 6).data(), part(x, d, 6, 6).data(), nullptr,
-                              part(x, d, 12, 3).data(), force.data(), moment.data()));
-        return moment;
-    });
     // two bent and tapered bays between three sections
     const Numbers edges = {0.1, 2, 0.3, 0,   0, 0,   0.2, -1.5, -1,
                            1,   2, 0.2, 1.2, 0, 0.1, 0.9, -1.4, -1};
@@ -324,8 +304,8 @@ void check_all_derivatives() {
 
 int main() {
     return run({check_the_wind, check_the_order_of_sections, check_the_inflow,
-                check_the_mean_wind, check_the_size, check_the_sum_of_loads,
-                check_the_load_components, check_the_centre_of_pressure,
+                check_the_mean_wind, check_the_size, check_the_load_components,
+                check_the_centre_of_pressure,
                 check_the_centres_of_the_panels, check_the_elliptic_circulation,
                 check_all_derivatives});
 }
