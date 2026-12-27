@@ -443,15 +443,15 @@ def test_the_v3_kite_flies_the_same_on_a_panel_law_that_is_the_librarys_polars()
 
 
 @pytest.mark.parametrize("mode", ["continuous", "direct", "linearized"])
-def test_a_panel_law_twists_the_stations_of_a_rigid_wing_as_the_librarys_polars_do(mode):
-    twists = []
+def test_a_panel_law_turns_a_rigid_wing_as_the_librarys_polars_do(mode):
+    turns = []
     for aero_mode in (mode, dict(mode=mode, panel_law="polars", lift_gain=1.0),
                       dict(mode=mode, panel_law="polars", lift_gain=1.3)):
         model = rigid_model(aero_mode)
-        twists.append(model.part(model.rate(moving_state(model)), "x.station_twist_vel")[0])
-    assert abs(twists[0]).min() > 0.1
-    np.testing.assert_allclose(twists[1], twists[0], rtol=1e-11)
-    assert abs(twists[2] - twists[0]).min() > 0.01 * abs(twists[0]).max()
+        turns.append(model.part(model.rate(moving_state(model)), "x.body_omega")[0])
+    assert abs(turns[0]).max() > 0.1
+    np.testing.assert_allclose(turns[1], turns[0], rtol=1e-11)
+    assert abs(turns[2] - turns[0]).max() > 0.01 * abs(turns[0]).max()
 
 
 def test_a_panel_law_is_refused_where_no_panels_follow_polars():

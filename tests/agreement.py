@@ -12,8 +12,7 @@ from symawe_casadi.convert_settings import convert
 
 RECORDINGS = Path(__file__).parent / "data" / "agreement"
 NAMED = {"body_pos": "bodies", "body_vel": "bodies", "body_quat": "bodies",
-         "body_omega": "bodies", "station_twist": "spanwise_stations",
-         "station_twist_vel": "spanwise_stations"}
+         "body_omega": "bodies"}
 "The components whose names say which of them a part of the state holds"
 
 
@@ -59,10 +58,10 @@ def recorded_state(model, recording, entry):
 
 
 def recorded_rates(model, recording, entry):
-    """The rates that SymbolicAWEModels.jl gave at an `entry`, as the fields `d.*` of `model`
-    that have rows."""
+    """The rates that SymbolicAWEModels.jl gave at an `entry`, as those fields `d.*` of
+    `model` that have rows."""
     rates = {f"d.{key}": rows_of(model, recording, f"x.{key}", rate)
-             for key, rate in entry["rates"].items()}
+             for key, rate in entry["rates"].items() if f"d.{key}" in model.fields}
     return {field: rate for field, rate in rates.items() if rate.size}
 
 

@@ -183,8 +183,7 @@ def tutorial(n_segments=20, length=50.0):
         pair = [str(len(points) + 1), str(len(points) + 2)]
         points += [point(pair[0], centre + [-0.5, y, 0], extra_mass=0.1) | dict(body="wing"),
                    point(pair[1], centre + [0.5, y, 0], extra_mass=0.1) | dict(body="wing")]
-        stations.append(dict(name=str(k), wing="wing", points=pair, type="DYNAMIC",
-                             moment_frac=0.25))
+        stations.append(dict(name=str(k), wing="wing", points=pair))
     document("tutorial_wing", materials=materials, points=points, segments=segments, **blocks,
              spanwise_stations=stations,
              wings=[dict(name="wing", pos_ENU=centre.tolist(), Q_KA2ENU=[1, 0, 0, 0],

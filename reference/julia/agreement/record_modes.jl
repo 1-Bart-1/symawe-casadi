@@ -20,9 +20,9 @@ const WIND = [15.0, 2.0, 1.0]
 const WARM_UP = 10          # steps from rest to the state that is compared
 
 """The two-plate kite of SymbolicAWEModels.jl as `aero` flies it in `wind`: a kite of
-points, or a `rigid` one whose stations twist unless `held`, `damped` as its file has it or
-by what is the same here and there."""
-function two_plate_kite(aero; rigid=false, held=false, billowing=true, curvature=false,
+points, or a `rigid` one, `damped` as its file has it or by what is the same here and
+there."""
+function two_plate_kite(aero; rigid=false, billowing=true, curvature=false,
                         wind=WIND, damped=false, more...)
     data = joinpath(mktempdir(), "2plate_kite")
     cp(joinpath(pkgdir(SymbolicAWEModels), "data", "2plate_kite"), data)
@@ -47,7 +47,7 @@ function two_plate_kite(aero; rigid=false, held=false, billowing=true, curvature
         load_authoring(joinpath(data, "$(layout)_structural_geometry.yaml");
                        name="agreement_$layout", set)
     rigid && !damped && undamp!(system, set)
-    held && foreach(station -> station.model.type = "STATIC", system.spanwise_stations)
+    rigid && foreach(station -> station.model.type = "STATIC", system.spanwise_stations)
     return SymbolicAWEModel(set, system; transforms, vsm_set, aero=Dict(:main_wing => aero),
                             more...)
 end
@@ -197,13 +197,11 @@ const KITES = Dict(
     "apparent_mass" => () -> unsteady_kite(; apparent_mass=0.7),
     "flow_curvature" => () -> (two_plate_kite(ContinuousAero(); curvature=true),
         Dict("aero_mode" => "continuous", "unsteady" => Dict("flow_curvature" => true))),
-    "rigid_none" => () -> (two_plate_kite(AeroNone(); rigid=true, held=true),
+    "rigid_none" => () -> (two_plate_kite(AeroNone(); rigid=true),
                            Dict("aero_mode" => "none")),
-    "rigid_direct" => () -> (two_plate_kite(AeroDirect(); rigid=true, held=true,
+    "rigid_direct" => () -> (two_plate_kite(AeroDirect(); rigid=true,
         billowing=false), Dict("aero_mode" => "direct")),
-    "rigid_linearized" => () -> (two_plate_kite(AeroLinearized(); rigid=true, held=true,
-        billowing=false), Dict("aero_mode" => "linearized")),
-    "rigid_twisting" => () -> (two_plate_kite(AeroLinearized(); rigid=true,
+    "rigid_linearized" => () -> (two_plate_kite(AeroLinearized(); rigid=true,
         billowing=false), Dict("aero_mode" => "linearized")),
     "plate" => () -> (plate_kite(), Dict("aero_mode" => "plate")))
 

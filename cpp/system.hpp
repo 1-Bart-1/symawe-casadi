@@ -93,7 +93,7 @@ struct Point {
     Flag fix_sphere = false;          ///< moving only towards and from the world's origin
     int body = -1; ///< body the point rides rigidly, where it is placed
     int tube = -1; ///< tube whose deflected centreline it rides, where it is placed
-    int station = -1; ///< station of a rigid wing it turns with, besides riding its body
+    int station = -1; ///< station of a rigid wing it is of, besides riding its body
     int wing = -1;    ///< wing it is a point of, where it says so itself
 
     /// Whether the point moves on its own, with a state of its own.
@@ -258,24 +258,18 @@ struct PlatePolar {
     std::vector<double> alpha, cl, cd;
 };
 
-/// A section of a wing: of a rigid one it turns about a line along the span through its leading
-/// edge with the points it names, by an angle that is given or that its loads change; of a wing
-/// of plates it is the plate at its one point.
+/// A section of a wing: of a rigid one it is turned about a line along the span through its
+/// leading edge with the points it names, by an angle that is given; of a wing of plates it is
+/// the plate at its one point.
 struct Station {
     std::string name;
     std::vector<int> points;
-    bool turns = false;    ///< whether its loads turn it
     Vector3d leading_edge; ///< [m], as the chord and span in the wing's body frame, untwisted
     Vector3d chord;        ///< [m], to the trailing edge
     Vector3d spanwise;     ///< unit vector
-    double twist = 0;       ///< [rad], nose up; where it turns, at the start
-    double twist_vel = 0;   ///< [rad/s] at the start, where it turns
-    double moment_frac = 0; ///< place along the chord that its loads' moment is taken about
-    double damping;         ///< [1/s] of its turning
-    double stiffness = 0;   ///< [N m/rad] against its turning
-    double mass = 0;        ///< [kg] that turns with it besides its points'
-    double area = 0;        ///< [m^2] of its plate
-    int wing = 0;           ///< the wing it is a section of
+    double twist = 0;      ///< [rad], nose up
+    double area = 0;       ///< [m^2] of its plate
+    int wing = 0;          ///< the wing it is a section of
 };
 
 /// A hinged trailing edge of a wing of points. It deflects by the angle between two bodies, or
@@ -315,7 +309,6 @@ struct Wing {
                                                 ///< body, and its origin [m]
     bool has_centre = true;  ///< whether the structure gives the centre of a rigid wing's mass
     bool has_inertia = true; ///< and its inertia
-    Flag turned_by_stations = true; ///< whether the loads on its stations' points turn it
     bool wagner = false; ///< whether its circulation lags its angle of attack, by Wagner's law
     Vector2d wagner_gains{0.165, 0.335}, wagner_rates{0.0455, 0.3};
     double apparent_mass_share = 0; ///< of the air its panels would carry along as flat plates,
@@ -410,7 +403,7 @@ struct KiteSystem {
     std::vector<Body> bodies;
     std::vector<Tube> tubes;
     std::vector<Wing> wings;
-    std::vector<Station> stations; ///< of the wings, those that turn or carry a plate
+    std::vector<Station> stations; ///< of the wings, those of a rigid one or a plate each
     std::vector<Flap> flaps;       ///< of the wings
     RunSettings run;
     /// The structure document it was read from, for what of it is not here.

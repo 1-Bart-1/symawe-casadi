@@ -93,12 +93,12 @@ winches:
     - [winch, [main], '1', 0.11, 1.0, 0.024, 122.0, 30.6]
 
 spanwise_stations:
-  headers: [name, wing, points, type, moment_frac]
-  units: ['-', '-', '-', '-', '-']
+  headers: [name, wing, points]
+  units: ['-', '-', '-']
   data:
-    - ['1', wing, ['24', '25'], DYNAMIC, 0.25]
-    - ['2', wing, ['26', '27'], DYNAMIC, 0.25]
-    - ['3', wing, ['28', '29'], DYNAMIC, 0.25]
+    - ['1', wing, ['24', '25']]
+    - ['2', wing, ['26', '27']]
+    - ['3', wing, ['28', '29']]
 
 wings:
   headers: [name, pos_ENU, Q_KA2ENU, body]

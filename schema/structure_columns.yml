@@ -111,28 +111,35 @@ columns:
   spanwise_stations:
     type:
       description: >
-        `STATIC` for a station that keeps its `twist`, `DYNAMIC` for one that its loads turn,
-        `KINEMATIC` for a flap.
+        `STATIC` for a station that keeps its `twist`, `KINEMATIC` for a flap. `DYNAMIC`, a
+        station that its loads turn in SymbolicAWEModels.jl, is refused on a rigid wing and a wing
+        of plates.
       unit: "-"
       value: {enum: [STATIC, DYNAMIC, KINEMATIC], default: STATIC}
     twist:
-      description: Angle the station is turned by, nose up; that of a `DYNAMIC` one at the start.
+      description: Angle the station is turned by, nose up.
       unit: rad
       value: {type: number, default: 0}
     moment_frac:
-      description: Place along the chord that the moment of the station's loads is taken about.
+      description: >
+        Place along the chord that a `DYNAMIC` station turns about, which this library does not
+        model.
       unit: "-"
-      value: {type: number, default: 0}
+      value: {type: number}
+      read: false
     damping:
       description: >
-        Rate [1/s] at which the turning of a `DYNAMIC` station dies out. The unit is the one
-        SymbolicAWEModels.jl gives the column.
+        Damping of the turning of a `DYNAMIC` station, which this library does not model.
       unit: N*m*s/rad
-      value: {$ref: "#/definitions/non_negative", default: 50}
+      value: {$ref: "#/definitions/non_negative"}
+      read: false
     stiffness:
-      description: Moment per angle against the turning of a `DYNAMIC` station.
+      description: >
+        Moment per angle against the turning of a `DYNAMIC` station, which this library does not
+        model.
       unit: N*m/rad
-      value: {$ref: "#/definitions/non_negative", default: 0}
+      value: {$ref: "#/definitions/non_negative"}
+      read: false
     chord:
       description: >
         Vector to the trailing edge in the wing's frame, for a station whose points do not give
@@ -307,9 +314,10 @@ columns:
       unit: 1/s
       value: {$ref: "#/definitions/per_axis", default: [0, 150, 0]}
     group_points_moment:
-      description: Whether the loads on the points of its stations turn a rigid wing.
+      description: Whether the loads on the points of its stations turn a rigid wing, as they do.
       unit: "-"
-      value: {type: boolean, default: true}
+      value: {enum: [true]}
+      read: false
     drag_corr:
       description: Factor on the drag of a wing of flat plates.
       unit: "-"

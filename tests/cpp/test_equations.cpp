@@ -339,7 +339,7 @@ void check_flaps(const KiteSystem &v3, const std::string &networks) {
     }
 }
 
-/// The V3's struts as stations: of a rigid wing, every second one turning, or a plate each.
+/// The V3's struts as stations: of a rigid wing or a plate each.
 void check_stations(const KiteSystem &v3) {
     const AeroMesh &mesh = *v3.wings[0].mesh;
     KiteSystem rigid = v3, plates = v3;
@@ -350,13 +350,12 @@ void check_stations(const KiteSystem &v3) {
     for (size_t strut = 0; strut < mesh.strut_le.size(); strut++) {
         std::vector<int> points = {mesh.strut_le[strut], mesh.strut_te[strut]};
         Vector3d le = v3.points[points[0]].pos, te = v3.points[points[1]].pos;
-        Station station{.name = std::to_string(strut), .points = points, .turns = strut % 2 == 0,
+        Station station{.name = std::to_string(strut), .points = points,
                         .leading_edge = le - middle, .chord = te - le,
-                        .spanwise = Vector3d::UnitY(), .twist = 0.05, .moment_frac = 0.25,
-                        .stiffness = 30, .mass = 0.1, .area = 2};
+                        .spanwise = Vector3d::UnitY(), .twist = 0.05, .area = 2};
         for (int k : points) rigid.points[k].body = 0, rigid.points[k].station = strut;
         rigid.stations.push_back(station);
-        station.turns = false, station.points.resize(1);
+        station.points.resize(1);
         plates.stations.push_back(station);
     }
     check_system("V3 as a rigid wing", rigid);

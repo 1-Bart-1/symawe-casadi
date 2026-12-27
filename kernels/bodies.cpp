@@ -158,17 +158,21 @@ Riding on_body(const Symbols &q) {
 }
 
 /// The kernel of a rider's place, and the one of its acceleration, whose inputs are the state
-/// `states` and, their names ending in `_rate`, its rates.
+/// `states`, what is `given` and does not change and, their names ending in `_rate`, the rates
+/// of the state.
 struct DefineRider {
     DefineRider(const std::string &name, const std::vector<Quantity> &states,
-                const std::vector<Quantity> &constants, Riding (*riding)(const Symbols &)) {
-        Define{{name, states, constants, [riding](const Symbols &q) -> std::vector<Output> {
+                const std::vector<Quantity> &constants, Riding (*riding)(const Symbols &),
+                const std::vector<Quantity> &given = {}) {
+        std::vector<Quantity> inputs = states;
+        inputs.insert(inputs.end(), given.begin(), given.end());
+        Define{{name, inputs, constants, [riding](const Symbols &q) -> std::vector<Output> {
                     Riding at = riding(q);
                     return {{"pos", at.pos}, {"vel", at.vel}};
                 }}};
-        std::vector<Quantity> all = states;
-        for (const Quantity &state : states) all.push_back({state.name + "_rate", state.size});
-        Define{{name + "_acc", all, constants,
+        for (const Quantity &state : states)
+            inputs.push_back({state.name + "_rate", state.size});
+        Define{{name + "_acc", inputs, constants,
                 [riding, states](const Symbols &q) -> std::vector<Output> {
                     SX x, rate;
                     for (const Quantity &state : states) {
@@ -188,60 +192,23 @@ const DefineRider body_point_kernels(
     "body_point", {{"body_pos", 3}, {"body_vel", 3}, {"quat", 4}, {"omega_b", 3}},
     {{"anchor", 3}}, on_body);
 
-const std::vector<Quantity> SECTION = {{"leading_edge", 3}, {"chord", 3}, {"spanwise", 3}};
+const std::vector<Quantity> ON_SECTION = {{"leading_edge", 3}, {"spanwise", 3}, {"anchor", 3}};
 
-TwistingSection section_of(const Symbols &q) {
-    return {q["leading_edge"], q["chord"], q["spanwise"], q["angle"]};
+/// Where a point of a section that is turned by an angle about the span through its leading edge
+/// is in the frame of the body.
+SX section_place(const Symbols &q) {
+    SX from_edge = q["anchor"] - q["leading_edge"];
+    return q["leading_edge"] + turned(from_edge, q["spanwise"], q["angle"]);
 }
 
-/// A point riding a section that turns on its body.
 Riding on_section(const Symbols &q) {
-    TwistingSection section = section_of(q);
-    SX rotation = quat_rotation(q["quat"]), arm = mtimes(rotation, section.place(q["anchor"]));
-    return {q["body_pos"] + arm,
-            rigid_velocity(arm, q["body_vel"], rotation, q["omega_b"])
-                + mtimes(rotation, section.velocity(q["anchor"], q["turn_rate"]))};
-}
-
-std::vector<Quantity> with_anchor(std::vector<Quantity> constants) {
-    constants.push_back({"anchor", 3});
-    return constants;
+    SX rotation = quat_rotation(q["quat"]), arm = mtimes(rotation, section_place(q));
+    return {q["body_pos"] + arm, rigid_velocity(arm, q["body_vel"], rotation, q["omega_b"])};
 }
 
 const DefineRider section_point_kernels(
-    "section_point", {{"body_pos", 3}, {"body_vel", 3}, {"quat", 4}, {"omega_b", 3}, {"angle"},
-                      {"turn_rate"}},
-    with_anchor(SECTION), on_section);
-
-const Define section_angle{{
-    "section_angle", {{"twist"}}, {},
-    [](const Symbols &q) -> std::vector<Output> {
-        SX most = casadi::pi / 2;
-        return {{"angle", fmin(fmax(q["twist"], -most), most)}};
-    }}};
-
-/// The moment on a section by the load of a point of it, less the point's weight, which the
-/// whole wing falls with.
-const Define section_moment{{
-    "section_moment",
-    {{"force", 3}, {"mass"}, {"g"}, {"quat", 4}, {"angle"}, {"moment_frac"}},
-    with_anchor(SECTION),
-    [](const Symbols &q) -> std::vector<Output> {
-        SX load = q["force"] + vertcat(0, 0, q["mass"] * q["g"]);
-        SX load_b = mtimes(quat_rotation(q["quat"]).T(), load);
-        return {{"moment", section_of(q).moment(q["anchor"], load_b, q["moment_frac"])}};
-    }}};
-
-const Define section_twist{{
-    "section_twist",
-    {{"angle"}, {"turn_rate"}, {"moment"}, {"carried_mass"}, {"mass"}, {"damping"},
-     {"stiffness"}},
-    {{"chord", 3}},
-    [](const Symbols &q) -> std::vector<Output> {
-        return {{"acc", twist_acceleration(q["angle"], q["turn_rate"], q["moment"],
-                                           q["carried_mass"] + q["mass"], norm_2(q["chord"]),
-                                           q["damping"], q["stiffness"])}};
-    }}};
+    "section_point", {{"body_pos", 3}, {"body_vel", 3}, {"quat", 4}, {"omega_b", 3}},
+    ON_SECTION, on_section, {{"angle"}});
 
 /// A rider's load on its body and what it adds to the body's inertia against translation: its
 /// apparent mass and, riding a tube between two bodies, its mass. Of a rider at `tube_frac` of a
@@ -249,24 +216,27 @@ const Define section_twist{{
 const Define rider_load{{
     "rider_load",
     {{"pos", 3}, {"body_pos", 3}, {"force", 3}, {"mass"}, {"apparent_mass"}},
-    {{"on_tube"}, {"tube_end"}, {"tube_frac"}, {"on_station"}, {"turned_by_stations"}},
+    {{"on_tube"}, {"tube_end"}, {"tube_frac"}},
     [](const Symbols &q) -> std::vector<Output> {
         SX far = q["on_tube"] * q["tube_frac"], at_end = q["tube_end"];
         SX share = at_end * far + (1 - at_end) * (1 - far), force = share * q["force"];
-        SX turns = 1 - q["on_station"] * (1 - q["turned_by_stations"]);
         return {{"force", force},
-                {"moment", turns * cross(q["pos"] - q["body_pos"], force)},
+                {"moment", cross(q["pos"] - q["body_pos"], force)},
                 {"apparent_mass", share * (q["apparent_mass"] + q["on_tube"] * q["mass"])}};
     }}};
 
+std::vector<Output> moments_at(const SX &place, const SX &mass) {
+    MassMoments moments = MassMoments::of_point(mass, place);
+    return {{"mass", moments.mass}, {"first", moments.first}, {"second", moments.second}};
+}
+
 const Define rider_mass{{
-    "rider_mass",
-    {{"mass"}},
-    {{"anchor", 3}},
-    [](const Symbols &q) -> std::vector<Output> {
-        MassMoments moments = MassMoments::of_point(q["mass"], q["anchor"]);
-        return {{"mass", moments.mass}, {"first", moments.first}, {"second", moments.second}};
-    }}};
+    "rider_mass", {{"mass"}}, {{"anchor", 3}},
+    [](const Symbols &q) { return moments_at(q["anchor"], q["mass"]); }}};
+
+const Define section_mass{{
+    "section_mass", {{"mass"}, {"angle"}}, ON_SECTION,
+    [](const Symbols &q) { return moments_at(section_place(q), q["mass"]); }}};
 
 /// A body with what rides it.
 MassMoments whole_body(const Symbols &q) {

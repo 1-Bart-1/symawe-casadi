@@ -65,14 +65,6 @@ Model::Plan::Plan(const KiteSystem &given, const std::vector<VortexSettings> &vo
         held_fields.push_back(field);
         holding_parameters.push_back(parameter);
     }
-    for (int turning = 0; const Station &station : system.stations) {
-        if (!station.turns) continue;
-        const Wing &wing = system.wings[station.wing];
-        bool held = wing.aero_mode == AeroMode::LINEARIZED || wing.aero_mode == AeroMode::DIRECT;
-        if (held && flies_rigid(system, wing))
-            still_places.push_back(network.field("x.station_twist_vel").at(0, turning));
-        turning++;
-    }
     if (settings && paneled.empty())
         throw std::invalid_argument("a system without an aerodynamic mesh has no circulation");
     if (paneled.empty()) return;
@@ -233,22 +225,13 @@ void Model::use(const double *p) {
     flight.use(p);
 }
 
-/// The state `x` with the stations of the wings that hold their loads still, as these wings
-/// are solved.
-VectorXd Model::solved_at(const VectorXd &x) const {
-    VectorXd still = x;
-    still(plan->still_places).setZero();
-    return still;
-}
-
 /// Take `x` and `p`, or where that is null the model's own, with the circulation and the held
 /// forces that belong to them.
-void Model::set(const VectorXd &flown, const double *p) {
+void Model::set(const VectorXd &x, const double *p) {
     use(p);
     bool holds = !plan->held_fields.empty();
     if (!solves() && !holds) return;
     double since = flight.now();
-    VectorXd x = solved_at(flown);
     run(plan->section_stages, x.data());
     MatrixXd inflow = read("inflow_b");
     wakes.assign(system().wings.size(), {});
@@ -524,19 +507,14 @@ void Model::hold(const double *x) {
 /// The derivatives of the coefficients that linearized wings hold to their inputs, each wing's to
 /// each of its inputs in turn, the circulation following, at the share of its wake as it is.
 MatrixXd Model::coefficient_slopes() {
-    const std::vector<std::string> causes = {"x.body_vel", "x.body_omega", "x.station_twist",
-                                             "p.station_twist"};
+    const std::vector<std::string> causes = {"x.body_vel", "x.body_omega", "p.station_twist"};
     const std::vector<std::string> coefficients = {"solved_coefficients"};
     MatrixXd by_cause = derivative(causes, coefficients);
     if (solves())
         by_cause += derivative(SOLVED, coefficients)
                     * (sensitivity() * derivative(causes, plan->section_fields));
     const KiteSystem &system = plan->system;
-    int n_bodies = system.bodies.size(), twists = 6 * n_bodies;
-    int given_twists = twists + network().field("x.station_twist").count;
-    Indices twist_of; ///< the place of each station's twist among the causes
-    for (int n_turning = 0; const Station &station : system.stations)
-        twist_of.push_back(station.turns ? twists + n_turning++ : given_twists + twist_of.size());
+    int n_bodies = system.bodies.size(), first_twist = 6 * n_bodies;
 
     MatrixXd all_axes = read("axes"), angles = read("aero_inputs"), inflow = read("wing_inflow_b");
     MatrixXd slopes = MatrixXd::Zero(1, network().field("p.aero_jacobian").count);
@@ -556,7 +534,7 @@ MatrixXd Model::coefficient_slopes() {
         of_wing.leftCols(2) = -speed * own.middleCols(body, 3) * axes * inflow_by_angles;
         of_wing.middleCols(2, 3) = own.middleCols(3 * n_bodies + body, 3);
         for (size_t k = 0; k < part.stations.size(); k++)
-            of_wing.col(N_FLOW_INPUTS + k) = own.col(twist_of[part.stations[k]]);
+            of_wing.col(N_FLOW_INPUTS + k) = own.col(first_twist + part.stations[k]);
         slopes(0, part.slopes) = wakes[wing].share * of_wing.reshaped().transpose();
     }
     return slopes;
@@ -685,20 +663,6 @@ SparseMatrix Model::response(const std::vector<std::string> &from) {
     return found;
 }
 
-SparseMatrix Model::response_at(const VectorXd &x, const std::vector<std::string> &from) {
-    const Indices &still = plan->still_places;
-    if (still.empty()) return response(from);
-    Indices all = range(network().stages.size());
-    run(all, solved_at(x).data());
-    SparseMatrix found = response(from);
-    run(all, x.data());
-    if (from == network().names_of("x."))
-        found.prune([&](int, int state, double) {
-            return !std::ranges::binary_search(still, state);
-        });
-    return found;
-}
-
 Linearization Model::linearize(const VectorXd &x, const VectorXd &p,
                                const std::vector<std::string> &fields) {
     evaluate(x, p);
@@ -712,9 +676,9 @@ Linearization Model::linearize(const VectorXd &x, const VectorXd &p,
     Linearization linear{to_all(network().names_of("x.")), to_all(network().names_of("p."))};
     const std::vector<std::string> &holding = plan->holding_parameters;
     if (!solves() && holding.empty()) return linear;
-    linear.by_state += linear.by_parameters * response_at(x, network().names_of("x."));
+    linear.by_state += linear.by_parameters * response(network().names_of("x."));
     linear.by_parameters +=
-        SparseMatrix(linear.by_parameters * response_at(x, network().names_of("p.")));
+        SparseMatrix(linear.by_parameters * response(network().names_of("p.")));
     // the parameters that follow lie at the end of them, the circulation's last, but for the
     // offsets of sections that are laid with it
     int solved = network().field("p.induced_vel").offset - n_states();
@@ -1129,7 +1093,7 @@ void Model::jacobian(const double *x, bool solved, double *values) {
     const std::vector<std::string> states = network().names_of("x."),
                                    parameters = network().names_of("p.");
     SparseMatrix followed = derivative(parameters, network().names_of("d."))
-                            * response_at(Eigen::Map<const VectorXd>(x, n_states()), states);
+                            * response(states);
     for (int column = 0; column < followed.outerSize(); column++) {
         auto place = pattern.row.begin() + pattern.column_start[column];
         auto end = pattern.row.begin() + pattern.column_start[column + 1];

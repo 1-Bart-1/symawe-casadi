@@ -24,7 +24,6 @@ STATE = {("points", "pos"): "pos", ("points", "vel"): "vel",
          ("tethers", "length"): "tether_len", ("winches", "vel"): "winch_vel",
          ("bodies", "pos"): "body_pos", ("bodies", "vel"): "body_vel",
          ("bodies", "quat"): "body_quat", ("bodies", "omega_b"): "body_omega",
-         ("stations", "twist"): "station_twist", ("stations", "twist_vel"): "station_twist_vel",
          ("wing", "wake_lag"): "wake_lag"}
 "What a model works out, which no system lets one set."
 WORKED_OUT = {
@@ -34,7 +33,7 @@ WORKED_OUT = {
     "winches": {"acc", "holding_torque", "length", "force", "friction"},
     "bodies": {"acc", "omega_rate_b", "force", "moment", "total_mass", "total_com_offset",
                "total_inertia"},
-    "stations": {"angle", "acc", "moment", "aero_moment", "tether_moment", "total_mass"},
+    "stations": set(),
     "flaps": {"deflection"},
     "wing": {"panel_alpha", "pos", "vel", "acc", "axes", "omega_b", "omega_rate", "elevation",
              "azimuth", "distance", "elevation_vel", "azimuth_vel", "distance_vel",
@@ -101,10 +100,10 @@ def flapped_bodies():
 
 
 def rigid(mode, **more):
-    """A wing that is a body, its middle rib a station of a given twist and the others turning."""
-    stations = [dict(name=f"rib{k}", wing="wing", type=type, moment_frac=0.3, stiffness=40.0,
-                     points=[f"rib{k}_0", f"rib{k}_1", f"rib{k}_te"], twist=0.02)
-                for k, type in enumerate(("DYNAMIC", "STATIC", "DYNAMIC"))]
+    """A wing that is a body, its ribs stations of a given twist."""
+    stations = [dict(name=f"rib{k}", wing="wing", twist=0.02,
+                     points=[f"rib{k}_0", f"rib{k}_1", f"rib{k}_te"])
+                for k in range(3)]
     kite = dict(name="kite", pos_ENU=(HIGH + TURNED.apply([0.3, 0, -0.2])).tolist(),
                 Q_KA2ENU=np.roll(TURNED.as_quat(), 1).tolist(), extra_mass=5.0,
                 extra_inertia_KA=np.diag([4.0, 2.0, 5.0]).tolist())
@@ -130,7 +129,7 @@ def plates():
     polar = dict(alpha_cl=ALPHA.tolist(), cl=CL.tolist(), alpha_cd=ALPHA.tolist(),
                  cd=CD.tolist())
     return wing_of(plate_polar=polar, wind=(11.0, 2.0, 1.0),
-                   station=dict(points=["le"], type="STATIC", twist=0.1, chord=[2.0, 0, 0],
+                   station=dict(points=["le"], twist=0.1, chord=[2.0, 0, 0],
                                 y_airf=[0, 1.0, 0], area=3.0),
                    drag_corr=0.9, aero_mode="AeroPlate")
 
@@ -178,8 +177,7 @@ def moved(model):
     """The state of the system as given, everything in some motion."""
     noise = np.random.default_rng(3)
     x = model.state()
-    for field in ("vel", "pulley_vel", "winch_vel", "station_twist_vel", "body_vel",
-                  "body_omega"):
+    for field in ("vel", "pulley_vel", "winch_vel", "body_vel", "body_omega"):
         part = model.part(x, f"x.{field}")
         part[:] = 0.2 * noise.standard_normal(part.shape)
     return x
@@ -454,24 +452,3 @@ def test_the_aerodynamic_forces_of_the_points_of_a_wing_add_up_to_the_wings(mode
     assert np.linalg.norm(windy["aero_force"].sum(0)) > 10 and not calm["aero_force"].any()
     np.testing.assert_allclose(windy["force"] - windy["aero_force"] - windy["drag_force"],
                                calm["force"], atol=1e-9)
-
-
-@pytest.mark.parametrize("mode", ["continuous", "linearized"])
-def test_the_moment_of_a_station_is_that_of_the_air_and_that_of_its_other_loads(mode):
-    model = Model(rigid(mode), CIRCULATION)
-    fields = ("station_moment", "station_aero_moment", "station_tether_moment")
-    wind = TURNED.apply([12.0, 1.0, 2.0])
-    pulled = ("rib0_te", "rib2_te")
-    calm, windy = (in_wind(model, at, *fields, pulled=pulled) for at in (1e-9 * wind, wind))
-    free = in_wind(model, wind, *fields)
-    turning = [0, 2]
-    assert abs(calm["station_moment"][turning]).min() > 0.5  # of the pulls
-    np.testing.assert_allclose(calm["station_aero_moment"], 0, atol=1e-9)
-    np.testing.assert_allclose(windy["station_tether_moment"], calm["station_moment"], atol=1e-9)
-    np.testing.assert_allclose(free["station_tether_moment"], 0, atol=1e-9)
-    np.testing.assert_allclose(windy["station_aero_moment"], free["station_moment"], atol=1e-9)
-    assert abs(windy["station_aero_moment"][turning]).min() > 1e-2
-    for station in turning:
-        loads = model.system.stations[station]
-        assert loads.aero_moment + loads.tether_moment == pytest.approx(loads.moment)
-        assert loads.aero_moment == pytest.approx(free["station_aero_moment"][station, 0])

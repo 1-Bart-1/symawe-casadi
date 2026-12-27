@@ -176,17 +176,7 @@ const std::map<std::string, Rows> &table() {
                           {"total_inertia", {}, {"body_inertia"}}})},
         {"tubes",
          with_held<Tube>({{"rest_length", in(&Tube::rest_length), {"c.tube_rest_length"}}})},
-        {"stations",
-         with_held<Station>(
-             {{"twist", {}, {"x.station_twist"}},
-              {"twist_vel", in(&Station::twist_vel), {"x.station_twist_vel", "station_rate"},
-               "it does not turn by its loads"},
-              {"angle", {}, {"station_angle"}},
-              {"acc", {}, {"station_acc"}},
-              {"moment", {}, {"station_moment"}},
-              {"aero_moment", {}, {"station_aero_moment"}},
-              {"tether_moment", {}, {"station_tether_moment"}},
-              {"total_mass", {}, {"station_mass"}}})},
+        {"stations", with_held<Station>({})},
         {"flaps", with_held<Flap>({{"deflection", {}, {"flap_deflection"}}})},
         {"wing",
          with_held<Wing>(joined(
@@ -237,7 +227,7 @@ const Rows &rows_of_kind(const std::string &kind) {
 const std::set<std::string> STRUCTURE = {
     "name", "fixed", "body", "tube", "station", "wing", "wind_field", "src", "dst", "law",
     "table", "first", "second", "segments", "tethers", "point", "points", "model", "body_a",
-    "body_b", "torsion_law", "bending_law", "turns", "aero_mode", "mesh", "chords", "plate",
+    "body_b", "torsion_law", "bending_law", "aero_mode", "mesh", "chords", "plate",
     "origin", "base_point", "wagner", "flow_curvature", "apparent_mass_share",
     "depower_lengths", "aero_z_offset", "geometry_axes_b", "geometry_pos_b"};
 

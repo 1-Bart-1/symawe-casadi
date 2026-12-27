@@ -388,31 +388,28 @@ const Define surface_balance{{
 constexpr double AERO_CENTRE = 0.25; ///< share of the chord a panel's force acts at
 
 /// The trailing edge of a section of a rigid wing, turned with the stations beside it about the
-/// span through its leading edge, and how fast it moves in the wing's frame.
+/// span through its leading edge.
 const Define twisted_section{{
     "twisted_section",
-    {{"le", 3}, {"te", 3}, {"before", 3}, {"after", 3}, {"angle"}, {"rate"}},
+    {{"le", 3}, {"te", 3}, {"before", 3}, {"after", 3}, {"angle"}},
     {{"is_first"}, {"is_last"}},
     [](const Symbols &q) -> std::vector<Output> {
-        SX te = vortex::twisted_edge(q["le"], q["te"], q["before"], q["after"], q["angle"],
-                                     q["is_first"], q["is_last"]);
-        return {{"te", te}, {"te_vel", SX::jtimes(te, q["angle"], q["rate"])}};
+        return {{"te", vortex::twisted_edge(q["le"], q["te"], q["before"], q["after"], q["angle"],
+                                            q["is_first"], q["is_last"])}};
     }}};
 
 /// The air past the control point of a panel of a rigid wing: that past the wing's origin less
-/// what the wing's turning and its sections' twisting move the point by.
+/// what the wing's turning moves the point by.
 const Define rigid_panel_inflow{{
     "rigid_panel_inflow",
-    {{"le_1", 3}, {"te_1", 3}, {"le_2", 3}, {"te_2", 3}, {"te_vel_1", 3}, {"te_vel_2", 3},
-     {"inflow_b", 3}, {"omega_b", 3}, {"chord_weight"}},
+    {{"le_1", 3}, {"te_1", 3}, {"le_2", 3}, {"te_2", 3}, {"inflow_b", 3}, {"omega_b", 3},
+     {"chord_weight"}},
     {{"inflow_le_frac"}},
     [](const Symbols &q) -> std::vector<Output> {
         SX control_at = 1 - q["inflow_le_frac"];
         vortex::PanelGeometry panel(q["le_1"], q["te_1"], q["le_2"], q["te_2"],
                                     q["chord_weight"], AERO_CENTRE, control_at);
-        SX twisting = vortex::between(q["te_vel_2"], q["te_vel_1"], q["chord_weight"]);
-        return {{"inflow", q["inflow_b"] - cross(q["omega_b"], panel.control_point)
-                               - control_at * twisting}};
+        return {{"inflow", q["inflow_b"] - cross(q["omega_b"], panel.control_point)}};
     }}};
 
 const std::vector<Quantity> PANEL_FORCES = {{"le_1", 3}, {"te_1", 3},     {"le_2", 3},
@@ -421,29 +418,19 @@ const std::vector<Quantity> PANEL_FORCES = {{"le_1", 3}, {"te_1", 3},     {"le_2
 
 /// What the forces on a panel's edges are to a rigid wing: one `force` on its quarter chord with
 /// a `pitching` moment about its span, as the vortex step method has them. The `moment` is theirs
-/// about the wing's origin, `normal` the force across the panel times its chord.
+/// about the wing's origin.
 std::vector<Output> panel_wrench_of(const Symbols &q, const SX &force) {
     vortex::PanelGeometry panel(q["le_1"], q["te_1"], q["le_2"], q["te_2"], q["chord_weight"],
                                 AERO_CENTRE, AERO_CENTRE);
     SX couple = AERO_CENTRE * q["force_le"] - (1 - AERO_CENTRE) * q["force_te"];
     SX pitching = panel.chord * dot(couple, panel.z);
     return {{"force", force},
-            {"moment", cross(panel.aero_centre, force) + pitching * panel.y},
-            {"normal", panel.chord * dot(force, panel.z)},
-            {"pitching", pitching}};
+            {"moment", cross(panel.aero_centre, force) + pitching * panel.y}};
 }
 
 const Define panel_wrench{{"panel_wrench", PANEL_FORCES, {}, [](const Symbols &q) {
                                return panel_wrench_of(q, q["force_le"] + q["force_te"]);
                            }}};
-
-/// The moment of a panel's loads that turns its station: theirs about the span at `moment_frac`
-/// of the chord.
-const Define panel_hinge{{
-    "panel_hinge", {{"normal"}, {"pitching"}, {"moment_frac"}}, {},
-    [](const Symbols &q) -> std::vector<Output> {
-        return {{"moment", q["normal"] * (q["moment_frac"] - AERO_CENTRE) + q["pitching"]}};
-    }}};
 
 /// A force with the share `drag_frac` of its drag, the part along the `inflow`.
 SX with_drag_share(const SX &force, const SX &inflow, const SX &drag_frac) {
@@ -512,12 +499,6 @@ const Define wing_coefficients{{
                 {"cm_x", moment(0)}, {"cm_y", moment(1)}, {"cm_z", moment(2)}};
     }}};
 
-const Define station_coefficient{{
-    "station_coefficient", {{"moment"}, {"inflow_b", 3}, {"rho"}}, REFERENCE,
-    [](const Symbols &q) -> std::vector<Output> {
-        return {{"cm", q["moment"] / (divisor(q) * q["chord"])}};
-    }}};
-
 /// What a coefficient changes by with one of its inputs.
 const Define taylor_term{{
     "taylor_term", {{"slope"}, {"input"}, {"about"}}, {},
@@ -534,12 +515,6 @@ const Define coefficient_load{{
         SX about = vertcat(q["cm_x"], q["cm_y"], q["cm_z"]);
         return {{"force", unit_load(q) * mtimes(wind_axes(q["inflow_b"]), along)},
                 {"moment", unit_load(q) * q["chord"] * about}};
-    }}};
-
-const Define station_load{{
-    "station_load", {{"cm"}, {"inflow_b", 3}, {"rho"}}, REFERENCE,
-    [](const Symbols &q) -> std::vector<Output> {
-        return {{"moment", unit_load(q) * q["chord"] * q["cm"]}};
     }}};
 
 const Define strut_inflow_gap{{

@@ -10,15 +10,15 @@ TURNED = Rotation.from_euler("xyz", [0.2, -0.1, 0.6])
 WIND_B = np.array([14.0, 1.5, 2.0])
 CHORD = 1.2
 AREA = CHORD * (RIBS[0] - RIBS[-1])
+TWISTS = (0.05, 0.0, -0.03)  # [rad] of the ribs
 
 
-def rigid_model(mode="linearized", vortex=CIRCULATION, wind=WIND_B,
-                types=("DYNAMIC", "STATIC", "DYNAMIC"), **wing):
-    """A `ribbed_wing` that is a body, its ribs stations, with what else its row says of the
-    `wing`."""
-    stations = [dict(name=f"rib{k}", wing="wing", type=type, moment_frac=0.3, stiffness=40.0,
+def rigid_model(mode="linearized", vortex=CIRCULATION, wind=WIND_B, **wing):
+    """A `ribbed_wing` that is a body, its ribs stations at the `TWISTS`, with what else its
+    row says of the `wing`."""
+    stations = [dict(name=f"rib{k}", wing="wing", twist=twist,
                      points=[f"rib{k}_0", f"rib{k}_1", f"rib{k}_te"])
-                for k, type in enumerate(types)]
+                for k, twist in enumerate(TWISTS)]
     kite = dict(name="kite", pos_ENU=(HIGH + TURNED.apply([0.3, 0, -0.2])).tolist(),
                 Q_KA2ENU=np.roll(TURNED.as_quat(), 1).tolist(), extra_mass=5.0,
                 extra_inertia_KA=np.diag([4.0, 2.0, 5.0]).tolist())
@@ -27,10 +27,8 @@ def rigid_model(mode="linearized", vortex=CIRCULATION, wind=WIND_B,
                              dynamics_type="RIGID_DYNAMICS", **wing), vortex)
 
 
-def moving_state(model, vel_b=(0, 0, 0), omega=(0.1, -0.2, 0.15), twist=(0.05, -0.03)):
-    x = model.state(body_vel=TURNED.apply(vel_b)[None], body_omega=np.array([omega]))
-    model.part(x, "x.station_twist")[:, 0] = twist
-    return x
+def moving_state(model, vel_b=(0, 0, 0), omega=(0.1, -0.2, 0.15)):
+    return model.state(body_vel=TURNED.apply(vel_b)[None], body_omega=np.array([omega]))
 
 
 @pytest.mark.parametrize("vortex", [None, CIRCULATION])
@@ -56,11 +54,11 @@ def test_the_coefficients_are_those_of_the_wind_axes():
     load = 0.5 * out["rho"][model.names("rho").index("rib1_0"), 0] * WIND_B @ WIND_B * AREA
     expected = [*(np.array([lift, drag, np.cross(lift, drag)]) @ out["aero_force_b"][0] / load),
                 *(out["aero_moment_b"][0] / (load * CHORD))]
-    np.testing.assert_allclose(out["aero_coefficients"].ravel()[:6], expected, rtol=1e-4)
+    np.testing.assert_allclose(out["aero_coefficients"].ravel(), expected, rtol=1e-4)
     angles = [np.arctan2(WIND_B[2], WIND_B[0]),
               np.arctan2(WIND_B[1], np.hypot(WIND_B[0], WIND_B[2]))]
     np.testing.assert_allclose(out["aero_inputs"].ravel(),
-                               [*angles, 0.1, -0.2, 0.15, 0.05, 0, -0.03], atol=1e-12)
+                               [*angles, 0.1, -0.2, 0.15, *TWISTS], atol=1e-12)
 
 
 @pytest.mark.parametrize("vortex", [None, CIRCULATION])
@@ -73,8 +71,8 @@ def test_the_slopes_of_the_coefficients_are_their_finite_differences(vortex):
         alpha, beta, *omega = at[:5]
         inflow = np.linalg.norm(WIND_B) * np.array(
             [np.cos(alpha) * np.cos(beta), np.sin(beta), np.sin(alpha) * np.cos(beta)])
-        x = moving_state(model, WIND_B - inflow, omega, at[[5, 7]])
-        model.row(p, "p.station_twist", "rib1")[:] = at[6]
+        x = moving_state(model, WIND_B - inflow, omega)
+        model.part(p, "p.station_twist")[:, 0] = at[5:]
         return model.evaluate(x, p, field)[field].ravel()
 
     slopes = coefficients(inputs, "p.aero_jacobian").reshape(len(inputs), -1)
@@ -84,30 +82,15 @@ def test_the_slopes_of_the_coefficients_are_their_finite_differences(vortex):
         np.testing.assert_allclose(slope, expected, atol=2e-5 * np.abs(slopes).max())
 
 
-def test_a_linearized_wing_is_solved_as_if_its_stations_stood_still():
-    """As `AeroLinearized` of SymbolicAWEModels.jl, whose inputs are the flow's angles, the
-    wing's turning and the twists."""
-    model = rigid_model()
-    still, p = moving_state(model), model.parameters()
-    turning = model.state(station_twist_vel=[[0.8], [-0.5]]) - model.state() + still
-    held = [model.evaluate(x, p, "p.aero_coefficients", "p.aero_jacobian")
-            for x in (still, turning)]
-    for field, coefficients in held[0].items():
-        assert np.abs(coefficients).max() > 0.1
-        np.testing.assert_allclose(held[1][field], coefficients, rtol=1e-9, atol=1e-11)
-
-
-@pytest.mark.parametrize("twist_rates", [(0.0, 0.0), (0.8, -0.5)])
-def test_a_linearized_wing_is_linearized_through_all_it_holds(twist_rates):
+def test_a_linearized_wing_is_linearized_through_all_it_holds():
     model = rigid_model()
     x, p = moving_state(model), model.parameters()
-    model.part(x, "x.station_twist_vel")[:, 0] = twist_rates
     noise = np.random.default_rng(3)
     dx, dp = np.zeros_like(x), np.zeros_like(p)
-    for part in ("x.body_vel", "x.body_omega", "x.station_twist", "x.station_twist_vel"):
+    for part in ("x.body_vel", "x.body_omega"):
         model.part(dx, part)[:] = noise.standard_normal(model.part(dx, part).shape)
     model.part(dp, "p.wind_ground")[:] = noise.standard_normal(3)
-    model.part(dp, "p.station_twist")[:] = 0.1
+    model.part(dp, "p.station_twist")[:, 0] = noise.standard_normal(3)
     by_state, by_parameters = model.linearize(x, p)
     for found, change in ((by_state @ dx, (dx, 0 * dp)), (by_parameters @ dp, (0 * dx, dp))):
         ahead, behind = (model.rate(x + step * change[0], p + step * change[1])
@@ -119,8 +102,7 @@ def test_a_linearized_wing_is_linearized_through_all_it_holds(twist_rates):
 def test_over_a_step_the_linearized_loads_follow_the_flow():
     velocities = {}
     for mode in ("continuous", "direct", "linearized"):
-        # the coefficients do not know of the rate that a station turns at
-        model = rigid_model(mode, vortex=None, types=3 * ["STATIC"])
+        model = rigid_model(mode, vortex=None)
         model.start(model.state(body_omega=np.array([[0.1, -0.2, 0.15]])), 1e-10, 1e-10)
         velocities[mode] = np.array(model.part(model.step(model.parameters(), 0.01), "x.body_vel"))
     held, linear = (np.abs(velocities[mode] - velocities["continuous"]).max()
@@ -130,7 +112,7 @@ def test_over_a_step_the_linearized_loads_follow_the_flow():
 
 @pytest.mark.parametrize("mode, motion", [
     ("linearized", {}),
-    ("direct", dict(omega=(0, 0, 0), twist=(0, 0)))])  # each strut holds the drag of its own flow
+    ("direct", dict(omega=(0, 0, 0)))])  # each strut holds the drag of its own flow
 def test_the_drag_of_a_rigid_wing_is_scaled(mode, motion):
     model = rigid_model(mode)
     x = moving_state(model, **motion)
@@ -145,7 +127,7 @@ def test_the_drag_share_of_a_wing_that_holds_its_forces_moves_it_alike_about_any
     forces left; SymbolicAWEModels.jl scales the drag of the whole and leaves its moment."""
     moved = []
     for origin in ("rib1_0", "rib1_te", "mast"):
-        model = rigid_model("direct", types=3 * ["STATIC"], origin_idx=origin)
+        model = rigid_model("direct", origin_idx=origin)
         x = model.state()
         moved.append([model.evaluate(x, model.parameters(wing_drag_frac=frac), "acc")["acc"]
                       for frac in (1.0, 0.5)])

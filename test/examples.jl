@@ -83,25 +83,25 @@ const EXAMPLE_CHECKS = Dict(
         @test statistics(example.model).circulation_seconds > 0
     end,
     "coupled_linearize" => function (example)
-        @test size(example.A) == (67, 67) && size(example.B) == (67, 1)
-        @test size(example.C) == (3, 67) && size(example.D) == (3, 1)
-        direction = normalize(sin.(1:67))
+        @test size(example.A) == (61, 61) && size(example.B) == (61, 1)
+        @test size(example.C) == (3, 61) && size(example.D) == (3, 1)
+        direction = normalize(sin.(1:61))
         moved(step) = rate(example.model, example.x + step * direction, example.p)
-        # a step that the circulation, solved to the kite's 1e-5, changes more by
-        @test example.A * direction ≈ (moved(1e-4) - moved(-1e-4)) / 2e-4 rtol = 1e-5
+        # a step that the circulation, solved to 1e-5, changes more by and no line falls slack in
+        @test example.A * direction ≈ (moved(5e-5) - moved(-5e-5)) / 1e-4 rtol = 1e-5
         # SymbolicAWEModels.jl after `find_steady_state!` of its coupled_linearize.jl
         archive = joinpath(EXAMPLES, "..", "tests", "data", "agreement",
                            "rigid_steady.json.gz")
         settled = JSON.parse(read(`gzip -dc $archive`, String))["log"][2]
         pull = only(settled["outputs"]["winch_force"])
         flown = evaluate(example.model, example.x, example.p, "pos", "winch_force")
-        @test maximum(abs, flown["pos"] - reduce(hcat, settled["pos"])) < 6e-3
+        @test maximum(abs, flown["pos"] - reduce(hcat, settled["pos"])) < 7e-3
         @test only(flown["winch_force"]) ≈ pull rtol = 0.02
     end,
     "vsm_linearization" => function (example)
-        @test size(example.jacobian) == (9, 8)
+        @test size(example.jacobian) == (6, 8)
         @test 2 < example.jacobian[1, 1] < 2π
-        @test draws(example, 72)
+        @test draws(example, 48)
     end,
     "sam_tutorial" => function (example)
         @test 1 < example.reeled_in < 20

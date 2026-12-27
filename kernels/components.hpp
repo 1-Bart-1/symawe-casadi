@@ -355,34 +355,6 @@ inline SX turned(const SX &vector, const SX &axis, const SX &angle) {
            + (1 - cos(angle)) * dot(axis, vector) * axis;
 }
 
-/// A section of a wing that turns about its leading edge along the span: its places in the
-/// wing's body frame, untwisted, and how far it has turned [rad], nose up.
-struct TwistingSection {
-    SX leading_edge, chord, spanwise, angle;
-
-    SX place(const SX &anchor) const {
-        return leading_edge + turned(anchor - leading_edge, spanwise, angle);
-    }
-    /// Velocity of a place that turns with the section at `rate` [rad/s], body frame.
-    SX velocity(const SX &anchor, const SX &rate) const {
-        return rate * cross(spanwise, place(anchor) - leading_edge);
-    }
-    /// Moment [N m] that a load at `anchor`, body frame, turns the section with about the place
-    /// `moment_frac` along its chord.
-    SX moment(const SX &anchor, const SX &load, const SX &moment_frac) const {
-        SX along = unit(chord), arm = dot(anchor - leading_edge - moment_frac * chord, along);
-        SX normal = turned(cross(along, spanwise), spanwise, angle);
-        return -arm * dot(load, normal);
-    }
-};
-
-/// Angular acceleration [rad/s^2] of a section of a `mass` [kg] spread along its `chord` [m]
-/// under a `moment` [N m]. `damping` [1/s] and `stiffness` [N m/rad] resist its turning.
-inline SX twist_acceleration(const SX &angle, const SX &rate, const SX &moment, const SX &mass,
-                             const SX &chord, const SX &damping, const SX &stiffness) {
-    return (moment - stiffness * angle) / (mass * sq(chord) / 3) - damping * rate;
-}
-
 // ---- rigid bodies and inflated tubes ----------------------------------------------------
 
 /// Rotation matrix of the scalar-first quaternion `q`, which need not be unit.

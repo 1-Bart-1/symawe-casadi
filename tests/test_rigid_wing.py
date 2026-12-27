@@ -8,7 +8,7 @@ from scipy.spatial.transform import Rotation
 from conftest import SETTINGS, system_of
 from symawe_casadi import LibraryError, Model, System, create_plate_interpolations
 
-CHORD, MOMENT_FRAC = 1.5, 0.25
+CHORD = 1.5
 ALPHA = np.array([-180.0, -90.0, -20.0, 0.0, 10.0, 20.0, 90.0, 180.0])
 CL = np.array([0.0, 0.0, -0.8, 0.2, 1.0, 1.1, 0.0, 0.0])
 CD = np.array([0.5, 1.8, 0.2, 0.05, 0.08, 0.2, 1.8, 0.5])
@@ -38,13 +38,13 @@ def wing_of(turned=TURNED, station=(), wind=(0, 0, 0), body=(), points=(), segme
                         extra_inertia_KA=np.diag([4.0, 2.0, 5.0]).tolist()), **dict(body)}],
         wings=[dict(name="wing", body="kite", dynamics_type="RIGID_DYNAMICS",
                     **{"aero_mode": "AeroNone", **wing})],
-        spanwise_stations=[{**dict(name="rib", wing="wing", points=["le", "te"], type="DYNAMIC",
-                                   moment_frac=MOMENT_FRAC), **dict(station)}])
+        spanwise_stations=[{**dict(name="rib", wing="wing", points=["le", "te"]),
+                              **dict(station)}])
 
 
 def test_a_twisted_section_turns_its_points_about_its_leading_edge_nose_up():
     twist = 0.3
-    model = Model(wing_of(station=dict(type="STATIC", twist=twist)))
+    model = Model(wing_of(station=dict(twist=twist)))
     pos = model.evaluate(model.state(), model.parameters(), "pos")["pos"]
     le, te = (pos[model.names("pos").index(name)] for name in ("le", "te"))
     np.testing.assert_allclose(le, HIGH + TURNED.apply([-0.4, 0.3, 0.1]))
@@ -55,11 +55,10 @@ def test_a_twisted_section_turns_its_points_about_its_leading_edge_nose_up():
     np.testing.assert_allclose(flat - le, TURNED.apply([CHORD, 0, 0]), atol=1e-12)
 
 
-def test_the_points_of_a_turning_section_move_as_they_are_placed():
-    model = Model(wing_of())
+def test_the_points_of_a_twisted_section_move_as_they_are_placed():
+    model = Model(wing_of(station=dict(twist=0.4)))
     noise = np.random.default_rng(4)
-    x = model.state(station_twist=0.4, station_twist_vel=-1.5,
-                    body_vel=noise.standard_normal((1, 3)),
+    x = model.state(body_vel=noise.standard_normal((1, 3)),
                     body_omega=noise.standard_normal((1, 3)))
     p = model.parameters(external_force=noise.standard_normal((4, 3)))
     rate, dt = model.rate(x, p), 1e-5
@@ -69,70 +68,42 @@ def test_the_points_of_a_turning_section_move_as_they_are_placed():
     np.testing.assert_allclose((ahead["vel"] - behind["vel"]) / (2 * dt), now["acc"], atol=1e-5)
 
 
-def test_a_section_turns_by_the_couple_of_its_points_and_against_damping_and_stiffness():
-    damping, stiffness, twist, rate, extra_mass = 7.0, 3.0, 0.4, 0.6, 0.5
-    model = Model(wing_of(station=dict(damping=damping, stiffness=stiffness)))
-    p = model.parameters(station_mass=extra_mass)
-    loads = {"le": np.array([5.0, -3.0, 9.0]), "te": np.array([-2.0, 4.0, 30.0])}
-    for name, load in loads.items():
-        model.row(p, "p.external_force", name)[:] = load
-    x = model.state(station_twist=twist, station_twist_vel=rate)
-    normal = TURNED.apply([np.sin(twist), 0, np.cos(twist)])
-    moment = CHORD * (MOMENT_FRAC * loads["le"] - (1 - MOMENT_FRAC) * loads["te"]) @ normal
-    inertia = (2 + extra_mass) * CHORD**2 / 3
-    expected = (moment - stiffness * twist) / inertia - damping * rate
-    assert model.part(model.rate(x, p), "x.station_twist_vel").item() == pytest.approx(expected)
-    assert model.part(model.rate(x, p), "x.station_twist").item() == pytest.approx(rate)
-
-
 def test_a_section_whose_span_is_not_square_to_its_chord_turns_about_that_span():
-    """The moment about the span is that of the load at the place the point is turned to, so a
-    load along the span turns nothing. SymbolicAWEModels.jl takes the section's normal as
-    sin(twist) chord + cos(twist) chord x span, which a load along such a span turns it by."""
     twist, span = 0.4, np.array([-0.2, 0.9, -0.4])
     span /= np.linalg.norm(span)
-    model = Model(wing_of(station=dict(y_airf=span.tolist())))
-    x = model.state(station_twist=twist)
-    loads = {"le": np.array([5.0, -3.0, 9.0]), "te": np.array([-2.0, 4.0, 30.0])}
-    turned_chord = Rotation.from_rotvec(twist * span).apply([1.0, 0, 0])
-    inertia = 2 * CHORD**2 / 3
-
-    def acceleration(scale, along=0.0):
-        p = model.parameters()
-        moment = 0.0
-        for name, arm in (("le", -MOMENT_FRAC * CHORD), ("te", (1 - MOMENT_FRAC) * CHORD)):
-            load = scale * loads[name] + along * span
-            model.row(p, "p.external_force", name)[:] = TURNED.apply(load)
-            moment += span @ np.cross(arm * turned_chord, load)
-        return model.part(model.rate(x, p), "x.station_twist_vel").item(), moment / inertia
-
-    found, expected = acceleration(1.0)
-    assert found == pytest.approx(expected) and abs(expected) > 1
-    assert acceleration(0.0, along=20.0)[0] == pytest.approx(0, abs=1e-12)
+    model = Model(wing_of(station=dict(y_airf=span.tolist(), twist=twist)))
+    pos = model.evaluate(model.state(), model.parameters(), "pos")["pos"]
+    le, te = (pos[model.names("pos").index(name)] for name in ("le", "te"))
+    chord = Rotation.from_rotvec(twist * span).apply([CHORD, 0, 0])
+    np.testing.assert_allclose(te - le, TURNED.apply(chord), atol=1e-12)
 
 
-def test_a_freely_falling_wing_does_not_twist():
-    model = Model(wing_of())
+def test_the_loads_on_a_station_turn_the_wing_and_leave_its_twist():
+    model = Model(wing_of(station=dict(twist=0.1)))
+    p = model.parameters(g=0.0)
+    model.row(p, "p.external_force", "te")[:] = [0, 0, 10.0]
+    le, te = (model.names("pos").index(name) for name in ("le", "te"))
+    x = model.state()
+    before, after = (model.evaluate(state, p, "pos", "axes", "body_moment")
+                     for state in (x, model.fly([p] * 5, 0.05)[-1]))
+    arm = before["pos"][te] - HIGH
+    np.testing.assert_allclose(before["body_moment"][0], np.cross(arm, [0, 0, 10.0]))
+    axes = [out["axes"].reshape(3, 3).T for out in (before, after)]
+    assert np.abs(axes[1] - axes[0]).max() > 0.01
+    chords = [(out["pos"][te] - out["pos"][le]) @ turned
+              for out, turned in zip((before, after), axes)]
+    np.testing.assert_allclose(chords[1], chords[0], atol=1e-9)
+
+
+def test_a_freely_falling_wing_does_not_turn_however_its_stations_are_twisted():
+    model = Model(wing_of(station=dict(twist=0.4)))
     rate = model.rate(model.state(), model.parameters())
-    assert model.part(rate, "x.station_twist_vel").item() == pytest.approx(0, abs=1e-12)
+    np.testing.assert_allclose(model.part(rate, "x.body_omega")[0], 0, atol=1e-12)
     np.testing.assert_allclose(model.part(rate, "x.body_vel")[0], [0, 0, -9.81], atol=1e-12)
 
 
-def test_the_moment_of_a_station_reaches_the_wing_unless_it_is_grouped():
-    out = []
-    for grouped in (True, False):
-        model = Model(wing_of(group_points_moment=grouped))
-        p = model.parameters(g=0.0)
-        model.row(p, "p.external_force", "te")[:] = [0, 0, 10.0]
-        out.append(model.evaluate(model.state(), p, "body_force", "body_moment"))
-    np.testing.assert_allclose(out[0]["body_force"], out[1]["body_force"])
-    arm = TURNED.apply([CHORD - 0.4, 0.3, 0.1])
-    np.testing.assert_allclose(out[0]["body_moment"][0], np.cross(arm, [0, 0, 10.0]))
-    np.testing.assert_allclose(out[1]["body_moment"][0], 0, atol=1e-12)
-
-
 def test_a_rigid_wing_gives_the_outputs_of_its_body():
-    model = Model(wing_of(station=dict(type="STATIC", twist=0.1), wind=(8.0, 0, 0)))
+    model = Model(wing_of(station=dict(twist=0.1), wind=(8.0, 0, 0)))
     vel, spin = np.array([1.0, 2.0, -3.0]), np.array([0.3, -0.2, 0.5])
     x = model.state(body_vel=vel, body_omega=spin)
     out = model.evaluate(x, model.parameters(), "wing_pos", "omega_b", "apparent_wind_b",
@@ -150,7 +121,7 @@ def plate_wing(twist, wind, drag_corr):
     polar = dict(alpha_cl=ALPHA.tolist(), cl=CL.tolist(), alpha_cd=ALPHA.tolist(),
                  cd=CD.tolist())
     system = wing_of(wind=wind, turned=Rotation.identity(), plate_polar=polar,
-                     station=dict(points=["le"], type="STATIC", twist=twist, chord=[2.0, 0, 0],
+                     station=dict(points=["le"], twist=twist, chord=[2.0, 0, 0],
                                   y_airf=[0, 1.0, 0], area=3.0),
                      drag_corr=drag_corr, aero_mode="AeroPlate")
     return Model(system)
@@ -207,18 +178,18 @@ def test_a_plate_flies_by_the_function_of_its_polar(knot):
 
 def hung_wing(wind=(0, 0, 0), bob=(), bridle=(), body=()):
     """A `wing_of` flying up from the ground with a mass on a line from each point of its
-    station, and its model in motion."""
+    station, which is twisted, and its model in motion."""
     lines = [dict(name=f"bridle_{end}", points=[end, "bob"], rest_length=1.9, diameter=0.004,
                   material="line", **dict(bridle)) for end in ("le", "te")]
     lines.append(dict(name="main", points=["tied", "bob"], rest_length=95.0, diameter=0.004,
                       material="line"))
     hung = dict(name="bob", fixed=False, extra_mass=2.0, pos_ENU=(HIGH - [0, 0, 2.0]).tolist(),
                 **dict(bob))
-    model = Model(wing_of(wind=wind, points=[hung], segments=lines, body=body))
+    model = Model(wing_of(wind=wind, points=[hung], segments=lines, body=body,
+                          station=dict(twist=0.2)))
     noise = np.random.default_rng(11)
     x = model.state(body_vel=noise.standard_normal((1, 3)),
-                    body_omega=noise.standard_normal((1, 3)), station_twist=[0.2],
-                    station_twist_vel=[-0.7])
+                    body_omega=noise.standard_normal((1, 3)))
     model.part(x, "x.vel")[:] = noise.standard_normal(model.shape("x.vel"))
     return model, x
 
@@ -266,8 +237,7 @@ def test_a_point_is_damped_against_the_frame_at_the_origin_of_its_rigid_wing():
 
 
 def test_a_line_from_a_rigid_wing_is_damped_by_the_rate_its_ends_part_at():
-    """The wing's end moves with the wing's body and its section's twisting; SymbolicAWEModels.jl
-    gives it no velocity."""
+    """The wing's end moves with the wing's body; SymbolicAWEModels.jl gives it no velocity."""
     model, x = hung_wing(bridle=dict(unit_damping=30.0))
     p = model.parameters()
     by_name, _, _ = moving(model, x, p)
@@ -301,9 +271,10 @@ def test_the_air_drags_a_line_from_a_rigid_wing_by_the_speed_of_both_its_ends():
 
 
 @pytest.mark.parametrize("station, wing, message", [
-    (dict(points=["le"]), {}, "needs a rigid wing and two points"),
-    (dict(type="KINEMATIC"), {}, "none of"),
-    (dict(points=["le"], type="STATIC"), {}, "must be given for a station of one point")])
+    (dict(type="DYNAMIC"), {}, "is DYNAMIC, a station that its loads turn, .* make it STATIC"),
+    (dict(type="KINEMATIC"), {}, "is a flap"),
+    ({}, dict(group_points_moment=False), "group_points_moment"),
+    (dict(points=["le"]), {}, "must be given for a station of one point")])
 def test_a_station_that_cannot_be_is_refused(station, wing, message):
     with pytest.raises(LibraryError, match=message):
         wing_of(station=station, **wing)

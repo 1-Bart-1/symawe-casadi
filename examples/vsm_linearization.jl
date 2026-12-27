@@ -1,7 +1,7 @@
 # What a linearized wing flies by: for every input, the angle of attack, the side slip,
 # the three turn rates and the twist of each station, the line that each coefficient
-# follows about the state the wing was last solved at, lift, drag, side force, the three
-# moments and the moment of each station.
+# follows about the state the wing was last solved at, lift, drag, side force and
+# the three moments.
 
 using CairoMakie, SymAWECasADi
 
@@ -17,8 +17,7 @@ jacobian = reshape(part(model, p, "p.aero_jacobian"), length(coefficients), leng
 n_stations = length(inputs) - 5
 input_names = ["α [rad]", "β [rad]", "ω₁ [rad/s]", "ω₂ [rad/s]", "ω₃ [rad/s]",
                ("θ$k [rad]" for k in 1:n_stations)...]
-coefficient_names = ["CL", "CD", "CS", "CM₁", "CM₂", "CM₃",
-                     ("cm$k" for k in 1:n_stations)...]
+coefficient_names = ["CL", "CD", "CS", "CM₁", "CM₂", "CM₃"]
 offsets = range(-0.1, 0.1; length=2)
 figure = Figure(; size=(180 * length(inputs), 110 * length(coefficients)))
 for (row, coefficient) in enumerate(coefficient_names),

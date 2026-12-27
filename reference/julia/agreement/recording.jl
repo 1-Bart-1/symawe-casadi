@@ -53,9 +53,7 @@ function state(sam)
         "body_pos" => values_of(sam, :bodies, :pos_w),
         "body_vel" => values_of(sam, :bodies, :vel_w),
         "body_quat" => values_of(sam, :bodies, :Q_b_to_w),
-        "body_omega" => values_of(sam, :bodies, :ω_b),
-        "station_twist" => values_of(sam, :spanwise_stations, :twist),
-        "station_twist_vel" => values_of(sam, :spanwise_stations, :twist_ω))
+        "body_omega" => values_of(sam, :bodies, :ω_b))
     lags(sam) && (now["wake_lag"] = observed_lag(sam))
     return now
 end
@@ -100,7 +98,6 @@ function response(sam)
                          :azimuth)
             outputs[string(quantity)] = values_of(sam, :wings, quantity)
         end
-        rates["station_twist_vel"] = rates_of(sam, "twist_ω")
         air = values_of(sam, :points, :apparent_mass)
         any(!iszero, air) && (found["carried_air"] = air)
         lags(sam) && (rates["wake_lag"] = rates_of(sam, string(WAKE_LAG)))
@@ -127,8 +124,7 @@ function halt!(sam)
         end
     foreach(splat(still!), ((:points, :vel_w), (:pulleys, :vel), (:winches, :vel)))
     SAM.fit_body_frames!(sam)
-    foreach(splat(still!), ((:bodies, :vel_w), (:bodies, :ω_b),
-                            (:spanwise_stations, :twist_ω)))
+    foreach(splat(still!), ((:bodies, :vel_w), (:bodies, :ω_b)))
     SAM.reinit!(sam, sam.prob, sam.integrator.alg; prn=false)
     return solve!(sam)
 end

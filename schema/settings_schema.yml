@@ -186,7 +186,7 @@ movedKeys:
     top_bridle_points: "belongs to the structure: its points"
     crease_frac: "belongs to the structure: the flaps in spanwise_stations"
     bridle_fracs: "belongs to the structure: its points"
-    fixed_index: "belongs to the structure: the column moment_frac of spanwise_stations"
+    fixed_index: "is dropped: no station of a rigid wing turns by its loads"
     bridle_tether_diameter: &diameter "belongs to the structure: the column diameter of segments"
     power_tether_diameter: *diameter
     steering_tether_diameter: *diameter

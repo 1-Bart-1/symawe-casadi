@@ -369,78 +369,52 @@ def test_a_rigid_wing_held_in_shape_bears_the_force_of_symbolicawemodels(case):
 
 def linearization_gap(model, recording, entry, x):
     """How the coefficients that `model` solves at `x` and their derivatives differ from those
-    logged at an `entry`, at the density of the wing's height: the wing's force, moment and
-    station moments, the first three over the largest logged, then the derivatives to the flow
-    and to the twists likewise."""
+    logged at an `entry`, at the density of the wing's height: the wing's force,
+    over the largest logged, and moment, then the derivatives of both to the flow and to the
+    twists, each over the largest logged."""
     found = model.evaluate(x, given_parameters(model, recording, entry),
                            "p.aero_coefficients", "p.aero_jacobian")
     thinner = thinner_air(recording, entry)
-    logged = thinner * np.array(entry["aero_coefficients"])
-    slopes = thinner * np.array(entry["aero_jacobian"])
+    logged = thinner * np.array(entry["aero_coefficients"])[:6]
+    slopes = thinner * np.array(entry["aero_jacobian"])[:, :6]
     differ = np.abs(found["p.aero_coefficients"].ravel() - logged)
     slopes_differ = np.abs(found["p.aero_jacobian"].reshape(slopes.shape) - slopes)
-    blocks = (slice(0, 3), slice(3, 6), slice(6, None))
-    return ([differ[:3].max() / np.abs(logged[:3]).max(), differ[3:6].max(), differ[6:].max()],
+    blocks = (slice(0, 3), slice(3, 6))
+    return ([differ[:3].max() / np.abs(logged[:3]).max(), differ[3:].max()],
             *([slopes_differ[rows, block].max() / np.abs(slopes[rows, block]).max()
                for block in blocks] for rows in (slice(0, 5), slice(5, None))))
 
 
 def test_a_rigid_wing_is_linearized_as_symbolicawemodels_does():
     """Held in shape: the same inputs; at the density of the wing's own height the force
-    coefficients to 2e-5, those of the moment to 5e-6 and of the stations' moments to 1e-6 of
-    0.01 to 0.03, their slopes to the flow to 4e-5 and to a twist to 5e-4 in motion and 4e-5
-    at rest. 20 steps of 0.05 s differ by 0.8 mm."""
+    coefficients to 2e-5 and those of the moment to 5e-6, their slopes to the flow to 4e-5 and
+    to a twist to 5e-4 in motion and 4e-5 at rest. 20 steps of 0.05 s differ by 0.8 mm."""
     recording = read_recording("rigid_linearized")
     model = recorded_model(recording)
     for entry in responses(recording):
         x = recorded_state(model, recording, entry)
         inputs = model.evaluate(x, given_parameters(model, recording, entry), "p.aero_inputs")
         assert np.abs(inputs["p.aero_inputs"].ravel() - entry["aero_inputs"]).max() < 1e-12
-        (force, moment, stations), by_flow, by_twist = linearization_gap(model, recording,
-                                                                       entry, x)
-        assert force < 2e-5 and moment < 5e-6 and stations < 1e-6
+        (force, moment), by_flow, by_twist = linearization_gap(model, recording, entry, x)
+        assert force < 2e-5 and moment < 5e-6
         assert max(by_flow) < 4e-5
         assert max(by_twist) < (4e-5 if entry is recording["halted"] else 5e-4)
     found = flight_gaps(model, recording, "x.pos", "x.body_quat")
     assert found["x.pos"] < 2e-3 and found["x.body_quat"] < 5e-5
 
 
-def test_a_rigid_wing_that_twists_is_borne_by_its_lines_alone():
-    """Stations that turn under the bridle: the segments between the points of a rigid wing
-    bear nothing and the lines agree to rounding. The force coefficients are those of
-    SymbolicAWEModels.jl to 2e-5 also while the stations turn at 0.1 to 0.25 rad/s, the wing
-    being solved as if they stood still. The twist accelerates within 0.04 rad/s^2 of there,
-    5e-4 of the 58 rad/s^2 at rest: the density, and at the tips the bridle's couple, whose
-    normal SymbolicAWEModels.jl does not turn about a span that is not square to the chord.
-    20 steps of 0.05 s differ by 12 mm and 2e-4 rad of twist."""
-    recording = read_recording("rigid_twisting")
-    model = recorded_model(recording)
-    for entry in responses(recording):
-        found = response_gap(model, recording, entry)
-        assert found["tension"] < 1e-11 and found["d.vel"] < 1e-9
-        x = recorded_state(model, recording, entry)
-        assert linearization_gap(model, recording, entry, x)[0][0] < 2e-5
-        twisting = model.evaluate(x, given_parameters(model, recording, entry),
-                                  "d.station_twist_vel")["d.station_twist_vel"].ravel()
-        assert np.abs(twisting - np.ravel(entry["rates"]["station_twist_vel"])).max() < 0.04
-    assert found["d.station_twist_vel"] < 1e-3 and np.abs(twisting).max() > 50
-    turning = np.abs(recording["log"][0]["station_twist_vel"]).max()
-    assert turning > 0.2
-    found = flight_gaps(model, recording, "x.pos", "x.station_twist")
-    assert found["x.pos"] < 0.02 and found["x.station_twist"] < 5e-4
-
-
 def test_the_rigid_kite_of_two_plates_settles_where_symbolicawemodels_has_it():
-    """The kite as the data of SymbolicAWEModels.jl has it, damped and twisting, flown by
-    `find_steady_state` as there for 2 s and for 18 s more, by when it rests: its points
-    within 5 mm and then 0.1 mm, the tether's force within 2 % and then 3e-5, the bridle's
-    within 1.8 N and then 0.01 N. On the way the two differ by how the points of the wing are
-    damped."""
+    """The kite as the data of SymbolicAWEModels.jl has it, damped, its stations held, flown
+    by `find_steady_state` as there for 2 s and for 18 s more, by when it rests, at the density
+    of the wing's origin as there: its points within 7 mm and then 0.1 mm, the tether's force
+    within 2 % and then 1e-4, the lines' within 2.5 N and then 0.01 N. On the way the two
+    differ by how the points of the wing are damped."""
     recording = read_recording("rigid_steady")
     model = recorded_model(recording)
+    model.system.environment.rho_0 /= thinner_air(recording, recording["log"][-1])
     p = given_parameters(model, recording)
     x = recorded_state(model, recording, recording["log"][0])
-    bounds = [(6e-3, 2.0, 0.02), (3e-4, 0.02, 6e-5)]
+    bounds = [(7e-3, 2.5, 0.02), (1e-4, 0.01, 1e-4)]
     for duration, entry, (place, tension, pull) in zip(recording["settling"],
                                                        recording["log"][1:], bounds):
         x = model.find_steady_state(x, p, duration, dt=recording["dt"])

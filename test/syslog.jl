@@ -118,7 +118,7 @@ columns_of(logged, names, slots) =
         @test_throws "not an .arrow file" save_log(joinpath(mktempdir(), "v3.json"), syslog)
     end
 
-    @testset "a rigid wing has its frame, its body's and its stations' twists" begin
+    @testset "a rigid wing has its frame and its body's" begin
         project = joinpath(EXAMPLES, "data", "2plate_kite", "rigid_system.yaml")
         system = read_project(project)
         rigid = Model(system; vortex=VortexSettings(system))
@@ -127,10 +127,9 @@ columns_of(logged, names, slots) =
         flown = fly!(rigid, 5)
         there = SysLog(rigid, rigid_log).syslog[end]
         found = evaluate(rigid, flown[:, end], parameters(rigid), "pos", "wing_pos",
-                         "x.body_pos", "x.body_quat", "x.body_omega", "x.station_twist",
-                         "x.station_twist_vel", "omega_b")
+                         "x.body_pos", "x.body_quat", "x.body_omega", "omega_b")
         n_points, n_panels = size(found["pos"], 2), 10
-        @test there isa KiteUtils.SysState{n_points + 4 * n_panels + 2,2,1,3}
+        @test there isa KiteUtils.SysState{n_points + 4 * n_panels + 2,2,1,0}
         frames = n_points + 4 * n_panels .+ (1:2)
         @test columns_of(there, (:X, :Y, :Z), frames) ≈
               [found["wing_pos"] found["x.body_pos"]] rtol = 1e-6
@@ -138,8 +137,6 @@ columns_of(logged, names, slots) =
         turn_rate = (:turn_rate_x, :turn_rate_y, :turn_rate_z)
         @test columns_of(there, turn_rate, 1:2) ≈
               [found["omega_b"] found["x.body_omega"]] atol = 1e-6
-        @test there.twist_angles ≈ vec(found["x.station_twist"]) atol = 1e-7
-        @test there.twist_vel ≈ vec(found["x.station_twist_vel"]) atol = 1e-6
     end
 
     @testset "a system without a wing has its points and one empty frame" begin

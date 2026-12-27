@@ -31,7 +31,7 @@ const FOLLOWED = (xlabel="x [m]", ylabel="y [m]", zlabel="z [m]", protrusions=PR
 
 """Fields that are angles [rad], shown in degrees."""
 const ANGLES = ("elevation", "azimuth", "heading", "course", "angle_of_attack",
-                "side_slip", "mid_twist", "station_angle", "flap_deflection")
+                "side_slip", "mid_twist", "flap_deflection")
 const UNITS = Dict("tension" => "N", "winch_force" => "N", "tether_force" => "N",
                    "distance" => "m", "stretched_length" => "m", "winch_length" => "m",
                    "length" => "m", "reel_rate" => "m/s", "holding_torque" => "N m")

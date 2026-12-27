@@ -96,7 +96,7 @@ SYMAWE_API int symawe_use_live_polars(symawe_system *system, const char *directo
 SYMAWE_API int symawe_place(symawe_system *system, const char *transforms);
 
 /* How many components of a `kind` the system has: "points", "segments", "pulleys", "tethers",
- * "winches", "bodies", "tubes", "stations", those of a wing that turn or carry a plate, "flaps"
+ * "winches", "bodies", "tubes", "stations", those of a rigid wing or a plate each, "flaps"
  * or "wing". */
 SYMAWE_API int symawe_count(const symawe_system *system, const char *kind);
 /* The name of component `index` of a `kind`, valid until the system is changed. */

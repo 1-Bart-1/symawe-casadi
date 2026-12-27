@@ -32,9 +32,8 @@ const PER_COMPONENT = ("tension" => :spring_force, "x.tether_len" => :l_tether,
                        "x.winch_vel" => :v_reelout, "d.winch_vel" => :winch_acc,
                        "winch_force" => :winch_force, "winch_friction" => :winch_friction,
                        "x.pulley_len" => :pulley_len, "x.pulley_vel" => :pulley_vel)
-const MORE = ["x.body_quat", "x.body_omega", "x.station_twist", "x.station_twist_vel",
-              "flap_deflection", "axes", "omega_b", "apparent_wind_b", "side_slip", "le_b",
-              "te_b"]
+const MORE = ["x.body_quat", "x.body_omega", "flap_deflection", "axes", "omega_b",
+              "apparent_wind_b", "side_slip", "le_b", "te_b"]
 const FIELDS = [first.(POINT_COLUMNS)..., first.(WING_COLUMNS)..., first.(BODY_COLUMNS)...,
                 first.(PER_WING)..., first.(PER_COMPONENT)..., MORE...]
 
@@ -69,11 +68,10 @@ SymbolicAWEModels.jl fills it.
 
 The positions hold the points, then the four corners of every panel, then a frame for each
 wing and for each body, and the orientations these frames: a wing's at its origin, with its
-axes and its turn rates. Twists are those of the turning stations, followed by a slot for
-each flap, whose deflections `flap_angle` holds there. The scalars `acc`, `v_app`,
-`side_slip`, `turn_rates`, `vel_kite` and `v_wind_kite` are the first wing's. The
-circulation, the settings of the winches and the external forces are not logged and stay
-zero, as do the fields of a controller.
+axes and its turn rates. `flap_angle` holds the deflection of each flap. The scalars
+`acc`, `v_app`, `side_slip`, `turn_rates`, `vel_kite` and `v_wind_kite` are the first
+wing's. The circulation, the twists of the stations, the settings of the winches and the
+external forces are not logged and stay zero, as do the fields of a controller.
 """
 function KiteUtils.SysLog(model::Model, log::Log; name="flight",
                           precision=KiteUtils.MyFloat)
@@ -86,11 +84,11 @@ function KiteUtils.SysLog(model::Model, log::Log; name="flight",
     sections = [wing_columns(model, wing, "sections")
                 for wing in eachindex(model.system.wings)]
     n_panels = sum(range -> max(length(range) - 1, 0), sections; init=0)
-    n_wings, n_stations = length(sections), n("x.station_twist")
+    n_wings = length(sections)
     first_frame = n("pos") + 4 * n_panels
     n_frames = max(1, n_wings + n("x.body_pos"))
     counts = (; wings=n_wings, orients=n_frames, pulleys=n("x.pulley_len"),
-              deflections=n_stations + n("flap_deflection"), winches=n("x.winch_vel"),
+              deflections=n("flap_deflection"), winches=n("x.winch_vel"),
               tethers=n("x.tether_len"), segments=n("tension"), panels=n_panels)
     state = SysState(first_frame + n_frames; counts..., precision)
     logger = Logger(first_frame + n_frames, length(log); counts..., precision)
@@ -120,10 +118,7 @@ function KiteUtils.SysLog(model::Model, log::Log; name="flight",
         put!(state, quaternions, bodies, at("x.body_quat"))
         put!(state, turn_rates, wings, at("omega_b"))
         put!(state, turn_rates, bodies, at("x.body_omega"))
-        view(state.twist_angles, 1:n_stations) .= vec(at("x.station_twist"))
-        view(state.twist_vel, 1:n_stations) .= vec(at("x.station_twist_vel"))
-        flaps = n_stations+1:counts.deflections
-        view(state.flap_angle, flaps) .= vec(at("flap_deflection"))
+        state.flap_angle .= vec(at("flap_deflection"))
         corner = n("pos")
         for (wing, range) in enumerate(sections), section in range[1:end-1]
             turn, origin = reshape(at("axes")[:, wing], 3, 3), at("wing_pos")[:, wing]

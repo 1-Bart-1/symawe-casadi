@@ -165,7 +165,6 @@ public:
     explicit Wiring(const KiteSystem &system)
         : system(system), environment(system.environment), n_points(system.points.size()),
           n_wings(system.wings.size()), free(free_points(system)),
-          turning(indices_where(system.stations, [](const Station &one) { return one.turns; })),
           paneled(wings_where([&](int wing) { return mesh(wing) != nullptr; })),
           lagging(wings_where([&](int wing) { return lags(wing); })), placed(n_wings),
           surfaces(n_wings) {
@@ -194,7 +193,6 @@ public:
         add_state_fields("d.");
 
         add_points();
-        add_stations();
         if (riders) add_riding_points(*riders);
         add_air();
         add_segments();
@@ -299,11 +297,9 @@ private:
                         : field == "surface_traction" ? n_pairs
                         : field == "aero_inputs"      ? count_of(&WingPart::inputs)
                         : field == "solved_coefficients" ? count_of(&WingPart::coefficients)
-                        : field == "station_air_moment"  ? int(system.stations.size())
                         : field.starts_with("solved_")   ? n_wings
                                                          : n_panels;
-            bool is_number = field == "aero_inputs" || field == "solved_coefficients"
-                             || field == "station_air_moment";
+            bool is_number = field == "aero_inputs" || field == "solved_coefficients";
             int size = is_number ? 1 : 3;
             net.add_field(parameter, size, count, {}, Order::COLUMNS);
         }
@@ -423,10 +419,6 @@ private:
             add(pick(names_of(system.wings), lagging), {{"wake_lag", 2}});
             net.owners[prefix + "wake_lag"] = lagging;
         }
-        add(pick(names_of(system.stations), turning),
-            {{"station_twist", 1}, {"station_twist_vel", 1}});
-        for (const char *name : {"station_twist", "station_twist_vel"})
-            net.owners[prefix + name] = turning;
         add(names_of(system.bodies),
             {{"body_pos", 3}, {"body_vel", 3}, {"body_quat", 4}, {"body_omega", 3}});
         auto add_law_states = [&]<typename Component>(const std::vector<Component> &list) {
@@ -473,60 +465,6 @@ private:
                            [&](const kernel_quantity &output) { return name == output.name; });
     }
 
-    /// How far each station has turned and how fast.
-    void add_stations() {
-        add_fields(names_of(system.stations),
-                   {{"station_angle", 1}, {"station_rate", 1}, {"station_acc", 1},
-                    {"station_moment", 1}, {"station_aero_moment", 1},
-                    {"station_tether_moment", 1}, {"station_mass", 1}});
-        net.apply(kernel_section_angle, turning.size(), {{"twist", "x.station_twist"}}, {},
-                  {{"angle", {{"station_angle", turning}}}});
-        net.copy("station_rate", turning, "x.station_twist_vel");
-        Combination given;
-        for (size_t k = 0; k < system.stations.size(); k++)
-            if (!system.stations[k].turns) given.push_back({int(k), int(k), 1});
-        net.combine("station_angle", "p.station_twist", given);
-    }
-
-
-    /// The rate of the turning stations, by the loads on their points: of the air and, as their
-    /// tether moment, all others.
-    void add_station_rates(const Riders &riders) {
-        Indices station = pick(column(system.points, &Point::station), riders.on_section);
-        int count = station.size();
-        Combination masses, loads, air;
-        for (int k = 0; k < count; k++) {
-            masses.push_back({riders.on_section[k], station[k], 1});
-            loads.push_back({riders.on_section[k], k, 1});
-            air.push_back({riders.on_section[k], k, -1});
-        }
-        net.add_field("airless_force", 3, count);
-        net.combine("airless_force", "force", loads);
-        net.combine("airless_force", "aero_force", air);
-        for (auto [force, moment] :
-             {std::pair(Source("force", riders.on_section), "station_moment"),
-              std::pair(Source("airless_force"), "station_tether_moment")})
-            apply<Station>(kernel_section_moment, station,
-                           {{"force", force},
-                            {"mass", {"mass", riders.on_section}},
-                            {"quat", {"x.body_quat", pick(column(system.points, &Point::body),
-                                                          riders.on_section)}},
-                            {"angle", {"station_angle", station}}},
-                           {{"anchor", Source("c.anchor", riders.on_section)}},
-                           {{"moment", {{moment, station}}}});
-        Indices all = range(system.stations.size());
-        net.copy("station_aero_moment", all, "station_moment");
-        net.copy("station_aero_moment", all, "station_tether_moment", -1);
-        net.combine("station_mass", "mass", masses);
-        apply<Station>(kernel_section_twist, turning,
-                       {{"angle", {"station_angle", turning}},
-                        {"turn_rate", {"station_rate", turning}},
-                        {"moment", {"station_moment", turning}},
-                        {"carried_mass", {"station_mass", turning}}}, {},
-                       {{"acc", {{"d.station_twist_vel"}, {"station_acc", turning}}}});
-        net.copy("d.station_twist", range(turning.size()), "x.station_twist_vel");
-    }
-
     /// How far each flap is deflected from its angle at rest.
     void add_flaps() {
         const std::vector<Flap> &flaps = system.flaps;
@@ -567,7 +505,7 @@ private:
         for (int station : stations) point.push_back(system.stations[station].points.front());
         apply<Station>(kernel_plate_wind, stations,
                        {{"vel", {"vel", point}}, {"wind", {"wind", point}},
-                        {"axes", {"axes", the_wing}}, {"twist", {"station_angle", stations}}},
+                        {"axes", {"axes", the_wing}}, {"twist", {"p.station_twist", stations}}},
                        {},
                        {{"inflow", {{"plate_inflow", stations}}},
                         {"chordwise", {{"plate_chordwise", stations}}},
@@ -975,7 +913,7 @@ private:
                                                 {stations[n / 2], wing, 0.5}});
             if (int body = system.wings[wing].body; body >= 0) of_bodies.push_back({body, wing, 1});
         }
-        net.combine("mid_twist", "station_angle", middle);
+        net.combine("mid_twist", "p.station_twist", middle);
         net.combine("wing_acc", "d.body_vel", of_bodies);
         net.combine("omega_rate", "d.body_omega", of_bodies);
         net.add_field("reference_acc", 3, N_REFERENCES * n_wings);
@@ -1100,12 +1038,9 @@ private:
             net.add_field(name, 3, n_sections);
         net.add_field("section_rho", 1, n_sections);
         if (std::ranges::any_of(paneled, [&](int wing) { return is_rigid(wing); })) {
-            for (const char *name : {"rigid_le_b", "untwisted_te_b", "twisted_te_b", "te_vel_b"})
+            for (const char *name : {"rigid_le_b", "untwisted_te_b", "twisted_te_b"})
                 net.add_field(name, 3, n_sections);
-            for (const char *name : {"section_twist", "section_twist_rate"})
-                net.add_field(name, 1, n_sections);
-            for (const char *name : {"panel_normal", "panel_pitching"})
-                net.add_field(name, 1, n_panels);
+            net.add_field("section_twist", 1, n_sections);
         }
         net.eliminate_first = {"panel_rho", "inflow_b", "le_b", "te_b", "panel_force_le",
                                "panel_force_te"};
@@ -1167,8 +1102,7 @@ private:
         net.combine("rigid_le_b", "p.le_offset", each);
         net.combine("untwisted_te_b", "c.anchor", te);
         net.combine("untwisted_te_b", "p.te_offset", each);
-        net.combine("section_twist", "station_angle", twist);
-        net.combine("section_twist_rate", "station_rate", twist);
+        net.combine("section_twist", "p.station_twist", twist);
         Indices before = sections, after = sections;
         std::shift_right(before.begin(), before.end(), 1);
         std::shift_left(after.begin(), after.end(), 1);
@@ -1178,11 +1112,9 @@ private:
         net.apply(kernel_twisted_section, n_sections,
                   {{"le", {"rigid_le_b", sections}}, {"te", {"untwisted_te_b", sections}},
                    {"before", {"rigid_le_b", before}}, {"after", {"rigid_le_b", after}},
-                   {"angle", {"section_twist", sections}},
-                   {"rate", {"section_twist_rate", sections}}},
+                   {"angle", {"section_twist", sections}}},
                   {{"is_first", is_first}, {"is_last", is_last}},
-                  {{"te", {{"te_b", sections}, {"twisted_te_b", sections}}},
-                   {"te_vel", {{"te_vel_b", sections}}}});
+                  {{"te", {{"te_b", sections}, {"twisted_te_b", sections}}}});
         // what the circulation is solved on leads to nothing else that it is
         net.combine("le_b", "rigid_le_b", each);
         Indices left(sections.begin(), sections.end() - 1), the_wing(n, wing);
@@ -1190,8 +1122,7 @@ private:
         net.apply(kernel_rigid_panel_inflow, n,
                   {{"le_1", {"rigid_le_b", left}}, {"te_1", {"twisted_te_b", left}},
                    {"le_2", {"rigid_le_b", right}}, {"te_2", {"twisted_te_b", right}},
-                   {"te_vel_1", {"te_vel_b", left}},
-                   {"te_vel_2", {"te_vel_b", right}}, {"inflow_b", {"wing_inflow_b", the_wing}},
+                   {"inflow_b", {"wing_inflow_b", the_wing}},
                    {"omega_b", {"omega_b", the_wing}},
                    {"chord_weight", {"p.chord_weight", own.panels}}},
                   {{"inflow_le_frac", Source("c.wing_inflow_le_frac", the_wing)}},
@@ -1336,41 +1267,15 @@ private:
                       {{"force", {{"force", *points}, {"aero_force", *points}}}});
     }
 
-    /// The station that the moment of each panel of a rigid wing turns, or none where the wing
-    /// has no stations: that of the strut the panel lies nearest to along the span, of two equally
-    /// near the outer one; the only one of a wing with one station.
-    Indices nearest_stations(int wing) const {
-        constexpr double TIED = 1e-9; ///< of the way from strut to strut
-        const AeroMesh &mesh = *this->mesh(wing);
-        const Indices &stations = part(wing).stations;
-        int n_struts = mesh.strut_le.size();
-        auto along = [&](int section) {
-            return mesh.strut_left[section] + 1 - mesh.strut_weight[section];
-        };
-        auto outer = [&](int strut) { return std::abs(2 * strut - (n_struts - 1)); };
-        Indices nearest;
-        for (size_t panel = 0; panel < mesh.chord_weight.size() && !stations.empty(); panel++) {
-            double place = 0.5 * (along(panel) + along(panel + 1));
-            int before = std::min(int(place), n_struts - 2), strut = std::lround(place);
-            if (std::abs(place - before - 0.5) < TIED)
-                strut = outer(before) > outer(before + 1) ? before : before + 1;
-            int station = system.points[mesh.strut_le[strut]].station;
-            nearest.push_back(station < 0 ? stations.front() : station);
-        }
-        return nearest;
-    }
-
-    /// The loads of a rigid wing's panels on the wing as a whole, at its origin, and the moments
-    /// that turn its stations, each station's those of the panels nearest to it. A wing that
+    /// The loads of a rigid wing's panels on the wing as a whole, at its origin. A wing that
     /// holds its forces holds the wing's share of each panel's drag.
     void add_rigid_loads(int wing, std::map<std::string, Source> panel) {
         const WingPart &own = part(wing);
         const Indices &panels = own.panels, &sections = own.sections;
         int n = panels.size();
-        Indices the_wing(n, wing), stations = nearest_stations(wing);
+        Indices the_wing(n, wing);
         std::map<std::string, std::vector<Target>> loads = {
-            {"force", {{"solved_force_b", the_wing}}}, {"moment", {{"solved_moment_b", the_wing}}},
-            {"normal", {{"panel_normal", panels}}}, {"pitching", {{"panel_pitching", panels}}}};
+            {"force", {{"solved_force_b", the_wing}}}, {"moment", {{"solved_moment_b", the_wing}}}};
         for (const char *other : {"induced_vel", "induced_gap", "rho", "polar_lines",
                                   "deficiency", "inflow_gap", "alpha"})
             panel.erase(other);
@@ -1383,12 +1288,6 @@ private:
             panel.erase("inflow");
         }
         net.apply(held ? kernel_shared_panel_wrench : kernel_panel_wrench, n, panel, {}, loads);
-        if (!stations.empty())
-            net.apply(kernel_panel_hinge, n,
-                      {{"normal", {"panel_normal", panels}},
-                       {"pitching", {"panel_pitching", panels}},
-                       {"moment_frac", {"p.station_moment_frac", stations}}},
-                      {}, {{"moment", {{"station_air_moment", stations}}}});
         if (mesh(wing)->solver.leg_force)
             for (std::string edge : {"le", "te"})
                 net.apply(kernel_wing_load, sections.size(),
@@ -1397,11 +1296,6 @@ private:
                           {},
                           {{"force", {{"solved_force_b", Indices(sections.size(), wing)}}},
                            {"moment", {{"solved_moment_b", Indices(sections.size(), wing)}}}});
-        if (flies_by(wing, AeroMode::LINEARIZED)) return;
-        Combination each;
-        for (int station : own.stations) each.push_back({station, station, 1});
-        net.combine("station_moment", held ? "p.held_station_moment" : "station_air_moment",
-                    each);
     }
 
     /// The loads of the air on the rigid wings that it loads as a whole, by the laws that they
@@ -1463,7 +1357,6 @@ private:
         if (!rigid) return;
         for (const char *name : {"solved_force_b", "solved_moment_b"})
             net.add_field(name, 3, n_wings);
-        net.add_field("station_air_moment", 1, system.stations.size());
         if (linearized) add_coefficient_fields();
         for (int wing : paneled)
             if (is_rigid(wing)) add_wing_flow(wing);
@@ -1500,7 +1393,7 @@ private:
             Combination twists;
             for (size_t k = 0; k < own.stations.size(); k++)
                 twists.push_back({own.stations[k], own.inputs[N_FLOW_INPUTS + k], 1});
-            net.combine("aero_inputs", "station_angle", twists);
+            net.combine("aero_inputs", "p.station_twist", twists);
         }
         flow.insert({"inflow_b", {{"wing_inflow_b", one}}});
         net.apply(kernel_wing_flow, 1,
@@ -1510,22 +1403,15 @@ private:
     }
 
     /// The coefficients of a wing's panels' forces and those that follow the flow linearly,
-    /// whose loads the wing's body and its stations take.
+    /// whose loads the wing's body takes.
     void add_linearized(int wing) {
         const WingPart &own = part(wing);
-        const Indices &stations = own.stations;
-        int n_stations = stations.size();
-        Indices one = {wing}, the_wing(n_stations, wing);
-        Indices of_stations(own.coefficients.begin() + N_WING_COEFFICIENTS,
-                            own.coefficients.end());
-
+        Indices one = {wing};
         std::map<std::string, Constant> reference = {
             {"area", placed[wing]->projected_area()},
             {"chord", std::ranges::max(placed[wing]->chord)}};
         std::map<std::string, Source> air = {{"inflow_b", {"wing_inflow_b", one}},
                                              {"rho", {"wing_rho", one}}};
-        std::map<std::string, Source> at_stations = {{"inflow_b", {"wing_inflow_b", the_wing}},
-                                                     {"rho", {"wing_rho", the_wing}}};
         auto with = [](std::map<std::string, Source> inputs,
                        std::map<std::string, Source> more) {
             inputs.merge(more);
@@ -1536,9 +1422,6 @@ private:
                   with(air, {{"force", {"solved_force_b", one}},
                              {"moment", {"solved_moment_b", one}}}),
                   reference, into("solved_coefficients", own.coefficients, names));
-        net.apply(kernel_station_coefficient, n_stations,
-                  with(at_stations, {{"moment", {"station_air_moment", stations}}}), reference,
-                  {{"cm", {{"solved_coefficients", of_stations}}}});
 
         Indices coefficient, input;
         for (int j : own.inputs)
@@ -1554,9 +1437,6 @@ private:
             coefficients.insert({name, {"aero_coefficients", {own.coefficients[k++]}}});
         net.apply(kernel_coefficient_load, 1, coefficients, reference,
                   {{"force", {{"linear_force_b", one}}}, {"moment", {{"linear_moment_b", one}}}});
-        net.apply(kernel_station_load, n_stations,
-                  with(at_stations, {{"cm", {"aero_coefficients", of_stations}}}), reference,
-                  {{"moment", {{"station_moment", stations}}}});
     }
 
     /// The fields of the surfaces of the wings that fly by the pressure on them.
@@ -1713,11 +1593,7 @@ private:
         net.apply(on_body, body.size(), body_states(body, "body_", "", rates),
                   {{"anchor", Source("c.anchor", riders.on_body)}}, of(riders.on_body));
         std::map<std::string, Source> turned = body_states(section_body, "body_", "", rates);
-        turned.insert({{"angle", {"station_angle", station}},
-                       {"turn_rate", {"station_rate", station}}});
-        if (rates)
-            turned.insert({{"angle_rate", {"station_rate", station}},
-                           {"turn_rate_rate", {"station_acc", station}}});
+        turned.insert({"angle", {"p.station_twist", station}});
         apply<Station>(on_section, station, turned,
                        {{"anchor", Source("c.anchor", riders.on_section)}},
                        of(riders.on_section));
@@ -1766,10 +1642,7 @@ private:
                          {"moment_b", {{"body_moment", pick(body_b, which)}}}});
         Indices carried = riders.on_body, carrier;
         carried.insert(carried.end(), riders.on_section.begin(), riders.on_section.end());
-        int n_rigid = carried.size();
         for (int k : carried) carrier.push_back(system.points[k].body);
-        std::vector<double> on_station(n_rigid, 0.0);
-        std::fill_n(on_station.begin() + riders.on_body.size(), riders.on_section.size(), 1.0);
         Indices on_tubes, end_body;
         std::vector<double> tube_end;
         for (int k : riders.on_tube) {
@@ -1778,15 +1651,7 @@ private:
                 on_tubes.push_back(k), end_body.push_back(body), tube_end.push_back(end);
         }
         auto load = [&](const Indices &points, const Indices &bodies,
-                        std::map<std::string, Constant> constants) {
-            Indices wings;
-            for (int point : points) {
-                int station = system.points[point].station;
-                wings.push_back(station < 0 ? 0 : system.stations[station].wing);
-            }
-            constants.insert(
-                {"turned_by_stations",
-                 n_wings ? Constant(Source("c.wing_turned_by_stations", wings)) : Constant(1.0)});
+                        const std::map<std::string, Constant> &constants) {
             net.apply(kernel_rider_load, points.size(),
                       {{"pos", {"pos", points}}, {"body_pos", {"x.body_pos", bodies}},
                        {"force", {"force", points}}, {"mass", {"mass", points}},
@@ -1795,22 +1660,30 @@ private:
                       {{"force", {{"body_force", bodies}}}, {"moment", {{"body_moment", bodies}}},
                        {"apparent_mass", {{"carried_apparent_mass", bodies}}}});
         };
-        load(carried, carrier, {{"on_tube", 0.0}, {"tube_end", 0.0}, {"tube_frac", 0.0},
-                                {"on_station", on_station}});
+        load(carried, carrier, {{"on_tube", 0.0}, {"tube_end", 0.0}, {"tube_frac", 0.0}});
         load(on_tubes, end_body, {{"on_tube", 1.0}, {"tube_end", tube_end},
-                                  {"tube_frac", Source("c.tube_frac", on_tubes)},
-                                  {"on_station", 0.0}});
-        net.apply(kernel_rider_mass, n_rigid, {{"mass", {"mass", carried}}},
-                  {{"anchor", Source("c.anchor", carried)}},
-                  {{"mass", {{"carried_mass", carrier}}}, {"first", {{"carried_first", carrier}}},
-                   {"second", {{"carried_second", carrier}}}});
+                                  {"tube_frac", Source("c.tube_frac", on_tubes)}});
+        auto carry = [&](const Indices &points) {
+            Indices bodies = pick(column(system.points, &Point::body), points);
+            return std::map<std::string, std::vector<Target>>{
+                {"mass", {{"carried_mass", bodies}}},
+                {"first", {{"carried_first", bodies}}},
+                {"second", {{"carried_second", bodies}}}};
+        };
+        net.apply(kernel_rider_mass, riders.on_body.size(), {{"mass", {"mass", riders.on_body}}},
+                  {{"anchor", Source("c.anchor", riders.on_body)}}, carry(riders.on_body));
+        Indices station = pick(column(system.points, &Point::station), riders.on_section);
+        apply<Station>(kernel_section_mass, station,
+                       {{"mass", {"mass", riders.on_section}},
+                        {"angle", {"p.station_twist", station}}},
+                       {{"anchor", Source("c.anchor", riders.on_section)}},
+                       carry(riders.on_section));
         apply<Body>(kernel_body_mass, range(n),
                     {{"carried_mass", "carried_mass"}, {"carried_first", "carried_first"},
                      {"carried_second", "carried_second"}}, {},
                     {{"mass", {"body_mass"}}, {"com_offset", {"com_offset"}},
                      {"inertia", {"body_inertia"}}});
         add_body_rates();
-        add_station_rates(riders);
     }
 
     /// The motion of every body that is not fixed, damped against the frame following its wing
@@ -1843,7 +1716,7 @@ private:
     const KiteSystem &system;
     const Environment &environment;
     int n_points, n_wings, n_panels = 0, n_struts = 0; ///< the last two of all wings
-    Indices free, turning; ///< points, and stations, with a state of their own
+    Indices free; ///< points with a state of their own
     Indices paneled, lagging, fitted; ///< wings that fly by panels, that lag, and those of points
     Combination origin, references; ///< of the fitted frames, from the points
     std::vector<std::optional<PlacedPanels>> placed; ///< of the wings that fly by panels
@@ -1895,8 +1768,7 @@ std::vector<std::pair<std::string, std::string>> held_fields(const KiteSystem &s
                                  {"strut_force_te", "p.held_force_te"}});
     if (holds_forces(true))
         held.insert(held.end(), {{"solved_force_b", "p.held_force_b"},
-                                 {"solved_moment_b", "p.held_moment_b"},
-                                 {"station_air_moment", "p.held_station_moment"}});
+                                 {"solved_moment_b", "p.held_moment_b"}});
     if (flies_by(AeroMode::PRESSURE))
         held.insert(held.end(), {{"surface_traction", "p.held_traction"},
                                  {"surface_moment", "p.held_traction_moment"},
@@ -1927,7 +1799,7 @@ std::vector<WingPart> parts_of(const KiteSystem &system) {
         take(part.struts, mesh->strut_le.size(), n_struts);
         if (system.wings[wing].aero_mode != AeroMode::LINEARIZED) continue;
         take(part.inputs, N_FLOW_INPUTS + part.stations.size(), n_inputs);
-        take(part.coefficients, N_WING_COEFFICIENTS + part.stations.size(), n_coefficients);
+        take(part.coefficients, N_WING_COEFFICIENTS, n_coefficients);
         take(part.slopes, part.inputs.size() * part.coefficients.size(), n_slopes);
     }
     return parts;
@@ -1935,7 +1807,6 @@ std::vector<WingPart> parts_of(const KiteSystem &system) {
 
 const Indices &WingPart::held(const std::string &field) const {
     return field.starts_with("strut_force")         ? struts
-           : field == "station_air_moment"          ? stations
            : field.starts_with("solved_") && field.ends_with("_b") ? whole
            : field == "surface_traction"            ? pairs
            : field == "aero_inputs"                 ? inputs
@@ -2051,12 +1922,6 @@ Initial initial_values(const KiteSystem &system, const Network &network) {
     set("x.body_quat", columns(system.bodies, &Body::quat));
     set("x.body_vel", columns(system.bodies, &Body::vel));
     set("x.body_omega", columns(system.bodies, &Body::omega_b));
-    std::vector<double> twist, twist_vel;
-    for (const Station &station : system.stations)
-        if (station.turns)
-            twist.push_back(station.twist), twist_vel.push_back(station.twist_vel);
-    set("x.station_twist", Constant(twist).columns);
-    set("x.station_twist_vel", Constant(twist_vel).columns);
     auto set_law_states = [&]<typename Component>(const std::vector<Component> &list) {
         for (const auto &[name, state] : law_states(list))
             set(std::string("x.") + Parameters<Component>::PREFIX + name, state.initial);

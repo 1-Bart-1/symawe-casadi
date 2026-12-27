@@ -146,8 +146,7 @@ struct Parameters<Wing> {
         {"wagner_rates", &Wing::wagner_rates},
         {"drag_corr", &Wing::drag_corr},
         {"drag_frac", &Wing::drag_frac}};
-    static inline const HeldList<Wing> CONSTANTS = {
-        {"turned_by_stations", &Wing::turned_by_stations}};
+    static inline const HeldList<Wing> CONSTANTS = {};
 };
 
 template <>
@@ -155,10 +154,6 @@ struct Parameters<Station> {
     static constexpr const char *PREFIX = "station_";
     static inline const HeldList<Station> LIST = {
         {"twist", &Station::twist},
-        {"moment_frac", &Station::moment_frac},
-        {"damping", &Station::damping},
-        {"stiffness", &Station::stiffness},
-        {"mass", &Station::mass},
         {"area", &Station::area}};
     static inline const HeldList<Station> CONSTANTS = {{"leading_edge", &Station::leading_edge},
                                                        {"chord", &Station::chord},

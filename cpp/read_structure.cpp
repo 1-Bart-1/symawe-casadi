@@ -138,7 +138,6 @@ const std::map<std::string, AeroMode> AERO_MODES = {
     {"plate", AeroMode::PLATE}};
 const std::map<std::string, bool> WING_DYNAMICS = {{"PARTICLE_DYNAMICS", false},
                                                    {"RIGID_DYNAMICS", true}};
-const std::map<std::string, bool> TWISTS = {{"STATIC", false}, {"DYNAMIC", true}};
 const char *const FLAP_TYPE = "KINEMATIC"; ///< of a station that is a flap
 
 /// Give a `wing` the aero mode that `mode` names, SymbolicAWEModels.jl's own names for it
@@ -557,18 +556,17 @@ private:
         const Wing &wing = system.wings[index];
         bool plates = wing.aero_mode == AeroMode::PLATE;
         if (wing.body < 0 && !plates) return read_chord(row, index);
+        if (at("type").text() == "DYNAMIC")
+            at("type").refuse("is DYNAMIC, a station that its loads turn, which this library does "
+                              "not model: make it STATIC, which keeps its twist");
+        if (at("type").text() == FLAP_TYPE)
+            at("type").refuse("is a flap, which only a wing of points has");
         Station station{.name = at("name").text(),
                         .points = find_all(point_index, at("points")),
                         .twist = at("twist").number(),
-                        .moment_frac = at("moment_frac").number(),
-                        .damping = at("damping").number(),
-                        .stiffness = at("stiffness").number(),
                         .area = at("area").number(),
                         .wing = index};
-        station.turns = choose(TWISTS, at("type"));
         if (station.points.empty()) at("points").refuse("must name a point");
-        if (station.turns && (wing.body < 0 || station.points.size() < 2))
-            at("type").refuse("is DYNAMIC, which needs a rigid wing and two points or more");
         if (plates && (station.points.size() != 1 || !at("chord").given() || !(station.area > 0)))
             at("name").refuse("is a plate, which has one point, a chord and an area");
         place_station(station, wing.body, at("chord"), at("y_airf"));
@@ -632,7 +630,6 @@ private:
             wing.body = find(body_index, at("body"));
             if (!damped_bodies.contains(wing.body))
                 system.bodies[wing.body].angular_damping = per_axis(at("angular_damping"));
-            wing.turned_by_stations = at("group_points_moment").truth();
             complete_body(wing, row);
         } else {
             read_frame(wing, row);

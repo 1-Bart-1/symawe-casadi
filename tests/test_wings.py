@@ -569,9 +569,8 @@ def test_a_kite_hanging_in_still_air_carries_its_weight(aero_mode):
 
 def test_a_system_of_a_rigid_wing_with_stations_and_a_wing_with_flaps_reads_back_as_written():
     turned = Rotation.from_euler("xyz", [0.2, -0.1, 0.6])
-    stations = [dict(name=f"rib{k}", wing="wing", type=type, moment_frac=0.3, stiffness=40.0,
-                     points=[f"rib{k}_0", f"rib{k}_1", f"rib{k}_te"])
-                for k, type in enumerate(("DYNAMIC", "STATIC", "DYNAMIC"))]
+    stations = [dict(name=f"rib{k}", wing="wing", twist=0.02 * k,
+                     points=[f"rib{k}_0", f"rib{k}_1", f"rib{k}_te"]) for k in range(3)]
     body = dict(name="kite", pos_ENU=(turned.apply([0.3, 0, -0.2]) + [3.0, 4.0, 100.0]).tolist(),
                 Q_KA2ENU=np.roll(turned.as_quat(), 1).tolist(), extra_mass=5.0,
                 extra_inertia_KA=np.diag([4.0, 2.0, 5.0]).tolist())
@@ -596,7 +595,9 @@ def test_a_system_of_a_rigid_wing_with_stations_and_a_wing_with_flaps_reads_back
     np.testing.assert_allclose(start[1][1], start[0][1], rtol=1e-12, atol=1e-12)
     np.testing.assert_allclose(models[1].rate(*start[1]), models[0].rate(*start[0]),
                                rtol=1e-9, atol=1e-9)
-    assert models[0].shape("flap_deflection")[0] == 3 and models[0].shape("x.station_twist")[0] == 2
+    assert models[0].shape("flap_deflection")[0] == 3
+    np.testing.assert_allclose(models[1].part(start[1][1], "p.station_twist")[:, 0],
+                               [0.0, 0.02, 0.04])
 
 
 def pressed_kites(second, contour=None, **mesh):

@@ -30,8 +30,7 @@ SparseMatrix sparse(int n_rows, int n_columns, const Entries &entries) {
 
 /// The structure of a model whose kites each move as one piece about a base, in coordinates
 /// whose forces are inertia times acceleration: the free points' positions, the bodies' centres
-/// of mass and turns about their own axes, and the splits of the pulleys and the twists of the
-/// stations.
+/// of mass and turns about their own axes, and the splits of the pulleys.
 ///
 /// The spin of each kite about its base [rad/s], world frame, a column each, is all the motion
 /// there is.
@@ -59,7 +58,7 @@ public:
     /// `x` moving with the `spin` and no other way.
     VectorXd in_motion(VectorXd x, const Matrix3Xd &spin) const {
         for (const char *rate : {"x.vel", "x.pulley_vel", "x.winch_vel", "x.body_vel",
-                                 "x.body_omega", "x.station_twist_vel"}) {
+                                 "x.body_omega"}) {
             const Field &field = model.network().field(rate);
             field.write(MatrixXd::Zero(field.size, field.count), x.data());
         }
@@ -317,15 +316,6 @@ private:
             scalars.push_back({net.field("x.pulley_len").at(0, k),
                                net.field("x.pulley_vel").at(0, k),
                                density(0, rope) * area * length(0, k)});
-        }
-        MatrixXd own = model.read("p.station_mass"), carried = model.read("station_mass");
-        const std::vector<Station> &stations = model.system().stations;
-        for (int k = 0, turning = 0; k < int(stations.size()); k++) {
-            if (!stations[k].turns) continue;
-            scalars.push_back({net.field("x.station_twist").at(0, turning),
-                               net.field("x.station_twist_vel").at(0, turning),
-                               (own(0, k) + carried(0, k)) * stations[k].chord.squaredNorm() / 3});
-            turning++;
         }
     }
 

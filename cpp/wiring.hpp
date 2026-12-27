@@ -31,9 +31,9 @@ struct WingPart {
     const Indices &held(const std::string &field) const;
 };
 std::vector<WingPart> parts_of(const KiteSystem &system);
-/// Coefficients of a linearized wing before those of its stations, lift, drag, side force and
-/// the moment about each axis, and their inputs before the stations' twists, the angle of attack,
-/// the side slip and the turn rate about each axis.
+/// Coefficients of a linearized wing, lift, drag, side force and the moment about each axis, and
+/// their inputs before the stations' twists, the angle of attack, the side slip and the turn rate
+/// about each axis.
 constexpr int N_WING_COEFFICIENTS = 6, N_FLOW_INPUTS = 5;
 
 /// The kinds of stages that are idle at times: the height profile of the wind under the
