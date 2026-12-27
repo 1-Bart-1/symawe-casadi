@@ -267,7 +267,7 @@ Both default to their [`SolverSettings`](@ref) values.
     and side force to each section, see: [`spanwise_flow_drag`](@ref)
 - `is_with_attached_trailed_force`::Bool = false: Add the force on the chordwise vortex
     segments between the bound vortex and the trailing edge, 3.5 % more lift on the TU Delft
-    V3 kite at 10°, see: [`attached_trailed_loads`](@ref)
+    V3 kite at 10°
 - `reference_point`::MVec3 = [0.0, 0.0, 0.0]: Moment reference point in body frame
 
 ## Solution
