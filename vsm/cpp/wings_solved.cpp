@@ -60,32 +60,87 @@ Indices all(int n) {
     return every;
 }
 
+/// The panels of each wing along its span, the second end of each at the first of the next.
+std::vector<Indices> rows_of(int n, int n_wings, const int *wing_panels, const vsm_panels &panels) {
+    if (n < 1 || n_wings < 1 || std::accumulate(wing_panels, wing_panels + n_wings, 0) != n)
+        throw std::invalid_argument("the panels of the wings do not add up to all of them");
+    std::vector<Indices> rows;
+    for (int wing = 0, first = 0; wing < n_wings; first += wing_panels[wing++]) {
+        if (wing_panels[wing] < 1) throw std::invalid_argument("a wing has no panels");
+        Indices &own = rows.emplace_back(wing_panels[wing]);
+        std::iota(own.begin(), own.end(), first);
+        if (own.size() == 1) continue;
+        auto gap = [&](const double *one, const double *next) {
+            Eigen::Map<const Vector3d> end(one + 3 * first), start(next + 3 * first + 3);
+            return (end - start).norm();
+        };
+        if (gap(panels.bound_1, panels.bound_2) < gap(panels.bound_2, panels.bound_1))
+            std::ranges::reverse(own);
+    }
+    return rows;
+}
+
+Array rings(vsm_rings kind, const double *point, int n_points, const vsm_panels &panels, int n,
+            const double *inflow, const double *core_fraction, Directions directions) {
+    Array found(size_t(3) * n_points * n * slab_count(directions));
+    must(vsm_induction(kind, n_points, n, directions, point, &panels, inflow, core_fraction,
+                       found.data()));
+    return found;
+}
+
+/// What `vsm_aero_centre_induction` gives.
+Array at_aero_centres(int n, const std::vector<Indices> &rows, const vsm_panels &panels,
+                      double aero_centre, const double *inflow, const double *core_fraction,
+                      bool with_shape, Directions directions) {
+    Array found;
+    if (rows.size() > 1)
+        found = rings(VSM_WHOLE, panels.aero_centre, n, panels, n, inflow, core_fraction,
+                      directions);
+    for (const Indices &own : rows) {
+        int count = own.size();
+        OwnPanels alone(panels, n, own, directions);
+        vsm_panels row = alone.view();
+        Array wakes = taken(inflow, 3, n, own, directions);
+        Array within = rings(VSM_WITHOUT_BOUND, row.aero_centre, count, row, count, wakes.data(),
+                             core_fraction, directions);
+        if (with_shape) {
+            Array added(within.size());
+            must(vsm_curved_bound_induction(count, directions, &row, wakes.data(), aero_centre,
+                                            core_fraction, 0, nullptr, nullptr, added.data()));
+            for (size_t k = 0; k < within.size(); k++) within[k] += added[k];
+        }
+        if (rows.size() == 1 && own.front() <= own.back()) return within;
+        found.resize(size_t(3) * n * n * slab_count(directions));
+        auto from = within.begin();
+        for (int block = 0; block < 3 * slab_count(directions); block++)
+            for (int point : own)
+                for (int ring : own)
+                    found[size_t(n) * (size_t(n) * block + point) + ring] = *from++;
+    }
+    return found;
+}
+
 /// Wings in a wind, and how they are solved.
 class Flight {
 public:
     Flight(Directions directions, const vsm_wings &wings, const vsm_onset &onset,
            const vsm_wing_settings &settings)
         : directions(directions), wings(wings), onset(onset), settings(settings), n(wings.n),
-          moved(*wings.panels, wings.n, all(wings.n), directions), panels(moved.view()),
+          rows(rows_of(n, wings.n_wings, wings.wing_panels, *wings.panels)),
+          moved(*wings.panels, n, all(n), directions), panels(moved.view()),
           inflow(slabs(3, n, directions)) {
-        if (n < 1 || wings.n_wings < 1
-            || std::accumulate(wings.wing_panels, wings.wing_panels + wings.n_wings, 0) != n)
-            throw std::invalid_argument("the panels of the wings do not add up to all of them");
         if (onset.inflow) std::copy_n(onset.inflow, inflow.size(), inflow.begin());
         else
             must(vsm_inflow(n, directions, panels.control_point, onset.n_winds, onset.wind,
                             onset.rates, onset.about, inflow.data()));
-        for (int wing = 0, first = 0; wing < wings.n_wings; first += wings.wing_panels[wing++])
-            rows.push_back(row_of(first, wings.wing_panels[wing]));
         if (wings.trailing_edge) turn_legs();
     }
 
     /// Solve for the circulation from that in `state` on and fill the rest of it.
     void solve(const vsm_wing_state &state, vsm_circulation_report &report) {
         Array induction = settings.loops.at_aero_centre
-                              ? at_aero_centres(false)
-                              : rings(VSM_WITHOUT_OWN_2D, panels.control_point, n, panels, n,
-                                      inflow);
+                              ? at_centres(false)
+                              : induced_at(VSM_WITHOUT_OWN_2D, panels.control_point, n);
         Array none(slab_count(directions));
         vsm_wing_flow flow{induction.data(), inflow.data(), panels.x,     panels.z,
                            panels.chord,     panels.width,  wings.polars,
@@ -111,20 +166,6 @@ public:
     }
 
 private:
-    /// The panels of a wing along its span, the second end of each at the first of the next.
-    Indices row_of(int first, int count) const {
-        Indices own(count);
-        std::iota(own.begin(), own.end(), first);
-        if (count == 1) return own;
-        auto end = [](const double *ends, int k) -> Vector3d {
-            return Eigen::Map<const Vector3d>(ends + 3 * k);
-        };
-        double on = (end(panels.bound_2, first) - end(panels.bound_1, first + 1)).norm();
-        double back = (end(panels.bound_1, first) - end(panels.bound_2, first + 1)).norm();
-        if (back < on) std::ranges::reverse(own);
-        return own;
-    }
-
     /// Let the legs of the vortices follow the mean inflow, where it lets them reach the edge.
     void turn_legs() {
         constexpr double STILL = 1e-3; // of the panels' speed, a mean without a direction
@@ -159,55 +200,27 @@ private:
         moved = std::move(turned), panels = moved.view();
     }
 
-    /// Put the vectors `from` of the panels `own` to those of all.
-    void put(const double *from, double *to, const Indices &own) const {
+    /// Put `size` numbers `from` each of the panels `own` to those of all.
+    void put(const double *from, double *to, const Indices &own, int size = 3) const {
         for (int slab = 0; slab < slab_count(directions); slab++)
             for (int column : own)
-                std::copy_n(from, 3, to + 3 * (size_t(slab) * n + column)), from += 3;
+                std::copy_n(from, size, to + size * (size_t(slab) * n + column)), from += size;
     }
 
-    Array rings(vsm_rings kind, const double *point, int n_points, const vsm_panels &row,
-                int count, const Array &wakes) const {
-        Array found(size_t(3) * n_points * count * slab_count(directions));
-        must(vsm_induction(kind, n_points, count, directions, point, &row, wakes.data(),
-                           settings.core_fraction, found.data()));
-        return found;
+    Array induced_at(vsm_rings kind, const double *point, int n_points) const {
+        return rings(kind, point, n_points, panels, n, inflow.data(), settings.core_fraction,
+                     directions);
     }
 
-    /// The induction at the aerodynamic centres. A panel does not see the bound vortices of its
-    /// own wing, on whose line it lies, but with `is_curved` what their shape adds.
-    Array at_aero_centres(bool is_curved) const {
-        Array found;
-        if (wings.n_wings > 1) found = rings(VSM_WHOLE, panels.aero_centre, n, panels, n, inflow);
-        for (const Indices &own : rows) {
-            int count = own.size();
-            OwnPanels alone(panels, n, own, directions);
-            vsm_panels row = alone.view();
-            Array wakes = taken(inflow.data(), 3, n, own, directions);
-            Array within = rings(VSM_WITHOUT_BOUND, row.aero_centre, count, row, count, wakes);
-            if (is_curved) {
-                Array added(within.size());
-                must(vsm_curved_bound_induction(count, directions, &row, wakes.data(),
-                                                wings.aero_centre, settings.core_fraction, 0,
-                                                nullptr, nullptr, added.data()));
-                for (size_t k = 0; k < within.size(); k++) within[k] += added[k];
-            }
-            if (wings.n_wings == 1 && own.front() <= own.back()) return within;
-            found.resize(size_t(3) * n * n * slab_count(directions));
-            auto from = within.begin();
-            for (int slab = 0; slab < slab_count(directions); slab++)
-                for (int axis = 0; axis < 3; axis++)
-                    for (int point : own)
-                        for (int ring : own)
-                            found[size_t(n) * (n * (3 * slab + axis) + point) + ring] = *from++;
-        }
-        return found;
+    Array at_centres(bool with_shape) const {
+        return at_aero_centres(n, rows, panels, wings.aero_centre, inflow.data(),
+                               settings.core_fraction, with_shape, directions);
     }
 
     void load_sections(const vsm_wing_state &state, const vsm_wing_loads &out) {
         Array turned(state.alpha, state.alpha + n * slab_count(directions));
         if (settings.turns_at_aero_centre && !settings.loops.at_aero_centre) {
-            Array velocity = inflow, speed = turned, induction = at_aero_centres(true);
+            Array velocity = inflow, speed = turned, induction = at_centres(true);
             must(vsm_add_induced(n, n, directions, induction.data(), state.circulation,
                                  velocity.data()));
             must(vsm_section_flow(n, directions, velocity.data(), panels.x, panels.z,
@@ -268,7 +281,7 @@ private:
             vsm_panels row = alone.view();
             Array leg = slabs(3, count + 1, directions), point = leg, induced = leg, on_leg = leg;
             must(vsm_legs(count, directions, &row, along, leg.data(), point.data()));
-            Array induction = rings(VSM_WHOLE, point.data(), count + 1, panels, n, inflow);
+            Array induction = induced_at(VSM_WHOLE, point.data(), count + 1);
             must(vsm_add_induced(count + 1, n, directions, induction.data(), state.circulation,
                                  induced.data()));
             must(vsm_leg_forces(count, directions, leg.data(),
@@ -365,8 +378,18 @@ private:
         if (!out.own_lift && !out.own_drag && !out.own_side) return;
         Slabs numbers(directions);
         Array lift = slabs(1, n, directions), drag = lift, side = lift;
-        must(vsm_load_components(n, directions, section_force.data(), inflow.data(),
-                                 wings.spanwise, lift.data(), drag.data(), side.data()));
+        for (int wing = 0; wing < wings.n_wings; wing++) {
+            const Indices &own = rows[wing];
+            int count = own.size();
+            Array load = taken(section_force.data(), 3, n, own, directions);
+            Array flow = taken(inflow.data(), 3, n, own, directions);
+            Array up = slabs(1, count, directions), along = up, across = up;
+            must(vsm_load_components(count, directions, load.data(), flow.data(),
+                                     wings.spanwise + 3 * wing, up.data(), along.data(),
+                                     across.data()));
+            put(up.data(), lift.data(), own, 1), put(along.data(), drag.data(), own, 1);
+            put(across.data(), side.data(), own, 1);
+        }
         Jet<> half_rho = numbers.number(settings.rho, 1, 0) * 0.5;
         for (int i = 0; i < n; i++) {
             JetVector flow = numbers.vector(inflow.data(), n, i);
@@ -403,10 +426,10 @@ private:
     const vsm_onset &onset;
     const vsm_wing_settings &settings;
     int n;
+    std::vector<Indices> rows;
     OwnPanels moved; ///< the panels, their legs turned where they follow the inflow
     vsm_panels panels;
     Array inflow;
-    std::vector<Indices> rows; ///< the panels of each wing as `row_of`
     Array section_force, section_moment, force, moment, wind, total_force, total_moment;
 };
 
@@ -414,6 +437,17 @@ private:
 } // namespace vsm
 
 using namespace vsm;
+
+int vsm_aero_centre_induction(int n, int n_wings, const int *wing_panels,
+                              vsm_directions directions, const vsm_panels *panels,
+                              double aero_centre, const double *inflow,
+                              const double *core_fraction, int with_shape, double *induction) {
+    return guarded([&] {
+        copy_out(at_aero_centres(n, rows_of(n, n_wings, wing_panels, *panels), *panels,
+                                 aero_centre, inflow, core_fraction, with_shape, directions),
+                 induction);
+    });
+}
 
 int vsm_load_wings(vsm_directions directions, const vsm_wings *wings, const vsm_onset *onset,
                    const vsm_wing_settings *settings, const vsm_wing_state *state,

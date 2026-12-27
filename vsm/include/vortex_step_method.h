@@ -162,6 +162,15 @@ VSM_API int vsm_curved_bound_induction(int n, vsm_directions directions,
                                        int n_strips, const double *chordwise,
                                        const double *share, double *induction);
 
+/* The `induction` (n, n, 3) at the aerodynamic centres of `n_wings` wings, `wing_panels` (n_wings)
+ * the number of panels of each in turn. A panel does not see the bound vortices of its own wing,
+ * on whose line it lies, but `with_shape` what `vsm_curved_bound_induction` adds for them. */
+VSM_API int vsm_aero_centre_induction(int n, int n_wings, const int *wing_panels,
+                                      vsm_directions directions, const struct vsm_panels *panels,
+                                      double aero_centre, const double *inflow,
+                                      const double *core_fraction, int with_shape,
+                                      double *induction);
+
 /* ---- Circulation ---- */
 
 /* Coefficients over the angle of attack: `n` values at the angles `alpha` [rad], linear in
@@ -377,7 +386,8 @@ struct vsm_wings {
     const double *trailing_edge;     /* (3, n + n_wings) of the sections, for legs that follow the
                                       * mean inflow where it lets them, NULL for those given */
     double aero_centre, control_point; /* shares of the chord as for `vsm_make_panels` */
-    const double *spanwise;          /* (3) what lift is square to */
+    const double *spanwise;          /* (3, n_wings) what the lift on each is square to, and
+                                      * that on all to the first */
     const double *area, *chord;      /* (1) that coefficients are over */
     int n_cables;                    /* that hang under the wings, the arrays NULL for none */
     const double *cable_1, *cable_2; /* (3, n_cables) lower and upper end [m] */
@@ -417,7 +427,7 @@ struct vsm_wing_state {
 struct vsm_wing_loads {
     double *inflow;                /* (3, n) */
     double *direction;             /* (n) [rad] that turns the forces */
-    double *cl, *cd, *cm;          /* (n) of the polars, with friction along the span and pitching */
+    double *cl, *cd, *cm;          /* (n) with friction along the span and pitching */
     double *section_force, *section_moment; /* (3, n) about the aerodynamic centres, no legs */
     double *force, *moment;        /* (3, n) with half of the legs beside, about `moment_point` */
     double *leg_force, *leg_point; /* (3, n + n_wings) */

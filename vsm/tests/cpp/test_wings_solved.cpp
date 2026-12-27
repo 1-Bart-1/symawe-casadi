@@ -95,7 +95,7 @@ Found solved(Wing &wing, const Condition &condition, vsm_directions directions =
     }
     Numbers about = constant(condition.about), area = constant({6.4}), chord = constant({1.0});
     Numbers core = constant({0.05}), rho = constant({1.2}), viscosity = constant({1.8e-5});
-    Numbers spanwise = {0, 1, 0};
+    Numbers spanwise = {0, 1, 0, 0, 1, 0};
     Numbers low = constant({0, 0, -5}), high = constant({0, 0, 0}), diameter = constant({0.01});
     std::vector<int> wing_panels(n_wings, N);
     vsm_wings wings = {n, n_wings, wing_panels.data(), &wing.panels, wing.polars.data(),

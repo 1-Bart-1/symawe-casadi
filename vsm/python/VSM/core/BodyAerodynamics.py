@@ -258,32 +258,29 @@ class BodyAerodynamics:
         if aerodynamic_model_type not in ("VSM", "LLT"):
             raise ValueError("Invalid aerodynamic model type, should be VSM or LLT")
         row, wakes = row_of(self.panels), self._wakes(va_norm_array, va_unit_array)
-        is_vsm = aerodynamic_model_type == "VSM"
-        return tuple(library.induction(library.WITHOUT_OWN_2D if is_vsm else library.WITHOUT_BOUND,
-                                       row["control_point" if is_vsm else "aero_centre"], row,
-                                       wakes, core_radius_fraction))
+        if aerodynamic_model_type == "LLT":
+            return tuple(library.aero_centre_induction(
+                self._wing_panels(), row, self._aerodynamic_center_location, wakes,
+                core_radius_fraction, with_shape=False))
+        return tuple(library.induction(library.WITHOUT_OWN_2D, row["control_point"], row, wakes,
+                                       core_radius_fraction))
 
     def compute_quarter_chord_AIC_matrices(self, core_radius_fraction, va_norm_array,
                                            va_unit_array):
         """As `compute_AIC_matrices`, of the flow at the aerodynamic centres that the forces
         follow: with what a curved or swept bound vortex adds to it."""
         row, wakes = row_of(self.panels), self._wakes(va_norm_array, va_unit_array)
-        # a wing's own bound vortex runs through its centres, those of the others do not
-        induction = library.induction(
-            library.WITHOUT_BOUND if len(self.wings) == 1 else library.WHOLE,
-            row["aero_centre"], row, wakes, core_radius_fraction)
-        for own in self._wing_slices():
-            wing = row_of(self.panels[own])
-            within = library.curved_bound_induction(
-                wing, wakes[own], self._aerodynamic_center_location, core_radius_fraction)
-            within += library.induction(library.WITHOUT_BOUND, wing["aero_centre"], wing,
-                                        wakes[own], core_radius_fraction)
-            induction[:, own, own] = within
-        return tuple(induction)
+        return tuple(library.aero_centre_induction(
+            self._wing_panels(), row, self._aerodynamic_center_location, wakes,
+            core_radius_fraction))
+
+    def _wing_panels(self):
+        """How many panels each wing has."""
+        return [len(panels) for panels, _ in self._wing_panel_groups]
 
     def _wing_slices(self):
         """The panels of each wing."""
-        ends = np.cumsum([len(panels) for panels, _ in self._wing_panel_groups])
+        ends = np.cumsum(self._wing_panels())
         return [slice(start, end) for start, end in zip((0, *ends), ends)]
 
     def update_effective_angle_of_attack_if_VSM(self, gamma, core_radius_fraction, x_airf_array,
@@ -374,7 +371,7 @@ class BodyAerodynamics:
             row_of(self.panels), self._aerodynamic_center_location,
             results_dict["F_distribution"], results_dict["M_distribution"], reference_point))
 
-    def as_wings(self, spanwise, area, chord):
+    def as_wings(self, area, chord):
         """The wings and bridle lines as the library takes them, their coefficients over `area`
         and `chord`."""
         panels = self.panels
@@ -387,10 +384,11 @@ class BodyAerodynamics:
             panels=ctypes.pointer(row_of(panels)), polars=polars.array,
             corners=[panel.corner_points for panel in panels],
             aero_centre=self._aerodynamic_center_location,
-            control_point=self._control_point_location, spanwise=spanwise, area=area,
+            control_point=self._control_point_location,
+            spanwise=[wing.spanwise_direction for wing in self.wings], area=area,
             chord=chord, n_cables=len(lines), cable_1=lower, cable_2=upper,
             cable_diameter=diameter, cable_cd=self.cd_cable, cable_cf=self.cf_cable)
-        counts = np.array([own.stop - own.start for own in self._wing_slices()], np.int32)
+        counts = np.array(self._wing_panels(), np.int32)
         wings.wing_panels, wings.also_kept = counts.ctypes.data, (counts, polars)
         return wings
 
@@ -414,7 +412,7 @@ class BodyAerodynamics:
         velocity = va_array if relative_velocity_array is None else relative_velocity_array
         with_legs = is_with_attached_trailed_vortex_force
         found = library.load_wings(
-            self.as_wings(spanwise, area, max_chord), self.as_onset(va_array, pitch_rate_array),
+            self.as_wings(area, max_chord), self.as_onset(va_array, pitch_rate_array),
             library.WingSettings(
                 loops=library.Settings(at_aero_centre=aerodynamic_model_type == "LLT"),
                 core_fraction=core_radius_fraction, rho=rho, viscosity=mu,

@@ -265,6 +265,17 @@ def curved_bound_induction(panels, inflow, aero_centre, core_fraction, strips=((
     return out
 
 
+def aero_centre_induction(wing_panels, panels, aero_centre, inflow, core_fraction,
+                          with_shape=True):
+    """The induction at the aerodynamic centres of wings of so many panels each, without the bound
+    vortices of a panel's own wing but `with_shape` with what their shape adds."""
+    wing_panels, out = np.array(wing_panels, np.int32), np.zeros((3, panels.n, panels.n))
+    call("vsm_aero_centre_induction", panels.n, len(wing_panels),
+         wing_panels.ctypes.data_as(c_void_p), NO_DIRECTIONS, byref(panels), float(aero_centre),
+         vectors(inflow), numbers(core_fraction), int(with_shape), out)
+    return out
+
+
 class Polars:
     """The tables (angles, [alpha, cl, cd, cm]) of a row of panels."""
 
