@@ -19,7 +19,7 @@ inline int n_failed = 0;
 inline void check(bool holds, const char *what) {
     if (holds) return;
     n_failed++;
-    std::cout << "FAILED: " << what << "\n";
+    std::cout << "FAILED: " << what << std::endl;
 }
 
 /// Throw the message of a function of the library that failed.

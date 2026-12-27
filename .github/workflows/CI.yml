@@ -143,13 +143,13 @@ jobs:
         run: |
           cmake -S vsm/tests/interface -B build/vsm
           cmake --build build/vsm --parallel 4
-          ctest --test-dir build/vsm --output-on-failure --parallel 4
+          ctest --test-dir build/vsm --output-on-failure --parallel 4 --timeout 600
       - name: Test the kite library on the compiled library
         if: ${{ !cancelled() }}
         run: |
           cmake -S tests/interface -B build/kite
           cmake --build build/kite --parallel 4
-          ctest --test-dir build/kite --output-on-failure --parallel 4
+          ctest --test-dir build/kite --output-on-failure --parallel 4 --timeout 600
   packaged:
     name: Python 3.13, ${{ matrix.tests }}, ${{ matrix.platform.target }}
     needs: libraries
