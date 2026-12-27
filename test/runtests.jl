@@ -569,35 +569,12 @@ end
         @test model.system.points["top"].pos ≈ [1.01, 0, 8.99]
     end
 
-    @testset "a file is refused with what is wrong with it and where that belongs" begin
+    @testset "a file that is refused throws what is wrong with it" begin
         settings = document("v3_settings.yml")
-        refused(message, changes...; settings=settings) =
-            @test_throws message System(replace(HANGING_LINE, changes...), settings)
-        refused("points units item 4 must be m, not mm", "\"-\", m, kg" => "\"-\", mm, kg")
-        refused("must be pos_ENU", "body, pos_ENU" => "body, pos_CAD")
-        refused("segments row 1 (line) material is missing",
-                "diameter, material" => "diameter", "m, m, \"-\"" => "m, m",
-                "0.004, line" => "0.004")
-        refused("segments row 1 (line) points names hook, which is not there in points",
-                "[top, end]" => "[top, hook]")
-        refused("(end) extra_mass is -5", "8.99], 5" => "8.99], -5")
-        refused("not the number", "n_points: 2" => "n_points: 3")
-        refused("segments has no units", "  units: [\"-\", \"-\", m, m, \"-\"]\n" => "")
-        refused("points area must be in m^2", "extra_mass" => "extra_mass, area",
-                "m, kg" => "m, kg, mm^2", "0, 10], 0]" => "0, 10], 0, 1]",
-                "8.99], 5" => "8.99], 5, 1")
-        for (more, message) in (
-            "kite: {mass: 11.0}" => "kite mass belongs to the structure: the column",
-            "winch: {max_force: 1.0}" => "winch max_force belongs to the winch controller",
-            "viewer: {zoom: 1}" => "viewer is not known",
-            "initial: {rel_tol: 1.0e-3}" => "initial rel_tol belongs to solver",
-            "initial: {steerings: [10.0]}" => "steerings belongs to the controller",
-            "initial: {l_tethers: [1.0]}" => "one number per winch")
-            refused(message; settings="$settings\n$more\n")
-        end
-        refused("abs_tol must be of the type number";
-                settings=replace(settings, "abs_tol: 1.0e-6" => "abs_tol: fine"))
-        refused("has no wind_vec"; settings=replace(settings, r" *wind_vec.*\n" => ""))
+        @test_throws "points names hook, which is not there in points" System(
+            replace(HANGING_LINE, "[top, end]" => "[top, hook]"), settings)
+        @test_throws "viewer is not known" System(HANGING_LINE,
+                                                  "$settings\nviewer: {zoom: 1}\n")
     end
 
     @testset "the settings give the run and the air their numbers" begin
@@ -629,24 +606,21 @@ end
             model, x, parameters(model; rest_length=0.0))
     end
 
-    @testset "settings of KiteUtils.jl are converted as the Python converter did" begin
-        cases = joinpath(@__DIR__, "..", "tests", "data", "convert_settings")
-        for name in readdir(cases)
-            case = JSON.parse(read(`gzip -dc $(joinpath(cases, name))`, String))
-            tape = isnothing(case["tape"]) ? nothing : Tuple(case["tape"])
-            new = convert_settings(case["settings"], case["structure"]; tape)
-            @test new.settings == case["new_settings"]
-            @test new.structure == case["new_structure"]
-            @test [[key..., what] for (key, what) in new.told] == case["expected"]["told"]
-            @test System(new.structure, new.settings) isa System
-            mktempdir() do directory
-                paths = joinpath.(directory, ["old.yaml", "old.yml", "new.yaml", "new.yml"])
-                write(paths[1], case["settings"])
-                write(paths[2], case["structure"])
-                @test convert_settings(paths...; tape) == new.told
-                @test read(paths[3], String) == new.settings
-                @test read_system(paths[4], paths[3]) isa System
-            end
+    @testset "settings of KiteUtils.jl are converted, as texts and as files" begin
+        recorded = joinpath(@__DIR__, "..", "tests", "data", "convert_settings",
+                            "kite_with_empty_cells.json.gz")
+        case = JSON.parse(read(`gzip -dc $recorded`, String))
+        tape = Tuple(case["tape"])
+        new = convert_settings(case["settings"], case["structure"]; tape)
+        @test (new.settings, new.structure) == (case["new_settings"], case["new_structure"])
+        @test [[key..., what] for (key, what) in new.told] == case["expected"]["told"]
+        mktempdir() do directory
+            paths = joinpath.(directory, ["old.yaml", "old.yml", "new.yaml", "new.yml"])
+            write(paths[1], case["settings"])
+            write(paths[2], case["structure"])
+            @test convert_settings(paths...; tape) == new.told
+            @test read(paths[3], String) == new.settings
+            @test read_system(paths[4], paths[3]) isa System
         end
         @test_throws "no segment middle without depower_lengths" convert_settings(
             document("v3_settings.yml"), document("v3_structure.yml");

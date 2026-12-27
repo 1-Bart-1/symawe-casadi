@@ -5,14 +5,6 @@ namespace {
 
 constexpr double DEGREE = PI / 180;
 
-MatrixXd distances(const MatrixXd &points) {
-    MatrixXd found(points.cols(), points.cols());
-    for (int i = 0; i < points.cols(); i++)
-        for (int j = 0; j < points.cols(); j++)
-            found(i, j) = (points.col(i) - points.col(j)).norm();
-    return found;
-}
-
 const char *THERE = "{transforms: [{elevation: 50, azimuth: -30, heading: 20}]}";
 const char *THERE_AT_RATES = "{transforms: [{elevation: 50, azimuth: -30, heading: 20, "
                              "elevation_vel: 3, azimuth_vel: -5, turn_rate: 10}]}";

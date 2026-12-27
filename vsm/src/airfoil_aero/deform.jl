@@ -73,7 +73,7 @@ function deform_kulfan(basis::KulfanBasis, base::KulfanParameters,
         basis.n_weights::Cint, basis.ridge::Cdouble, airfoil::Ptr{Cdouble},
         dense(upper_deflection)::Ptr{Cdouble}, dense(lower_deflection)::Ptr{Cdouble},
         deformed::Ptr{Cdouble})::Cint)
-    return read_airfoil!(deepcopy(base), deformed, 1)
+    return read_airfoil(deformed, 1)
 end
 
 """

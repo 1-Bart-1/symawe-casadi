@@ -110,7 +110,8 @@ function LivePolars(base::AbstractVector{KulfanParameters};
     model = load_neuralfoil_model(settings.model_size; weights_dir=settings.weights_dir)
     handle = LiveHandle(model, airfoils, settings, n_stations)
     samples() = zeros(n_samples, n_panels)
-    return LivePolars(settings, KulfanBasis(; n_stations), collect(base), deepcopy(base),
+    deformed = [read_airfoil(airfoils, panel) for panel in 1:n_panels]
+    return LivePolars(settings, KulfanBasis(; n_stations), collect(base), deformed,
                       zeros(n_panels), zeros(n_panels), model, zeros(n_panels),
                       (alpha=samples(), cl=samples(), cd=samples(), cm=samples()),
                       (; deflection=zeros(n_stations, n_panels), airfoils), handle)

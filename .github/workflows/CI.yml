@@ -145,8 +145,9 @@ jobs:
           cmake --build build/vsm --parallel 4
           cmake -S tests/interface -B build/kite -DCMAKE_PREFIX_PATH="$prefix"
           cmake --build build/kite --parallel 4
-      - run: ctest --test-dir build/vsm --output-on-failure
-      - run: ctest --test-dir build/kite --output-on-failure
+      - run: ctest --test-dir build/vsm --output-on-failure --parallel 4
+      - if: ${{ !cancelled() }}
+        run: ctest --test-dir build/kite --output-on-failure --parallel 4
   packaged:
     name: Python 3.13, ${{ matrix.tests }}, ${{ matrix.platform.target }}
     needs: libraries

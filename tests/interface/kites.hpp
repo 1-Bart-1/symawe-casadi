@@ -137,13 +137,13 @@ inline int column_of(const sc::Model &model, const std::string &field, const std
     return int(at - names.begin());
 }
 
-/// Set the numbers of the component `name` in a part of a state or of parameters.
+/// Set the numbers of the component `name` in a part of a state or of parameters, or fill them.
 inline void set_column(const sc::Model &model, sc::Numbers &vector, const std::string &field,
                        const std::string &name, const sc::Numbers &value) {
     size_t size = model.shape(field).size;
-    if (value.size() != size) throw sc::Error(field + " is of another size");
-    std::copy(value.begin(), value.end(),
-              model.part(vector, field) + size * column_of(model, field, name));
+    if (value.size() != 1 && value.size() != size) throw sc::Error(field + " is of another size");
+    double *column = model.part(vector, field) + size * column_of(model, field, name);
+    for (size_t k = 0; k < size; k++) column[k] = value[value.size() == 1 ? 0 : k];
 }
 /// A part of a state or of parameters as a matrix with a column per component.
 inline MatrixXd part_of(const sc::Model &model, sc::Numbers vector, const std::string &field) {
@@ -181,7 +181,7 @@ inline VectorXd rate(sc::Model &model, const sc::Numbers &x, const sc::Numbers &
     return vector(rates);
 }
 
-/// The states after each of `n_steps` of `duration` from `x` with the parameters `p`, a column each.
+/// The states after each of `n_steps` of `duration` from `x` with parameters `p`, a column each.
 inline sc::Table flight(sc::Model &model, const sc::Numbers &x, const sc::Numbers &p, int n_steps,
                         double duration) {
     sc::Table held(model.n_parameters(), n_steps);
@@ -263,6 +263,15 @@ inline double interpolate(double at, const sc::Numbers &x, const sc::Numbers &y)
     if (at >= x.back()) return y.back();
     size_t k = std::upper_bound(x.begin(), x.end(), at) - x.begin();
     return y[k - 1] + (y[k] - y[k - 1]) * (at - x[k - 1]) / (x[k] - x[k - 1]);
+}
+
+/// The distance between every two of the `points`, a column each.
+inline MatrixXd distances(const MatrixXd &points) {
+    MatrixXd found(points.cols(), points.cols());
+    for (int i = 0; i < points.cols(); i++)
+        for (int j = 0; j < points.cols(); j++)
+            found(i, j) = (points.col(i) - points.col(j)).norm();
+    return found;
 }
 
 // ---- documents ----

@@ -124,7 +124,14 @@ function write_airfoil!(numbers::AbstractMatrix, column, params::KulfanParameter
     return numbers
 end
 
-"Set `params` to the airfoil in a `column` that [`write_airfoil!`](@ref) fills."
+"The airfoil in a `column` that [`write_airfoil!`](@ref) fills."
+function read_airfoil(numbers::AbstractMatrix, column)
+    n_weights = (size(numbers, 1) - 2) ÷ 2
+    params = KulfanParameters(zeros(n_weights), zeros(n_weights), 0.0, 0.0)
+    return read_airfoil!(params, numbers, column)
+end
+
+"Set `params` to the airfoil in a `column`, as [`read_airfoil`](@ref) gives it."
 function read_airfoil!(params::KulfanParameters, numbers::AbstractMatrix, column)
     n_weights = length(params.upper_weights)
     params.upper_weights .= view(numbers, 1:n_weights, column)

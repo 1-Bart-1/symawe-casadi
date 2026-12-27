@@ -23,9 +23,10 @@ FetchContent_MakeAvailable(nlohmann_json)
 
 set(v3 ${root}/tests/data/v3)
 set(unpacked ${CMAKE_CURRENT_BINARY_DIR})
-foreach(file v3_conditions v3_flight)
-  execute_process(COMMAND gzip -dc ${v3}/${file}.json.gz OUTPUT_FILE ${unpacked}/${file}.json
-    COMMAND_ERROR_IS_FATAL ANY)
+foreach(file v3/v3_conditions v3/v3_flight agreement/v3_past_stall)
+  get_filename_component(name ${file} NAME)
+  execute_process(COMMAND gzip -dc ${root}/tests/data/${file}.json.gz
+    OUTPUT_FILE ${unpacked}/${name}.json COMMAND_ERROR_IS_FATAL ANY)
 endforeach()
 
 # Run a program with the arguments after it, which finds the library on Windows' path.
@@ -45,9 +46,11 @@ endfunction()
 
 add_interface_test(package ${v3} ${unpacked}/v3_conditions.json ${unpacked})
 
-foreach(name transforms)
+foreach(name aerodynamics crosswind flaps live_polars mechanics mesh outputs parameters pressure
+    right_hand_side systems transforms tubes)
   add_interface_test(${name})
-  target_link_libraries(test_kite_${name} PRIVATE Eigen3::Eigen ryml::ryml nlohmann_json::nlohmann_json)
+  target_link_libraries(test_kite_${name} PRIVATE Eigen3::Eigen ryml::ryml
+    nlohmann_json::nlohmann_json)
   target_compile_definitions(test_kite_${name} PRIVATE ROOT="${root}" V3_FOLDER="${v3}"
     UNPACKED="${unpacked}")
 endforeach()
