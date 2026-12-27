@@ -28,25 +28,6 @@ span_order_key(section::WingSectionData) = section.LE_y
 end
 
 """
-    assemble_polar_matrix(alpha, delta, coefficients) -> (alphas, deltas, grids...)
-
-Scatter long-format polar rows (radian `alpha`/`delta` per row, one coefficient per
-column of `coefficients`) onto the sorted unique `alphas × deltas` grid, one matrix per
-coefficient. Grid points without a row stay `NaN`.
-"""
-function assemble_polar_matrix(alpha, delta, coefficients::AbstractMatrix)
-    alphas = sort(unique(alpha))
-    deltas = sort(unique(delta))
-    ai = Dict(a => i for (i, a) in enumerate(alphas))
-    di = Dict(d => j for (j, d) in enumerate(deltas))
-    grids = [fill(NaN, length(alphas), length(deltas)) for _ in axes(coefficients, 2)]
-    for k in eachindex(alpha), (c, grid) in enumerate(grids)
-        grid[ai[alpha[k]], di[delta[k]]] = coefficients[k, c]
-    end
-    return (alphas, deltas, grids...)
-end
-
-"""
     load_polar_data(path::String) -> (aero_data, model)
 
 Load an airfoil polar table, CSV or Arrow as the suffix of `path` says (see
@@ -57,41 +38,27 @@ table, returned as `(alpha, delta, cl, cd, cm)` on its sorted grid; without one 
 malformed file warns and returns `(nothing, INVISCID)`.
 """
 function load_polar_data(path::String)
-    if !isfile(path)
-        @warn "Polar file not found: \"$path\""
+    alpha, delta, tables... = try
+        made_polar(table -> @ccall library.vsm_read_polar(path::Cstring,
+            table::Ptr{Ptr{Cvoid}})::Cint)
+    catch failure
+        @warn "No polar was read: $(failure.msg)"
         return (nothing, INVISCID)
     end
-    alpha, delta, values, columns = try
-        read_node_table(path)
-    catch e
-        @warn "Error reading polar file $path: $e"
-        return (nothing, INVISCID)
-    end
-    wanted = [findfirst(==(name), lowercase.(columns)) for name in ("cl", "cd", "cm")]
-    if any(isnothing, wanted) || isempty(alpha)
-        @warn "Polar file $path needs alpha, cl, cd and cm columns and a data row"
-        return (nothing, INVISCID)
-    end
-    coefficients = values[:, wanted]
-    delta === nothing ||
-        return (assemble_polar_matrix(alpha, delta, coefficients), POLAR_MATRICES)
-    return (alpha, coefficients[:, 1], coefficients[:, 2], coefficients[:, 3]),
-        POLAR_VECTORS
+    length(delta) == 1 && return ((alpha, map(vec, tables)...), POLAR_VECTORS)
+    return ((alpha, delta, tables...), POLAR_MATRICES)
 end
 
 """
     load_matrix_polar_data(cl_path, cd_path, cm_path) -> (aero_data, POLAR_MATRICES)
 
-Read the three `(alpha × delta)` coefficient matrices (see [`read_aero_matrix`](@ref))
-and assemble the `POLAR_MATRICES` `aero_data = (alpha, delta, cl, cd, cm)`.
+Read the three `(alpha × delta)` coefficient matrices that
+[`write_aero_matrix`](@ref AirfoilAero.write_aero_matrix) writes, with `NaN` filled in from
+its neighbours.
 """
-function load_matrix_polar_data(cl_path::String, cd_path::String, cm_path::String)
-    cl_matrix, alpha, delta = read_aero_matrix(cl_path)
-    cd_matrix, _, _ = read_aero_matrix(cd_path)
-    cm_matrix, _, _ = read_aero_matrix(cm_path)
-    return (collect(alpha), collect(delta), cl_matrix, cd_matrix, cm_matrix),
-        POLAR_MATRICES
-end
+load_matrix_polar_data(cl_path::String, cd_path::String, cm_path::String) =
+    (made_polar(table -> @ccall library.vsm_read_polar_matrices(cl_path::Cstring,
+        cd_path::Cstring, cm_path::Cstring, table::Ptr{Ptr{Cvoid}})::Cint), POLAR_MATRICES)
 
 """
     Wing(geometry_file::String; n_panels=20, spanwise_distribution=LINEAR,

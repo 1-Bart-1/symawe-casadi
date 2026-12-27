@@ -1,7 +1,7 @@
 
 using Test
 using VortexStepMethod
-using VortexStepMethod: read_aero_matrix
+using VortexStepMethod: load_matrix_polar_data
 using VortexStepMethod.AirfoilAero: write_aero_matrix
 using VortexStepMethod.ObjAdapter: create_interpolations, find_circle_center_and_radius,
     read_faces
@@ -98,9 +98,10 @@ using LinearAlgebra
             deg2rad.(d_trailing_edge_angles), "C_m")
         
         # Test reading back the matrices
-        cl_read, alphas_read, deltas_read = read_aero_matrix(cl_polar_path)
+        (alphas_read, deltas_read, cl_read), _ =
+            load_matrix_polar_data(cl_polar_path, cd_polar_path, cm_polar_path)
         @test cl_read[1:end-1,:] ≈ cl_matrix[1:end-1,:]
-        @test isnan(cl_read[end,end])
+        @test isfinite(cl_read[end,end])
         @test alphas_read ≈ deg2rad.(alphas)
         @test deltas_read ≈ deg2rad.(d_trailing_edge_angles)
         

@@ -124,7 +124,8 @@ end
         crease_frac=0.75, alpha_range, delta_range,
         solver=NeuralFoilSolver(model_size="xlarge"))
 
-    cl, a, d = VortexStepMethod.read_aero_matrix(cl_path)
+    (a, d, cl, cd, cm), _ =
+        VortexStepMethod.load_matrix_polar_data(cl_path, cd_path, cm_path)
     @test size(cl) == (length(alpha_range), length(delta_range))
     @test a ≈ collect(alpha_range)
     @test d ≈ collect(delta_range)
@@ -132,10 +133,8 @@ end
     @test maximum(abs.(cl[end, :] .- cl[1, :])) > 0.1
     @test maximum(abs.(cl[:, end] .- cl[:, 1])) > 0.02
 
-    cd, _, _ = VortexStepMethod.read_aero_matrix(cd_path)
     @test all(x -> x > 0, cd)
 
-    cm, _, _ = VortexStepMethod.read_aero_matrix(cm_path)
     @test size(cm) == (length(alpha_range), length(delta_range))
 end
 
@@ -375,7 +374,9 @@ end
 
     labelled_csv = write_aero_matrix(joinpath(work, "cd.csv"), cd, collect(alpha_range),
                                      collect(delta_range), "C_d")
-    @test first(VortexStepMethod.read_aero_matrix(labelled_csv)) ≈ cd
+    (_, _, cd_back), _ =
+        VortexStepMethod.load_matrix_polar_data(labelled_csv, labelled_csv, labelled_csv)
+    @test cd_back ≈ cd
 end
 
 @testset "an .arrow polar is an Arrow table that loads like its CSV twin" begin

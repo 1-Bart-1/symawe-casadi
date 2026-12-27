@@ -443,7 +443,98 @@ struct LoadPointers
     moment::Ptr{Cdouble}
 end
 
+# ---- polars and contours ----
+
+"""`struct vsm_polar_grid`."""
+struct PolarGridPointers
+    n_alpha::Cint
+    n_delta::Cint
+    alpha::Ptr{Cdouble}
+    delta::Ptr{Cdouble}
+    cl::Ptr{Cdouble}
+    cd::Ptr{Cdouble}
+    cm::Ptr{Cdouble}
+end
+
+"A polar without trailing edge deflections, `(alpha, cl, cd, cm)`."
+const PolarVectors = NTuple{4, Vector{Float64}}
+"A polar over deflections, `(alpha, delta, cl, cd, cm)`."
+const PolarMatrices = Tuple{Vector{Float64}, Vector{Float64}, Matrix{Float64},
+    Matrix{Float64}, Matrix{Float64}}
+
+grid_of((alpha, cl, cd, cm)::PolarVectors) = (alpha, [0.0], cl, cd, cm)
+grid_of(polar::PolarMatrices) = polar
+
+"""
+    made_polar(make) -> PolarMatrices
+
+The numbers of the table of the library that `make`, given the place for it, makes.
+"""
+function made_polar(make)
+    table = Ref{Ptr{Cvoid}}(C_NULL)
+    checked(make(table), ArgumentError)
+    try
+        grid = Ref{PolarGridPointers}()
+        checked(@ccall library.vsm_grid_of(table[]::Ptr{Cvoid},
+            grid::Ptr{PolarGridPointers})::Cint)
+        (; n_alpha, n_delta, alpha, delta, cl, cd, cm) = grid[]
+        tables = map(values -> copy(unsafe_wrap(Array, values, (n_alpha, n_delta))),
+            (cl, cd, cm))
+        return (copy(unsafe_wrap(Array, alpha, n_alpha)),
+            copy(unsafe_wrap(Array, delta, n_delta)), tables...)
+    finally
+        @ccall library.vsm_free_polar_table(table[]::Ptr{Cvoid})::Cvoid
+    end
+end
+
+"""
+    blend_polars(one, other, share)
+
+`share` of the polar `one` and the rest of `other`, on the angles of both.
+"""
+function blend_polars(one::P, other::P, share
+        ) where {P <: Union{PolarVectors, PolarMatrices}}
+    first, second = grid_of(one), grid_of(other)
+    alpha, delta, tables... = GC.@preserve first second made_polar() do table
+        pointers(grid) = Ref(PolarGridPointers(length(grid[1]), length(grid[2]),
+            map(pointer, grid)...))
+        @ccall library.vsm_blend_polars(pointers(first)::Ptr{PolarGridPointers},
+            pointers(second)::Ptr{PolarGridPointers}, share::Cdouble,
+            table::Ptr{Ptr{Cvoid}})::Cint
+    end
+    return P <: PolarVectors ? (alpha, map(vec, tables)...) : (alpha, delta, tables...)
+end
+
+"""
+    read_contour(path) -> (x, y)
+
+The nodes of a `.dat` file, its lines that begin with two numbers.
+"""
+function read_contour(path)
+    count = Ref{Cint}(0)
+    nodes(x, y) = checked(@ccall(library.vsm_read_contour(path::Cstring, length(x)::Cint,
+        count::Ptr{Cint}, x::Ptr{Cdouble}, y::Ptr{Cdouble})::Cint), ArgumentError)
+    nodes(Float64[], Float64[])
+    x, y = zeros(count[]), zeros(count[])
+    nodes(x, y)
+    return x, y
+end
+
 # ---- geometry ----
+
+"""
+    order_sections(le, spanwise) -> Vector{Int}
+
+The indices of sections with the leading edges `le` (3 × n) from the one farthest along
+`spanwise` on, each followed by the nearest that is left.
+"""
+function order_sections(le, spanwise)
+    order = zeros(Cint, size(le, 2))
+    checked(@ccall(library.vsm_order_sections(length(order)::Cint,
+        plain_value.(le)::Ptr{Cdouble}, collect(plain_value.(spanwise))::Ptr{Cdouble},
+        order::Ptr{Cint})::Cint), ArgumentError)
+    return order .+ 1
+end
 
 """
     lay_sections(le, te, n_panels, spacing, billowing=0) -> (; le, te, left, weight)

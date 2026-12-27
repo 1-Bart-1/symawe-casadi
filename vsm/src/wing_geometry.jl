@@ -826,18 +826,10 @@ function refine!(wing::AbstractWing{T}; recompute_mapping=true,
     end
 
     # Only sort sections if requested (skip for REFINE wings with fixed structural order)
-    #TODO: only works if can be sorted by global y position
     if sort_sections
-        sorted = true
-        for i in 1:(length(wing.unrefined_sections) - 1)
-            if span_order_key(wing.unrefined_sections[i]) <
-               span_order_key(wing.unrefined_sections[i+1])
-                sorted = false
-                break
-            end
-        end
-        sorted || sort!(wing.unrefined_sections;
-            by=span_order_key, rev=true)
+        order = order_sections(stack(section -> section.LE_point, wing.unrefined_sections),
+            wing.spanwise_direction)
+        issorted(order) || permute!(wing.unrefined_sections, order)
     elseif recompute_mapping
         normalize_span_order!(wing.unrefined_sections)
     end
@@ -1051,118 +1043,22 @@ end
 
 
 """
-    calculate_new_aero_data(sections, section_index, left_weight, right_weight)
+    blended_aero_data(left::Section, right::Section, share)
 
-Interpolate aerodynamic input between two adjacent sections (zero-copy variant).
+The aerodynamic input of a section at `share` of `left` and the rest of `right`.
 """
-function calculate_new_aero_data(
-    sections::AbstractVector{<:Section},
-    section_index::Int,
-    left_weight::Float64,
-    right_weight::Float64
-)
-    s_l = sections[section_index]
-    s_r = sections[section_index + 1]
-    aero_model = (s_l.aero_model, s_r.aero_model)
-    aero_data = (s_l.aero_data, s_r.aero_data)
-    return calculate_new_aero_data(
-        aero_model, aero_data,
-        1, left_weight, right_weight)
-end
-
-"""
-    calculate_new_aero_data(aero_model, aero_data, section_index,
-                            left_weight, right_weight)
-
-Interpolate aerodynamic input between two sections.
-"""
-function calculate_new_aero_data(aero_model,
-                                aero_data,
-                                section_index::Int,
-                                left_weight::Float64,
-                                right_weight::Float64)
-    
-    model_type = aero_model[section_index]
-    model_type_2 = aero_model[section_index+1]
-    if !(model_type isa AeroModel) || !(model_type_2 isa AeroModel)
-        throw(ArgumentError("Unsupported aero model type"))
-    end
-    if !isequal(model_type, model_type_2)
+function blended_aero_data(left::Section, right::Section, share)
+    model = left.aero_model
+    model == right.aero_model ||
         throw(ArgumentError("Different aero models over the span are not supported"))
-    end
-    
-    if isequal(model_type, INVISCID)
-        return nothing
-        
-    elseif isequal(model_type, POLAR_VECTORS)
-        polar_left = aero_data[section_index]
-        polar_right = aero_data[section_index + 1]
-        (polar_left isa Tuple{Vector{Float64}, Vector{Float64}, Vector{Float64},
-            Vector{Float64}}) ||
-            throw(ArgumentError("Provide polar vector data in the correct format."))
-        (polar_right isa Tuple{Vector{Float64}, Vector{Float64}, Vector{Float64},
-            Vector{Float64}}) ||
-            throw(ArgumentError("Provide polar vector data in the correct format."))
-        
-        alpha_left, CL_left, CD_left, CM_left = polar_left
-        alpha_right, CL_right, CD_right, CM_right = polar_right
-
-        (
-            length(alpha_left) == length(alpha_right) &&
-            all(isapprox.(diff(alpha_left), diff(alpha_right)))
-        ) || throw(ArgumentError("Alpha steps must be identical."))
-        
-        # Weighted interpolation
-        CL_data = CL_left .* left_weight .+ CL_right .* right_weight
-        CD_data = CD_left .* left_weight .+ CD_right .* right_weight
-        CM_data = CM_left .* left_weight .+ CM_right .* right_weight
-        
-        return (alpha_left, CL_data, CD_data, CM_data)
-            
-    elseif isequal(model_type, POLAR_MATRICES)
-        polar_left = aero_data[section_index]
-        polar_right = aero_data[section_index + 1]
-        (polar_left isa Tuple{Vector{Float64}, Vector{Float64}, Matrix{Float64},
-            Matrix{Float64}, Matrix{Float64}}) ||
-            throw(ArgumentError("Provide polar matrix data in the correct format."))
-        (polar_right isa Tuple{Vector{Float64}, Vector{Float64}, Matrix{Float64},
-            Matrix{Float64}, Matrix{Float64}}) ||
-            throw(ArgumentError("Provide polar matrix data in the correct format."))
-
-        alpha_left, delta_left, CL_left, CD_left, CM_left = polar_left
-        alpha_right, delta_right, CL_right, CD_right, CM_right = polar_right
-        
-        (
-            length(alpha_left) == length(alpha_right) &&
-            all(isapprox.(diff(alpha_left), diff(alpha_right)))
-        ) || throw(ArgumentError("Alpha steps must be identical."))
-        (
-            length(delta_left) == length(delta_right) &&
-            all(isapprox.(diff(delta_left), diff(delta_right)))
-        ) || throw(ArgumentError("Delta steps must be identical."))
-
-        # Weighted interpolation
-        CL_data = CL_left .* left_weight .+ CL_right .* right_weight
-        CD_data = CD_left .* left_weight .+ CD_right .* right_weight
-        CM_data = CM_left .* left_weight .+ CM_right .* right_weight
-        
-        return (alpha_left, delta_left, CL_data, CD_data, CM_data)
-
-    elseif isequal(model_type, POLY)
-        data_left = aero_data[section_index]
-        data_right = aero_data[section_index + 1]
-        (data_left isa NTuple{3, Vector{Float64}} &&
-         data_right isa NTuple{3, Vector{Float64}}) ||
-            throw(ArgumentError(
-                "POLY requires aero_data = (cl_coeffs, cd_coeffs, cm_coeffs)."))
-        return (
-            data_left[1] .* left_weight .+ data_right[1] .* right_weight,
-            data_left[2] .* left_weight .+ data_right[2] .* right_weight,
-            data_left[3] .* left_weight .+ data_right[3] .* right_weight,
-        )
-    else
-        throw(ArgumentError("Unsupported aero model: $(model_type)"))
-    end
+    model == INVISCID && return nothing
+    one, other = left.aero_data, right.aero_data
+    wanted = model == POLY ? NTuple{3, Vector{Float64}} :
+        model == POLAR_VECTORS ? PolarVectors : PolarMatrices
+    one isa wanted && other isa wanted || throw(ArgumentError(
+        "The aero_data of a $model section is not a $wanted."))
+    model == POLY || return blend_polars(one, other, share)
+    return map((mine, others) -> share .* mine .+ (1 - share) .* others, one, other)
 end
 
 """
@@ -1189,7 +1085,7 @@ function lay_refined_sections!(wing::AbstractWing{T}; reuse_aero_data::Bool=fals
     for (i, refined) in enumerate(wing.refined_sections)
         left, weight = laid.left[i], laid.weight[i]
         aero_data = reuse_aero_data ? nothing :
-            calculate_new_aero_data(sections, left, weight, 1 - weight)
+            blended_aero_data(sections[left], sections[left + 1], weight)
         reinit!(refined, view(laid.le, :, i), view(laid.te, :, i),
             sections[left].aero_model, aero_data)
     end
