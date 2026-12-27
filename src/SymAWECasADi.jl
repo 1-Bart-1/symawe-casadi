@@ -1325,8 +1325,8 @@ end
 """
     start!(model, x=nothing; abstol=model.run.abs_tol, reltol=model.run.rel_tol, warm=false)
 
-Begin a flight at the state `x`, by default the one the model is at; the tolerances bound
-the local error of every state. A `warm` one takes the wing's circulation from where the
+Begin a flight at the state `x`, by default the one the model is at; a step's error is
+held to a tenth of the tolerances. A `warm` one takes the wing's circulation from where the
 model was last evaluated, as at the state that [`find_equilibrium`](@ref) found; others
 solve it from none.
 """

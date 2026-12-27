@@ -24,7 +24,7 @@ def test_hanging_line_carries_the_weight_below_each_segment(line):
 def test_flight_settles_in_the_state_at_rest(line):
     model = Model(line)
     p = model.parameters()
-    model.start(model.state())
+    model.start(model.state(), 1e-8, 1e-8)
     states = model.fly([p] * 20, 0.5)
     assert np.abs(states[-1] - at_rest(model, p)).max() < 1e-6
 

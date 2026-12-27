@@ -45,6 +45,21 @@ def test_a_point_on_its_sphere_moves_only_along_its_radial():
     assert abs(radius[-1] - 5) > 0.1
 
 
+def test_a_swinging_line_ends_closer_to_its_course_the_tighter_the_tolerances(line):
+    model = Model(line)
+    p = model.parameters()
+    x = model.state(vel=np.tile([1.0, 0.0, 0.0], (10, 1)))
+
+    def end(tolerance, calls=10):
+        model.start(x, tolerance, tolerance)
+        return model.part(model.fly([p] * calls, 1 / calls)[-1], "x.pos")
+
+    course = end(1e-11)
+    for tolerance in (1e-4, 1e-6, 1e-8):
+        for calls in (1, 10, 200):
+            assert abs(end(tolerance, calls) - course).max() < 100 * tolerance
+
+
 def test_a_static_point_stays_while_its_line_swings(line):
     model = Model(line)
     p = model.parameters()

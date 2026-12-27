@@ -1,10 +1,9 @@
 # Kernel-backend MWE: a chain of point masses hanging from an anchor, released level.
 #
 # One kernel (a link) is written once as a plain function of a static vector; ForwardDiff
-# gives its Jacobian. The wiring is two index ranges. Flown for 5 s with the Rodas5P of
-# chain.cpp: the same tableau, step-size control, tolerances and first step, on a sparse
-# pattern and a KLU factorization planned once. Same system and solver as chain.cpp, without
-# ModelingToolkit:
+# gives its Jacobian. The wiring is two index ranges. Flown for 5 s with Rodas5P at
+# the tolerances of chain.cpp, on a sparse pattern and a KLU factorization planned once. Same
+# system as chain.cpp, without ModelingToolkit:
 #
 #     julia --project=scripts/kernel_mwe -e 'using Pkg; Pkg.instantiate()'
 #     julia --project=scripts/kernel_mwe scripts/kernel_mwe/chain.jl [masses]

@@ -1,12 +1,14 @@
-/// Time integration of a network by Rodas5P, a stiffly accurate, L-stable Rosenbrock method
-/// of order five, on its sparse Jacobian.
+/// Time integration of a network by backward differentiation formulas, BDF, of order one to
+/// five, whose equations Newton's method solves on the network's sparse Jacobian.
 #pragma once
 
 #include <array>
 #include <memory>
+#include <string>
 
 #include "compiled_network.hpp"
 #include "factorization.hpp"
+#include "history.hpp"
 
 namespace symawe {
 
@@ -37,19 +39,20 @@ private:
 enum class Part { RIGHT_HAND_SIDE, JACOBIAN, FACTORIZATION, SOLVE, CIRCULATION, FLIGHT, COUNT };
 
 struct Tolerances {
-    double absolute, relative; ///< bound the local error of every state
+    double absolute, relative; ///< of a state, a tenth of which bounds the error of a step
 };
 
 struct Evaluations {
     long rates = 0, jacobians = 0, factorizations = 0, steps = 0, rejected = 0;
 };
 
-/// One flight of a network, continued from call to call on the last step size.
+/// One flight of a network, continued from call to call on its history. The Jacobian is found
+/// anew in each call, so that the history is all that going on depends on.
 class Integrator {
 public:
     explicit Integrator(std::shared_ptr<const SteppingPlan> plan);
 
-    /// Begin a new flight.
+    /// Begin a new flight, without a history.
     void start(Tolerances tolerances);
     /// Go on with the parameters `p`, or where that is null with the flight's own, which any
     /// others leave alone.
@@ -61,7 +64,8 @@ public:
     /// own. They may be changed between calls.
     double *own_numbers() { return network_values[0].data() + plan->n_states; }
     const double *own_numbers() const { return network_values[0].data() + plan->n_states; }
-    /// Integrate the state `x` over `duration` [s]; throws where no step size meets the
+    /// Integrate the state `x` over `duration` [s], as a new flight where the history does not end
+    /// in it; throws where no step size meets the
     /// tolerances, and where 100000 tried do not reach its end.
     void advance(double *x, double duration);
 
@@ -79,7 +83,8 @@ public:
     void add_time(Part part, double since) { seconds[int(part)] += now() - since; }
 
     Tolerances tolerances;
-    double step_size = 0; ///< [s] that the next step tries
+    double step_size = 0; ///< [s] that the next step may have
+    History history;
     bool timed = false;
     Resting resting = 0; ///< the kinds of idle stages that add nothing, and are left out
     std::array<double, int(Part::COUNT)> seconds{};
@@ -90,11 +95,19 @@ private:
     void differentiate();
     void factor(double shift);
     void solve(double *b);
-    double try_step(double h, const double *x);
+    bool iterate(const double *f);
+    bool correct();
+    double error_of_step(double h, const double *x);
+    [[noreturn]] void fail(const std::string &problem);
 
     bool given = false;
     std::array<Numbers, 2> network_values; ///< with the flight's own parameters, and with others
-    Numbers pool, jacobian_blocks, factors, at_start, next, stages;
+    Numbers pool, jacobian_blocks, factors;
+    Numbers next, correction, change; ///< of the state in the step that is tried
+    Numbers per_tolerance;
+    double factored_shift = 0; ///< [1/s]
+    int jacobian_age = 0;      ///< steps tried since it was found
+    double contraction = 1;    ///< of the last iterations on these factors
 };
 
 } // namespace symawe

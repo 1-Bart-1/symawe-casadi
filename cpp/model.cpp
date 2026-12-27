@@ -856,7 +856,8 @@ void Model::record() {
 
 FlightState Model::flight_state() const {
     int n_numbers = n_parameters() + plan->stepping->n_constants;
-    return {flown_time, flown_steps, flight.tolerances, flight.step_size, when_solved, state,
+    return {flown_time, flown_steps, flight.tolerances, flight.step_size,
+            flight.history.place(), when_solved, state,
             Eigen::Map<const VectorXd>(flight.own_numbers(), n_numbers), flown_circulation,
             branch_circulation, awaited, given_aero, last_solved, steps_since_solve,
             held_torque};
@@ -877,6 +878,10 @@ void Model::resume(const FlightState &from) {
     for (const auto *solved : {&from.given_aero, &from.last_solved})
         if (*solved) check_size(**solved, n_solved(), "solved numbers");
     if (from.holding) check_size(*from.holding, system().winches.size(), "winches");
+    check_size(Eigen::Map<const VectorXd>(from.history.array.data(), from.history.array.size()),
+               long(MAX_ORDER + 1) * n_states(), "numbers of its history");
+    if (from.history.order < 0 || from.history.order > MAX_ORDER)
+        throw std::invalid_argument("the flight's history is of no order there is");
     if (from.awaited) {
         check_size(from.awaited->state, n_states(), "states");
         check_size(from.awaited->numbers, n_numbers, "parameters and constants");
@@ -894,6 +899,7 @@ void Model::resume(const FlightState &from) {
     steps_since_solve = from.steps_since_solve;
     flight.tolerances = from.tolerances;
     flight.step_size = from.step_size;
+    flight.history.go_on_from(from.history);
     flown_time = from.time;
     flown_steps = from.steps;
     read_at.clear();

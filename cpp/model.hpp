@@ -81,6 +81,7 @@ struct FlightState {
     long steps;
     Tolerances tolerances;
     double step_size;
+    History::Place history;
     AeroSolve aero_solve;
     VectorXd state, numbers, circulation, branch; ///< the numbers are the model's own
     std::optional<AeroSnapshot> awaited;
@@ -173,6 +174,9 @@ public:
     /// return the state.
     const VectorXd &step(const VectorXd &p, double duration);
     const VectorXd &step(double duration) { return step_with(nullptr, duration); }
+
+    /// Fly by formulas up to order 2, under which whatever is damped comes to rest.
+    void settle_all_modes() { flight.history.highest_order = 2; }
 
     /// The time [s] and the steps of the flight since its start.
     double time() const { return flown_time; }

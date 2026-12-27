@@ -31,48 +31,17 @@ double thread_seconds() {
 #endif
 }
 
-constexpr double FIRST_STEP = 1e-4; ///< [s] tried at the start of a flight
+constexpr double FIRST_STEP = 1e-4; ///< [s] tried where there is no history
 constexpr int MOST_TRIES = 100000;  ///< step sizes tried before one call to advance gives up
 
-/// Steinebach's coefficients (BIT Numerical Mathematics 63, 2023), in the form whose stages
-/// need no product with the Jacobian.
-constexpr int STAGES = 8;
-constexpr double GAMMA = 0.21193756319429014;
-constexpr double A[STAGES][STAGES] = {
-    {0},
-    {3.0},
-    {2.849394379747939, 0.45842242204463923},
-    {-6.954028509809101, 2.489845061869568, -10.358996098473584},
-    {2.8029986275628964, 0.5072464736228206, -0.3988312541770524, -0.04721187230404641},
-    {-7.502846399306121, 2.561846144803919, -11.627539656261098, -0.18268767659942256,
-     0.030198172008377946},
-    {-7.502846399306121, 2.561846144803919, -11.627539656261098, -0.18268767659942256,
-     0.030198172008377946, 1},
-    {-7.502846399306121, 2.561846144803919, -11.627539656261098, -0.18268767659942256,
-     0.030198172008377946, 1, 1}};
-constexpr double C[STAGES][STAGES] = {
-    {0},
-    {-14.155112264123755},
-    {-17.97296035885952, -2.859693295451294},
-    {147.12150275711716, -1.41221402718213, 71.68940251302358},
-    {165.43517024871676, -0.4592823456491126, 42.90938336958603, -5.961986721573306},
-    {24.854864614690072, -3.0009227002832186, 47.4931110020768, 5.5814197821558125,
-     -0.6610691825249471},
-    {30.91273214028599, -3.1208243349937974, 77.79954646070892, 34.28646028294783,
-     -19.097331116725623, -28.087943162872662},
-    {37.80277123390563, -3.2571969029072276, 112.26918849496327, 66.9347231244047,
-     -40.06618937091002, -54.66780262877968, -9.48861652309627}};
-
-/// out = base + scale * sum of weights[j] stages[j] over the first `count` stages.
-void add_stages(int n, double *__restrict out, const double *__restrict base, double scale,
-                int count, const double *weights, const double *__restrict stages) {
-    std::copy_n(base, n, out);
-    for (int j = 0; j < count; j++) {
-        double weight = scale * weights[j];
-        const double *__restrict stage = stages + long(j) * n;
-        for (int i = 0; i < n; i++) out[i] += weight * stage[i];
-    }
-}
+constexpr double STEP_SHARE = 0.1;        ///< of the tolerances that the error of a step may be
+constexpr int MOST_ITERATIONS = 3;        ///< of Newton's method in a step
+constexpr double ITERATION_SHARE = 0.1;   ///< of a step's error that its last change may be
+constexpr double LEAST_CONTRACTION = 0.3; ///< taken over from an iteration to the next
+constexpr int JACOBIAN_LASTS = 20;        ///< steps
+constexpr double FACTORS_REACH = 0.3;     ///< change of the shift that they are still used at
+constexpr double MOST_GROWTH = 10;        ///< of the step size from a step to the next
+constexpr double MARGIN = 6;              ///< of the error, in the size of the next try
 
 /// Whether `fields` lie one after the other, in columns, from `start`.
 bool in_one_run(const std::vector<const Field *> &fields, int start) {
@@ -128,17 +97,18 @@ SteppingPlan::SteppingPlan(const Network &network, const Shape &shape)
 }
 
 Integrator::Integrator(std::shared_ptr<const SteppingPlan> plan)
-    : plan(std::move(plan)),
+    : history(plan->n_states), plan(std::move(plan)),
       network_values{this->plan->network.values(), this->plan->network.values()},
       pool(this->plan->jacobian.pool()), jacobian_blocks(this->plan->lu.size, 0.0),
-      factors(this->plan->lu.size), at_start(this->plan->n_states),
-      next(this->plan->n_states), stages(long(STAGES) * this->plan->n_states) {}
+      factors(this->plan->lu.size), next(this->plan->n_states),
+      correction(this->plan->n_states), change(this->plan->n_states),
+      per_tolerance(this->plan->n_states) {}
 
 double Integrator::now() const { return timed ? thread_seconds() : 0; }
 
 void Integrator::start(Tolerances wanted) {
     tolerances = wanted;
-    step_size = FIRST_STEP;
+    history.forget();
     evaluations = {};
     seconds = {};
 }
@@ -196,60 +166,108 @@ void Integrator::solve(double *b) {
     add_time(Part::SOLVE, since);
 }
 
-/// One step of size `h` from `x`, whose rate is `at_start`, to `next`. Returns the error
-/// estimate over the tolerance, root mean square over the states.
-double Integrator::try_step(double h, const double *x) {
+/// Iterate the correction of the predicted state, whose rate is `f`, on the factors at hand.
+/// Returns whether it converges.
+bool Integrator::iterate(const double *f) {
     int n = plan->n_states;
-    factor(1 / (h * GAMMA));
-    for (int k = 0; k < STAGES; k++) {
-        const double *f = at_start.data();
-        if (k) {
-            add_stages(n, next.data(), x, 1, k, A[k], stages.data());
-            f = rate(next.data());
+    const double *predicted = history.column(0), *slope = history.column(1);
+    double leading = history.leading(), h = history.place().step, last = 0;
+    double relaxation = 2 / (1 + leading / h / factored_shift);
+    std::ranges::fill(correction, 0.0);
+    for (int k = 0; k < MOST_ITERATIONS; k++) {
+        if (k) f = rate(next.data());
+        for (int i = 0; i < n; i++) change[i] = f[i] - (slope[i] + leading * correction[i]) / h;
+        solve(change.data());
+        for (int i = 0; i < n; i++) {
+            correction[i] += relaxation * change[i];
+            next[i] = predicted[i] + correction[i];
         }
-        double *stage = stages.data() + long(k) * n;
-        add_stages(n, stage, f, 1 / h, k, C[k], stages.data());
-        solve(stage);
+        double size = relaxation * norm(n, change.data(), per_tolerance.data());
+        if (!std::isfinite(size)) return false;
+        if (k) contraction = std::max(LEAST_CONTRACTION * contraction, size / last);
+        if (size * std::min(1.0, contraction) * history.error_share() < ITERATION_SHARE)
+            return true;
+        if (k && size > 2 * last) return false;
+        last = size;
     }
-    const double *last = stages.data() + long(STAGES - 1) * n;
-    double sum = 0;
-    for (int i = 0; i < n; i++) {
-        next[i] += last[i];
-        double size = std::max(std::fabs(x[i]), std::fabs(next[i]));
-        double error = last[i] / (tolerances.absolute + tolerances.relative * size);
-        sum += error * error;
+    return false;
+}
+
+/// Find the correction of the predicted state, on a Jacobian found there where the last one is
+/// old or does not serve. Returns whether there is one.
+bool Integrator::correct() {
+    double shift = history.leading() / history.place().step;
+    for (bool renew = jacobian_age >= JACOBIAN_LASTS;; renew = true) {
+        const double *f = rate(history.column(0));
+        if (renew) {
+            differentiate();
+            jacobian_age = 0;
+        }
+        if (renew || std::fabs(factored_shift / shift - 1) > FACTORS_REACH) {
+            factor(shift);
+            factored_shift = shift;
+            contraction = 1;
+        }
+        if (iterate(f)) return true;
+        if (renew) return false;
     }
-    return std::sqrt(sum / n);
+}
+
+/// The error over the tolerance of a step of size `h` from `x`, root mean square over the states,
+/// or infinity where the step has no solution.
+double Integrator::error_of_step(double h, const double *x) {
+    for (int i = 0; i < plan->n_states; i++)
+        per_tolerance[i] =
+            1 / (STEP_SHARE * (tolerances.absolute + tolerances.relative * std::fabs(x[i])));
+    history.resize(h);
+    history.predict();
+    jacobian_age++;
+    if (!correct()) return INFINITY;
+    return norm(plan->n_states, correction.data(), per_tolerance.data()) * history.error_share();
+}
+
+/// Give the flight up, so that it goes on from nowhere.
+void Integrator::fail(const std::string &problem) {
+    history.forget();
+    throw std::runtime_error(problem);
 }
 
 void Integrator::advance(double *x, double duration) {
+    if (!history.ends_in(x)) {
+        step_size = FIRST_STEP;
+        history.begin(x, rate(x), step_size);
+    }
+    jacobian_age = JACOBIAN_LASTS;
     double time = 0;
-    bool moved = true;
+    int n_failed = 0;
     for (int tries = 0; duration - time > 1e-12 * duration; tries++) {
-        if (tries == MOST_TRIES)
-            throw std::runtime_error("the step did not end in " + std::to_string(MOST_TRIES)
-                                     + " tries");
-        double left = duration - time;
-        double h = step_size >= left ? left : std::min(step_size, left / 2);
-        if (moved) {
-            std::copy_n(rate(x), plan->n_states, at_start.data());
-            differentiate();
-        }
-        double error = try_step(h, x);
-        moved = error <= 1;
-        double growth = std::isfinite(error) ? 0.9 * std::pow(std::max(error, 1e-12), -0.2) : 0.2;
-        double suggested = h * std::clamp(growth, 0.2, 6.0);
-        if (moved) {
-            std::ranges::copy(next, x);
+        if (tries == MOST_TRIES) fail("the step did not end in " + std::to_string(MOST_TRIES)
+                                      + " tries");
+        double left = duration - time, h = left / std::ceil(left / step_size * (1 - 1e-9));
+        double error = error_of_step(h, x);
+        if (error <= 1) {
+            double longer =
+                history.accept(correction.data(), per_tolerance.data(), error, n_failed == 0);
+            std::copy_n(history.column(0), plan->n_states, x);
             time += h;
             evaluations.steps++;
-            step_size = h < step_size ? std::max(step_size, suggested) : suggested;
-        } else {
-            evaluations.rejected++;
-            step_size = suggested;
-            if (suggested < 1e-14 * duration)
-                throw std::runtime_error("no step size meets the tolerance");
+            n_failed = 0;
+            step_size = std::max(step_size, h * std::min(longer, MOST_GROWTH));
+            continue;
         }
+        evaluations.rejected++;
+        history.take_back();
+        if (!std::isfinite(error)) {
+            step_size = h / 4;
+        } else if (n_failed < 2) {
+            step_size = h * std::clamp(growth(error, MARGIN, history.order()), 0.1,
+                                       n_failed ? 0.2 : 1.0);
+        } else {
+            step_size = h / 10;
+            if (!history.lower_order()) history.begin(x, rate(x), h);
+        }
+        n_failed++;
+        if (step_size < 1e-14 * duration) fail("no step size meets the tolerance");
     }
 }
 

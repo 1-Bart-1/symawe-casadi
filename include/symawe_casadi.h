@@ -346,8 +346,8 @@ typedef struct {
 /* The model's own, which last as long as it. */
 SYMAWE_API symawe_run_settings *symawe_run(symawe_model *model);
 
-/* Begin a flight at the state `x`; the tolerances bound the local error of every state. A `warm`
- * one takes the wing's circulation from where the model was last evaluated, as at the state that
+/* Begin a flight at the state `x`; a step's error is held to a tenth of the tolerances. A
+ * `warm` one takes the wing's circulation from where the model was last evaluated, as at the state that
  * `symawe_find_equilibrium` found; others solve it from none. */
 SYMAWE_API int symawe_start(symawe_model *model, const double *x, double abstol, double reltol,
                             int warm);
@@ -379,8 +379,8 @@ SYMAWE_API long symawe_steps_flown(const symawe_model *model);
 SYMAWE_API double symawe_flight_time(const symawe_model *model);
 
 /* Where the model's flight is, as a JSON document: its state, parameters and constants as
- * `symawe_write_state` gives them, which reads it too, and under `flight` the time, the size of
- * the next step, the tolerances, the wing's circulation and whatever else going on depends on.
+ * `symawe_write_state` gives them, which reads it too, and under `flight` the time, the
+ * integrator's history, the tolerances, the wing's circulation and whatever else it depends on.
  * A model of the same system that reads it flies on as the one that wrote it would have, to the
  * last bit. Its log stays as it is. */
 SYMAWE_API char *symawe_write_flight(const symawe_model *model);

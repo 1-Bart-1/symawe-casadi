@@ -155,7 +155,7 @@ The model is the problem's `p`, so that a callback changes its numbers in place:
 
 The rate of a quaternion draws it back to unit length, so it needs no projection.
 
-On the V3 kite over 2 s of the logged flight, the circulation refreshed every 0.05 s, `Rodas5P` of OrdinaryDiffEq and the library's own stepper end 7e-6 m apart at tolerances of 1e-4 and 1.5e-7 m apart at 1e-6. On a loaded machine the solver of OrdinaryDiffEq took 0.57 s and 0.50 s per simulated second at those tolerances, the smallest of three runs each, and the library's own 0.09 s and 0.38 s.
+The library's own stepper is a multistep method, BDF of order one to five. The tolerances bound the state and a step's error gets a tenth of them, since such a method takes many small steps: on the V3 kite over 2 s of the logged flight it ends within 2e-5 m of a solution at 1e-10 at tolerances of 1e-4, and within 2e-7 m at 1e-6. Its steps go on from the ones before, so a flight started anew at a state it reached goes on alike to the tolerances and not to the last bit, which `save_flight` is for. A fast motion that is hardly damped rings on at about the tolerance; `find_steady_state` keeps to orders one and two, under which it dies out.
 
 ## Plots
 
@@ -495,6 +495,6 @@ Its positions hold the points, then the four corners of every panel, then a fram
 
 A step that fails, because no step size meets the tolerances, because 100000 step sizes tried do not bring it to its end, as where the rate jumps wherever the state goes, or because a solve of the circulation does not converge, leaves the flight where that step began, and the log with the steps before it. `fly` and `simulate` raise `FlightFailed`, which says why and holds the states flown until then.
 
-`save_flight` writes where a flight is: the file of `save_state`, which `load_state` reads too, with the constants, the time, the size of the next step, the tolerances, the wing's circulation, and the solve that a lagged step awaits. A model of the same system that loads it, in another process or on another day, flies on to the last bit as the one that wrote it would have. The file of a simulation's flight holds the holding torque as it last filtered it as well, and `simulate` with `go_on` goes on with the model's flight, given the parameters and the torques of the steps to come: the steps it flies, the times it puts the kite back and the log are those of one call with all the steps.
+`save_flight` writes where a flight is: the file of `save_state`, which `load_state` reads too, with the constants, the time, the integrator's history, the tolerances, the wing's circulation, and the solve that a lagged step awaits. A model of the same system that loads it, in another process or on another day, flies on to the last bit as the one that wrote it would have. The file of a simulation's flight holds the holding torque as it last filtered it as well, and `simulate` with `go_on` goes on with the model's flight, given the parameters and the torques of the steps to come: the steps it flies, the times it puts the kite back and the log are those of one call with all the steps.
 
 A project file names a system's files relative to itself: `sim_settings` and `structural_geometry`, and `aero_geometry` and `vsm_settings` for its aerodynamic mesh, all of which `read_project` reads. `project_file` finds these and any others.

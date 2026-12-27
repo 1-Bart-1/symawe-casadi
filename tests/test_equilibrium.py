@@ -109,15 +109,19 @@ def test_the_v3_settles_under_the_aerodynamics_of_its_own_shape():
 
 def test_a_steady_state_is_flown_to_with_the_winches_braked(flight):  # noqa: F811
     model = v3_with("continuous")
+    model.run.abs_tol = model.run.rel_tol = 1e-8
     x, p = at_step(model, flight)
+    model.part(p, "p.winch_brake")[:] = 0
     before = p.copy()
     found = model.find_steady_state(x, p, duration=0.2, dt=0.05)
     np.testing.assert_array_equal(p, before)
-    model.part(p, "p.winch_brake")[:] = 1
-    model.start(x)
-    for _ in range(4):
-        flown = model.step(p, 0.05)
-    np.testing.assert_allclose(found, flown, rtol=1e-9)
+    flown = {}
+    for brake in (0, 1):
+        model.part(p, "p.winch_brake")[:] = brake
+        model.start(x)
+        flown[brake] = model.fly([p] * 4, 0.05)[-1]
+    np.testing.assert_allclose(found, flown[1], rtol=0, atol=2e-5)
+    assert np.abs(found - flown[0]).max() > 1e-2
 
 
 def test_a_steady_state_is_flown_to_with_the_wing_solved_at_every_step():

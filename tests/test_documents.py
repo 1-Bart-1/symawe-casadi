@@ -348,7 +348,7 @@ def test_a_start_that_cannot_be_is_refused(start, message):
     (dict(kite=dict(mass=11.0)), "kite mass belongs to the structure: the column extra_mass"),
     (dict(winch=dict(max_force=1.0)), "winch max_force belongs to the winch controller"),
     (dict(winch=dict(colour="red")), "winch colour is not known"),
-    (dict(solver=dict(solver="FBDF")), "Rodas5P"),
+    (dict(solver=dict(solver="FBDF")), "its own BDF"),
     (dict(viewer=dict(zoom=1)), "viewer is not known"),
     (dict(system=dict(abs_tol=1e-6)), "system abs_tol belongs to solver"),
     (dict(environment=dict(wind_vec=[0, 0, 0], v_wind=1.0)), "wind_vec gives speed"),
@@ -440,7 +440,7 @@ def test_settings_of_kiteutils_are_converted_without_a_loss_untold():
     assert masses["le"] == masses["te"] == 3.0
     here = {(section, key) for section, values in settings.items() for key in values}
     assert {(s, k) for s, values in old.items() for k in values} == here | set(told)
-    assert "Rodas5P" in told["solver", "solver"]
+    assert "its own BDF" in told["solver", "solver"]
     System(json.dumps(structure), yaml.safe_dump(settings))
     # the bodies of the tube that a point of the wing rides are the wing's own mass
     cell("spanwise_stations", "points", ["le", "te", "rider"])(document)

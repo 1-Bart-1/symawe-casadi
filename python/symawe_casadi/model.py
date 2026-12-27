@@ -334,8 +334,8 @@ class Model:
         return x, p
 
     def start(self, x=None, abstol=None, reltol=None, warm=False):
-        """Begin a flight at the state `x`, by default the one the model is at; the tolerances
-        bound the local error of every state and are by default those of `run`. A `warm` one
+        """Begin a flight at the state `x`, by default the one the model is at; a step's
+        error is held to a tenth of the tolerances, by default those of `run`. A `warm` one
         takes the wing's circulation from where the model was last evaluated, as at the state
         that `find_equilibrium` found; others solve it from none."""
         library.symawe_start(self.handle, self.checked_state(x),

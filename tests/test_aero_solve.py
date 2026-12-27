@@ -131,6 +131,9 @@ def test_a_wing_keeps_its_last_solve_when_one_fails_and_warns_of_it_once(aero_so
     kept, solved, held = wing(few, aero_solve=aero_solve), wing(), wing(None)
     kept.run.aero_keep_last = True
     kept.run.min_wind = 0  # so that the wing has a wake to solve in the lull as well
+    for model in (kept, solved, held):
+        model.run.abs_tol = model.run.rel_tol = 1e-10
+        model.start()
     states = [kept.state(), *kept.fly(3, DT)]
     wind = kept.system.environment.wind_ground
     lull = 0.02 * np.array(wind)  # that so few iterations miss

@@ -102,7 +102,7 @@ flowchart LR
     generated --> jacobian
 ```
 
-Each kind of component is one short function of CasADi symbols in `kernels/components.hpp`, and CasADi derives its small Jacobian. Both are compiled once, eight instances at a time, and serve every kite. `cpp/wiring.cpp` lays a kite out as index arrays over these kernels, with no compilation. From that one description follow the order to evaluate them in, the products that assemble the sparse Jacobian, and a block LU planned once on its pattern. Flights are stepped by Rodas5P, a stiffly accurate Rosenbrock method of order five.
+Each kind of component is one short function of CasADi symbols in `kernels/components.hpp`, and CasADi derives its small Jacobian. Both are compiled once, eight instances at a time, and serve every kite. `cpp/wiring.cpp` lays a kite out as index arrays over these kernels, with no compilation. From that one description follow the order to evaluate them in, the products that assemble the sparse Jacobian, and a block LU planned once on its pattern. Flights are stepped by backward differentiation formulas (BDF) of order one to five, which find the Jacobian anew only every so many steps.
 
 ## Laws of your own
 
@@ -125,7 +125,7 @@ load_laws("build/own_laws/libown_laws.so")
 
 ## A system of your own
 
-A system that is not a kite runs on the same machinery. Write its kernel in CasADi, compile it with the CMake function `add_compiled_kernels`, and wire it into a `Network` that opens with the state `x.*`, the parameters `p.*` and the state's rates `d.*`. `scripts/kernel_mwe` does this in C++ for a chain of point masses, and `scripts/kernel_mwe/chain.jl` flies the same chain with the same Rodas5P in plain Julia:
+A system that is not a kite runs on the same machinery. Write its kernel in CasADi, compile it with the CMake function `add_compiled_kernels`, and wire it into a `Network` that opens with the state `x.*`, the parameters `p.*` and the state's rates `d.*`. `scripts/kernel_mwe` does this in C++ for a chain of point masses, and `scripts/kernel_mwe/chain.jl` flies the same chain with Rodas5P in plain Julia:
 
 ```bash
 cmake -S . -B build -DSYMAWE_TESTS=ON && cmake --build build

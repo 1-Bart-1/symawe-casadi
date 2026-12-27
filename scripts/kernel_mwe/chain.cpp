@@ -1,8 +1,8 @@
 /// Kernel-backend MWE: a chain of point masses hanging from an anchor, released level.
 ///
 /// One kernel, `link.cpp`, is written once in CasADi and compiled with its Jacobian. The wiring,
-/// `chain.hpp`, is two index arrays. The library flies it for 5 s with Rodas5P on the Jacobian
-/// it assembles and the block LU it plans. Same system and solver as chain.jl:
+/// `chain.hpp`, is two index arrays. The library flies it for 5 s with BDF on the Jacobian it
+/// assembles and the block LU it plans. Same system as chain.jl:
 ///
 ///     cmake -S . -B build -DSYMAWE_TESTS=ON && cmake --build build
 ///     build/scripts/kernel_mwe/chain [masses]
