@@ -122,7 +122,7 @@ std::map<std::string, Numbers> solve(const Case &wing, vsm_directions directions
     vsm_wing_flow flow{induction, inflow, panels.x, panels.z, panels.chord, panels.width,
                        polars.data(), numbers("viscosity factor")};
     vsm_circulation_settings settings;
-    vsm_default_circulation_settings(&settings);
+    vsm_default_circulation_settings(VSM_ONE_LOOP, &settings);
     settings.loop = VSM_NEWTON;
     settings.tolerance = 1e-13;
     vsm_circulation_report report;

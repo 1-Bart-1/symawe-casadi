@@ -15,6 +15,7 @@ UNIFORM, COSINE, SPLIT = range(3)
 BOUND, TRAILED, WAKE = range(3)
 WHOLE, WITHOUT_BOUND, WITHOUT_OWN_2D = range(3)
 RELAXED, ANDERSON, NEWTON = range(3)
+ONE_LOOP, AS_PYTHON, AS_JULIA = range(3)
 
 
 class LibraryError(ValueError):
@@ -55,15 +56,21 @@ class Polar(ctypes.Structure):
 
 
 class Settings(ctypes.Structure):
-    _fields_ = [("loop", c_int), ("max_iterations", c_int), ("tolerance", c_double),
-                ("smallest_circulation", c_double), ("unrelaxed", c_int),
-                ("relaxation", c_double), ("damped", c_int), ("patience", c_int),
+    """`struct vsm_circulation_settings`: those of a solve as this package ran it before, but
+    for what is `given`."""
+
+    _fields_ = [("loop", c_int), ("max_iterations", c_int), ("anderson_iterations", c_int),
+                ("newton_iterations", c_int), ("tolerance", c_double),
+                ("smallest_circulation", c_double), ("atol", c_double), ("unrelaxed", c_int),
+                ("relaxation", c_double), ("anderson_relaxation", c_double),
+                ("at_aero_centre", c_int), ("damped", c_int), ("patience", c_int),
                 ("improvement", c_double), ("anderson_depth", c_int),
-                ("anderson_mixing", c_double), ("pseudo_time_step", c_double)]
+                ("anderson_mixing", c_double), ("pseudo_time_step", c_double),
+                ("falls_back", c_int), ("retried_above", c_double), ("physical_only", c_int)]
 
     def __init__(self, **given):
         super().__init__()
-        library.vsm_default_circulation_settings(byref(self))
+        library.vsm_default_circulation_settings(AS_PYTHON, byref(self))
         for name, value in given.items():
             if name not in dict(self._fields_):
                 raise TypeError(f"there is no setting {name}")
@@ -72,7 +79,8 @@ class Settings(ctypes.Structure):
 
 class Report(ctypes.Structure):
     _fields_ = [("converged", c_int), ("iterations", c_int), ("evaluations", c_int),
-                ("stagnated", c_int), ("change", c_double)]
+                ("stagnated", c_int), ("change", c_double), ("loop", c_int),
+                ("relaxation", c_double), ("retried", c_int), ("physical", c_int)]
 
 
 class WingFlow(ctypes.Structure):
