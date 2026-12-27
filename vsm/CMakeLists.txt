@@ -46,6 +46,7 @@ add_compiled_kernels(vsm_core kernels/vortices.cpp)
 
 # the library the C++, Python and Julia packages call
 add_library(vortex_step_method SHARED $<TARGET_OBJECTS:vsm_core>)
+add_library(vortex_step_method::vortex_step_method ALIAS vortex_step_method)
 target_include_directories(vortex_step_method INTERFACE include)
 target_compile_features(vortex_step_method INTERFACE cxx_std_20)
 target_link_libraries(vortex_step_method PRIVATE Eigen3::Eigen m)

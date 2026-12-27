@@ -115,6 +115,38 @@ jobs:
           ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }}
           julia --project=${{ matrix.package.path }} --color=yes
           -e 'using Pkg; Pkg.instantiate(); Pkg.test()'
+  interface:
+    name: C++ interface, ${{ matrix.platform.target }}
+    needs: libraries
+    if: ${{ !cancelled() }}
+    runs-on: ${{ matrix.platform.runner }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - {runner: ubuntu-24.04, target: x86_64-linux-gnu}
+          - {runner: ubuntu-24.04-arm, target: aarch64-linux-gnu}
+          - {runner: macos-15-intel, target: x86_64-apple-darwin}
+          - {runner: macos-15, target: aarch64-apple-darwin}
+          - {runner: windows-2025, target: x86_64-w64-mingw32}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/prepare
+        with:
+          target: ${{ matrix.platform.target }}
+      - name: Build the tests on the compiled libraries
+        run: |
+          prefix=$(pwd -W 2>/dev/null || pwd)/compiled
+          cmake -S vsm/tests/interface -B build/vsm -DCMAKE_PREFIX_PATH="$prefix"
+          cmake --build build/vsm --parallel 4
+          cmake -S tests/interface -B build/kite -DCMAKE_PREFIX_PATH="$prefix"
+          cmake --build build/kite --parallel 4
+      - run: ctest --test-dir build/vsm --output-on-failure
+      - run: ctest --test-dir build/kite --output-on-failure
   packaged:
     name: Python 3.13, ${{ matrix.tests }}, ${{ matrix.platform.target }}
     needs: libraries

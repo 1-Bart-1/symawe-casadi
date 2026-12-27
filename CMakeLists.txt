@@ -57,6 +57,7 @@ target_link_libraries(symawe_core PUBLIC vsm_core Threads::Threads PRIVATE ryml:
 add_compiled_kernels(symawe_core kernels/lines.cpp kernels/wing.cpp kernels/bodies.cpp)
 
 add_library(symawe_casadi SHARED cpp/interface.cpp)
+add_library(symawe_casadi::symawe_casadi ALIAS symawe_casadi)
 target_include_directories(symawe_casadi PUBLIC include)
 target_compile_features(symawe_casadi INTERFACE cxx_std_20)
 target_link_libraries(symawe_casadi PRIVATE symawe_core)

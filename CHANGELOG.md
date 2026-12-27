@@ -7,6 +7,9 @@
 - The loops of a wing's solve follow one another in one place, `vsm_solve_circulation` of the solver package's C functions: the loop chosen, the relaxed one after it where it fails and may be followed, and a relaxed loop that fails once more with less relaxation. The Python and the Julia solver package and the kite library all call it. `vsm_default_circulation_settings` gives the settings with which it goes as the Python package 2.3.0 or as VortexStepMethod.jl 6.3.1, and the report says which loop ran last, with what relaxation, and whether it was run again.
 - C functions of the solver package for whole wings, which its Python and Julia packages now call in place of code of their own: the wind from its angles (`vsm_wind`), the inflow to a turning body (`vsm_inflow`), the one wind that stands for an inflow by panel (`vsm_mean_wind`), span and area (`vsm_extent`, `vsm_wing_area`), loads added up (`vsm_sum_loads`), lift, drag and side force (`vsm_load_components`), the centres of pressure (`vsm_centre_of_pressure`, `vsm_panel_centres_of_pressure`) and an elliptic circulation (`vsm_elliptic_circulation`). All but the last give first and second derivatives.
 - C functions of the solver package for sections, polars and contours, called by its Python and Julia packages in place of code of their own: `vsm_order_sections`, `vsm_blend_polars`, and `vsm_read_polar`, `vsm_read_polar_matrices` and `vsm_read_contour`, which read CSV and `.arrow` polars, matrices with labelled angles and `.dat` files.
+- C++ packages of the kite library and the solver: the headers `symawe_casadi.hpp` and `vortex_step_method.hpp` over the C functions, with vectors for arrays and exceptions for errors, so that any program of C++20 uses the library as it is shipped. `find_package(symawe_casadi COMPONENTS library)` and `find_package(vortex_step_method)` find them where a library archive is unpacked; `examples/cpp` and `vsm/examples/cpp` hold a program for each.
+- C functions that solve wings and find all their loads (`vsm_solve_wings`, `vsm_load_wings`), their stability derivatives (`vsm_wing_derivatives`) and trims (`vsm_trim_angles`), called by the C++, Python and Julia packages of the solver in place of code of their own.
+- Tests through the C interface, `tests/interface` and `vsm/tests/interface`, which also build alone on a library that is installed; CI runs them on the libraries of all five platforms.
 - Recordings of SymbolicAWEModels.jl and tests against them for a wing of plates, rigid wings without aerodynamics, holding their forces and linearized, a line with a law of strain and tubes that soften: `tests/test_agreement.py`.
 - Examples of the kite library: the nineteen of SymbolicAWEModels.jl under the same names in Julia, seven of them in Python, each run by a test; `examples/README.md` lists them side by side.
 - A flight log as the `SysLog` of KiteUtils.jl, in Julia with KiteUtils loaded: `keep_log!(model, SysLog)`, `SysLog(model, log)`, `save_log(path, syslog)` and `load_log(SysLog, path)` for its Arrow file.
@@ -83,6 +86,9 @@
 
 ### Changed
 
+- BREAKING: `compute_trim_angle` and `compute_rigid_body_stability_derivatives` of the Python solver package take no steps of differences or numbers of bisections (`derivative_step`, `max_bisection_iter`, `step_sizes`), nor does `build_malz_coeff_table_from_solver` (`beta_step_deg`, `p_hat_step`, `q_hat_step`, `r_hat_step`), and `central_diff` is gone: the derivatives are those of the solved flow itself. `stability_derivatives` and `trim_angle` of the Julia package take no `backend` for the same reason. All refuse a solve that does not converge.
+- BREAKING: Julia solver package: `BodyAerodynamics` has no fields `AIC_aero_center` and `cache`, scratch of its own load calculation.
+- Julia solver package: `cl_distribution`, `cd_distribution` and `cs_distribution` are of the panels' sections, without the force on the trailed vortices' legs, as in the Python package.
 - `reposition` moves a fixed point that is among the `points` of a transform, in the model's own memory, as `reposition!` of SymbolicAWEModels.jl does; it refused such a transform before.
 - `vsm_curved_bound_induction` takes the strips of the chord, `n_strips`, `chordwise` and `share`, or 0 and null pointers for the 24 of a thin airfoil.
 - A step in a wind that is the ground's at every height, `profile_law: 0`, leaves the wind's profile and its derivatives out, also where `c.profile_law` is set to it in flight; the sums that carry numbers between the components run in lanes.
@@ -96,6 +102,8 @@
 
 ### Fixed
 
+- Python solver package: the coefficients in the aircraft frame (`compute_aircraft_frame_coeffs_from_solver`, `build_malz_coeff_table_from_solver`) are found; they passed rates by names that `va_initialize` does not have. A lifting line of several wings sees the bound vortices of the other wings.
+- Julia solver package: `generate_polar_data`, which `plot_polars` draws, gives a wind with both an angle of attack and a sideslip the speed asked for.
 - Polars on grids of different lengths were compared past the end of the shorter one, in the solver package and the kite library.
 - Julia solver package: sections in any order are sorted along the wing, not by their y alone, and polars on different angles are blended on all the angles of both. Angles with equal steps that began elsewhere were taken for the same; others were refused.
 - Python solver package: polars are read from `.arrow` files too. Where one of two blended polars ends before the other, its drag goes on linearly as in the Julia package and the kite library; it stayed level.

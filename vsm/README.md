@@ -1,6 +1,6 @@
 # Vortex-Step-Method
 
-Aerodynamics of wings and kites from the polars of their sections: one compiled solver, with a Python package `VSM` and a Julia package `VortexStepMethod`.
+Aerodynamics of wings and kites from the polars of their sections: one compiled solver, with a C++ package `vortex_step_method`, a Python package `VSM` and a Julia package `VortexStepMethod`.
 
 The Python package takes the place of [awegroup/Vortex-Step-Method](https://github.com/awegroup/Vortex-Step-Method) and the Julia package that of [OpenSourceAWE/VortexStepMethod.jl](https://github.com/OpenSourceAWE/VortexStepMethod.jl). Both keep their predecessor's modules, names and defaults, so existing scripts run unchanged apart from the numbers under [What differs](#what-differs). The method is described by [Cayon, Gaunaa and Schmehl (2023)](https://doi.org/10.3390/en16073061).
 
@@ -30,7 +30,18 @@ results = Solver().solve(body)
 print(results["cl"], results["cd"])
 ```
 
-`examples/` holds the examples of both packages.
+```cpp
+#include "vortex_step_method.hpp"
+namespace vsm = vortex_step_method;
+
+vsm::Polar polar = vsm::Polar::read("polar.csv");
+vsm::Wing wing({{{0, 5, 0}, {1, 5, 0}, polar}, {{0, -5, 0}, {1, -5, 0}, polar}});
+vsm::Solution found = vsm::solve(vsm::Body({wing}), {.speed = 10, .alpha = 0.14});
+```
+
+The C++ package is a header over the C functions. A release's library archive holds both with the CMake package `vortex_step_method`: `find_package(vortex_step_method)` gives the target `vortex_step_method::vortex_step_method` where `CMAKE_PREFIX_PATH` names the folder the archive is unpacked in. `solve`, `stability` and `trims` are its functions, `Wing`, `Body`, `Settings` and `Flight` what they take.
+
+`examples/` holds the examples of the three packages.
 
 ## What it is made of
 
@@ -42,10 +53,10 @@ flowchart LR
     end
     solver --> python["Python: python/VSM"]
     solver --> julia["Julia: src/"]
-    solver --> c["C: include/"]
+    solver --> c["C and C++: include/"]
 ```
 
-`include/vortex_step_method.h` and `include/vsm_airfoil.h` describe the C functions. They keep no state between calls, and those of the solver return derivatives with their results, in the directions the caller gives, and second derivatives where a second set of directions is given.
+`include/vortex_step_method.h` and `include/vsm_airfoil.h` describe the C functions. They keep no state between calls, but for what curved bound vortices induce on each other, which is kept until the panels change. Those of the solver return derivatives with their results, in the directions the caller gives, and second derivatives where a second set of directions is given.
 
 ## What differs
 

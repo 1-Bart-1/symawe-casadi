@@ -10,27 +10,55 @@ if(NOT TARGET symawe_casadi)
   find_package(symawe_casadi REQUIRED)
   add_library(symawe_casadi ALIAS symawe_casadi::symawe_casadi)
   enable_testing()
+  set(VSM_KERNELS_ALONE OFF) # Eigen as well as what kernels are built with
+  include(${root}/vsm/cmake/dependencies.cmake)
+  include(${root}/cmake/dependencies.cmake)
 endif()
+include(FetchContent)
+FetchContent_Declare(nlohmann_json
+  URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
+  URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
+  SYSTEM EXCLUDE_FROM_ALL FIND_PACKAGE_ARGS 3.11)
+FetchContent_MakeAvailable(nlohmann_json)
 
 set(v3 ${root}/tests/data/v3)
-set(conditions ${CMAKE_CURRENT_BINARY_DIR}/v3_conditions.json)
-execute_process(COMMAND gzip -dc ${v3}/v3_conditions.json.gz OUTPUT_FILE ${conditions}
-  COMMAND_ERROR_IS_FATAL ANY)
+set(unpacked ${CMAKE_CURRENT_BINARY_DIR})
+foreach(file v3_conditions v3_flight)
+  execute_process(COMMAND gzip -dc ${v3}/${file}.json.gz OUTPUT_FILE ${unpacked}/${file}.json
+    COMMAND_ERROR_IS_FATAL ANY)
+endforeach()
 
-function(add_interface_test name)
-  add_executable(test_${name} test_${name}.cpp)
-  target_link_libraries(test_${name} PRIVATE symawe_casadi)
-  add_test(NAME ${name} COMMAND test_${name} ${ARGN})
-  if(WIN32) # finds the library on this path
+# Run a program with the arguments after it, which finds the library on Windows' path.
+function(add_program_test name program)
+  add_test(NAME ${name} COMMAND ${program} ${ARGN})
+  if(WIN32)
     set_tests_properties(${name} PROPERTIES ENVIRONMENT_MODIFICATION
       "PATH=path_list_prepend:$<TARGET_FILE_DIR:symawe_casadi>")
   endif()
 endfunction()
 
-add_interface_test(package ${v3} ${conditions} ${CMAKE_CURRENT_BINARY_DIR})
+function(add_interface_test name)
+  add_executable(test_kite_${name} test_${name}.cpp)
+  target_link_libraries(test_kite_${name} PRIVATE symawe_casadi)
+  add_program_test(${name} test_kite_${name} ${ARGN})
+endfunction()
 
-# a kite on the laws of the example, flown as a program of a user's own does
-set(symawe_casadi_DIR ${root}/cmake)
+add_interface_test(package ${v3} ${unpacked}/v3_conditions.json ${unpacked})
+
+foreach(name transforms)
+  add_interface_test(${name})
+  target_link_libraries(test_kite_${name} PRIVATE Eigen3::Eigen ryml::ryml nlohmann_json::nlohmann_json)
+  target_compile_definitions(test_kite_${name} PRIVATE ROOT="${root}" V3_FOLDER="${v3}"
+    UNPACKED="${unpacked}")
+endforeach()
+
+# the examples as a user builds them, and a kite flown on the laws of one
+if(NOT symawe_casadi_DIR)
+  set(symawe_casadi_DIR ${root}/cmake)
+endif()
+add_subdirectory(${root}/examples/cpp example)
+add_program_test(example fly_kite ${root}/examples/data/2plate_kite/system.yaml
+  ${root}/vsm/data/neuralfoil)
 add_subdirectory(${root}/examples/own_laws own_laws)
-add_interface_test(own_laws ${v3} ${conditions})
-target_link_libraries(test_own_laws PRIVATE own_laws)
+add_interface_test(own_laws ${v3} ${unpacked}/v3_conditions.json)
+target_link_libraries(test_kite_own_laws PRIVATE own_laws)

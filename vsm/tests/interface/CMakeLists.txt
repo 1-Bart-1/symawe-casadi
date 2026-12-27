@@ -14,14 +14,19 @@ if(NOT TARGET vortex_step_method)
   enable_testing()
 endif()
 
-function(add_interface_test name)
-  add_executable(test_${name} ${ARGN})
-  target_link_libraries(test_${name} PRIVATE vortex_step_method)
-  add_test(NAME ${name} COMMAND test_${name} ${${name}_arguments})
-  if(WIN32) # finds the library on this path
+# Run a program with the arguments after it, which finds the library on Windows' path.
+function(add_program_test name program)
+  add_test(NAME ${name} COMMAND ${program} ${ARGN})
+  if(WIN32)
     set_tests_properties(${name} PROPERTIES ENVIRONMENT_MODIFICATION
       "PATH=path_list_prepend:$<TARGET_FILE_DIR:vortex_step_method>")
   endif()
+endfunction()
+
+function(add_interface_test name)
+  add_executable(test_${name} ${ARGN})
+  target_link_libraries(test_${name} PRIVATE vortex_step_method)
+  add_program_test(${name} test_${name} ${${name}_arguments})
 endfunction()
 
 add_interface_test(headers test_headers.c)
@@ -33,3 +38,10 @@ set(airfoil_arguments ${vsm}/data/neuralfoil ${vsm}/reference)
 add_interface_test(airfoil test_airfoil.cpp ${vsm}/cpp/airfoil/npz.cpp)
 target_include_directories(test_airfoil PRIVATE ${vsm}/cpp)
 target_link_libraries(test_airfoil PRIVATE Eigen3::Eigen)
+
+# the example as a user builds it
+if(NOT vortex_step_method_DIR)
+  set(vortex_step_method_DIR ${vsm}/cmake)
+endif()
+add_subdirectory(${vsm}/examples/cpp example)
+add_program_test(example wing)

@@ -34,6 +34,8 @@ Converged forces at 10 m/s, except for the swept wing at 15 m/s:
 
 ## Derivatives
 
+[`stability_derivatives`](@ref) and [`trim_angle`](@ref) differentiate in the library, for every `solver_type`, and take no `backend`.
+
 `ForwardDiff` gives all the derivatives it gave in 6.3.1, second derivatives of a solve included, with respect to the geometry, the inflow, the polars, the density, the viscosity, the core radius and the artificial viscosity factor, and through the helpers of `AirfoilAero`. They are computed in the library, in the directions of the dual numbers, and agree with central differences to 1e-7. `chord_residual` takes dual numbers too, which it did not.
 
 ## New options

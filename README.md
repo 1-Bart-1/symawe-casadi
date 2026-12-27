@@ -1,6 +1,6 @@
 # symawe-casadi
 
-Kite system models from one compiled library, for C, Python and Julia: read a structure document, fly it in time, linearize it, or solve for its state at rest.
+Kite system models from one compiled library, for C++, C, Python and Julia: read a structure document, fly it in time, linearize it, or solve for its state at rest.
 
 It reads the awesIO structure document KiteGeometry.jl writes and SymbolicAWEModels.jl reads, so both sides fly the identical kite. The wing's aerodynamics come from the Vortex-Step-Method, whose circulation is re-solved as the wing moves. A winch, a line, a tube or a rigid wing follows the law its row names, the library's or one of your own that is compiled apart. That solver is a package of its own in [`vsm/`](vsm/README.md), `VSM` in Python and `VortexStepMethod` in Julia, which needs nothing of the kite library.
 
@@ -82,6 +82,19 @@ out = evaluate(model, states[:, end], p, "pos", "tension")   # one column per po
 a, b = linearize(model, states[:, end], p)              # sparse d(x')/dx and d(x')/dp
 ```
 
+```cpp
+#include "symawe_casadi.hpp"
+namespace sc = symawe_casadi;
+
+sc::System system = sc::System::read_files("kite.yml", "settings.yml", "conditions.json");
+sc::Model model(system, {symawe_default_vortex_settings()});
+model.start();
+sc::Table states = model.fly(20, 0.05);                 // 20 steps of 0.05 s, a column each
+model.evaluate();                                       // where the flight is
+sc::Table tension = model.field("tension");
+auto [a, b] = model.linearize();                        // sparse d(x')/dx and d(x')/dp
+```
+
 `find_equilibrium` solves for the quasi-steady state of a kite whose pose is held, at rest or flying crosswind, or for the state at rest of a system that has one, such as a wing on a bridle held in the wind (`scripts/trim_v3_wing.py`). `docs/interface.md` describes the structure and settings files, which `schema/` defines, lists what the three interfaces offer and the names of the model's quantities.
 
 ## How it works
@@ -138,6 +151,7 @@ julia --project=scripts/kernel_mwe scripts/kernel_mwe/chain.jl 200
 ```bash
 pip install ".[test]" && pytest tests     # includes the V3 flight held to the Julia run
 cmake -S . -B build -DSYMAWE_TESTS=ON && cmake --build build && ctest --test-dir build
+cmake -S tests/interface -B build/interface -DCMAKE_PREFIX_PATH=<unpacked library archive>  # the same on a compiled library
 julia -e 'using Pkg; Pkg.develop(path="."); Pkg.test("SymAWECasADi")'
 ```
 
