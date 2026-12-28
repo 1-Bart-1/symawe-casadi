@@ -8,7 +8,8 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(CMAKE_C_VISIBILITY_PRESET hidden)
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
-set(VSM_ARCH native CACHE STRING "Processor to compile for, as the compiler's -march takes it")
+set(VSM_ARCH native CACHE STRING
+  "Processor to compile for, as the compiler's -march takes it; empty for a target without one")
 set(VSM_KERNEL_SOURCES "" CACHE PATH "Folder of kernel code generated before, for a cross build")
 
 set(VORTEX_STEP_METHOD_LIBRARY "" CACHE FILEPATH "The library compiled before, to package as it is")
@@ -33,7 +34,8 @@ add_library(vsm_core STATIC
 target_include_directories(vsm_core PUBLIC engine cpp include)
 target_compile_definitions(vsm_core PRIVATE VSM_VERSION="${vortex_step_method_VERSION}")
 target_compile_features(vsm_core PUBLIC cxx_std_20 c_std_11)
-target_compile_options(vsm_core PUBLIC -march=${VSM_ARCH} -fopenmp-simd)
+target_compile_options(vsm_core PUBLIC
+  $<$<BOOL:${VSM_ARCH}>:-march=${VSM_ARCH}> -fopenmp-simd)
 if(WIN32) # GCC there does not align the stack for what it moves as aligned
   target_compile_options(vsm_core PUBLIC -Wa,-muse-unaligned-vector-move)
 endif()
