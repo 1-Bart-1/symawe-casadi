@@ -858,7 +858,7 @@ void Model::record() {
 FlightState Model::flight_state() const {
     int n_numbers = n_parameters() + plan->stepping->n_constants;
     return {flown_time, flown_steps, flight.tolerances, flight.step_size,
-            flight.history.place(), when_solved, state,
+            flight.history.place(), when_solved, method_of(run_settings.solver), state,
             Eigen::Map<const VectorXd>(flight.own_numbers(), n_numbers), flown_circulation,
             branch_circulation, awaited, given_aero, last_solved, steps_since_solve,
             held_torque};
@@ -892,6 +892,7 @@ void Model::resume(const FlightState &from) {
         check_size(from.awaited->numbers, n_numbers, "parameters and constants");
     }
     set_aero_solve(from.aero_solve);
+    run_settings.solver = double(from.solver);
     solver.reset();
     state = from.state;
     std::ranges::copy(from.numbers, flight.own_numbers());
@@ -1005,6 +1006,7 @@ void Model::solve_for_step(const double *p) {
 
 const VectorXd &Model::step_with(const double *p, double duration) {
     double since = flight.now();
+    flight.method = method_of(run_settings.solver);
     if (given_aero) {
         use(p);
         last_solved = std::exchange(given_aero, {});

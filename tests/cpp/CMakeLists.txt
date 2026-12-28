@@ -20,7 +20,8 @@ set(CMAKE_REQUIRED_FLAGS -fsanitize=thread)
 check_cxx_source_compiles("int main() { return 0; }" SYMAWE_HAS_THREAD_SANITIZER)
 unset(CMAKE_REQUIRED_FLAGS)
 add_executable(test_aero_thread test_aero_thread.cpp ${PROJECT_SOURCE_DIR}/cpp/model.cpp
-  ${PROJECT_SOURCE_DIR}/cpp/integrator.cpp ${PROJECT_SOURCE_DIR}/cpp/history.cpp)
+  ${PROJECT_SOURCE_DIR}/cpp/integrator.cpp ${PROJECT_SOURCE_DIR}/cpp/bdf.cpp
+  ${PROJECT_SOURCE_DIR}/cpp/history.cpp)
 target_link_libraries(test_aero_thread PRIVATE symawe_core)
 if(SYMAWE_HAS_THREAD_SANITIZER)
   target_compile_options(test_aero_thread PRIVATE -fsanitize=thread -g)

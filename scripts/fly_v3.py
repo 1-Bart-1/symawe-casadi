@@ -50,7 +50,7 @@ def timed_flight(system, run, julia):
     counts = {name: count for name, count in model.statistics.items() if "seconds" not in name}
     timing = {"build": build, "first_step": steps[0], "other_steps": other,
               "states": model.n_states,
-              "solver": {"method": "BDF, sparse block LU", **counts,
+              "solver": {"method": f"{model.run.solver}, sparse block LU", **counts,
                          "abstol": run["tolerance"], "reltol": run["tolerance"]},
               "vsm": {"panels": model.shape("alpha")[0], "relaxation": V3_VSM.relaxation,
                       "rtol": V3_VSM.rtol}}

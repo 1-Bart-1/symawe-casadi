@@ -1,8 +1,8 @@
 /// Kernel-backend MWE: a chain of point masses hanging from an anchor, released level.
 ///
 /// One kernel, `link.cpp`, is written once in CasADi and compiled with its Jacobian. The wiring,
-/// `chain.hpp`, is two index arrays. The library flies it for 5 s with BDF on the Jacobian it
-/// assembles and the block LU it plans. Same system as chain.jl:
+/// `chain.hpp`, is two index arrays. The library flies it for 5 s with Rodas5P on the Jacobian
+/// it assembles and the block LU it plans. Same system and solver as chain.jl:
 ///
 ///     cmake -S . -B build -DSYMAWE_TESTS=ON && cmake --build build
 ///     build/scripts/kernel_mwe/chain [masses]
@@ -20,6 +20,7 @@ int main(int n_arguments, char **arguments) {
     constexpr int REPEATS = 20;
     int n = n_arguments > 1 ? std::atoi(arguments[1]) : 20;
     symawe::Integrator flight(std::make_shared<symawe::SteppingPlan>(chain(n)));
+    flight.method = symawe::Method::RODAS5P;
     std::vector<double> x;
     double seconds = INFINITY;
     for (int repeat = 0; repeat < REPEATS; repeat++) {
@@ -34,5 +35,5 @@ int main(int n_arguments, char **arguments) {
     const double *tip = &x[3 * n - 3];
     std::printf("%d masses: %ld steps, %ld rejected\n", n, steps, flight.evaluations.rejected);
     std::printf("tip at t = 5 s: [%.9f %.9f %.9f]\n", tip[0], tip[1], tip[2]);
-    std::printf("%.2f ms, %.1f us per step\n", 1e3 * seconds, 1e6 * seconds / steps);
+    std::printf("%.1f us per step\n", 1e6 * seconds / steps);
 }

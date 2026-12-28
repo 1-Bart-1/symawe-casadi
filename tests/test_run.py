@@ -10,6 +10,7 @@ from scipy.spatial.transform import Rotation
 from conftest import SETTINGS, at_rest, hanging_line, ribbed_mesh, ribbed_wing
 from symawe_casadi import (FlightFailed, FlightWarning, LibraryError, Model, VortexSettings,
                            load_log, project_file, read_project)
+from symawe_casadi.library import RunSettings
 
 TURNED = Rotation.from_euler("xyz", [0.2, -0.1, 0.6])
 
@@ -169,11 +170,47 @@ def test_a_log_of_no_fields_named_keeps_what_the_model_works_out():
                               model.evaluate(states[1], model.parameters(), field)[field])
 
 
+def test_a_flight_changes_its_solver_with_the_next_step():
+    model = Model(hanging_line(4, stretch=1.05))
+    start = model.state()
+    assert model.run.solver == "BDF"
+
+    def fly():
+        before = model.statistics
+        state = model.step(0.1)
+        after = model.statistics
+        return state, {name: after[name] - before[name] for name in ("steps", "jacobians")}
+
+    model.start()
+    model.run.solver = "Rodas5P"
+    _, counts = fly()
+    assert counts["jacobians"] == counts["steps"]  # as Rosenbrock methods need
+    model.run.solver = "BDF"
+    _, counts = fly()
+    assert 3 * counts["jacobians"] < counts["steps"]
+    model.run.solver = "Rodas5P"
+    switched, counts = fly()
+    assert counts["jacobians"] == counts["steps"]
+    model.start(start)
+    np.testing.assert_allclose(switched, model.fly(3, 0.1)[-1], rtol=0, atol=1e-4)
+
+
+def test_a_solver_that_there_is_not_is_refused():
+    model = Model(hanging_line(4))
+    with pytest.raises(ValueError, match="solver is one of"):
+        model.run.solver = "FBDF"
+    model.run.solver_number = 2
+    with pytest.raises(LibraryError, match="0, BDF, or 1, Rodas5P"):
+        model.step(0.1)
+
+
+@pytest.mark.parametrize("solver", RunSettings.SOLVERS)
 @pytest.mark.parametrize("aero_solve", Model.AERO_SOLVES)
 def test_a_flight_resumed_from_a_file_equals_the_uninterrupted_one_to_the_last_bit(
-        tmp_path, aero_solve):
-    def kite():
+        tmp_path, aero_solve, solver):
+    def kite(solver=solver):
         model = Model(ribbed_wing(TURNED, ribbed_mesh()), VortexSettings(), aero_solve=aero_solve)
+        model.run.solver = solver
         model.keep_log("p.induced_vel")
         return model
 
@@ -181,8 +218,9 @@ def test_a_flight_resumed_from_a_file_equals_the_uninterrupted_one_to_the_last_b
     states = whole.fly(8, 0.01)
     first.fly(5, 0.01)
     first.save_flight(tmp_path / "flight.json")
-    resumed = kite()
+    resumed = kite("BDF")
     resumed.load_flight(tmp_path / "flight.json")
+    assert resumed.run.solver == solver
     assert resumed.aero_solve == aero_solve and resumed.flight_time == first.flight_time
     assert np.array_equal(resumed.fly(3, 0.01), states[5:])
     assert np.array_equal(resumed.log["p.induced_vel"], whole.log["p.induced_vel"][5:])

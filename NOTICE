@@ -27,7 +27,7 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 
-The formulas in cpp/history.cpp, and how cpp/integrator.cpp chooses its steps, follow CVODE of
+The formulas in cpp/history.cpp, and how cpp/bdf.cpp chooses its steps, follow CVODE of
 SUNDIALS (https://github.com/LLNL/sundials), under the BSD 3-clause licence:
 
 Copyright (c) 2025-2026, Lawrence Livermore National Security, University of Maryland Baltimore County, and the SUNDIALS contributors.

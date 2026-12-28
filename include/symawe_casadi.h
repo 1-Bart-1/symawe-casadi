@@ -328,10 +328,15 @@ SYMAWE_API int symawe_find_steady_state(symawe_model *model, const double *x_sta
 SYMAWE_API int symawe_reposition(symawe_model *model, const char *transforms, int update_vel,
                                  double *x);
 
-/* How a model is flown, from the settings until it is changed: the tolerances of every state,
- * a tenth of which bounds the error of a step, the steps per second [Hz] and the time of a
- * simulation [s]. `symawe_simulate` takes the first two; the others are for the caller, who gives
- * each call its steps.
+/* What steps a flight: backward differentiation formulas of order one to five, or the Rosenbrock
+ * method Rodas5P of order five. The tolerances bound the error of a step of Rodas5P, and a tenth
+ * of them that of BDF, which takes more steps. */
+typedef enum { SYMAWE_SOLVER_BDF, SYMAWE_SOLVER_RODAS5P } symawe_solver;
+
+/* How a model is flown, from the settings until it is changed: the tolerances of every state, the
+ * steps per second [Hz] and the time of a simulation [s]. `symawe_simulate` takes the first two;
+ * the others are for the caller, who gives each call its steps. The steps from the next on are
+ * those of the `solver`, a `symawe_solver`.
  *
  * A step solves what it holds of the wing's aerodynamics, the circulation above all, where it is
  * the first of its flight or `aero_interval` steps after the last that did, 0 for never again;
@@ -343,13 +348,14 @@ typedef struct {
     double abs_tol, rel_tol;
     double sample_freq, sim_time;
     double aero_interval, aero_keep_last, min_wind;
+    double solver;
 } symawe_run_settings;
 /* The model's own, which last as long as it. */
 SYMAWE_API symawe_run_settings *symawe_run(symawe_model *model);
 
-/* Begin a flight at the state `x`; a step's error is held to a tenth of the tolerances. A `warm`
- * one takes the wing's circulation from where the model was last evaluated, as at the state that
- * `symawe_find_equilibrium` found; others solve it from none. */
+/* Begin a flight at the state `x`; the tolerances bound the error of a step, as `symawe_solver`
+ * says. A `warm` one takes the wing's circulation from where the model was last evaluated, as at
+ * the state that `symawe_find_equilibrium` found; others solve it from none. */
 SYMAWE_API int symawe_start(symawe_model *model, const double *x, double abstol, double reltol,
                             int warm);
 /* Fly on for `n_steps` steps of `duration` [s], step k with column k of `parameters` held over
@@ -381,7 +387,7 @@ SYMAWE_API double symawe_flight_time(const symawe_model *model);
 
 /* Where the model's flight is, as a JSON document: its state, parameters and constants as
  * `symawe_write_state` gives them, which reads it too, and under `flight` the time, the
- * integrator's history, the tolerances, the wing's circulation and whatever else it depends on.
+ * solver and its history, the tolerances, the wing's circulation and whatever else it depends on.
  * A model of the same system that reads it flies on as the one that wrote it would have, to the
  * last bit. Its log stays as it is. */
 SYMAWE_API char *symawe_write_flight(const symawe_model *model);

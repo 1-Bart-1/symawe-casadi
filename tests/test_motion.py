@@ -3,6 +3,7 @@ import pytest
 
 from conftest import SETTINGS, at_rest, hanging_line, rates, system_of
 from symawe_casadi import Model
+from symawe_casadi.library import RunSettings
 
 G = SETTINGS["system"]["g_earth"]
 
@@ -45,7 +46,8 @@ def test_a_point_on_its_sphere_moves_only_along_its_radial():
     assert abs(radius[-1] - 5) > 0.1
 
 
-def test_a_swinging_line_ends_closer_to_its_course_the_tighter_the_tolerances(line):
+@pytest.mark.parametrize("solver", RunSettings.SOLVERS)
+def test_a_swinging_line_ends_closer_to_its_course_the_tighter_the_tolerances(line, solver):
     model = Model(line)
     p = model.parameters()
     x = model.state(vel=np.tile([1.0, 0.0, 0.0], (10, 1)))
@@ -55,6 +57,7 @@ def test_a_swinging_line_ends_closer_to_its_course_the_tighter_the_tolerances(li
         return model.part(model.fly([p] * calls, 1 / calls)[-1], "x.pos")
 
     course = end(1e-11)
+    model.run.solver = solver
     for tolerance in (1e-4, 1e-6, 1e-8):
         for calls in (1, 10, 200):
             assert abs(end(tolerance, calls) - course).max() < 100 * tolerance

@@ -38,7 +38,7 @@ properties:
     additionalProperties: false
     properties:
       abs_tol:
-        description: Tolerance of every state, a tenth of which bounds the error of a step [m, m/s, rad, rad/s].
+        description: Tolerance of every state, which bounds the error of a step of Rodas5P, and a tenth of it that of BDF [m, m/s, rad, rad/s].
         type: number
         exclusiveMinimum: 0
         default: 1.0e-6
@@ -61,10 +61,15 @@ properties:
         type: number
         minimum: 0
         default: 0.5
+      solver:
+        description: What steps the flight, backward differentiation formulas of order one to five or the Rosenbrock method Rodas5P.
+        type: string
+        enum: [BDF, Rodas5P]
+        default: BDF
     movedKeys:
-      solver: "is dropped: the library steps with its own BDF"
+      solver: "is dropped: the library steps with BDF or Rodas5P"
       linear_solver: "is dropped: the library solves by sparse blocks"
-      max_order: "is dropped: the method chooses its order, up to five"
+      max_order: "is dropped: BDF chooses its order itself, up to five"
       max_iter: "belongs to the call of find_equilibrium, as max_iterations"
       relaxation: "is dropped: that of the circulation is in VortexSettings"
       dtmax: "is dropped: the tolerances bound the step"
