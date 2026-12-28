@@ -24,15 +24,22 @@ include(cmake/dependencies.cmake)
 include(cmake/kernels.cmake)
 include(cmake/library.cmake)
 
-add_library(vsm_core STATIC
+# the library carries the network of LeadingFoil
+set(network_file ${CMAKE_CURRENT_SOURCE_DIR}/data/leadingfoil/network_large.npz)
+file(READ ${network_file} leadingfoil_network HEX)
+string(REGEX REPLACE "(..)" "0x\\1," leadingfoil_network "${leadingfoil_network}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${network_file})
+configure_file(cpp/airfoil/leadingfoil_network.cpp.in leadingfoil_network.cpp @ONLY)
+
+add_library(vsm_core STATIC ${CMAKE_CURRENT_BINARY_DIR}/leadingfoil_network.cpp
   engine/compiled_network.cpp engine/elimination.cpp engine/network.cpp cpp/circulation.cpp
   cpp/instances.cpp cpp/loads.cpp cpp/panels.cpp cpp/sections.cpp cpp/stability.cpp
   cpp/surface_mesh.cpp cpp/vortex_wing.cpp cpp/wing.cpp cpp/wings_solved.cpp
-  cpp/airfoil/arrow.cpp cpp/airfoil/interface.cpp cpp/airfoil/kulfan.cpp
+  cpp/airfoil/arrow.cpp cpp/airfoil/interface.cpp cpp/airfoil/kulfan.cpp cpp/airfoil/leadingfoil.cpp
   cpp/airfoil/live_polars.cpp cpp/airfoil/neuralfoil.cpp cpp/airfoil/npz.cpp
   cpp/airfoil/polar_files.cpp cpp/airfoil/section_aero.cpp cpp/airfoil/shrink_wrap.cpp
   cpp/airfoil/surface_pressure.cpp)
-target_include_directories(vsm_core PUBLIC engine cpp include)
+target_include_directories(vsm_core PUBLIC engine cpp include PRIVATE cpp/airfoil)
 target_compile_definitions(vsm_core PRIVATE VSM_VERSION="${vortex_step_method_VERSION}")
 target_compile_features(vsm_core PUBLIC cxx_std_20 c_std_11)
 target_compile_options(vsm_core PUBLIC

@@ -134,12 +134,7 @@ Eigen::Vector<float, NeuralFoil::N_INPUTS> NeuralFoil::input_of(const KulfanPara
 }
 
 MatrixXf NeuralFoil::forward(const MatrixXf &inputs) const {
-    MatrixXf values = inputs;
-    for (const Layer &layer : layers) {
-        MatrixXf sums = (layer.weights * values).colwise() + layer.bias;
-        if (&layer != &layers.back()) sums.array() /= 1 + (-sums.array()).exp();
-        values = std::move(sums);
-    }
+    MatrixXf values = through(layers, inputs);
     MatrixXd centred = inputs.cast<double>().colwise() - mean_input;
     VectorXd distance = (inverse_covariance * centred).cwiseProduct(centred).colwise().sum();
     values.row(CONFIDENCE) -= (distance / (2 * N_INPUTS)).cast<float>();

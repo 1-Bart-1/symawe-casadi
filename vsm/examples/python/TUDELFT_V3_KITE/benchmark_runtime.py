@@ -10,22 +10,13 @@ def instantiate_body(
     config_path: Path,
     n_panels: int,
     spanwise_panel_distribution: str,
-    ml_models_dir: Path | None = None,
 ) -> BodyAerodynamics:
     if not config_path.exists():
         raise FileNotFoundError(f"Configuration file not found: {config_path}")
-    if ml_models_dir is not None and not ml_models_dir.exists():
-        raise FileNotFoundError(f"ml_models_dir does not exist: {ml_models_dir}")
-
-    kwargs: Dict[str, Path] = {}
-    if ml_models_dir is not None:
-        kwargs["ml_models_dir"] = ml_models_dir
-
     return BodyAerodynamics.instantiate(
         n_panels=n_panels,
         file_path=config_path,
         spanwise_panel_distribution=spanwise_panel_distribution,
-        **kwargs,
     )
 
 
@@ -98,7 +89,6 @@ def benchmark_single_solve_cfd_polars(
         config_path=config_path,
         n_panels=n_panels,
         spanwise_panel_distribution="uniform",
-        ml_models_dir=None,
     )
 
     solver = Solver(gamma_initial_distribution_type="elliptical")
@@ -134,7 +124,6 @@ def benchmark_single_solve_cfd_polars(
 def main() -> None:
     project_dir = Path(__file__).resolve().parents[3]
     data_dir = project_dir / "data" / "TUDELFT_V3_KITE"
-    ml_models_dir = project_dir / "data" / "ml_models"
 
     configs = [
         (
@@ -142,14 +131,12 @@ def main() -> None:
             data_dir
             / "CAD_derived_geometry"
             / "aero_geometry_CAD_breukels_regression.yaml",
-            None,
         ),
         (
-            "Masure ML regression",
+            "LeadingFoil",
             data_dir
             / "CAD_derived_geometry"
             / "aero_geometry_CAD_masure_regression.yaml",
-            ml_models_dir,
         ),
     ]
 
@@ -166,14 +153,13 @@ def main() -> None:
         f"alpha sweep={alpha_values}, side_slip={side_slip}, yaw_rate={yaw_rate}"
     )
 
-    for label, config_path, model_dir in configs:
+    for label, config_path in configs:
         print(f"\n=== {label} ===")
 
         baseline_body = instantiate_body(
             config_path,
             n_panels,
             spanwise_distribution,
-            model_dir,
         )
         baseline_solver = Solver(gamma_initial_distribution_type="elliptical")
         baseline_times, baseline_results = run_sweep(
@@ -190,7 +176,6 @@ def main() -> None:
             config_path,
             n_panels,
             spanwise_distribution,
-            model_dir,
         )
         iterative_solver = Solver(gamma_initial_distribution_type="previous")
         iterative_times, iterative_results = run_sweep(

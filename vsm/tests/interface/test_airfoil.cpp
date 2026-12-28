@@ -810,6 +810,38 @@ void test_tables(const std::string &directory, const Arrays &julia) {
                   "a table of holes");
 }
 
+void test_leadingfoil(const MatrixXd &answers) {
+    int n = answers.rows();
+    MatrixXd found(n, 4);
+    for (int i = 0; i < n; i++) {
+        auto given = answers.row(i);
+        vsm_inflatable_profile profile{given(0), given(1), given(2),
+                                       given(3), given(4), given(5)};
+        double alpha = given(6) * std::numbers::pi / 180;
+        succeed(vsm_evaluate_leadingfoil(&profile, given(7), 1, &alpha, &found(i, 0),
+                                         &found(i, 1), &found(i, 2), &found(i, 3)));
+    }
+    check_close(found, answers.rightCols(4), 2e-6, "LeadingFoil.jl's coefficients");
+
+    vsm_inflatable_profile profile{0.0782, 0.1753, 0.0955, 0, 0.16, 0.65};
+    VectorXd alpha = VectorXd::LinSpaced(200, -std::numbers::pi, std::numbers::pi);
+    VectorXd together(200), alone(200);
+    succeed(vsm_evaluate_leadingfoil(&profile, 1e6, 200, alpha.data(), together.data(), nullptr,
+                                     nullptr, nullptr));
+    for (int i = 0; i < 200; i++)
+        succeed(vsm_evaluate_leadingfoil(&profile, 1e6, 1, &alpha(i), &alone(i), nullptr, nullptr,
+                                         nullptr));
+    check_close(together, alone, 1e-12, "the lift at many angles at once");
+
+    check_refused(vsm_evaluate_leadingfoil(&profile, 0, 1, alpha.data(), alone.data(), nullptr,
+                                           nullptr, nullptr),
+                  "Reynolds number", "a flow without a Reynolds number");
+    profile.kappa = std::nan("");
+    check_refused(vsm_evaluate_leadingfoil(&profile, 1e6, 1, alpha.data(), alone.data(), nullptr,
+                                           nullptr, nullptr),
+                  "not finite", "a profile without a camber");
+}
+
 void test_polynomials(const Arrays &python) {
     const MatrixXd &expected = python.at("breukels");
     int n = expected.rows();
@@ -974,6 +1006,7 @@ int main(int argc, char **argv) {
         test_contours(julia);
         test_deflections(julia);
         test_tables(directory, julia);
+        test_leadingfoil(read_npz(reference + "/leadingfoil_julia.npz").at("answers"));
         test_polynomials(python);
         vsm_neuralfoil *network;
         succeed(vsm_load_neuralfoil(directory.c_str(), "xlarge", &network));

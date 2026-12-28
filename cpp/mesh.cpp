@@ -9,6 +9,7 @@
 #include <map>
 #include <stdexcept>
 
+#include "airfoil/leadingfoil.hpp"
 #include "airfoil/polar_files.hpp"
 #include "document.hpp"
 #include "surface_mesh.hpp"
@@ -230,8 +231,7 @@ public:
         if (info["cl_coeffs"].given()) return {polynomial(info), {}};
         if (kind == "breukels_regression") return {breukels(info), {}};
         if (kind == "neuralfoil") return neuralfoil(info);
-        if (kind == "masure_regression")
-            type.refuse("is masure_regression, whose models of scikit-learn cannot be read");
+        if (kind == "masure_regression") return {leadingfoil(info), {}};
         if (kind == "inviscid") return {inviscid(), {}};
         PolarTable polar =
             info["cl_file_path"].given()
@@ -282,17 +282,31 @@ private:
         settings.n_crit = info["n_crit"].number(9);
         settings.xtr_upper = info["xtr_upper"].number(1);
         settings.xtr_lower = info["xtr_lower"].number(1);
-        VectorXd alpha = angles(-180, 180, 1);
-        if (Value range = airfoils["alpha_range"]; range.given()) {
-            std::vector<double> parts = range.numbers();
-            if (parts.size() != 3) range.refuse("must be [first, last, step]");
-            alpha = angles(parts[0], parts[1], parts[2]);
-        }
         Value size = info["model_size"];
         return swept(networks[size.given() ? size.text() : "large"],
-                     read_contour(path(info["dat_file_path"])), alpha, VectorXd::Zero(1),
-                     airfoils["reynolds"].number(1e6), settings);
+                     read_contour(path(info["dat_file_path"])), sampled_angles(),
+                     VectorXd::Zero(1), reynolds(), settings);
     }
+
+    PolarTable leadingfoil(const Value &info) const {
+        VectorXd alpha = sampled_angles();
+        AirfoilCoefficients found = vsm::leadingfoil(
+            {info["t"].number(), info["eta"].number(), info["kappa"].number(),
+             info["delta"].number(), info["lambda"].number(), info["phi"].number(0.65)},
+            alpha, reynolds());
+        return {alpha, VectorXd::Zero(1), found.cl, found.cd, found.cm};
+    }
+
+    /// The angles of attack [rad] that networks are evaluated at.
+    VectorXd sampled_angles() const {
+        Value range = airfoils["alpha_range"];
+        if (!range.given()) return angles(-180, 180, 1);
+        std::vector<double> parts = range.numbers();
+        if (parts.size() != 3) range.refuse("must be [first, last, step]");
+        return angles(parts[0], parts[1], parts[2]);
+    }
+
+    double reynolds() const { return airfoils["reynolds"].number(1e6); }
 
     Value airfoils;
     Path directory;

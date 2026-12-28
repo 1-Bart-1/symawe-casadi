@@ -1,6 +1,5 @@
 import numpy as np
 import pytest
-import time
 from pathlib import Path
 from VSM.core.AirfoilAerodynamics import AirfoilAerodynamics
 
@@ -26,46 +25,6 @@ def small_alpha_range():
 @pytest.fixture
 def reynolds():
     return 1e6
-
-
-@pytest.fixture
-def masure_test_config():
-    """Configuration path for masure_regression tests."""
-    test_dir = Path(__file__).parent.parent.parent
-    return str(
-        test_dir / "data" / "TUDELFT_V3_KITE" / "aero_geometry_CAD_masure_regression.yaml"
-    )
-
-
-@pytest.fixture
-def masure_params_list():
-    """Sample masure_regression parameters for testing."""
-    return [
-        {
-            "t": 0.07,
-            "eta": 0.2,
-            "kappa": 0.95,
-            "delta": -2,
-            "lambda": 0.65,
-            "phi": 0.25,
-        },
-        {
-            "t": 0.08,
-            "eta": 0.3,
-            "kappa": 0.90,
-            "delta": -1,
-            "lambda": 0.70,
-            "phi": 0.30,
-        },
-        {
-            "t": 0.06,
-            "eta": 0.15,
-            "kappa": 1.00,
-            "delta": -3,
-            "lambda": 0.60,
-            "phi": 0.20,
-        },
-    ]
 
 
 @pytest.fixture
@@ -133,38 +92,6 @@ def test_neuralfoil(name):
         model_size="xlarge")
     for ours, theirs in ((aero.CL, "CL"), (aero.CD, "CD"), (aero.CM, "CM")):
         np.testing.assert_allclose(ours, expected[theirs], atol=2e-5)
-
-
-@pytest.mark.skip(reason="Requires masure_regression model files in data/models/")
-def test_masure_regression(masure_test_config, small_alpha_range):
-    """Test masure_regression airfoil type."""
-    params = {
-        "t": 0.07,
-        "eta": 0.2,
-        "kappa": 0.95,
-        "delta": -2,
-        "lambda": 0.65,
-        "phi": 0.25,
-    }
-    aero = AirfoilAerodynamics.from_yaml_entry(
-        "masure_regression",
-        params,
-        alpha_range=small_alpha_range,
-        reynolds=5e6,
-        file_path=masure_test_config,
-    )
-    assert aero.CL is not None
-    assert aero.CD is not None
-    assert aero.CM is not None
-    assert len(aero.alpha) == len(aero.CL)
-    assert np.all(np.isfinite(aero.CL))
-    assert np.all(np.isfinite(aero.CD))
-    assert np.all(np.isfinite(aero.CM))
-
-
-# ========================
-# BATCH PROCESSING TESTS
-# ========================
 
 
 def test_batch_processing_input_validation():
@@ -264,110 +191,6 @@ def test_batch_processing_mixed_types(small_alpha_range):
         polar_data = result[airfoil_id]
         assert polar_data.shape[1] == 4
         assert np.all(np.isfinite(polar_data))
-
-
-@pytest.mark.skip(reason="Requires masure_regression model files")
-def test_batch_vs_individual_masure_regression(
-    masure_test_config, masure_params_list, small_alpha_range
-):
-    """Test that batch processing produces identical results to individual processing for masure_regression."""
-    reynolds = 5e6
-
-    # Individual processing
-    individual_results = {}
-    for i, params in enumerate(masure_params_list):
-        airfoil_id = f"test{i+1}"
-        aero = AirfoilAerodynamics.from_yaml_entry(
-            "masure_regression",
-            params,
-            alpha_range=small_alpha_range,
-            reynolds=reynolds,
-            file_path=masure_test_config,
-        )
-        individual_results[airfoil_id] = aero.to_polar_array()
-
-    # Batch processing
-    airfoil_ids = [f"test{i+1}" for i in range(len(masure_params_list))]
-    airfoil_types = ["masure_regression"] * len(masure_params_list)
-
-    batch_results = AirfoilAerodynamics.from_yaml_entry_batch(
-        airfoil_ids=airfoil_ids,
-        airfoil_types=airfoil_types,
-        airfoil_params_list=masure_params_list,
-        alpha_range=small_alpha_range,
-        reynolds=reynolds,
-        file_path=masure_test_config,
-    )
-
-    # Compare results
-    tolerance = 1e-10
-    for airfoil_id in airfoil_ids:
-        individual_data = individual_results[airfoil_id]
-        batch_data = batch_results[airfoil_id]
-
-        assert individual_data.shape == batch_data.shape
-        max_diff = np.max(np.abs(individual_data - batch_data))
-        assert max_diff < tolerance, f"Results differ by {max_diff} for {airfoil_id}"
-
-
-# ========================
-# CACHING TESTS
-# ========================
-
-
-@pytest.mark.skip(reason="Requires masure_regression model files")
-def test_masure_regression_caching(masure_test_config, small_alpha_range):
-    """Test that masure_regression model caching improves performance."""
-    params = {
-        "t": 0.07,
-        "eta": 0.2,
-        "kappa": 0.95,
-        "delta": -2,
-        "lambda": 0.65,
-        "phi": 0.25,
-    }
-    reynolds = 5e6
-
-    # Clear cache
-    AirfoilAerodynamics._masure_model_cache.clear()
-
-    # First call (should load model)
-    start_time = time.time()
-    aero1 = AirfoilAerodynamics.from_yaml_entry(
-        "masure_regression",
-        params,
-        alpha_range=small_alpha_range,
-        reynolds=reynolds,
-        file_path=masure_test_config,
-    )
-    first_time = time.time() - start_time
-
-    # Second call (should use cached model)
-    start_time = time.time()
-    aero2 = AirfoilAerodynamics.from_yaml_entry(
-        "masure_regression",
-        params,
-        alpha_range=small_alpha_range,
-        reynolds=reynolds,
-        file_path=masure_test_config,
-    )
-    second_time = time.time() - start_time
-
-    # Verify results are identical
-    assert np.allclose(aero1.to_polar_array(), aero2.to_polar_array())
-
-    # Verify caching improved performance (second call should be at least 2x faster)
-    assert (
-        second_time < first_time / 2
-    ), f"Caching didn't improve performance: {first_time:.3f}s vs {second_time:.3f}s"
-
-    # Verify cache contains the model
-    assert reynolds in AirfoilAerodynamics._masure_model_cache
-
-
-# ========================
-# ADDITIONAL TESTS
-# ========================
 
 
 def test_breukels_regression_stall_logic(breukels_params):

@@ -97,7 +97,6 @@ def run_analysis(
     alpha_range,
     reynolds,
     file_path,
-    ml_models_dir,
 ):
     """
     Run aerodynamic analysis using AirfoilAerodynamics framework.
@@ -109,7 +108,6 @@ def run_analysis(
         alpha_range (list): [min_alpha, max_alpha, step] in degrees.
         reynolds (float): Reynolds number.
         file_path (str): Base path for relative file references.
-        ml_models_dir (str): Directory containing trained ML models.
 
     Returns:
         dict: Dictionary with 'alpha' (in degrees), 'CL', 'CD', 'CM' keys, or None on error.
@@ -121,7 +119,6 @@ def run_analysis(
             alpha_range=alpha_range,
             reynolds=reynolds,
             file_path=file_path,
-            ml_models_dir=ml_models_dir,
         )
         return {
             "alpha": np.rad2deg(aero.alpha),
@@ -281,7 +278,6 @@ def main():
     cad_geom_dir = data_dir / "TUDELFT_V3_KITE" / "CAD_derived_geometry"
     cfd_polars_dir = cad_geom_dir / "2D_polars_CFD"
     results_dir = project_root / "results" / "TUDELFT_V3_KITE" / "2D_polars"
-    ml_models_dir = data_dir / "ml_models"
 
     # Load YAML configurations
     print("\nStep 0: Loading YAML configurations...")
@@ -330,7 +326,6 @@ def main():
             alpha_range,
             nf_reynolds,
             str(cad_geom_dir / "dummy"),  # file_path will use parent directory
-            str(ml_models_dir),
         )
 
         if nf_results is not None:
@@ -347,7 +342,6 @@ def main():
                     alpha_range,
                     breukels_reynolds,
                     str(cad_geom_dir),
-                    str(ml_models_dir),
                 )
 
             # Get Masure analysis
@@ -361,7 +355,6 @@ def main():
                     alpha_range,
                     masure_reynolds,
                     str(cad_geom_dir),
-                    str(ml_models_dir),
                 )
 
             # Get CFD data

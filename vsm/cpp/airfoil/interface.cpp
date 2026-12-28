@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "errors.hpp"
+#include "leadingfoil.hpp"
 #include "live_polars.hpp"
 #include "polar_files.hpp"
 #include "polars.hpp"
@@ -643,6 +644,23 @@ int vsm_live_shape_offset(const vsm_live_polars *handle, const int *start, const
             write(live.shape_offset(panel, fractions),
                   &checked(offset, "array") + nodes.first);
         }
+    });
+}
+
+/* ---- LeadingFoil ---- */
+
+int vsm_evaluate_leadingfoil(const vsm_inflatable_profile *profile, double reynolds, int n,
+                             const double *alpha, double *cl, double *cd, double *cm,
+                             double *confidence) {
+    return guarded([&] {
+        check_counts({n});
+        const auto &[t, eta, kappa, delta, lambda, phi] = checked(profile, "profile");
+        AirfoilCoefficients found =
+            leadingfoil({t, eta, kappa, delta, lambda, phi}, read(alpha, n), reynolds);
+        write(found.cl, cl);
+        write(found.cd, cd);
+        write(found.cm, cm);
+        write(found.confidence, confidence);
     });
 }
 

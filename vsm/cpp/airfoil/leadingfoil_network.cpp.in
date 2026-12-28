@@ -1,0 +1,9 @@
+// The file data/leadingfoil/network_large.npz, put here as the library is built.
+#include "leadingfoil_network.hpp"
+
+namespace vsm {
+
+static const unsigned char BYTES[] = {@leadingfoil_network@};
+const std::string_view LEADINGFOIL_NETWORK(reinterpret_cast<const char *>(BYTES), sizeof BYTES);
+
+} // namespace vsm

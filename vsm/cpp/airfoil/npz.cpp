@@ -7,7 +7,6 @@
 #include <iterator>
 #include <regex>
 #include <stdexcept>
-#include <string_view>
 #include <vector>
 
 namespace vsm {
@@ -72,7 +71,9 @@ std::size_t member_size(std::string_view extra, std::uint32_t in_header) {
     throw std::invalid_argument("a member without a size");
 }
 
-std::map<std::string, Eigen::MatrixXd> arrays_of(std::string_view zip) {
+} // namespace
+
+std::map<std::string, Eigen::MatrixXd> parse_npz(std::string_view zip) {
     std::map<std::string, Eigen::MatrixXd> arrays;
     std::size_t at = 0;
     while (number_at<std::uint32_t>(zip, at) == ZIP_ENTRY) {
@@ -93,14 +94,12 @@ std::map<std::string, Eigen::MatrixXd> arrays_of(std::string_view zip) {
     return arrays;
 }
 
-} // namespace
-
 std::map<std::string, Eigen::MatrixXd> read_npz(const std::string &path) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::invalid_argument("cannot open " + path);
     std::string bytes(std::istreambuf_iterator<char>(file), {});
     try {
-        return arrays_of(bytes);
+        return parse_npz(bytes);
     } catch (const std::exception &error) {
         throw std::invalid_argument(path + ": " + error.what());
     }

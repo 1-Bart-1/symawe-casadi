@@ -14,7 +14,6 @@ dependencies = ["numpy", "scipy", "PyYAML", "pandas", "matplotlib>=3.7.1", "plot
 
 [project.optional-dependencies]
 casadi = ["casadi>=3.6"]
-masure = ["scikit-learn"]
 surfplan = ["SurfplanAdapter"]
 examples = ["neuralfoil", "odfpy"]
 test = ["pytest", "pytest-xdist", "seaborn", "casadi>=3.6", "neuralfoil"]
@@ -27,7 +26,7 @@ install.components = ["vsm_python"]
 wheel.packages = ["python/VSM"]
 wheel.py-api = "py3"
 build-dir = "build/python"
-sdist.exclude = ["data/*/", "!data/neuralfoil/", "examples", "tests", "test", "src", "ext", "reference"]
+sdist.exclude = ["data/*/", "!data/leadingfoil/", "!data/neuralfoil/", "examples", "tests", "test", "src", "ext", "reference"]
 
 [tool.scikit-build.cmake.define]
 VSM_ARCH = { env = "VSM_ARCH", default = "native" }

@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "kulfan.hpp"
+#include "swish_layers.hpp"
 
 namespace vsm {
 
@@ -75,15 +76,10 @@ public:
     VectorXd stations; ///< chord fractions of the boundary layers
 
 private:
-    struct Layer {
-        MatrixXf weights;
-        Eigen::VectorXf bias;
-    };
-
     /// The scaled output of each input, less the distance from the training data in the first row.
     MatrixXf forward(const MatrixXf &inputs) const;
 
-    std::vector<Layer> layers;
+    std::vector<Layer<float>> layers;
     VectorXd mean_input;
     MatrixXd inverse_covariance;
 };

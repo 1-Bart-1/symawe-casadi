@@ -68,6 +68,9 @@ function generate_polar_from_coordinates(x::Vector, y::Vector, output_path::Stri
     return (cl, cd, cm)
 end
 
+"The least confidence of LeadingFoil at its best angle that goes without a warning."
+const TRUSTED = 0.5
+
 """
     resolve_airfoil(type, info, out_dir, id; Re, alpha_range, table_format=:csv)
         -> (new_type, new_info)
@@ -75,9 +78,10 @@ end
 Resolve one awesIO `wing_airfoils` entry to a core-loadable form. `breukels_regression`
 `(t, kappa)` → `poly` coeffs (via [`lei_poly_coeffs`](@ref)); `neuralfoil`
 `(dat_file_path, …)` → a `polars` table `{id}.{table_format}` (`:csv` or `:arrow`, via
-[`generate_polar_from_dat`](@ref)) written under `out_dir`; `polars`/`poly`/`inviscid`
-pass through. `masure_regression` is not yet supported. `info` file paths should
-already be absolute.
+[`generate_polar_from_dat`](@ref)) written under `out_dir`; `masure_regression`
+`(t, eta, kappa, delta, lambda, phi)` → such a table of [`leadingfoil_aero`](@ref), with a
+warning where it was not trained on such airfoils; `polars`/`poly`/`inviscid` pass through.
+`info` file paths should already be absolute.
 """
 function resolve_airfoil(type::AbstractString, info::AbstractDict, out_dir, id;
                          Re, alpha_range, table_format::Symbol=:csv)
@@ -93,10 +97,18 @@ function resolve_airfoil(type::AbstractString, info::AbstractDict, out_dir, id;
         generate_polar_from_dat(String(info["dat_file_path"]), polar; Re,
             alpha_range=collect(alpha_range), solver)
         return "polars", Dict{String,Any}("polar_file_path" => polar)
+    elseif type == "masure_regression"
+        profile = InflatableProfile(; (Symbol(name) => info[name]
+            for name in ("t", "eta", "kappa", "delta", "lambda", "phi")
+            if haskey(info, name))...)
+        result = leadingfoil_aero(profile, alpha_range, Re)
+        maximum(result.analysis_confidence) < TRUSTED &&
+            @warn "LeadingFoil was not trained on airfoils like $profile at Re=$Re"
+        polar = joinpath(out_dir, "$(id).$(table_format)")
+        write_polar(polar, result)
+        return "polars", Dict{String,Any}("polar_file_path" => polar)
     elseif type in ("polars", "poly", "inviscid")
         return String(type), info
-    elseif type == "masure_regression"
-        error("masure_regression airfoils are not yet supported by AirfoilAero.")
     else
         error("Unknown airfoil type: $type")
     end

@@ -130,6 +130,28 @@ obj_path = normpath(joinpath(@__DIR__, "..", "..",
         @test Wing(yaml_out; n_panels=2).unrefined_sections[1].aero_model == POLAR_VECTORS
     end
 
+    @testset "a masure_regression airfoil becomes a polar by LeadingFoil" begin
+        dir = mktempdir()
+        info = Dict{String, Any}("t" => 0.1, "eta" => 0.2, "kappa" => 0.1, "delta" => -2,
+                                 "lambda" => 0.2, "phi" => 0.65)
+        resolved(info, format) = resolve_airfoil("masure_regression", info, dir, 7; Re=5e6,
+            alpha_range=-5:10:15, table_format=format)
+        for format in (:csv, :arrow)
+            type, written = resolved(info, format)
+            (alpha, cl, cd, cm), model =
+                VortexStepMethod.load_polar_data(written["polar_file_path"])
+            @test (type, model) == ("polars", POLAR_VECTORS)
+            @test alpha ≈ deg2rad.([-5, 5, 15])
+            @test cl ≈ [-0.10242865, 1.071059, 1.96585613] atol = 2e-6 # of LeadingFoil.jl
+            @test cd ≈ [0.0593004, 0.01684575, 0.05074344] atol = 2e-6
+            @test cm ≈ [0.03607905, -0.09063102, -0.08730754] atol = 2e-6
+        end
+        unlike = merge(info, Dict("phi" => 0.25))
+        @test_logs (:warn, r"not trained") resolved(unlike, :csv)
+        @test_throws ArgumentError leadingfoil_aero(InflatableProfile(; t=0.1, eta=0.2,
+            kappa=0.1, delta=-2, lambda=0.2), 5, 0)
+    end
+
     @testset "write_yaml emits nested and scalar values" begin
         dir = mktempdir()
         nested = joinpath(dir, "nested.yaml")
