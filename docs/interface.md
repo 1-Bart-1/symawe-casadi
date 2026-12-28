@@ -362,7 +362,7 @@ An aerodynamic geometry in YAML has a table `wing_sections`, with `airfoil_id` a
 | `cl_coeffs`, `cd_coeffs`, `cm_coeffs` | polynomials in the angle of attack in degrees, up to stall at 20 degrees |
 | `breukels_regression` with `t`, `kappa` | the same, from the tube's diameter and the camber over the chord |
 | `neuralfoil` with `dat_file_path` | NeuralFoil's, and the pressure, over the `alpha_range` [first, last, step] at the `reynolds` of the table; `model_size` and `n_crit` choose the network |
-| `masure_regression` with `t`, `eta`, `kappa`, `delta` [deg], `lambda` and `phi` (0.65) | those of [LeadingFoil.jl](https://github.com/OpenSourceAWE/LeadingFoil.jl), over the same angles at the same `reynolds`. It learned from `t` of 0.03 to 0.12, `eta` of 0.08 to 0.4, `kappa` of 0.04 to 0.16, `delta` of -8 to 0, `lambda` of 0.1 to 0.4, `phi` of 0.65 and Reynolds numbers of 1e6 to 2e7; nothing warns of an airfoil outside them |
+| `masure_regression` with `t`, `eta`, `kappa`, `delta` [deg], `lambda` and `phi` (0.65) | those of [LeadingFoil.jl](https://github.com/OpenSourceAWE/LeadingFoil.jl), over the same angles at the same `reynolds`. It learned from `t` of 0.03 to 0.12, `eta` of 0.08 to 0.4, `kappa` of 0.04 to 0.16 and of `t`/2 to 2.5 `t`, `delta` of -8 to 0, `lambda` of 0.1 to 0.4, `phi` of 0.65 and Reynolds numbers of 1e6 to 2e7; `check_run` and a simulation warn of a wing with an airfoil far outside them |
 | `inviscid` | a lift of 2π per radian and no drag |
 | `cl_file_path`, `cd_file_path`, `cm_file_path` | three matrices over angle of attack and deflection |
 | `polar_file_path` or `csv_file_path` | a table with the columns `alpha`, `cl`, `cd`, `cm` and any `delta`, in degrees, as CSV or uncompressed Arrow |

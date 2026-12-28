@@ -12,8 +12,6 @@ import numpy as np
 
 from . import airfoil
 
-TRUSTED = 0.5  # the least confidence of LeadingFoil at its best angle that goes without a warning
-
 
 class AirfoilAerodynamics:
     """The polar of one airfoil: `alpha` [rad], `CL`, `CD` and `CM`. Made by `from_yaml_entry`."""
@@ -29,8 +27,8 @@ class AirfoilAerodynamics:
         `airfoil_type` and the keys of `airfoil_params` are "inviscid"; "breukels_regression"
         with `t` and `kappa`; "polars" with `csv_file_path`; "neuralfoil" with `dat_file_path`
         and optionally `model_size`, `xtr_lower`, `xtr_upper` and `n_crit`; or
-        "masure_regression" with `t`, `eta`, `kappa`, `delta`, `lambda` and `phi`, which
-        LeadingFoil evaluates. Paths are relative to the folder of `file_path`; `ml_models_dir`
+        "masure_regression" with `t`, `eta`, `kappa`, `delta`, `lambda` and any `phi`,
+        which LeadingFoil evaluates. Paths are relative to the folder of `file_path`; `ml_models_dir`
         has no effect.
         """
         self = object.__new__(cls)
@@ -59,9 +57,9 @@ class AirfoilAerodynamics:
                 xtr_lower=airfoil_params.get("xtr_lower", 0.01))
             self.CL, self.CD, self.CM = found["cl"], found["cd"], found["cm"]
         else:
-            self.CL, self.CD, self.CM, confidence = airfoil.leadingfoil(
-                airfoil_params, self.alpha, reynolds)
-            if confidence.max() < TRUSTED:
+            self.CL, self.CD, self.CM, _ = airfoil.leadingfoil(airfoil_params, self.alpha,
+                                                               reynolds)
+            if not airfoil.leadingfoil_knows(airfoil_params, reynolds):
                 warnings.warn(f"LeadingFoil was not trained on airfoils like {airfoil_params} at "
                               f"a Reynolds number of {reynolds:g}")
         return self
@@ -100,8 +98,8 @@ class AirfoilAerodynamics:
             if kept.exists():
                 return pickle.loads(kept.read_bytes())
         polars = {
-            name: cls.from_yaml_entry(kind, given, alpha_range, reynolds, file_path,
-                                      ml_models_dir).to_polar_array()
+            name: cls.from_yaml_entry(kind, given, alpha_range, reynolds,
+                                      file_path).to_polar_array()
             for name, kind, given in zip(airfoil_ids, airfoil_types, airfoil_params_list)}
         if kept is not None:
             kept.write_bytes(pickle.dumps(polars))

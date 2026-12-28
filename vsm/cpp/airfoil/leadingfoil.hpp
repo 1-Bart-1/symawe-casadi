@@ -24,4 +24,8 @@ struct InflatableProfile {
 AirfoilCoefficients leadingfoil(const InflatableProfile &profile, const VectorXd &alpha,
                                 double reynolds);
 
+/// Whether the network was trained on such airfoils at such a Reynolds number: whether it trusts
+/// its answer at any angle of attack of the training.
+bool leadingfoil_knows(const InflatableProfile &profile, double reynolds);
+
 } // namespace vsm

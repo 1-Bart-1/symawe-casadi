@@ -78,7 +78,7 @@ New: `Wing.twist`, `Wing.billowing_percentage`, a pitch rate along the span, and
 
 Kept: the public names of every module with their parameters and defaults, which `tests/test_public_names.py` holds to the source of 2.3.0, but for `intersect_line_with_plane`, `point_in_quad` and `point_in_triangle` of `VSM.core.utils`, steps of the centre of pressure that the library takes. Gone are also the steps of differences of the stability functions (`derivative_step`, `step_sizes` and the like), whose derivatives are exact. `assemble_curved_bound_correction_AIC` of `VSM.core.utils` refuses strip weights that do not add up to 1.
 
-Gone: the dependencies on `numba`, `screeninfo` and `neuralfoil`, and the examples that do not run with 2.3.0 itself: `aoa_correction_test`, `attitude_and_yaw_rate_optimize`, `cmz_sensitivity_default`, `fit_polynomials_polars`, `sensitivity` and `testing_center_of_pressure_calculation` of the V3 kite and `aoa_correction_V3_and_Belloc`, which call an older interface or read files that the package does not hold.
+Gone: the dependencies on `numba`, `screeninfo` and `neuralfoil`, and the examples that do not run with 2.3.0 itself: `aoa_correction_test`, `attitude_and_yaw_rate_optimize`, `cmz_sensitivity_default`, `fit_polynomials_polars`, `sensitivity` and `testing_center_of_pressure_calculation` of the V3 kite and `aoa_correction_V3_and_Belloc`, which call an older interface or read files that the package does not hold. So is `tutorial_no_dependency_on_src_code` of the regression for airfoils with an inflated leading edge, which read the scikit-learn models.
 
 ### From the Julia package 6.3.1
 

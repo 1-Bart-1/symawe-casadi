@@ -1,5 +1,5 @@
 // The file data/leadingfoil/network_large.npz, put here as the library is built.
-#include "leadingfoil_network.hpp"
+#include "airfoil/leadingfoil_network.hpp"
 
 namespace vsm {
 

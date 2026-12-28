@@ -239,6 +239,8 @@ struct AeroMesh {
     /// how its circulation is solved, as the `solver_settings` of its VortexStepMethod settings
     /// say
     vsm::VortexSettings solver = {};
+    /// whether LeadingFoil was trained on airfoils like those it gave polars, if any
+    bool leadingfoil_knows = true;
 
     int n_panels() const { return chord_weight.size(); }
 };

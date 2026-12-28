@@ -68,9 +68,6 @@ function generate_polar_from_coordinates(x::Vector, y::Vector, output_path::Stri
     return (cl, cd, cm)
 end
 
-"The least confidence of LeadingFoil at its best angle that goes without a warning."
-const TRUSTED = 0.5
-
 """
     resolve_airfoil(type, info, out_dir, id; Re, alpha_range, table_format=:csv)
         -> (new_type, new_info)
@@ -102,7 +99,7 @@ function resolve_airfoil(type::AbstractString, info::AbstractDict, out_dir, id;
             for name in ("t", "eta", "kappa", "delta", "lambda", "phi")
             if haskey(info, name))...)
         result = leadingfoil_aero(profile, alpha_range, Re)
-        maximum(result.analysis_confidence) < TRUSTED &&
+        leadingfoil_knows(profile, Re) ||
             @warn "LeadingFoil was not trained on airfoils like $profile at Re=$Re"
         polar = joinpath(out_dir, "$(id).$(table_format)")
         write_polar(polar, result)

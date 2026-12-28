@@ -185,6 +185,15 @@ void check_an_airfoil_with_an_inflated_leading_edge() {
     check_alike(loads(with_files(system_of(of_points()), geometry, write_settings(folder))),
                 loads(system_of(of_points(mesh))), 1e-5,
                 "an airfoil by Masure's parameters has LeadingFoil's coefficients");
+    auto warnings = [&] {
+        return sc::Model(with_files(system_of(of_points()), geometry, write_settings(folder)))
+            .check_run();
+    };
+    check(warnings().find("LeadingFoil") == std::string::npos, "one like the trained is no news");
+    info["phi"] = 0.25;
+    geometry = write_geometry(folder, airfoil("masure_regression", info), {{"reynolds", 5e6}});
+    check(warnings().find("unlike those LeadingFoil was trained on") != std::string::npos,
+          "a run warns of a wing with an airfoil unlike those of the training");
 }
 
 void check_the_pressure_in_files() {

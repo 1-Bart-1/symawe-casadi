@@ -142,16 +142,28 @@ def taken_polar(function, *arguments):
 class InflatableProfile(ctypes.Structure):
     _fields_ = [(name, c_double) for name in ("t", "eta", "kappa", "delta", "lambda", "phi")]
 
+    @classmethod
+    def of(cls, profile):
+        given = {"phi": 0.65, **profile}
+        return cls(*(given[name] for name, _ in cls._fields_))
+
 
 def leadingfoil(profile, alpha, reynolds):
     """LeadingFoil's lift, drag and moment coefficient and its confidence, from 0 to 1, at `alpha`
     [rad] for an airfoil with an inflated leading edge. `profile` holds `t`, `eta`, `kappa`,
-    `delta` [deg], `lambda` and `phi`, the parameters of Masure's thesis."""
+    `delta` [deg], `lambda` and any `phi` (0.65), the parameters of Masure's thesis."""
     found = np.zeros((4, len(alpha)))
-    given = InflatableProfile(*(profile[name] for name, _ in InflatableProfile._fields_))
-    call("vsm_evaluate_leadingfoil", byref(given), float(reynolds), len(alpha), numbers(alpha),
-         *found)
+    call("vsm_evaluate_leadingfoil", byref(InflatableProfile.of(profile)), float(reynolds),
+         len(alpha), numbers(alpha), *found)
     return found
+
+
+def leadingfoil_knows(profile, reynolds):
+    """Whether LeadingFoil was trained on airfoils like `profile` at such a Reynolds number."""
+    known = c_int()
+    call("vsm_leadingfoil_knows", byref(InflatableProfile.of(profile)), float(reynolds),
+         byref(known))
+    return bool(known.value)
 
 
 def breukels(t, kappa, alpha):

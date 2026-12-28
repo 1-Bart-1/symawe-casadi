@@ -30,8 +30,15 @@ def test_it_warns_of_airfoils_unlike_those_of_the_training():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         polar(PROFILE)
+        polar(PROFILE, alpha_range=(60, 90, 10))  # stalled, but the airfoil is a known one
     with pytest.warns(UserWarning, match="not trained on airfoils like"):
         polar(PROFILE | {"phi": 0.25})
+
+
+def test_the_tension_of_the_leading_edge_may_be_left_out():
+    without = {name: value for name, value in PROFILE.items() if name != "phi"}
+    np.testing.assert_array_equal(polar(without).to_polar_array(),
+                                  polar(PROFILE).to_polar_array())
 
 
 def test_a_wing_of_such_airfoils_needs_no_downloaded_models():

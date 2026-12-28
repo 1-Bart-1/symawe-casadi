@@ -36,3 +36,11 @@ function leadingfoil_aero(profile::InflatableProfile, alpha, Re)
         cm::Ptr{Cdouble}, confidence::Ptr{Cdouble})::Cint)
     return NeuralFoilResult(angles, cl, cd, cm, confidence)
 end
+
+"Whether LeadingFoil was trained on airfoils like `profile` at the Reynolds number `Re`."
+function leadingfoil_knows(profile::InflatableProfile, Re)
+    known = Ref{Cint}()
+    checked_input(@ccall library.vsm_leadingfoil_knows(
+        Ref(profile)::Ptr{InflatableProfile}, Re::Cdouble, known::Ptr{Cint})::Cint)
+    return known[] != 0
+end

@@ -39,7 +39,7 @@ add_library(vsm_core STATIC ${CMAKE_CURRENT_BINARY_DIR}/leadingfoil_network.cpp
   cpp/airfoil/live_polars.cpp cpp/airfoil/neuralfoil.cpp cpp/airfoil/npz.cpp
   cpp/airfoil/polar_files.cpp cpp/airfoil/section_aero.cpp cpp/airfoil/shrink_wrap.cpp
   cpp/airfoil/surface_pressure.cpp)
-target_include_directories(vsm_core PUBLIC engine cpp include PRIVATE cpp/airfoil)
+target_include_directories(vsm_core PUBLIC engine cpp include)
 target_compile_definitions(vsm_core PRIVATE VSM_VERSION="${vortex_step_method_VERSION}")
 target_compile_features(vsm_core PUBLIC cxx_std_20 c_std_11)
 target_compile_options(vsm_core PUBLIC

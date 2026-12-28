@@ -2,7 +2,8 @@ using Test
 using VortexStepMethod.ObjAdapter
 using VortexStepMethod
 using VortexStepMethod: load_polar_data
-using VortexStepMethod.AirfoilAero: NeuralFoilSolver
+using VortexStepMethod.AirfoilAero: InflatableProfile, NeuralFoilSolver, leadingfoil_aero,
+                                    resolve_airfoil
 import YAML
 
 obj_path = normpath(joinpath(@__DIR__, "..", "..",
@@ -148,6 +149,8 @@ obj_path = normpath(joinpath(@__DIR__, "..", "..",
         end
         unlike = merge(info, Dict("phi" => 0.25))
         @test_logs (:warn, r"not trained") resolved(unlike, :csv)
+        @test_logs resolve_airfoil("masure_regression", info, dir, 7; Re=5e6,
+                                   alpha_range=60:10:90) # stalled, but a known airfoil
         @test_throws ArgumentError leadingfoil_aero(InflatableProfile(; t=0.1, eta=0.2,
             kappa=0.1, delta=-2, lambda=0.2), 5, 0)
     end

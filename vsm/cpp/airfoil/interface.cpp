@@ -649,19 +649,26 @@ int vsm_live_shape_offset(const vsm_live_polars *handle, const int *start, const
 
 /* ---- LeadingFoil ---- */
 
+static InflatableProfile given(const vsm_inflatable_profile *profile) {
+    const auto &[t, eta, kappa, delta, lambda, phi] = checked(profile, "profile");
+    return {t, eta, kappa, delta, lambda, phi};
+}
+
 int vsm_evaluate_leadingfoil(const vsm_inflatable_profile *profile, double reynolds, int n,
                              const double *alpha, double *cl, double *cd, double *cm,
                              double *confidence) {
     return guarded([&] {
         check_counts({n});
-        const auto &[t, eta, kappa, delta, lambda, phi] = checked(profile, "profile");
-        AirfoilCoefficients found =
-            leadingfoil({t, eta, kappa, delta, lambda, phi}, read(alpha, n), reynolds);
+        AirfoilCoefficients found = leadingfoil(given(profile), read(alpha, n), reynolds);
         write(found.cl, cl);
         write(found.cd, cd);
         write(found.cm, cm);
         write(found.confidence, confidence);
     });
+}
+
+int vsm_leadingfoil_knows(const vsm_inflatable_profile *profile, double reynolds, int *known) {
+    return guarded([&] { checked(known, "known") = leadingfoil_knows(given(profile), reynolds); });
 }
 
 /* ---- Polynomial polars ---- */

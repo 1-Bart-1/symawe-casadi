@@ -30,6 +30,7 @@ constexpr double INFLOW_LE_FRAC = 0.25; ///< of a strut's apparent wind, that at
 struct Airfoil {
     PolarTable polar;
     std::shared_ptr<const SectionAero> surface;
+    bool leadingfoil_knows = true; ///< whether it was trained on such airfoils, if it is used
 };
 
 /// Sections along a wing from +y to -y, each with an airfoil.
@@ -231,7 +232,7 @@ public:
         if (info["cl_coeffs"].given()) return {polynomial(info), {}};
         if (kind == "breukels_regression") return {breukels(info), {}};
         if (kind == "neuralfoil") return neuralfoil(info);
-        if (kind == "masure_regression") return {leadingfoil(info), {}};
+        if (kind == "masure_regression") return leadingfoil(info);
         if (kind == "inviscid") return {inviscid(), {}};
         PolarTable polar =
             info["cl_file_path"].given()
@@ -288,13 +289,14 @@ private:
                      VectorXd::Zero(1), reynolds(), settings);
     }
 
-    PolarTable leadingfoil(const Value &info) const {
+    Airfoil leadingfoil(const Value &info) const {
         VectorXd alpha = sampled_angles();
-        AirfoilCoefficients found = vsm::leadingfoil(
-            {info["t"].number(), info["eta"].number(), info["kappa"].number(),
-             info["delta"].number(), info["lambda"].number(), info["phi"].number(0.65)},
-            alpha, reynolds());
-        return {alpha, VectorXd::Zero(1), found.cl, found.cd, found.cm};
+        InflatableProfile profile{
+            info["t"].number(), info["eta"].number(), info["kappa"].number(),
+            info["delta"].number(), info["lambda"].number(), info["phi"].number(0.65)};
+        AirfoilCoefficients found = vsm::leadingfoil(profile, alpha, reynolds());
+        return {{alpha, VectorXd::Zero(1), found.cl, found.cd, found.cm},
+                {}, vsm::leadingfoil_knows(profile, reynolds())};
     }
 
     /// The angles of attack [rad] that networks are evaluated at.
@@ -608,6 +610,8 @@ AeroMesh lay_mesh(KiteSystem &system, int index, Sections sections, const Settin
     if (airfoils.size() != shape.size())
         throw std::invalid_argument("UNCHANGED panels need as many struts as sections");
     add_airfoils(mesh, sections, airfoils);
+    mesh.leadingfoil_knows = std::ranges::all_of(
+        sections.airfoils, [](const auto &airfoil) { return airfoil->leadingfoil_knows; });
     mesh.chord_weight.assign(shape.size() - 1, 0.5);
     mesh.strut_left.resize(shape.size()), mesh.strut_weight.resize(shape.size());
     check(vsm_follow_sections(n_struts, strut_le.data(), strut_te.data(), shape.size(),

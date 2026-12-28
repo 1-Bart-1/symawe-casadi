@@ -16,6 +16,7 @@ namespace vsm {
 namespace {
 
 constexpr double DEGREE = std::numbers::pi / 180;
+constexpr double FIRST_ALPHA = -10, LAST_ALPHA = 22; ///< [deg] of the training
 
 enum Row { LIFT, LOG_DRAG, MOMENT, CONFIDENCE };
 
@@ -50,7 +51,8 @@ double shape_excess(const InflatableProfile &profile, double reynolds) {
 }
 
 double alpha_excess(double alpha) {
-    return excess(std::remainder(alpha, 2 * std::numbers::pi) / DEGREE, -10, 22, 5);
+    return excess(std::remainder(alpha, 2 * std::numbers::pi) / DEGREE, FIRST_ALPHA, LAST_ALPHA,
+                  5);
 }
 
 } // namespace
@@ -77,6 +79,11 @@ AirfoilCoefficients leadingfoil(const InflatableProfile &profile, const VectorXd
     VectorXd outside = alpha.unaryExpr(&alpha_excess).array() + shape_excess(profile, reynolds);
     return {outputs.row(LIFT), outputs.row(LOG_DRAG).array().exp(), outputs.row(MOMENT),
             (-outside).array().exp() / (1 + (-outputs.row(CONFIDENCE).transpose().array()).exp())};
+}
+
+bool leadingfoil_knows(const InflatableProfile &profile, double reynolds) {
+    VectorXd alpha = DEGREE * VectorXd::LinSpaced(33, FIRST_ALPHA, LAST_ALPHA);
+    return leadingfoil(profile, alpha, reynolds).confidence.maxCoeff() >= TRUSTED;
 }
 
 } // namespace vsm

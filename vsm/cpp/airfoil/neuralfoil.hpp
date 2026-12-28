@@ -23,6 +23,9 @@ struct FlowCondition {
     double xtr_upper = 1, xtr_lower = 1; ///< chord fractions the flow is tripped at
 };
 
+/// The least confidence of a network that goes without a warning.
+constexpr double TRUSTED = 0.5;
+
 /// Coefficients of a batch of cases and how far the network trusts them, from 0 to 1.
 struct AirfoilCoefficients {
     VectorXd cl, cd, cm, confidence;

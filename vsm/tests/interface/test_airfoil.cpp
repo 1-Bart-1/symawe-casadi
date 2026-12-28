@@ -833,6 +833,16 @@ void test_leadingfoil(const MatrixXd &answers) {
                                          nullptr));
     check_close(together, alone, 1e-12, "the lift at many angles at once");
 
+    auto known = [](const vsm_inflatable_profile &asked, double reynolds) {
+        int answer = -1;
+        succeed(vsm_leadingfoil_knows(&asked, reynolds, &answer));
+        return answer;
+    };
+    check(known(profile, 1e6) == 1, "an airfoil of the training is known");
+    check(known(profile, 1e4) == 0, "but not in a flow far from the training");
+    check(known({0.04, 0.2, 0.16, -2, 0.2, 0.65}, 5e6) == 0,
+          "nor is a camber of four times the tube");
+
     check_refused(vsm_evaluate_leadingfoil(&profile, 0, 1, alpha.data(), alone.data(), nullptr,
                                            nullptr, nullptr),
                   "Reynolds number", "a flow without a Reynolds number");

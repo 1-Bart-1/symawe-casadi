@@ -306,12 +306,18 @@ struct vsm_inflatable_profile {
 
 /* The coefficients of a profile at `n` angles of attack, over the whole circle, from the network
  * of LeadingFoil.jl trained on Masure's computed flows. It learned from `t` of 0.03 to 0.12, `eta`
- * of 0.08 to 0.4, `kappa` of 0.04 to 0.16, `delta` of -8 to 0, `lambda` of 0.1 to 0.4, Reynolds
- * numbers of 1e6 to 2e7 and angles of -10 to 22 degrees, away from which the `confidence` falls
- * from 1 to 0; at larger angles the airfoil is stalled. Any array out may be NULL. */
+ * of 0.08 to 0.4, `kappa` of 0.04 to 0.16 and of `t` / 2 to 2.5 `t`, `delta` of -8 to 0, `lambda`
+ * of 0.1 to 0.4, Reynolds numbers of 1e6 to 2e7 and angles of -10 to 22 degrees, away from which
+ * the `confidence` falls from 1 to 0; at larger angles the airfoil is stalled. Any array out may be
+ * NULL. */
 VSM_API int vsm_evaluate_leadingfoil(const struct vsm_inflatable_profile *profile, double reynolds,
                                      int n, const double *alpha, double *cl, double *cd,
                                      double *cm, double *confidence);
+
+/* Whether that network was trained on such airfoils at such a Reynolds number, 1 or 0: whether its
+ * confidence reaches 0.5 at any angle of attack of the training. */
+VSM_API int vsm_leadingfoil_knows(const struct vsm_inflatable_profile *profile, double reynolds,
+                                  int *known);
 
 /* ---- Polynomial polars ---- */
 
