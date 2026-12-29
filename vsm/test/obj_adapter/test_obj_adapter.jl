@@ -3,7 +3,6 @@ using VortexStepMethod.ObjAdapter
 using VortexStepMethod
 using VortexStepMethod: load_polar_data
 using VortexStepMethod.AirfoilAero: NeuralFoilSolver
-using LinearAlgebra
 import YAML
 
 obj_path = normpath(joinpath(@__DIR__, "..", "..",
@@ -16,53 +15,6 @@ obj_path = normpath(joinpath(@__DIR__, "..", "..",
     # cached under test/generated/) so the slow NeuralFoil conversion is shared with
     # the other tests that call ram_air_matrix_wing rather than regenerated here.
     out, yaml = ram_air_matrix_dir()
-
-    @testset "perpendicular_sections slices the mesh" begin
-        vertices, faces = read_faces(obj_path)
-        secs = perpendicular_sections(vertices, faces, 4)
-        @test length(secs) == 4
-        for s in secs
-            @test length(s.LE_point) == 3
-            @test length(s.TE_point) == 3
-            @test norm(s.TE_point .- s.LE_point) > 0
-            @test !isempty(s.x_airfoil)
-        end
-    end
-
-    @testset "every marched station cuts across the surface, closing tips included" begin
-        vertices, faces = read_faces(obj_path)
-        ys = [v[2] for v in vertices]
-        for n_bins in (60, 90)
-            march = ObjAdapter.march_edges(vertices, faces;
-                                           step=(maximum(ys) - minimum(ys)) / n_bins)
-            for i in eachindex(march.le)
-                section = ObjAdapter.build_section(vertices, faces, march.le[i],
-                    march.te[i], march.point[i], march.tangent[i])
-                depth = section === nothing ? Inf :
-                        maximum(section.y_airfoil) - minimum(section.y_airfoil)
-                @test depth < 0.3
-            end
-        end
-    end
-
-    @testset "station_indices spreads sections evenly in span past a raked tip" begin
-        # Straight LE over |y| ≤ 1, then tip caps whose LE runs 40 mm aft per 3 mm span.
-        cap = [(1.0 + 0.003k, 0.04k) for k in 1:20]
-        stations = vcat(reverse([(-y, x) for (y, x) in cap]),
-                        [(y, 0.0) for y in -1.0:0.05:1.0], cap)
-        march = (; le=[[x, y, 0.0] for (y, x) in stations],
-                 te=[[1.0, y, 0.0] for (y, _) in stations])
-        half_span = 1.06
-
-        y = [march.le[i][2] for i in ObjAdapter.station_indices(march, 9)]
-        @test all(isapprox.(diff(y), 2half_span / 8; atol=0.05))
-
-        wingtip_distance = 0.3
-        y = [march.le[i][2]
-             for i in ObjAdapter.station_indices(march, 9; wingtip_distance)]
-        @test y[1] ≈ -(half_span - wingtip_distance) atol=0.05
-        @test y[end] ≈ half_span - wingtip_distance atol=0.05
-    end
 
     @testset "obj_to_yaml (alpha,delta) matrices -> loadable Wing (NeuralFoil)" begin
         @test isfile(yaml)

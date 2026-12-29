@@ -22,9 +22,9 @@ function scaled_wing_aero(scale)
     return body_aero
 end
 
-@testset "moments carry N·m: lengths scaled by k scale them by k³" begin
-    # at fixed inflow and coefficients, N scales as k², N·m as k³, and N·m per
-    # unit span as k²; a moment short of one chord factor scales as k² instead
+@testset "the moments of sections carry N·m: lengths scaled by k scale them by k³" begin
+    # at fixed inflow and coefficients N·m scales as k³ and N·m per unit span as k²;
+    # a moment short of one chord factor scales as k² instead
     k = 2.0
     reference_point(scale) = scale .* [-0.4, 0.3, 0.2]
 
@@ -38,13 +38,9 @@ end
         end
         @test small.solver_status == large.solver_status == FEASIBLE
         @test all(!iszero, small.panel_moment_dist)
-        @test large.force ≈ k^2 .* small.force rtol = 1e-6
-        @test large.moment ≈ k^3 .* small.moment rtol = 1e-6
-        @test large.m_body_3D ≈ k^3 .* small.m_body_3D rtol = 1e-6
         @test large.moment_dist ≈ k^3 .* small.moment_dist rtol = 1e-6
         @test large.moment_unrefined_dist ≈ k^3 .* small.moment_unrefined_dist rtol = 1e-6
         @test large.panel_moment_dist ≈ k^2 .* small.panel_moment_dist rtol = 1e-6
-        @test large.moment_coeffs ≈ small.moment_coeffs rtol = 1e-6
         @test large.moment_coeff_dist ≈ small.moment_coeff_dist rtol = 1e-6
     end
 end

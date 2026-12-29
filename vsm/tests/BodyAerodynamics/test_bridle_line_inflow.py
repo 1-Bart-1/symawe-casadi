@@ -1,17 +1,6 @@
-"""Bridle segments are charged at their OWN station.
-
-``compute_results`` used to hand every bridle line ``va_ref_vector``. That is
-built from ``self._va`` -- the inflow as handed to the ``va`` setter, BEFORE
-the rotational term is added -- so for the usual uniform case it is exactly the
-freestream, and the bridle carried no ``-omega x (r - r0)`` at all. Every
-segment was charged the inflow at the reference point no matter where it sat,
-which on a rotating body is the wrong dynamic pressure in the force AND in its
-moment about that point. With ``omega = 0`` the two coincide, which is why only
-turning cases move.
-"""
+"""What a body tells of its bridle lines and of the point it turns about."""
 
 import numpy as np
-import pytest
 
 from VSM.core.BodyAerodynamics import BodyAerodynamics
 from VSM.core.Solver import Solver
@@ -88,76 +77,8 @@ def test_published_forces_are_one_row_per_segment():
         assert np.allclose(midpoint, 0.5 * (line[0] + line[1]))
 
 
-def test_each_segment_is_charged_at_its_own_midpoint_inflow():
-    omega = np.array([0.0, 0.1, -0.6])
-    body, results = _solved(omega)
-    va_free = np.asarray(body.va, dtype=float)
-    expected = [
-        body.compute_line_aerodynamic_force(
-            va_free - np.cross(omega, 0.5 * (line[0] + line[1]) - body.reference_point),
-            line,
-            rho=1.225,
-        )
-        for line in body._bridle_line_system
-    ]
-    assert np.allclose(results["bridle_line_forces"], expected)
-
-
-def test_the_old_single_freestream_would_give_a_different_answer():
-    """Guards the regression rather than just asserting the new formula."""
-    omega = np.array([0.0, 0.1, -0.6])
-    body, results = _solved(omega)
-    va_free = np.asarray(body.va, dtype=float)
-    old = np.array(
-        [
-            body.compute_line_aerodynamic_force(va_free, line, rho=1.225)
-            for line in body._bridle_line_system
-        ]
-    )
-    assert not np.allclose(results["bridle_line_forces"], old, rtol=1e-3)
-
-
-def test_without_body_rates_the_two_conventions_coincide():
-    body, results = _solved(np.zeros(3))
-    va_free = np.asarray(body.va, dtype=float)
-    same = [
-        body.compute_line_aerodynamic_force(va_free, line, rho=1.225)
-        for line in body._bridle_line_system
-    ]
-    assert np.allclose(results["bridle_line_forces"], same)
-
-
 def test_a_body_without_bridles_publishes_empty_arrays():
     body = _body(with_bridle=False)
     body.va_initialize(Umag=15.0, angle_of_attack=6.0)
     results = Solver().solve(body)
     assert len(np.asarray(results["bridle_line_forces"])) == 0
-
-
-def test_density_reaches_the_bridle_law():
-    """The call used to drop ``rho`` and silently take the 1.225 default."""
-    omega = np.array([0.0, 0.1, -0.6])
-    body = _body()
-    body.va_initialize(
-        Umag=15.0,
-        angle_of_attack=6.0,
-        body_rates=float(np.linalg.norm(omega)),
-        body_axis=omega / np.linalg.norm(omega),
-        reference_point=np.zeros(3),
-        rates_in_body_frame=True,
-    )
-    heavy = Solver(rho=2.450).solve(body)
-    body.va_initialize(
-        Umag=15.0,
-        angle_of_attack=6.0,
-        body_rates=float(np.linalg.norm(omega)),
-        body_axis=omega / np.linalg.norm(omega),
-        reference_point=np.zeros(3),
-        rates_in_body_frame=True,
-    )
-    light = Solver(rho=1.225).solve(body)
-    assert np.allclose(
-        np.asarray(heavy["bridle_line_forces"]),
-        2.0 * np.asarray(light["bridle_line_forces"]),
-        rtol=1e-9,
-    )

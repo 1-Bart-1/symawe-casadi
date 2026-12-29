@@ -1,4 +1,5 @@
 /// Sections laid over a wing and turned about its span.
+#include <Eigen/Eigenvalues>
 #include <Eigen/Geometry>
 #include <algorithm>
 #include <cmath>
@@ -102,10 +103,49 @@ void billow(const Edge &le, const Edge &te, int left, double billowing, int firs
         te_out.col(section) = found[section - first];
 }
 
+/// The direction the points `le` spread most in, towards `spanwise`.
+Vector3d line_of(const Eigen::Matrix3Xd &centred, const Vector3d &spanwise) {
+    constexpr double SQUARE = 1e-8; // to the span, below which it does not say which way
+    Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> spread(centred * centred.transpose());
+    if (!(spread.eigenvalues()(2) > 1e-24)) // [m^2]
+        throw std::invalid_argument("the sections coincide, so they have no order along a span");
+    Vector3d line = spread.eigenvectors().col(2);
+    double along = line.dot(spanwise);
+    if (std::fabs(along) < SQUARE) {
+        int largest;
+        line.cwiseAbs().maxCoeff(&largest);
+        along = line(largest);
+    }
+    return along < 0 ? Vector3d(-line) : line;
+}
+
 } // namespace
 } // namespace vsm
 
 using namespace vsm;
+
+int vsm_order_sections(int n, const double *le_data, const double *spanwise, int *order) {
+    return guarded([&] {
+        if (n < 1) throw std::invalid_argument("a wing needs a section");
+        std::iota(order, order + n, 0);
+        if (n == 1) return;
+        Edge le(le_data, 3, n);
+        Eigen::Matrix3Xd centred = le.colwise() - le.rowwise().mean();
+        Eigen::RowVectorXd place =
+            line_of(centred, Eigen::Map<const Vector3d>(spanwise)).transpose() * centred;
+        std::iter_swap(order, std::max_element(order, order + n, [&](int one, int other) {
+                           return place(one) < place(other);
+                       }));
+        for (int k = 1; k < n; k++) {
+            std::sort(order + k, order + n); // of sections as near, the first given
+            auto distance = [&](int i) { return (le.col(i) - le.col(order[k - 1])).norm(); };
+            std::iter_swap(order + k,
+                           std::min_element(order + k, order + n, [&](int one, int other) {
+                               return distance(one) < distance(other);
+                           }));
+        }
+    });
+}
 
 int vsm_refine(int n_given, const double *le_data, const double *te_data, int n_panels, int spacing,
                double billowing, double *le_out, double *te_out, int *left, double *weight) {

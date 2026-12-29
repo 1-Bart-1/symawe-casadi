@@ -1,9 +1,8 @@
 """The compiled airfoil tools, `vsm_airfoil.h`: NeuralFoil and polynomial polars."""
 
 import ctypes
-import re
 import weakref
-from ctypes import byref, c_char_p, c_void_p
+from ctypes import POINTER, byref, c_char_p, c_double, c_int, c_void_p
 from functools import lru_cache
 from pathlib import Path
 
@@ -13,8 +12,8 @@ from .library import NO_DIRECTIONS, call, library, numbers
 
 SIZE = 18
 FOREMOST_TO_REAREST, TO_MIDDLE_OF_ENDS = range(2)
-library.vsm_free_neuralfoil.restype = None
-library.vsm_free_neuralfoil.argtypes = [c_void_p]
+for free in (library.vsm_free_neuralfoil, library.vsm_free_polar_table):
+    free.restype, free.argtypes = None, [c_void_p]
 
 
 class AirfoilFlow(ctypes.Structure):
@@ -27,6 +26,17 @@ class AirfoilResponse(ctypes.Structure):
                 ("cl", "cd", "cm", "confidence", "xtr_upper", "xtr_lower", "theta_upper",
                  "theta_lower", "shape_factor_upper", "shape_factor_lower",
                  "edge_velocity_upper", "edge_velocity_lower")]
+
+
+class PolarGrid(ctypes.Structure):
+    _fields_ = [("n_alpha", c_int), ("n_delta", c_int),
+                *((name, POINTER(c_double)) for name in ("alpha", "delta", "cl", "cd", "cm"))]
+
+    @classmethod
+    def of(cls, columns):
+        """The polar with the contiguous `columns` alpha, cl, cd and cm, which it does not keep."""
+        alpha, cl, cd, cm = (column.ctypes.data_as(POINTER(c_double)) for column in columns)
+        return cls(len(columns[0]), 1, alpha, (c_double * 1)(0.0), cl, cd, cm)
 
 
 def find_networks():
@@ -94,18 +104,39 @@ def fit(contour, chord=FOREMOST_TO_REAREST):
 
 
 def read_contour(path):
-    """The nodes (nodes, 2) of a .dat file: its lines of two numbers."""
-    rows = []
-    for line in Path(path).read_text().splitlines():
-        try:
-            row = [float(item) for item in re.split(r"[;,\s]+", line.strip())]
-        except ValueError:
-            continue
-        if len(row) == 2:
-            rows.append(row)
-    if not rows:
-        raise ValueError(f"there are no coordinates in {path}")
-    return np.array(rows)
+    """The nodes (nodes, 2) of a .dat file: its lines that begin with two numbers."""
+    path, count = c_char_p(str(path).encode()), c_int()
+    call("vsm_read_contour", path, 0, byref(count), None, None)
+    nodes = np.zeros((2, count.value))
+    call("vsm_read_contour", path, count.value, byref(count), *nodes)
+    return nodes.T
+
+
+def blend_polars(one, other, share=0.5):
+    """`share` of the polar `one` and the rest of `other`, on the angles of both. A polar has the
+    columns angle of attack [rad], lift, drag and moment coefficient."""
+    columns = [np.ascontiguousarray(np.asarray(polar, float).T) for polar in (one, other)]
+    return taken_polar("vsm_blend_polars", *(byref(PolarGrid.of(polar)) for polar in columns),
+                       float(share))
+
+
+def read_polar(path):
+    """The polar in a file of columns, CSV or .arrow, its angles in degrees there."""
+    return taken_polar("vsm_read_polar", c_char_p(str(path).encode()))
+
+
+def taken_polar(function, *arguments):
+    """The columns of the table that a `function` of the library makes."""
+    table, grid = c_void_p(), PolarGrid()
+    call(function, *arguments, byref(table))
+    try:
+        call("vsm_grid_of", table, byref(grid))
+        if grid.n_delta != 1:
+            raise ValueError("this package takes no polar over trailing edge deflections")
+        return np.column_stack([np.ctypeslib.as_array(getattr(grid, name), (grid.n_alpha,))
+                                for name in ("alpha", "cl", "cd", "cm")])
+    finally:
+        library.vsm_free_polar_table(table)
 
 
 def breukels(t, kappa, alpha):

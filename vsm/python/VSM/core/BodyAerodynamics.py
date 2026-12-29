@@ -1,5 +1,6 @@
 """Wings in a flow: their panels, inflow and loads."""
 
+import ctypes
 import logging
 
 import numpy as np
@@ -8,11 +9,14 @@ from scipy.spatial.transform import Rotation
 from . import library
 from .geometry_files import read_bridles, read_wing
 from .Panel import Panel, row_of
-from .utils import intersect_line_with_plane, point_in_quad
 from .Wake import Wake
 from .WingGeometry import Wing
 
 LEG_DIRECTIONS = ("rib", "perpendicular", "streamwise")
+
+
+YAW_PITCH_ROLL_AXES = np.eye(3)[::-1]
+"The axes of a yaw, a pitch and a roll rate, in this order."
 
 
 class BodyAerodynamics:
@@ -203,15 +207,14 @@ class BodyAerodynamics:
         omega = rates @ (axes / lengths[:, None])
         self._va, self._reference_point = va, origin
         self._body_rates = omega if rates_in_body_frame else self.geometry_rotation @ omega
-        self._take_inflow(np.array([self.inflow_at(panel.control_point, own)
-                                    for panel, own in zip(self.panels, self.va_rows())]))
+        self._take_inflow(self.inflow_at([panel.control_point for panel in self.panels], va))
 
     def va_rows(self):
         return np.broadcast_to(self._va, (self.n_panels, 3))
 
-    def inflow_at(self, point, va):
-        """`va` less the velocity of `point` on the turning body."""
-        return va - np.cross(self._body_rates, point - self._reference_point)
+    def inflow_at(self, points, va):
+        """`va`, one or a row for each, less the velocity of the `points` on the turning body."""
+        return library.inflow(points, va, self._body_rates, self._reference_point)
 
     def _take_inflow(self, va_distribution):
         self._va_distribution = va_distribution
@@ -234,9 +237,8 @@ class BodyAerodynamics:
     def va_initialize(self, Umag=3.15, angle_of_attack=6.8, side_slip=0.0, body_rates=0,
                       body_axis=None, reference_point=None, rates_in_body_frame=False):
         """Set the inflow from its speed [m/s] and angles [deg], with rates as setting `va`."""
-        alpha, beta = np.deg2rad(angle_of_attack), np.deg2rad(side_slip)
-        direction = np.array([np.cos(alpha) * np.cos(beta), np.sin(beta), np.sin(alpha)])
-        type(self).va.fset(self, Umag * direction, body_rates=body_rates, body_axis=body_axis,
+        wind = library.wind(Umag, np.deg2rad(angle_of_attack), np.deg2rad(side_slip))
+        type(self).va.fset(self, wind, body_rates=body_rates, body_axis=body_axis,
                            reference_point=reference_point,
                            rates_in_body_frame=rates_in_body_frame)
 
@@ -260,32 +262,29 @@ class BodyAerodynamics:
         if aerodynamic_model_type not in ("VSM", "LLT"):
             raise ValueError("Invalid aerodynamic model type, should be VSM or LLT")
         row, wakes = row_of(self.panels), self._wakes(va_norm_array, va_unit_array)
-        is_vsm = aerodynamic_model_type == "VSM"
-        return tuple(library.induction(library.WITHOUT_OWN_2D if is_vsm else library.WITHOUT_BOUND,
-                                       row["control_point" if is_vsm else "aero_centre"], row,
-                                       wakes, core_radius_fraction))
+        if aerodynamic_model_type == "LLT":
+            return tuple(library.aero_centre_induction(
+                self._wing_panels(), row, self._aerodynamic_center_location, wakes,
+                core_radius_fraction, with_shape=False))
+        return tuple(library.induction(library.WITHOUT_OWN_2D, row["control_point"], row, wakes,
+                                       core_radius_fraction))
 
     def compute_quarter_chord_AIC_matrices(self, core_radius_fraction, va_norm_array,
                                            va_unit_array):
         """As `compute_AIC_matrices`, of the flow at the aerodynamic centres that the forces
         follow: with what a curved or swept bound vortex adds to it."""
         row, wakes = row_of(self.panels), self._wakes(va_norm_array, va_unit_array)
-        # a wing's own bound vortex runs through its centres, those of the others do not
-        induction = library.induction(
-            library.WITHOUT_BOUND if len(self.wings) == 1 else library.WHOLE,
-            row["aero_centre"], row, wakes, core_radius_fraction)
-        for own in self._wing_slices():
-            wing = row_of(self.panels[own])
-            within = library.curved_bound_induction(
-                wing, wakes[own], self._aerodynamic_center_location, core_radius_fraction)
-            within += library.induction(library.WITHOUT_BOUND, wing["aero_centre"], wing,
-                                        wakes[own], core_radius_fraction)
-            induction[:, own, own] = within
-        return tuple(induction)
+        return tuple(library.aero_centre_induction(
+            self._wing_panels(), row, self._aerodynamic_center_location, wakes,
+            core_radius_fraction))
+
+    def _wing_panels(self):
+        """How many panels each wing has."""
+        return [len(panels) for panels, _ in self._wing_panel_groups]
 
     def _wing_slices(self):
         """The panels of each wing."""
-        ends = np.cumsum([len(panels) for panels, _ in self._wing_panel_groups])
+        ends = np.cumsum(self._wing_panels())
         return [slice(start, end) for start, end in zip((0, *ends), ends)]
 
     def update_effective_angle_of_attack_if_VSM(self, gamma, core_radius_fraction, x_airf_array,
@@ -309,23 +308,12 @@ class BodyAerodynamics:
         self._gamma_distribution = value
 
     def compute_circulation_distribution_elliptical_wing(self, gamma_0=1):
-        """An ellipse over the span of the first wing, `gamma_0` in its middle."""
-        if len(self.wings) > 1:
-            raise NotImplementedError("Multiple wings not yet implemented")
-        direction = np.asarray(self.wings[0].spanwise_direction, float)
-        if not np.any(direction):
-            raise ValueError("Wing spanwise_direction must be non-zero.")
-        axis = direction / np.linalg.norm(direction)
-        edges = np.concatenate(self.wings[0].edges()) @ axis
-        span, middle = np.ptp(edges), 0.5 * (edges.min() + edges.max())
-        if span <= 0:
-            raise ValueError("Wing span must be positive for elliptical circulation.")
-        places = np.array([panel.control_point @ axis for panel in self.panels]) - middle
-        height = 1 - (2 * places / span) ** 2
-        if np.any(height < -1e-12):
-            raise ValueError("Panel control points extend outside the wing span used for "
-                             "elliptical circulation initialization.")
-        return gamma_0 * np.sqrt(np.maximum(height, 0.0))
+        """An ellipse over the span of each wing, `gamma_0` in its middle."""
+        points = library.vectors([panel.control_point for panel in self.panels])
+        return np.concatenate([
+            library.elliptic_circulation(points[own], wing.edges(), wing.spanwise_direction,
+                                         gamma_0)
+            for own, wing in zip(self._wing_slices(), self.wings)])
 
     def compute_circulation_distribution_cosine(self, gamma_0=1):
         """`gamma_0` (1 - cos x) over the panels, x from 0 to pi."""
@@ -374,54 +362,51 @@ class BodyAerodynamics:
         lower, upper = sorted(line[:2], key=lambda end: end[2])
         return library.cable_drag(lower, upper, line[2], va, cd_cable, cf_cable, rho)[0]
 
-    def _reference_velocity(self, areas):
-        """The inflow's root mean square speed along its mean direction, over the `areas`."""
-        if self._va.shape == (3,):
-            return self._va
-        speed = np.sqrt(np.average(np.sum(self._va**2, axis=1), weights=areas))
-        mean = areas @ self._va
-        length = np.linalg.norm(mean)
-        return speed * (mean / length if length > 0 else np.array([1.0, 0.0, 0.0]))
-
     def find_center_of_pressure(self, force_array, moment_array, reference_point):
-        """Where the line on which the force has no moment across it first meets a panel; None
-        where it meets none."""
-        force, moment = np.asarray(force_array, float), np.asarray(moment_array, float)
-        if not np.any(force):
-            logging.warning("Force vector is zero, cannot compute center of pressure.")
-            return None
-        on_line = np.asarray(reference_point) + np.cross(force, moment) / (force @ force)
-        for panel in self.panels:
-            corners = panel.corner_points
-            normal = np.cross(corners[1] - corners[0], corners[2] - corners[0])
-            met = intersect_line_with_plane(on_line, force / np.linalg.norm(force), corners[0],
-                                            normal / np.linalg.norm(normal))
-            if met is not None and point_in_quad(met, corners):
-                return met
-        return None
+        """Where the line on which the force has no moment across it first meets a panel; not a
+        number where it meets none."""
+        return library.centre_of_pressure([panel.corner_points for panel in self.panels],
+                                          force_array, moment_array, reference_point)
 
     def compute_panel_center_of_pressures(self, results_dict, reference_point=(0, 0, 0)):
         """The point on each panel's chord where its force alone gives the pitching moment it
         has in `results_dict`, about `reference_point` there."""
-        located = []
-        for panel, force, moment in zip(self.panels, results_dict["F_distribution"],
-                                        results_dict["M_distribution"]):
-            centre, chordwise, span = panel.aerodynamic_center, panel.y_airf, panel.z_airf
-            pitching = (moment - np.cross(centre - np.asarray(reference_point), force)) @ span
-            arm = pitching / (np.cross(chordwise, force) @ span)
-            located.append(centre + np.clip(arm, -0.25 * panel.chord, 0.75 * panel.chord)
-                           * chordwise)
-        return located
+        return list(library.panel_centres_of_pressure(
+            row_of(self.panels), self._aerodynamic_center_location,
+            results_dict["F_distribution"], results_dict["M_distribution"], reference_point))
 
-    def _bridle_loads(self, uniform, rho):
-        """Force on each bridle line and its middle."""
-        lines = self._bridle_line_system or []
-        middles = [0.5 * (line[0] + line[1]) for line in lines]
-        turning = self._va.shape == (3,) and np.any(self._body_rates)
-        forces = [self.compute_line_aerodynamic_force(
-            self.inflow_at(middle, uniform) if turning else uniform, line, self.cd_cable,
-            self.cf_cable, rho) for line, middle in zip(lines, middles)]
-        return np.array(forces), np.array(middles)
+    def as_wings(self, area, chord):
+        """The wings and bridle lines as the library takes them, their coefficients over `area`
+        and `chord`."""
+        panels = self.panels
+        lines = [(*sorted(line[:2], key=lambda end: end[2]), line[2])
+                 for line in self._bridle_line_system or []]
+        lower, upper, diameter = zip(*lines) if lines else (None, None, None)
+        polars = library.Polars([panel.panel_polar_data for panel in panels])
+        wings = library.Wings(
+            n=len(panels), n_wings=len(self.wings),
+            panels=ctypes.pointer(row_of(panels)), polars=polars.array,
+            corners=[panel.corner_points for panel in panels],
+            aero_centre=self._aerodynamic_center_location,
+            control_point=self._control_point_location,
+            spanwise=[wing.spanwise_direction for wing in self.wings], area=area,
+            chord=chord, n_cables=len(lines), cable_1=lower, cable_2=upper,
+            cable_diameter=diameter, cable_cd=self.cd_cable, cable_cf=self.cf_cable)
+        counts = np.array(self._wing_panels(), np.int32)
+        wings.wing_panels, wings.also_kept = counts.ctypes.data, (counts, polars)
+        return wings
+
+    def references(self):
+        """The area, span and largest chord of the wings: what coefficients are over."""
+        area = sum(wing.compute_projected_area() for wing in self.wings)
+        span = library.extent([wing.edges() for wing in self.wings],
+                              np.asarray(self.wings[0].spanwise_direction, float))
+        return area, span, max(panel.chord for panel in self.panels)
+
+    def as_onset(self, inflow, pitch_rate=None):
+        """The wind and rates as the library takes them, with the `inflow` the panels meet."""
+        return library.Onset(n_winds=self._va.size // 3, wind=self._va, rates=self._body_rates,
+                             about=self._reference_point, pitch_rate=pitch_rate, inflow=inflow)
 
     def compute_results(self, gamma_new, rho, aerodynamic_model_type, core_radius_fraction, mu,
                         alpha_array, Umag_array, chord_array, x_airf_array, y_airf_array,
@@ -432,76 +417,59 @@ class BodyAerodynamics:
         """The loads of the circulation `gamma_new`, by name."""
         reference_point = np.zeros(3) if reference_point is None else np.asarray(
             reference_point, float)
-        alpha_uncorrected = np.reshape(alpha_array, (-1, 1))
-        alpha_direction = alpha_uncorrected
-        if is_aoa_corrected and aerodynamic_model_type == "VSM":
-            alpha_direction = self.update_effective_angle_of_attack_if_VSM(
-                gamma_new, core_radius_fraction, x_airf_array, y_airf_array, va_array,
-                va_norm_array, va_unit_array)
-        row = row_of(panels)
+        area, span, max_chord = self.references()
         velocity = va_array if relative_velocity_array is None else relative_velocity_array
-        loads = library.section_loads(
-            row, library.Polars([panel.panel_polar_data for panel in panels]), alpha_array,
-            Umag_array, alpha_direction, rho, mu,
-            velocity if is_with_viscous_drag_correction else None, pitch_rate_array)
-        section_force = loads["force"]
-        moments = loads["moment"] + np.cross(row["aero_centre"] - reference_point, section_force)
-        forces, leg_forces = section_force.copy(), []
-        if is_with_attached_trailed_vortex_force:
-            leg_forces, points = self.compute_attached_trailed_vortex_forces(
-                gamma_new, rho, core_radius_fraction, va_array)
-            leg_moments = np.cross(points - reference_point, leg_forces)
-            for number, own in enumerate(self._wing_slices()):
-                sections = slice(own.start + number, own.stop + number + 1)
-                forces[own] += shared_by_panels(leg_forces[sections])
-                moments[own] += shared_by_panels(leg_moments[sections])
+        with_legs = is_with_attached_trailed_vortex_force
+        found = library.load_wings(
+            self.as_wings(area, max_chord), self.as_onset(va_array, pitch_rate_array),
+            library.WingSettings(
+                loops=library.Settings(at_aero_centre=aerodynamic_model_type == "LLT"),
+                core_fraction=core_radius_fraction, rho=rho, viscosity=mu,
+                moment_point=reference_point, turns_at_aero_centre=bool(is_aoa_corrected),
+                with_leg_forces=bool(with_legs),
+                with_span_friction=bool(is_with_viscous_drag_correction),
+                with_pitching=pitch_rate_array is not None),
+            library.WingState(circulation=gamma_new, alpha=alpha_array, speed=Umag_array,
+                              velocity=velocity))
+        forces, moments = found["force"], found["moment"]
         if is_only_f_and_gamma_output:
             return {"F_distribution": list(forces), "gamma_distribution": gamma_new}
 
-        width, chord = row["width"], chord_array
-        va_ref = self._reference_velocity(chord * width)
-        spanwise = np.asarray(self.wings[0].spanwise_direction, float)
-        bridle_forces, bridle_middles = self._bridle_loads(va_ref, rho)
-        force, moment = forces.sum(axis=0), moments.sum(axis=0)
-        if len(bridle_forces):
-            force = force + bridle_forces.sum(axis=0)
-            moment = moment + np.cross(bridle_middles - reference_point, bridle_forces).sum(axis=0)
-        lift, drag, side = flow_components(force[None], va_ref[None], spanwise)[:, 0]
-        area = sum(wing.compute_projected_area() for wing in self.wings)
-        span = extent([wing.edges() for wing in self.wings], spanwise)
-        max_chord, speed = np.max(chord), np.linalg.norm(va_ref)
+        force, moment, va_ref = found["total_force"], found["total_moment"], found["wind"]
+        lift, drag, side = (float(found[name][0]) for name in ("lift", "drag", "side"))
+        width, chord, speed = row_of(panels)["width"], chord_array, np.linalg.norm(va_ref)
         pressure = 0.5 * rho * speed**2
         load = pressure * area
-        own_load = 0.5 * rho * va_norm_array**2 * chord * width
-        cl, cd, cs = flow_components(section_force, va_array, spanwise) / own_load
+        induced = float(found["induced_drag"][0])
         alpha_centre, beta_centre = self._centre_angles()
         results = dict(zip(("Fx", "Fy", "Fz", "Mx", "My", "Mz"), (*force, *moment)))
         results |= {
             "lift": lift, "drag": drag,
-            "drag_induced_trefftz": self.compute_trefftz_plane_induced_drag(gamma_new, rho),
+            "drag_induced_trefftz": None if np.isnan(induced) else induced,
             "side": side, "cl": lift / load, "cd": drag / load, "cs": side / load}
-        results |= dict(zip(("cmx", "cmy", "cmz"), moment / (load * max_chord)))
+        results |= dict(zip(("cmx", "cmy", "cmz"), found["moment_coefficient"]))
         results |= {
-            "cl_distribution": list(cl), "cd_distribution": list(cd), "cs_distribution": list(cs),
-            "F_distribution": list(forces), "F_attached_trailed_distribution": list(leg_forces),
-            "M_distribution": list(moments), "bridle_line_forces": bridle_forces,
-            "bridle_line_midpoints": bridle_middles}
+            "cl_distribution": list(found["own_lift"]), "cd_distribution": list(found["own_drag"]),
+            "cs_distribution": list(found["own_side"]), "F_distribution": list(forces),
+            "F_attached_trailed_distribution": list(found["leg_force"]) if with_legs else [],
+            "M_distribution": list(moments), "bridle_line_forces": list(found["cable_force"]),
+            "bridle_line_midpoints": list(found["cable_point"])}
         results |= dict(zip(("cfx_distribution", "cfy_distribution", "cfz_distribution"),
                             forces.T / load))
         results |= {
-            "cm_panel_dist": loads["cm"], "cmx_distribution": moments[:, 0] / (load * max_chord),
+            "cm_panel_dist": found["cm"], "cmx_distribution": moments[:, 0] / (load * max_chord),
             "cmy_distribution": moments[:, 1] / (load * chord),
-            "cmz_distribution": moments[:, 2] / (load * chord), "alpha_at_ac": alpha_direction,
-            "alpha_uncorrected": alpha_uncorrected,
-            "alpha_geometric": np.rad2deg(np.arccos(np.clip(row["x"][:, 0], -1, 1))),
+            "cmz_distribution": moments[:, 2] / (load * chord),
+            "alpha_at_ac": found["direction"][:, None],
+            "alpha_uncorrected": np.reshape(alpha_array, (-1, 1)),
+            "alpha_geometric": np.rad2deg(np.arccos(np.clip(y_airf_array[:, 0], -1, 1))),
             "alpha_center_chord_deg": alpha_centre, "beta_center_chord_deg": beta_centre,
             "gamma_distribution": gamma_new, "area_all_panels": float(np.sum(chord * width)),
             "projected_area": area, "va_distribution": va_array, "wing_span": span,
             "aspect_ratio_projected": span**2 / area, "Rey": rho * speed * max_chord / mu,
-            "q_ref": pressure, "va_ref": np.asarray(va_ref, float),
-            "center_of_pressure": self.find_center_of_pressure(force, moment, reference_point)}
-        results["panel_cp_locations"] = self.compute_panel_center_of_pressures(
-            results, reference_point)
+            "q_ref": pressure, "va_ref": va_ref,
+            "center_of_pressure": found["centre_of_pressure"],
+            "panel_cp_locations": list(found["centres_of_pressure"])}
         return results
 
     def _centre_angles(self):
@@ -515,31 +483,3 @@ class BodyAerodynamics:
         chordwise, normal, along = (va @ axis / np.linalg.norm(axis) for axis in axes)
         return (np.rad2deg(np.arctan2(normal, chordwise)),
                 np.rad2deg(np.arctan2(along, np.hypot(chordwise, normal))))
-
-
-def shared_by_panels(at_sections):
-    """What acts at the sections of a wing given to the panels beside them: half to each, all to
-    the one panel at a tip."""
-    share = np.array(at_sections)
-    share[1:-1] *= 0.5
-    return share[:-1] + share[1:]
-
-
-def flow_components(forces, va, spanwise):
-    """Lift, drag and side force, (3, rows), of `forces` in the inflows `va`, the lift square to
-    the inflow and to `spanwise`."""
-    drag_dir = va / np.linalg.norm(va, axis=1)[:, None]
-    lift_dir = np.cross(va, spanwise)
-    lengths = np.linalg.norm(lift_dir, axis=1)
-    if np.any(lengths <= 0.0):
-        raise ValueError("Reference lift direction is undefined because reference flow is "
-                         "parallel to spanwise direction.")
-    lift_dir /= lengths[:, None]
-    return np.array([np.sum(forces * direction, axis=1)
-                     for direction in (lift_dir, drag_dir, np.cross(lift_dir, drag_dir))])
-
-
-def extent(edges, direction):
-    """How far all the `edges` reach along `direction`."""
-    points = np.concatenate([np.concatenate(edge) for edge in edges])
-    return float(np.ptp(points @ direction / np.linalg.norm(direction)))

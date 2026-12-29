@@ -201,6 +201,42 @@ VSM_API int vsm_sweep_section(const vsm_neuralfoil *network, int n, const double
  * mean of its nearest neighbours in the same table. `n_filled` may be NULL. */
 VSM_API int vsm_fill_nans(int n_tables, int n_alpha, int n_delta, double *values, int *n_filled);
 
+/* ---- Polars and contours ---- */
+
+/* Coefficients over ascending angles of attack and trailing edge deflections [rad]. Those of every
+ * angle of attack at the first deflection come first, then those at the second and so on. */
+struct vsm_polar_grid {
+    int n_alpha, n_delta;
+    const double *alpha, *delta;
+    const double *cl, *cd, *cm;
+};
+
+typedef struct vsm_polar_table vsm_polar_table;
+
+/* `share` of `one` and the rest of `other`, on the angles of both. Beyond its own angles of attack
+ * a polar keeps its lift and moment, and its drag goes on linearly, not below zero; beyond its
+ * deflections all go on linearly. Only polars on the same angles may have them in any order. */
+VSM_API int vsm_blend_polars(const struct vsm_polar_grid *one, const struct vsm_polar_grid *other,
+                             double share, vsm_polar_table **blended);
+/* A file of columns with a line of names, .arrow or else CSV: `alpha`, `cl`, `cd` and `cm` in any
+ * order and case, or names that hold these as `CmPitch` does, and `delta` for a table over
+ * deflections. Angles are in degrees there. What is not a number is filled in from its neighbours,
+ * or its row left out where there is one deflection. */
+VSM_API int vsm_read_polar(const char *path, vsm_polar_table **table);
+/* Three CSV files, each a matrix with the deflections in its first line, as δ=5.0°, and the angle
+ * of attack before each row, as α=2.0°. */
+VSM_API int vsm_read_polar_matrices(const char *cl, const char *cd, const char *cm,
+                                    vsm_polar_table **table);
+/* The numbers of a table, which last as long as it does. */
+VSM_API int vsm_grid_of(const vsm_polar_table *table, struct vsm_polar_grid *polar);
+VSM_API void vsm_free_polar_table(vsm_polar_table *table);
+
+/* The nodes of a .dat file, its lines that begin with two numbers. Receives their `count`, 0
+ * where there are none, and the first `capacity` of them. */
+VSM_API int vsm_read_contour(const char *path, int capacity, int *count, double *x, double *y);
+
+/* ---- Surfaces ---- */
+
 typedef struct vsm_section_aero vsm_section_aero;
 
 /* The surface of an airfoil over a grid, the arrays shaped as those of a sweep. */
@@ -227,6 +263,8 @@ typedef struct vsm_live_polars vsm_live_polars;
 VSM_API int vsm_make_live_polars(const vsm_neuralfoil *network, int n_panels,
                                  const double *airfoils, int n_offsets, const double *offsets,
                                  double n_crit, int n_stations, vsm_live_polars **live);
+/* Another handle of the same airfoils as they are now, deformed and sampled apart from `live`. */
+VSM_API int vsm_copy_live_polars(const vsm_live_polars *live, vsm_live_polars **copy);
 VSM_API void vsm_free_live_polars(vsm_live_polars *live);
 
 /* Move both surfaces of each airfoil as given by its column of `deflection`

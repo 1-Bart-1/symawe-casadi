@@ -12,6 +12,7 @@ from mpl_toolkits.mplot3d import Axes3D
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 from matplotlib.backends.backend_pdf import PdfPages
 from matplotlib.lines import Line2D
+from VSM.core.BodyAerodynamics import YAW_PITCH_ROLL_AXES
 from VSM.plot_styling import set_plot_style, plot_on_ax
 
 
@@ -377,7 +378,7 @@ def generate_3D_polar_data(
                 angle_i,
                 side_slip,
                 body_rates=[yaw_rate, pitch_rate, roll_rate],
-                body_axis=[[0, 0, 1], [0, 1, 0], [1, 0, 0]],
+                body_axis=YAW_PITCH_ROLL_AXES,
             )
         elif angle_type == "side_slip":
             body_aero.va_initialize(
@@ -385,7 +386,7 @@ def generate_3D_polar_data(
                 angle_of_attack,
                 angle_i,
                 body_rates=[yaw_rate, pitch_rate, roll_rate],
-                body_axis=[[0, 0, 1], [0, 1, 0], [1, 0, 0]],
+                body_axis=YAW_PITCH_ROLL_AXES,
             )
         else:
             raise ValueError(

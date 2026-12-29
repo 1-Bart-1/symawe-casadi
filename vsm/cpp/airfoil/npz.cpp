@@ -1,5 +1,6 @@
 #include "npz.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
@@ -34,8 +35,8 @@ Number number_at(std::string_view bytes, std::size_t from) {
 template <typename Number>
 Eigen::MatrixXd matrix_of(std::string_view numbers, int rows, int columns, bool by_columns) {
     std::vector<Number> read(std::size_t(rows) * columns);
-    std::memcpy(read.data(), part(numbers, 0, read.size() * sizeof(Number)).data(),
-                read.size() * sizeof(Number));
+    std::string_view bytes = part(numbers, 0, read.size() * sizeof(Number));
+    std::ranges::copy(bytes, reinterpret_cast<char *>(read.data()));
     std::vector<double> wide(read.begin(), read.end());
     if (by_columns) return Eigen::Map<Eigen::MatrixXd>(wide.data(), rows, columns);
     return Eigen::Map<RowMajor>(wide.data(), rows, columns);

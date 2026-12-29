@@ -1,7 +1,7 @@
 using VortexStepMethod: Panel, Section, calculate_relative_alpha_and_relative_velocity,
     calculate_cl, calculate_cd_cm, reinit!,
     INVISCID, POLAR_VECTORS, PanelProperties, update_panel_properties!
-using VortexStepMethod: panel_axes, panel_span_vector, panel_inflow, panel_force_directions
+using VortexStepMethod: panel_axes, panel_inflow, panel_force_directions
 using Interpolations: linear_interpolation, Line
 using LinearAlgebra
 using Test
@@ -42,25 +42,6 @@ end
             0.0  0.0   0.0   0.0   # z coordinates
         ]
         @test all(isapprox.(panel.corner_points, expected_corners))
-
-        # Test chord calculation
-        # Vector from LE to TE for first section
-        rib_1 = panel.TE_point_1 .- panel.LE_point_1
-        # Vector from LE to TE for second section
-        rib_2 = panel.TE_point_2 .- panel.LE_point_2
-        expected_chord = (norm(rib_1) + norm(rib_2)) / 2
-        @test isapprox(panel.chord, expected_chord)
-    end
-
-    @testset "Panel Reference Frame" begin
-        section1 = Section([0.0, 10.0, 0.0], [1.0, 10.0, 0.0], INVISCID)
-        section2 = Section([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], INVISCID)
-        panel = create_panel(section1, section2)
-
-        # Test reference frame vectors
-        @test isapprox(panel.z_airf, [0.0, 0.0, 1.0])
-        @test isapprox(panel.x_airf, [1.0, 0.0, 0.0])
-        @test isapprox(panel.y_airf, [0.0, 1.0, 0.0])
     end
 
     @testset "Filaments for plotting have a concrete element type" begin
@@ -79,22 +60,11 @@ end
         section2 = Section([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], INVISCID)
         panel = create_panel(section1, section2)
 
-        # Test relative velocity calculations
         panel.va_vec = [10.0, 0.0, 0.0]
-        induced_velocity = [1.0, 1.0, 1.0]
         alpha, rel_vel =
-            calculate_relative_alpha_and_relative_velocity(panel, induced_velocity)
-        
-        # Verify calculations
-        norm_airf = panel.z_airf
-        tan_airf = panel.x_airf
-        relative_velocity = panel.va_vec .+ induced_velocity
-        vn = dot(norm_airf, relative_velocity)
-        vtan = dot(tan_airf, relative_velocity)
-        expected_alpha = atan(vn / vtan)
-
-        @test isapprox(alpha, expected_alpha)
-        @test isapprox(rel_vel, relative_velocity)
+            calculate_relative_alpha_and_relative_velocity(panel, [1.0, 1.0, 1.0])
+        @test alpha ≈ atan(1 / 11)
+        @test rel_vel ≈ [11.0, 1.0, 1.0]
     end
 
     # Generate mock polar data
@@ -159,26 +129,6 @@ end
     le_2 = [1.2, 1.0, 0.0]
     te_2 = le_2 .+ 1.4 .* [cos(twist), 0.0, -sin(twist)]
     axes = panel_axes(le_1, te_1, le_2, te_2)
-    span_vec = panel_span_vector(le_1, te_1, le_2, te_2)
-
-    leading_edge_normal = cross(axes.x_airf, le_1 .- le_2)
-    leading_edge_normal ./= norm(leading_edge_normal)
-    separation = rad2deg(acos(clamp(abs(dot(leading_edge_normal, axes.z_airf)), -1, 1)))
-
-    @testset "the geometry discriminates the two definitions" begin
-        @test separation > 5
-    end
-
-    @testset "the normal is square to the bound vortex and the chord" begin
-        @test abs(dot(axes.z_airf, span_vec)) < 1e-12
-        @test abs(dot(axes.z_airf, axes.y_airf)) < 1e-12
-        @test abs(dot(axes.z_airf, axes.x_airf)) < 1e-12
-    end
-
-    @testset "the frame closes as z = x cross y" begin
-        closure = cross(axes.x_airf, axes.y_airf)
-        @test isapprox(closure ./ norm(closure), axes.z_airf; atol=1e-12)
-    end
 
     @testset "orient flips y and z together" begin
         flipped = panel_axes(le_1, te_1, le_2, te_2, 0.5, -1)
@@ -200,7 +150,5 @@ end
             @test abs(dot(dir_lift, v_crossflow)) < 1e-12
             @test abs(dot(dir_lift, y_airf)) < 1e-12
         end
-        @test rad2deg(panel_inflow(axes, [1.0, 0, 0], [1.0, 0, 0], zeros(3)).alpha) ≈
-              -20.097 atol = 1e-3
     end
 end

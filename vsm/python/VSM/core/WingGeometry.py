@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import library
+from . import airfoil, library
 
 DISTRIBUTIONS = {"uniform": library.UNIFORM, "cosine": library.COSINE,
                  "split_provided": library.SPLIT}
@@ -78,23 +78,8 @@ class Wing:
         nearest that is left."""
         if len(sections) < 2:
             return list(sections)
-        points = np.array([section.LE_point for section in sections], float)
-        centred = points - points.mean(axis=0)
-        _, spread, axes = np.linalg.svd(centred, full_matrices=False)
-        if spread[0] <= 1e-12:
-            raise ValueError("Cannot order wing sections: all section reference points coincide "
-                             "(zero span). Provide at least two distinct sections.")
-        axis = axes[0]
-        along = np.dot(axis, library.numbers(self.spanwise_direction))
-        if abs(along) < 1e-8:
-            along = axis[np.argmax(np.abs(axis))]
-        distances = np.linalg.norm(points[:, None] - points[None], axis=2)
-        places = centred @ axis * np.sign(along)
-        order = [max(range(len(points)),
-                     key=lambda i: (places[i], distances[i].sum(), tuple(points[i])))]
-        left = [i for i in range(len(points)) if i != order[0]]
-        while left:
-            order.append(left.pop(int(np.argmin(distances[order[-1], left]))))
+        order = library.order_sections([section.LE_point for section in sections],
+                                       self.spanwise_direction)
         return [sections[i] for i in order]
 
     def refine_aerodynamic_mesh(self):
@@ -145,36 +130,21 @@ class Wing:
     def compute_new_polar_data(self, polar_data, section_index, left_weight, right_weight):
         """The polar between the section `section_index` and the next at the given weights, on
         the angles of both."""
-        left, right = (np.asarray(polar, float)
-                       for polar in polar_data[section_index:section_index + 2])
-        angles = (left[:, 0] if np.array_equal(left[:, 0], right[:, 0])
-                  else np.union1d(left[:, 0], right[:, 0]))
-        columns = [left_weight * np.interp(angles, left[:, 0], left[:, k])
-                   + right_weight * np.interp(angles, right[:, 0], right[:, k]) for k in (1, 2, 3)]
-        return np.column_stack([angles, *columns])
+        return airfoil.blend_polars(*polar_data[section_index:section_index + 2],
+                                    left_weight / (left_weight + right_weight))
 
     @property
     def span(self):
         """Extent [m] of the sections along `spanwise_direction`."""
-        places = np.concatenate(self.edges()) @ (
-            self.spanwise_direction / np.linalg.norm(self.spanwise_direction))
-        return np.max(places) - np.min(places)
+        return library.extent(self.edges(), self.spanwise_direction)
 
     def compute_projected_area(self, z_plane_vector=(0.0, 0.0, 1.0)):
         """Area [m^2] of the wing projected along `z_plane_vector`."""
-        normal = np.asarray(z_plane_vector, float) / np.linalg.norm(z_plane_vector)
-        return area_between(*(edge - np.outer(edge @ normal, normal) for edge in self.edges()))
+        return library.wing_area(*self.edges(), z_plane_vector)
 
     def compute_flat_area(self):
         """Area [m^2] of the wing's surface."""
-        return area_between(*self.edges())
-
-
-def area_between(le, te):
-    """Area of the quadrilaterals between consecutive points of two edges, as two triangles."""
-    diagonal = te[1:] - le[:-1]
-    return 0.5 * float(np.linalg.norm(np.cross(te[:-1] - le[:-1], diagonal), axis=1).sum()
-                       + np.linalg.norm(np.cross(diagonal, le[1:] - le[:-1]), axis=1).sum())
+        return library.wing_area(*self.edges())
 
 
 def warn_if_doubling_back(line):

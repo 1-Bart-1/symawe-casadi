@@ -42,6 +42,10 @@ enum vsm_spacing {
     VSM_SPLIT /* each given panel into equal ones */
 };
 
+/* The sections with the leading edges `le` in their order along a wing: the one farthest along
+ * `spanwise`, then always the nearest that is left. `order`[k] is the one at place k. */
+VSM_API int vsm_order_sections(int n, const double *le, const double *spanwise, int *order);
+
 /* Lay `n_panels` + 1 sections over the `n_given` ones. The section `left`[k] and the next, at
  * the shares `weight`[k] and 1 - `weight`[k], are what section k lies between. `billowing` is
  * how much shorter than its arc the straight trailing edge of a given panel is, below 1; it
@@ -158,6 +162,17 @@ VSM_API int vsm_curved_bound_induction(int n, vsm_directions directions,
                                        int n_strips, const double *chordwise,
                                        const double *share, double *induction);
 
+/* The `induction` (n, n, 3) at the aerodynamic centres of `n_wings` wings, `wing_panels` (n_wings)
+ * the number of panels of each in turn. A panel does not see the bound vortices of its own wing,
+ * on whose line it lies, but `with_shape` what `vsm_curved_bound_induction` adds for them. That
+ * takes long and is kept for each wing of the last call on a thread, until its panels change; the
+ * inflow counts for it only within the vortices' cores. */
+VSM_API int vsm_aero_centre_induction(int n, int n_wings, const int *wing_panels,
+                                      vsm_directions directions, const struct vsm_panels *panels,
+                                      double aero_centre, const double *inflow,
+                                      const double *core_fraction, int with_shape,
+                                      double *induction);
+
 /* ---- Circulation ---- */
 
 /* Coefficients over the angle of attack: `n` values at the angles `alpha` [rad], linear in
@@ -176,24 +191,56 @@ VSM_API int vsm_coefficients(int n, vsm_directions directions, const struct vsm_
 
 enum vsm_loop { VSM_RELAXED, VSM_ANDERSON, VSM_NEWTON };
 
+/* How a circulation is solved. The first `loop` runs and, where it is not the relaxed one,
+ * fails and `falls_back`, the relaxed one after it. A relaxed loop that fails with a relaxation
+ * above `retried_above` runs once more, with half of it or, where that is less, the stable one:
+ * 0.8 of `vsm_relaxation_limit`. Every loop starts from the same circulation. */
 struct vsm_circulation_settings {
-    int loop, max_iterations;
+    int loop;
+    int max_iterations, anderson_iterations, newton_iterations; /* of each loop */
     double tolerance;            /* on the largest change over the largest circulation */
     double smallest_circulation; /* [m^2/s] the least the change is compared with */
+    double atol;                 /* [m^2/s] change that Newton's method may stop at as well */
     int unrelaxed;               /* whether the change is that before relaxation */
-    double relaxation;
+    double relaxation;           /* of the relaxed loop, 0 for the stable one */
+    double anderson_relaxation;  /* of the accelerated loop, 0 for that of the relaxed one */
+    int at_aero_centre;          /* where the induction is taken, for the stable relaxation */
     int damped;                  /* whether the relaxed loop damps an oscillating change */
     int patience;                /* iterations without improvement to stop at, 0 for never */
     double improvement;          /* the share by which the change must fall in them */
     int anderson_depth;
     double anderson_mixing;
     double pseudo_time_step;     /* of Newton's method where it stalls */
+    int falls_back;
+    double retried_above;        /* infinity for a relaxed loop that is never run again */
+    int physical_only; /* whether a root counts only where each panel induces less than it meets */
 };
-VSM_API void vsm_default_circulation_settings(struct vsm_circulation_settings *settings);
+
+/* What the settings are before a caller's own: one loop alone, or a solve as one of the two
+ * packages before this one runs it.
+ *
+ *                       VSM_ONE_LOOP   VSM_AS_PYTHON   VSM_AS_JULIA
+ *   unrelaxed           0              0               1
+ *   relaxation          0.03           0               0
+ *   anderson_relaxation 0              0               0.03
+ *   retried_above       infinity       0               0.001
+ *   physical_only       0              0               1
+ */
+enum vsm_sequence {
+    VSM_ONE_LOOP,
+    VSM_AS_PYTHON, /* the Vortex-Step-Method package of Python, 2.3.0 */
+    VSM_AS_JULIA   /* VortexStepMethod.jl 6.3.1 */
+};
+VSM_API void vsm_default_circulation_settings(int sequence,
+                                              struct vsm_circulation_settings *settings);
 
 struct vsm_circulation_report {
-    int converged, iterations, evaluations, stagnated;
-    double change; /* the last, as the tolerance is compared with */
+    int converged, iterations, evaluations, stagnated; /* of the last loop run */
+    double change;     /* the last, as the tolerance is compared with */
+    int loop;          /* the last one run */
+    double relaxation; /* its own */
+    int retried;       /* whether it is a relaxed loop run again */
+    int physical;      /* 0 where it found a root that does not count for `physical_only` */
 };
 
 struct vsm_wing_flow {
@@ -205,9 +252,10 @@ struct vsm_wing_flow {
     const double *viscosity; /* (1) factor of the artificial one past stall, NULL for none */
 };
 
-/* Solve the `circulation` (n) [m^2/s], starting from what it holds, and the angle of attack
- * [rad] and speed across the span [m/s] it was last evaluated at. Not converging is no
- * failure: see the report. Derivatives are those of the converged solution. */
+/* Solve the `circulation` (n) [m^2/s] by the loops of the settings, starting from what it
+ * holds, and the angle of attack [rad] and speed across the span [m/s] it was last evaluated
+ * at. Not converging is no failure: see the report. Derivatives are those of the converged
+ * solution. */
 VSM_API int vsm_solve_circulation(int n, vsm_directions directions,
                                   const struct vsm_wing_flow *flow,
                                   const struct vsm_circulation_settings *settings,
@@ -267,6 +315,168 @@ VSM_API int vsm_trefftz_drag(int n, vsm_directions directions, const double *te_
 VSM_API int vsm_cable_drag(int n, vsm_directions directions, const double *end_1,
                            const double *end_2, const double *diameter, const double *inflow,
                            double cd, double cf, const double *rho, double *force);
+
+/* ---- Whole wings ---- */
+
+/* The `wind` (3) [m/s] of a `speed` (1) at the angles of attack `alpha` (1) and sideslip `beta`
+ * (1) [rad]: speed [cos(alpha) cos(beta), sin(beta), sin(alpha) cos(beta)]. */
+VSM_API int vsm_wind(vsm_directions directions, const double *speed, const double *alpha,
+                     const double *beta, double *wind);
+
+/* The inflow (3, n) at the points (3, n) of a body that turns at `rates` (3) [rad/s] about the
+ * point `about` (3), in the wind (3, n_winds), one for all points or one for each. */
+VSM_API int vsm_inflow(int n, vsm_directions directions, const double *point, int n_winds,
+                       const double *wind, const double *rates, const double *about,
+                       double *inflow);
+
+/* The one `wind` (3) that stands for the inflow (3, n) of panels: along its mean over their area,
+ * as fast as its root mean square over it. */
+VSM_API int vsm_mean_wind(int n, vsm_directions directions, const double *inflow,
+                          const double *chord, const double *width, double *wind);
+
+/* How far (1) [m] the points (3, n) reach along `direction` (3). */
+VSM_API int vsm_extent(int n, vsm_directions directions, const double *points,
+                       const double *direction, double *extent);
+
+/* The `area` (1) [m^2] between the edges (3, n_sections) of a wing, seen along `normal` (3), or
+ * without one that of its surface. */
+VSM_API int vsm_wing_area(int n_sections, vsm_directions directions, const double *le,
+                          const double *te, const double *normal, double *area);
+
+/* What each force (3, n) has along its inflow (3, n), the `drag` (n), square to that and to
+ * `spanwise` (3), the `lift` (n), and square to both, the `side` force (n). */
+VSM_API int vsm_load_components(int n, vsm_directions directions, const double *force,
+                                const double *inflow, const double *spanwise, double *lift,
+                                double *drag, double *side);
+
+/* Where the line that `force` (3) acts along, given its `moment` (3) about the point `about` (3),
+ * first meets one of `n` panels, whose `corners` (3, 4, n) go round each: `centre` (3), not a
+ * number where it meets none. */
+VSM_API int vsm_centre_of_pressure(int n, vsm_directions directions, const double *corners,
+                                   const double *force, const double *moment,
+                                   const double *about, double *centre);
+
+/* Where on each chord the `force` (3, n) of its panel alone has the pitching part of its `moment`
+ * (3, n) about the point `about` (3): `centre` (3, n), kept between the edges, and at the
+ * aerodynamic centre, at the share `aero_centre` of the chord, where no force is square to it. */
+VSM_API int vsm_panel_centres_of_pressure(int n, vsm_directions directions,
+                                          const struct vsm_panels *panels, double aero_centre,
+                                          const double *force, const double *moment,
+                                          const double *about, double *centre);
+
+/* An elliptic `circulation` (n) of `peak` [m^2/s] for the panels of one wing with their control
+ * points at `point` (3, n), over how far its `n_edges` points `edge` (3, n_edges) reach along
+ * `spanwise` (3); 0 beyond them. */
+VSM_API int vsm_elliptic_circulation(int n, const double *point, int n_edges, const double *edge,
+                                     const double *spanwise, double peak, double *circulation);
+
+/* ---- Wings solved ---- */
+
+struct vsm_wings {
+    int n, n_wings;
+    const int *wing_panels;          /* (n_wings) how many of the `n` panels each has, in turn */
+    const struct vsm_panels *panels; /* (n) those of one wing beside each other along its span */
+    const struct vsm_polar *polars;  /* (n) */
+    const double *corners;           /* (3, 4, n) that go round each, NULL for no centres of
+                                      * pressure */
+    const double *trailing_edge;     /* (3, n + n_wings) of the sections, for legs that follow the
+                                      * mean inflow where it lets them, NULL for those given */
+    double aero_centre, control_point; /* shares of the chord as for `vsm_make_panels` */
+    const double *spanwise;          /* (3, n_wings) what the lift on each is square to, and
+                                      * that on all to the first */
+    const double *area, *chord;      /* (1) that coefficients are over */
+    int n_cables;                    /* that hang under the wings, the arrays NULL for none */
+    const double *cable_1, *cable_2; /* (3, n_cables) lower and upper end [m] */
+    const double *cable_diameter;    /* (n_cables) [m] */
+    double cable_cd, cable_cf;
+};
+
+/* The wind that wings which turn at `rates` (3) [rad/s] about the point `about` (3) meet. */
+struct vsm_onset {
+    int n_winds;              /* 1, or n for one of each panel */
+    const double *wind;       /* (3, n_winds) [m/s] */
+    const double *rates, *about;
+    const double *pitch_rate; /* (n) [rad/s] of each panel, NULL for that of `rates` */
+    const double *inflow;     /* (3, n) [m/s] the panels meet, NULL for that at their control
+                               * points */
+};
+
+struct vsm_wing_settings {
+    struct vsm_circulation_settings loops;
+    const double *core_fraction;   /* (1) of the bound vortices */
+    const double *stall_viscosity; /* (1) factor of the artificial one, NULL for none */
+    const double *rho, *viscosity; /* (1) of the air */
+    const double *moment_point;    /* (3) that moments are about */
+    int turns_at_aero_centre; /* whether forces follow the flow there, not at the control point */
+    int with_leg_forces, with_span_friction, with_pitching;
+};
+
+/* How the `n` panels fly: read by `vsm_load_wings`, and filled by `vsm_solve_wings` from the
+ * `circulation` it finds there on. */
+struct vsm_wing_state {
+    double *circulation;   /* (n) [m^2/s] */
+    double *alpha, *speed; /* (n) [rad] and across the span [m/s] */
+    double *velocity;      /* (3, n) [m/s] at the points the circulation is solved at */
+};
+
+/* What is found of the loads. Any pointer may be NULL. */
+struct vsm_wing_loads {
+    double *inflow;                /* (3, n) */
+    double *direction;             /* (n) [rad] that turns the forces */
+    double *cl, *cd, *cm;          /* (n) with friction along the span and pitching */
+    double *section_force, *section_moment; /* (3, n) about the aerodynamic centres, no legs */
+    double *force, *moment;        /* (3, n) with half of the legs beside, about `moment_point` */
+    double *leg_force, *leg_point; /* (3, n + n_wings) */
+    double *cable_force, *cable_point; /* (3, n_cables) */
+    double *total_force, *total_moment; /* (3) */
+    double *wind;                  /* (3) that stands for the inflow, as `vsm_mean_wind` */
+    double *force_coefficient, *moment_coefficient; /* (3) */
+    double *lift, *drag, *side;    /* (1) [N] of the total force in that wind */
+    double *own_lift, *own_drag, *own_side; /* (n) coefficients of `section_force` in its inflow */
+    double *induced_drag;          /* (1) [N] of `vsm_trefftz_drag`, NaN but in one wind */
+    double *centre_of_pressure;    /* (3) */
+    double *centres_of_pressure;   /* (3, n) of the panels */
+};
+
+/* The loads of wings whose panels fly as `state` says. */
+VSM_API int vsm_load_wings(vsm_directions directions, const struct vsm_wings *wings,
+                           const struct vsm_onset *onset, const struct vsm_wing_settings *settings,
+                           const struct vsm_wing_state *state, const struct vsm_wing_loads *loads);
+
+/* Solve the circulation of wings and find their loads. Not converging is no failure. */
+VSM_API int vsm_solve_wings(vsm_directions directions, const struct vsm_wings *wings,
+                            const struct vsm_onset *onset,
+                            const struct vsm_wing_settings *settings,
+                            const struct vsm_wing_state *state, const struct vsm_wing_loads *loads,
+                            struct vsm_circulation_report *report);
+
+/* Wings in a wind of `speed` [m/s] at the angles `alpha` and `beta` [rad] of `vsm_wind` that turn
+ * at `rates` [rad/s] about the point `about`. */
+struct vsm_condition {
+    double speed, alpha, beta;
+    double rates[3], about[3];
+};
+
+/* The `coefficients` (6) of force and moment of wings and their `derivatives` (6, 5): to alpha and
+ * beta [1/rad] and to the rates about x, y and z over 2 speed / `span`, 2 speed / `chord` and
+ * 2 speed / `span`. Solved from `circulation` (n) on, which receives that found. Wings and settings
+ * are without directions. */
+VSM_API int vsm_wing_derivatives(const struct vsm_wings *wings,
+                                 const struct vsm_wing_settings *settings,
+                                 const struct vsm_condition *condition, double span, double chord,
+                                 double *circulation, double *coefficients, double *derivatives,
+                                 struct vsm_circulation_report *report);
+
+/* The angles of attack at which the pitching moment changes sign, each between two neighbours of
+ * the ascending `alpha` (n_alpha) [rad] and halved to a width of `tolerance`. Receives the
+ * coefficient of the moment at `alpha`, `pitching` (n_alpha), the `count` of trims, at most
+ * n_alpha - 1, their angles `trim` and the `slope` [1/rad] of the coefficient there, negative where
+ * the trim is stable. Fails where a solve does not converge. */
+VSM_API int vsm_trim_angles(const struct vsm_wings *wings,
+                            const struct vsm_wing_settings *settings,
+                            const struct vsm_condition *condition, int n_alpha,
+                            const double *alpha, double tolerance, double *circulation,
+                            double *pitching, int *count, double *trim, double *slope);
 
 #ifdef __cplusplus
 }

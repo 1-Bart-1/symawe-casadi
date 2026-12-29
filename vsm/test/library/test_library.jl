@@ -2,7 +2,7 @@ using VortexStepMethod
 using VortexStepMethod: SolverError, empty_pack, make_panels, pack, packed_number,
     packed_vector, panel_axes,
     panel_chord_weight, panel_force_directions, panel_loads, dynamic_pressure,
-    flow_curvature_cm, directions_of, pack_polars, section_loads, spanwise_flow_drag,
+    flow_curvature_cm, directions_of, load_panels!, pack_polars, spanwise_flow_drag,
     unpack!, without_derivatives
 using ForwardDiff
 using LinearAlgebra
@@ -58,16 +58,16 @@ end
         (; panels) = body_aero
         n = length(panels)
         rho, viscosity = 1.2, 1.8e-5
-        alpha, speed = collect(range(-0.1, 0.3, n)), collect(range(10.0, 30.0, n))
-        direction, pitch_rate = alpha .+ 0.05, collect(range(-1.0, 1.0, n))
-        along_span = collect(range(-5.0, 5.0, n))
-        velocity = reduce(vcat, speed[i] .* (cos(alpha[i]) .* panel.x_airf .+
-            sin(alpha[i]) .* panel.z_airf) .+ along_span[i] .* panel.y_airf
-            for (i, panel) in enumerate(panels))
-        loads = section_loads(VortexStepMethod.pack_panels(body_aero),
-            pack_polars(body_aero), pack(alpha), pack(speed), pack(direction),
-            pack(Float64, rho), pack(Float64, viscosity); velocity=pack(velocity),
-            pitch_rate=pack(pitch_rate))
+        solver = Solver(n, VortexStepMethod.n_unrefined_sections(body_aero); density=rho,
+            mu=viscosity, correct_aoa=true, flow_curvature=true,
+            is_with_viscous_drag_correction=true)
+        set_va!(body_aero, [15.0, 4.0, 2.0], [0.1, 0.5, 0.2])
+        solve!(solver, body_aero)
+        alpha, speed, along_span = solver.lr.alpha_dist, solver.lr.v_rel_dist,
+            solver.lr.v_span_dist
+        direction, pitch_rate = solver.sol.alpha_dist, body_aero.pitch_rate_dist
+        @test alpha != direction && !any(iszero, pitch_rate)
+        loads = load_panels!(solver, body_aero, zeros(3))
         for (i, panel) in enumerate(panels)
             axes = panel_axes(panel)
             friction = spanwise_flow_drag(speed[i], along_span[i], panel.chord, rho,
@@ -79,8 +79,8 @@ end
             traced = panel_loads(axes, panel_force_directions(axes, direction[i]),
                 dynamic_pressure(rho, rho, speed[i]), cl, cd + friction.delta_cd, cm;
                 c_span=friction.c_span)
-            @test packed_vector(Float64, loads.force, i) ≈ traced.force rtol = 1e-12
-            @test packed_vector(Float64, loads.moment, i) ≈
+            @test packed_vector(Float64, loads.section_force, i) ≈ traced.force rtol = 1e-12
+            @test packed_vector(Float64, loads.section_moment, i) ≈
                   traced.pitching_moment .* axes.y_airf rtol = 1e-12
         end
     end

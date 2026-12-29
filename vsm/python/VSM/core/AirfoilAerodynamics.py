@@ -9,7 +9,6 @@ from datetime import datetime
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
 
 from . import airfoil
 
@@ -71,15 +70,13 @@ class AirfoilAerodynamics:
 
     def _read_polar(self, path):
         """Take the columns of a CSV file, at the file's own angles where none were asked for."""
-        table = pd.read_csv(path)
-        found = table["alpha"].to_numpy(float)
-        if np.max(np.abs(found)) > 2 * np.pi:
-            found = np.deg2rad(found)
+        found, *coefficients = airfoil.read_polar(path).T
+        if np.max(np.abs(np.rad2deg(found))) <= 2 * np.pi:  # then they are in radians there
+            found = np.rad2deg(found)
         if self.alpha is None:
             self.alpha = found
-        self.CL, self.CD, self.CM = (
-            np.interp(self.alpha, found, table[column_like(table, name)])
-            for name in ("cl", "cd", "cm"))
+        self.CL, self.CD, self.CM = (np.interp(self.alpha, found, values)
+                                     for values in coefficients)
 
     def to_polar_array(self):
         """Columns of angle of attack [rad], lift, drag and moment coefficient."""
@@ -152,10 +149,6 @@ def today():
 def angles(alpha_range):
     first, last, step = alpha_range
     return np.arange(first, last + step, step, dtype=float)
-
-
-def column_like(table, name):
-    return next(column for column in table.columns if name in column.lower())
 
 
 def update_estimator(model):

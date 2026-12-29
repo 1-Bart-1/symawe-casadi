@@ -3,7 +3,9 @@
     python vsm/reference/curved_bound_reference.py <src of Vortex-Step-Method>
 
 Writes tests/BodyAerodynamics/data/curved_bound_reference.npz: for each case the arguments of
-`assemble_curved_bound_correction_AIC` and its answer, and `thin_airfoil_strips` of two counts.
+`assemble_curved_bound_correction_AIC` and its answer, the matrices along x, y and z below each
+other, and `thin_airfoil_strips` of two counts. No array has less than one dimension or more than
+two, for the tests in C++.
 """
 
 import sys
@@ -58,8 +60,9 @@ CASES = {
 if __name__ == "__main__":
     stored = {}
     for case, arguments in CASES.items():
-        stored |= {f"{case}/{name}": value for name, value in zip(NAMES, arguments)}
-        stored[f"{case}/correction"] = assemble_curved_bound_correction_AIC(*arguments)
+        stored |= {f"{case}/{name}": np.atleast_1d(value) for name, value in zip(NAMES, arguments)}
+        correction = assemble_curved_bound_correction_AIC(*arguments)
+        stored[f"{case}/correction"] = correction.reshape(-1, correction.shape[-1])
     for count in (24, 5):
         stored[f"strips/{count}/x"], stored[f"strips/{count}/w"] = thin_airfoil_strips(count)
     path = Path(__file__).parents[1] / "tests/BodyAerodynamics/data/curved_bound_reference.npz"

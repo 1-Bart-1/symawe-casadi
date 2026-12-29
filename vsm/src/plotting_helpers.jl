@@ -120,8 +120,7 @@ function generate_polar_data(
                 "or 'side_slip'"))
         end
 
-        set_va!(body_aero,
-            [cos(α) * cos(β), sin(β), sin(α)] * va)
+        set_va!(body_aero, apparent_wind(α, β, va))
 
         sol = fill_skipped_analysis!(
             solve!(solver, body_aero, gamma_distribution[i, :]), solver, body_aero)

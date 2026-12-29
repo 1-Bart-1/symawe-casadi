@@ -1,8 +1,10 @@
 # What the library offers
 
-The C header `include/symawe_casadi.h` is the reference; the Python and Julia packages call it and add nothing of their own but file reading and arrays. Python's arrays hold one row per point, segment or panel, Julia's one column.
+The C header `include/symawe_casadi.h` is the reference; the C++, Python and Julia packages call it and add nothing of their own but file reading and arrays. Python's arrays hold one row per point, segment or panel, Julia's one column.
 
 A call gives the same bits whenever it is repeated with the same build of the library: in another process and on another core of the machine, a processor with two kinds of cores included. Matrix products are summed in blocks of fixed sizes, not of the cache sizes of the core a process starts on.
+
+In C++, `include/symawe_casadi.hpp` has the classes `System`, `Component`, `Model` and `Log`, whose functions bear the names of the C functions below without `symawe_`: `Model::find_equilibrium` for `symawe_find_equilibrium`. Arrays are `std::vector`, matrices a `Table` of columns, and what the library refuses is thrown as `Error`. The header asks for a compiler of C++20, not the one that the library is built with. In a CMake project, `find_package(symawe_casadi REQUIRED COMPONENTS library)` gives the target `symawe_casadi::symawe_casadi` where `CMAKE_PREFIX_PATH` names the folder that a release's library archive is unpacked in; `examples/cpp` is such a project.
 
 | what | C | Python | Julia |
 |---|---|---|---|

@@ -1,11 +1,12 @@
-"""Geometry and solver cases for the force-law regression in
-``test_panel_kernels.py``.
+"""Geometry and solver cases of the reference that whole solves are compared with, a few of them
+in ``test_panel_kernels.py`` and all in ``tests/interface/test_solved_wings.cpp``.
 
 ``python tests/BodyAerodynamics/panel_kernel_cases.py OUT.npz`` writes every
 numeric output of ``Solver.solve`` for every case. The committed reference
 ``data/panel_kernel_reference.npz`` was written with VSM at ``1201f6f``, the
 last commit before the force law moved into ``VSM.core.panel_kernels``, so
-the regression test pins the refactor to the original per-panel loop.
+the comparison pins them to the original per-panel loop. Single numbers are arrays of one, as the
+reader in C++ takes them.
 """
 
 import sys
@@ -26,6 +27,13 @@ _alpha = np.radians(np.linspace(-25, 25, 101))
 POLAR = np.column_stack(
     (_alpha, 2 * np.pi * _alpha, 0.01 + 0.05 * _alpha**2, -0.1 - 0.02 * _alpha)
 )
+
+
+def recorded_wind(speed, alpha, beta):
+    """The wind of the angles [deg] as `va_initialize` took it in the reference, which is not of
+    the length `speed` where neither angle is zero."""
+    alpha, beta = np.radians(alpha), np.radians(beta)
+    return speed * np.array([np.cos(alpha) * np.cos(beta), np.sin(beta), np.sin(alpha)])
 
 
 def _wing_body(leading_edges, chord_vector, n_panels):
@@ -49,7 +57,7 @@ def swept_body(n_panels=16):
     body = _wing_body(
         [np.array([sweep * abs(y), y, 0.0]) for y in ys], np.array([1.0, 0.0, 0.0]), n_panels
     )
-    body.va_initialize(15.0, 6.0, 2.0)
+    body.va = recorded_wind(15.0, 6.0, 2.0)
     return body
 
 
@@ -64,7 +72,8 @@ def arc_body(n_panels=16):
 
 def v3_body(n_panels=20, yaw_rate=0.0):
     body = BodyAerodynamics.instantiate(n_panels=n_panels, file_path=V3_FILE)
-    body.va_initialize(10.0, 8.0, 3.0, np.array([0.0, 0.0, yaw_rate]))
+    BodyAerodynamics.va.fset(body, recorded_wind(10.0, 8.0, 3.0),
+                             body_rates=np.array([0.0, 0.0, yaw_rate]))
     return body
 
 
@@ -87,7 +96,7 @@ def numeric_outputs(results: dict) -> dict:
     out = {}
     for key, value in results.items():
         try:
-            array = np.asarray(value, dtype=float)
+            array = np.atleast_1d(np.asarray(value, dtype=float))
         except (TypeError, ValueError):
             continue
         out[key] = array

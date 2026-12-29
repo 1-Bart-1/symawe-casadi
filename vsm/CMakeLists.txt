@@ -26,8 +26,9 @@ include(cmake/library.cmake)
 
 add_library(vsm_core STATIC
   engine/compiled_network.cpp engine/elimination.cpp engine/network.cpp cpp/circulation.cpp
-  cpp/instances.cpp cpp/loads.cpp cpp/panels.cpp cpp/sections.cpp cpp/surface_mesh.cpp
-  cpp/vortex_wing.cpp cpp/airfoil/arrow.cpp cpp/airfoil/interface.cpp cpp/airfoil/kulfan.cpp
+  cpp/instances.cpp cpp/loads.cpp cpp/panels.cpp cpp/sections.cpp cpp/stability.cpp
+  cpp/surface_mesh.cpp cpp/vortex_wing.cpp cpp/wing.cpp cpp/wings_solved.cpp
+  cpp/airfoil/arrow.cpp cpp/airfoil/interface.cpp cpp/airfoil/kulfan.cpp
   cpp/airfoil/live_polars.cpp cpp/airfoil/neuralfoil.cpp cpp/airfoil/npz.cpp
   cpp/airfoil/polar_files.cpp cpp/airfoil/section_aero.cpp cpp/airfoil/shrink_wrap.cpp
   cpp/airfoil/surface_pressure.cpp)
@@ -45,8 +46,11 @@ target_compile_definitions(vsm_core PUBLIC EIGEN_NO_CPUID EIGEN_DEFAULT_L1_CACHE
   EIGEN_DEFAULT_L2_CACHE_SIZE=262144 EIGEN_DEFAULT_L3_CACHE_SIZE=2097152)
 add_compiled_kernels(vsm_core kernels/vortices.cpp)
 
-# the library the Python and Julia packages load
+# the library the C++, Python and Julia packages call
 add_library(vortex_step_method SHARED $<TARGET_OBJECTS:vsm_core>)
+add_library(vortex_step_method::vortex_step_method ALIAS vortex_step_method)
+target_include_directories(vortex_step_method INTERFACE include)
+target_compile_features(vortex_step_method INTERFACE cxx_std_20)
 target_link_libraries(vortex_step_method PRIVATE Eigen3::Eigen m)
 self_contained(vortex_step_method vsm_)
 
@@ -56,23 +60,18 @@ install(DIRECTORY data/neuralfoil DESTINATION VSM COMPONENT vsm_python)
 install(TARGETS vortex_step_method LIBRARY DESTINATION lib COMPONENT vsm_library
   RUNTIME DESTINATION bin COMPONENT vsm_library)
 install(DIRECTORY data/neuralfoil DESTINATION share/vortex_step_method COMPONENT vsm_library)
-install(FILES include/vortex_step_method.h include/vsm_airfoil.h
+install(FILES cmake/vortex_step_methodConfig.cmake DESTINATION share/vortex_step_method/cmake
+  COMPONENT vsm_library)
+install(FILES include/vortex_step_method.h include/vortex_step_method.hpp include/vsm_airfoil.h
   DESTINATION include COMPONENT vsm_library)
 
 option(VSM_TESTS "Build the tests" OFF)
 if(VSM_TESTS)
   enable_testing()
-  add_executable(test_derivatives tests/cpp/test_derivatives.cpp)
-  target_link_libraries(test_derivatives PRIVATE vsm_core)
-  add_test(NAME derivatives COMMAND test_derivatives)
-  add_executable(test_vortex_wing tests/cpp/test_vortex_wing.cpp)
-  target_link_libraries(test_vortex_wing PRIVATE vsm_core)
-  add_test(NAME vortex_wing COMMAND test_vortex_wing)
-  add_executable(test_far_kernels tests/cpp/test_far_kernels.cpp)
-  target_link_libraries(test_far_kernels PRIVATE vsm_core)
-  add_test(NAME far_kernels COMMAND test_far_kernels)
-  add_executable(test_airfoil tests/cpp/test_airfoil.cpp)
-  target_link_libraries(test_airfoil PRIVATE vsm_core)
-  add_test(NAME airfoil COMMAND test_airfoil ${CMAKE_CURRENT_SOURCE_DIR}/data/neuralfoil
-                                ${CMAKE_CURRENT_SOURCE_DIR}/reference)
+  add_subdirectory(tests/interface)
+  foreach(name far_kernels vortex_wing) # of what the library has inside
+    add_executable(test_${name} tests/cpp/test_${name}.cpp)
+    target_link_libraries(test_${name} PRIVATE vsm_core)
+    add_test(NAME ${name} COMMAND test_${name})
+  endforeach()
 endif()

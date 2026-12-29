@@ -53,7 +53,7 @@ class BoundFilament(Filament):
 
 class SemiInfiniteFilament(Filament):
     """A wake vortex from `x1` along `direction`; it circulates about it where
-    `filament_direction` is -1 and against it where that is 1."""
+    `filament_direction` is 1 and against it where that is -1."""
 
     def __init__(self, x1, direction, vel_mag, filament_direction):
         super().__init__(x1)

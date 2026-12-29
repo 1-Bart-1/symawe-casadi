@@ -15,6 +15,7 @@ UNIFORM, COSINE, SPLIT = range(3)
 BOUND, TRAILED, WAKE = range(3)
 WHOLE, WITHOUT_BOUND, WITHOUT_OWN_2D = range(3)
 RELAXED, ANDERSON, NEWTON = range(3)
+ONE_LOOP, AS_PYTHON, AS_JULIA = range(3)
 
 
 class LibraryError(ValueError):
@@ -55,15 +56,21 @@ class Polar(ctypes.Structure):
 
 
 class Settings(ctypes.Structure):
-    _fields_ = [("loop", c_int), ("max_iterations", c_int), ("tolerance", c_double),
-                ("smallest_circulation", c_double), ("unrelaxed", c_int),
-                ("relaxation", c_double), ("damped", c_int), ("patience", c_int),
+    """`struct vsm_circulation_settings`: those of a solve as this package ran it before, but
+    for what is `given`."""
+
+    _fields_ = [("loop", c_int), ("max_iterations", c_int), ("anderson_iterations", c_int),
+                ("newton_iterations", c_int), ("tolerance", c_double),
+                ("smallest_circulation", c_double), ("atol", c_double), ("unrelaxed", c_int),
+                ("relaxation", c_double), ("anderson_relaxation", c_double),
+                ("at_aero_centre", c_int), ("damped", c_int), ("patience", c_int),
                 ("improvement", c_double), ("anderson_depth", c_int),
-                ("anderson_mixing", c_double), ("pseudo_time_step", c_double)]
+                ("anderson_mixing", c_double), ("pseudo_time_step", c_double),
+                ("falls_back", c_int), ("retried_above", c_double), ("physical_only", c_int)]
 
     def __init__(self, **given):
         super().__init__()
-        library.vsm_default_circulation_settings(byref(self))
+        library.vsm_default_circulation_settings(AS_PYTHON, byref(self))
         for name, value in given.items():
             if name not in dict(self._fields_):
                 raise TypeError(f"there is no setting {name}")
@@ -72,7 +79,8 @@ class Settings(ctypes.Structure):
 
 class Report(ctypes.Structure):
     _fields_ = [("converged", c_int), ("iterations", c_int), ("evaluations", c_int),
-                ("stagnated", c_int), ("change", c_double)]
+                ("stagnated", c_int), ("change", c_double), ("loop", c_int),
+                ("relaxation", c_double), ("retried", c_int), ("physical", c_int)]
 
 
 class WingFlow(ctypes.Structure):
@@ -83,6 +91,65 @@ class WingFlow(ctypes.Structure):
 class SectionLoads(ctypes.Structure):
     _fields_ = [(name, c_void_p) for name in
                 ("cl", "cd", "cm", "friction_drag", "friction_span", "force", "moment")]
+
+
+class Arrays(ctypes.Structure):
+    """A structure that keeps the arrays it points to, None where it has none."""
+
+    def __init__(self, **given):
+        self.kept = {name: numbers(values) for name, values in given.items()
+                     if dict(self._fields_)[name] is c_void_p and values is not None}
+        super().__init__(**{name: self.kept[name].ctypes.data if name in self.kept else value
+                            for name, value in given.items()})
+
+
+class Wings(Arrays):
+    _fields_ = [("n", c_int), ("n_wings", c_int), ("wing_panels", c_void_p),
+                ("panels", POINTER(Panels)), ("polars", POINTER(Polar)), ("corners", c_void_p),
+                ("trailing_edge", c_void_p), ("aero_centre", c_double),
+                ("control_point", c_double), ("spanwise", c_void_p), ("area", c_void_p),
+                ("chord", c_void_p), ("n_cables", c_int), ("cable_1", c_void_p),
+                ("cable_2", c_void_p), ("cable_diameter", c_void_p), ("cable_cd", c_double),
+                ("cable_cf", c_double)]
+
+
+class Onset(Arrays):
+    _fields_ = [("n_winds", c_int), *((name, c_void_p) for name in
+                                      ("wind", "rates", "about", "pitch_rate", "inflow"))]
+
+
+class WingSettings(Arrays):
+    _fields_ = [("loops", Settings), *((name, c_void_p) for name in
+                                       ("core_fraction", "stall_viscosity", "rho", "viscosity",
+                                        "moment_point")),
+                *((name, c_int) for name in ("turns_at_aero_centre", "with_leg_forces",
+                                             "with_span_friction", "with_pitching"))]
+
+
+class WingState(Arrays):
+    _fields_ = [(name, c_void_p) for name in ("circulation", "alpha", "speed", "velocity")]
+
+
+class WingLoads(Arrays):
+    _fields_ = [(name, c_void_p) for name in
+                ("inflow", "direction", "cl", "cd", "cm", "section_force", "section_moment",
+                 "force", "moment", "leg_force", "leg_point", "cable_force", "cable_point",
+                 "total_force", "total_moment", "wind", "force_coefficient",
+                 "moment_coefficient", "lift", "drag", "side", "own_lift", "own_drag",
+                 "own_side", "induced_drag", "centre_of_pressure", "centres_of_pressure")]
+
+    def __init__(self, n, n_wings, n_cables):
+        shapes = dict.fromkeys(dict(self._fields_), (n, 3))
+        shapes |= dict.fromkeys(("direction", "cl", "cd", "cm", "own_lift", "own_drag",
+                                 "own_side"), (n,))
+        shapes |= dict.fromkeys(("lift", "drag", "side", "induced_drag"), (1,))
+        shapes |= dict.fromkeys(("total_force", "total_moment", "wind", "force_coefficient",
+                                 "moment_coefficient", "centre_of_pressure"), (3,))
+        shapes |= dict.fromkeys(("leg_force", "leg_point"), (n + n_wings, 3))
+        shapes |= dict.fromkeys(("cable_force", "cable_point"), (n_cables, 3))
+        found = {name: np.zeros(shape) for name, shape in shapes.items()}
+        super().__init__(**found)
+        self.found = found
 
 
 def find_library():
@@ -116,6 +183,15 @@ def vectors(values):
 
 def numbers(values):
     return np.ascontiguousarray(values, float).ravel()
+
+
+def order_sections(le, spanwise):
+    """The indices of the sections with the leading edges `le` from the one farthest along
+    `spanwise` on, each followed by the nearest that is left."""
+    le = vectors(le)
+    order = np.zeros(len(le), np.int32)
+    call("vsm_order_sections", len(le), le, numbers(spanwise), order)
+    return order
 
 
 def refine(le, te, n_panels, spacing, billowing=0.0):
@@ -186,6 +262,17 @@ def curved_bound_induction(panels, inflow, aero_centre, core_fraction, strips=((
     call("vsm_curved_bound_induction", panels.n, NO_DIRECTIONS, byref(panels),
          vectors(inflow), float(aero_centre), numbers(core_fraction), len(share), chordwise,
          share, out)
+    return out
+
+
+def aero_centre_induction(wing_panels, panels, aero_centre, inflow, core_fraction,
+                          with_shape=True):
+    """The induction at the aerodynamic centres of wings of so many panels each, without the bound
+    vortices of a panel's own wing but `with_shape` with what their shape adds."""
+    wing_panels, out = np.array(wing_panels, np.int32), np.zeros((3, panels.n, panels.n))
+    call("vsm_aero_centre_induction", panels.n, len(wing_panels),
+         wing_panels.ctypes.data_as(c_void_p), NO_DIRECTIONS, byref(panels), float(aero_centre),
+         vectors(inflow), numbers(core_fraction), int(with_shape), out)
     return out
 
 
@@ -289,3 +376,112 @@ def cable_drag(end_1, end_2, diameter, inflow, cd, cf, rho):
     call("vsm_cable_drag", len(end_1), NO_DIRECTIONS, end_1, vectors(end_2), numbers(diameter),
          vectors(inflow), float(cd), float(cf), numbers(rho), force)
     return force
+
+
+def load_wings(wings, onset, settings, state):
+    """What the library finds of the loads of `wings` that fly as `state` says, by name."""
+    loads = WingLoads(wings.n, wings.n_wings, wings.n_cables)
+    call("vsm_load_wings", NO_DIRECTIONS, byref(wings), byref(onset), byref(settings),
+         byref(state), byref(loads))
+    return loads.found
+
+
+class Condition(ctypes.Structure):
+    _fields_ = [("speed", c_double), ("alpha", c_double), ("beta", c_double),
+                ("rates", 3 * c_double), ("about", 3 * c_double)]
+
+    def __init__(self, speed, alpha, beta, rates, about):
+        super().__init__(speed, alpha, beta, tuple(rates), tuple(about))
+
+
+def wing_derivatives(wings, settings, condition, span, chord, circulation):
+    """Coefficients (6) of force and moment, their derivatives (6, 5) to alpha, beta and the three
+    rates over 2 speed / span, 2 speed / chord and 2 speed / span, and a report."""
+    coefficients, derivatives, report = np.zeros(6), np.zeros((5, 6)), Report()
+    call("vsm_wing_derivatives", byref(wings), byref(settings), byref(condition), float(span),
+         float(chord), numbers(circulation).copy(), coefficients, derivatives, byref(report))
+    return coefficients, derivatives.T, report
+
+
+def trim_angles(wings, settings, condition, alpha, tolerance, circulation):
+    """The pitching moment's coefficient at each `alpha` [rad], and the angles between them where
+    it changes sign, with its slope [1/rad] there."""
+    alpha, count = numbers(alpha), c_int()
+    pitching, trim, slope = np.zeros((3, len(alpha)))
+    call("vsm_trim_angles", byref(wings), byref(settings), byref(condition), len(alpha), alpha,
+         float(tolerance), numbers(circulation).copy(), pitching, byref(count), trim, slope)
+    return pitching, trim[:count.value], slope[:count.value]
+
+
+def wind(speed, alpha, beta):
+    """The wind of a speed [m/s] at the angles of attack and sideslip [rad]."""
+    found = np.zeros(3)
+    call("vsm_wind", NO_DIRECTIONS, numbers(speed), numbers(alpha), numbers(beta), found)
+    return found
+
+
+def inflow(points, wind, rates, about):
+    """The inflow at each of the `points` of a body turning at `rates` [rad/s] about a point, in
+    one wind or one for each."""
+    points, winds = vectors(points), vectors(wind)
+    found = np.zeros_like(points)
+    call("vsm_inflow", len(points), NO_DIRECTIONS, points, len(winds), winds, numbers(rates),
+         numbers(about), found)
+    return found
+
+
+def mean_wind(inflow, chord, width):
+    """The one wind that stands for the inflow of the panels: along its mean over their area, as
+    fast as its root mean square over it."""
+    found = np.zeros(3)
+    call("vsm_mean_wind", len(inflow), NO_DIRECTIONS, vectors(inflow), numbers(chord),
+         numbers(width), found)
+    return found
+
+
+def extent(points, direction):
+    """How far the points reach along `direction`."""
+    points, found = np.concatenate([vectors(some) for some in points]), np.zeros(1)
+    call("vsm_extent", len(points), NO_DIRECTIONS, points, numbers(direction), found)
+    return float(found[0])
+
+
+def wing_area(le, te, normal=None):
+    """The area between two edges seen along `normal`, or without one that of the surface."""
+    le, found = vectors(le), np.zeros(1)
+    call("vsm_wing_area", len(le), NO_DIRECTIONS, le, vectors(te),
+         None if normal is None else numbers(normal), found)
+    return float(found[0])
+
+
+def load_components(force, inflow, spanwise):
+    """Lift, drag and side force, a row each, of every force in its inflow."""
+    force = vectors(force)
+    found = np.zeros((3, len(force)))
+    call("vsm_load_components", len(force), NO_DIRECTIONS, force, vectors(inflow),
+         numbers(spanwise), *found)
+    return found
+
+
+def centre_of_pressure(corners, force, moment, about):
+    """Where the line the `force` acts along first meets a panel, not a number where none."""
+    corners, found = np.ascontiguousarray(corners, float).reshape(-1, 4, 3), np.zeros(3)
+    call("vsm_centre_of_pressure", len(corners), NO_DIRECTIONS, corners, numbers(force),
+         numbers(moment), numbers(about), found)
+    return found
+
+
+def panel_centres_of_pressure(panels, aero_centre, force, moment, about):
+    """Where on each chord the force of its panel alone has the pitching part of its moment."""
+    found = np.zeros((panels.n, 3))
+    call("vsm_panel_centres_of_pressure", panels.n, NO_DIRECTIONS, byref(panels),
+         float(aero_centre), vectors(force), vectors(moment), numbers(about), found)
+    return found
+
+
+def elliptic_circulation(points, edges, spanwise, peak):
+    """An ellipse of `peak` over how far the `edges` of a wing reach along `spanwise`."""
+    points, edges, found = vectors(points), np.concatenate(edges), np.zeros(len(points))
+    call("vsm_elliptic_circulation", len(points), points, len(edges), vectors(edges),
+         numbers(spanwise), float(peak), found)
+    return found

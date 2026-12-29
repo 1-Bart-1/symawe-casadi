@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from . import library
+from . import airfoil, library
 from .Filament import BoundFilament
 from .utils import jit_dot, jit_norm
 
@@ -20,7 +20,7 @@ class Panel:
         self._TE_point_1, self._TE_point_2 = section_1.TE_point, section_2.TE_point
         self._corner_points = np.array(
             [self._LE_point_1, self._TE_point_1, self._TE_point_2, self._LE_point_2])
-        self._panel_polar_data = blend_polars(section_1.polar_data, section_2.polar_data)
+        self._panel_polar_data = airfoil.blend_polars(section_1.polar_data, section_2.polar_data)
         self._aerodynamic_center = aerodynamic_center
         self._control_point = control_point
         self._bound_point_1, self._bound_point_2 = bound_point_1, bound_point_2
@@ -167,17 +167,6 @@ class Panel:
             drawn.append([filament.x1, far, "orange"] if filament.filament_direction == 1
                          else [far, filament.x1, "red"])
         return drawn
-
-
-def blend_polars(one, other):
-    """The mean of two polars; where their angles differ, on those of both."""
-    one, other = np.asarray(one, float), np.asarray(other, float)
-    if one.shape == other.shape and np.array_equal(one[:, 0], other[:, 0]):
-        return 0.5 * (one + other)
-    angles = np.union1d(one[:, 0], other[:, 0])
-    blended = [0.5 * (np.interp(angles, one[:, 0], one[:, k])
-                      + np.interp(angles, other[:, 0], other[:, k])) for k in (1, 2, 3)]
-    return np.column_stack([angles, *blended])
 
 
 def row_of(panels):

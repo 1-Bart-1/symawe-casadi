@@ -2,6 +2,7 @@
 #include <Eigen/Core>
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <stdexcept>
 
 #include "circulation.hpp"
@@ -40,7 +41,7 @@ void write_by_axis(const std::vector<double> &vectors, int count, double *out) {
 }
 
 /// Which edge of the line through the `n` + 1 `nodes` each of as many rays from `start` along
-/// `direction` comes closest to, ahead of its start.
+/// `direction` comes closest to ahead of its start, the first of those that it crosses.
 Indices edges_met(int n, const double *start, const double *direction, const double *nodes,
                   const std::vector<double> &is_first, const std::vector<double> &is_last) {
     PointsAndRings pairs(n + 1, n);
@@ -57,14 +58,19 @@ Indices edges_met(int n, const double *start, const double *direction, const dou
                 {"length", {length.data(), 1, count, {}}}});
     if (*std::ranges::min_element(length) < 1e-12)
         throw std::invalid_argument("two trailing edge points coincide");
+    double rounding = 1e-10 * std::accumulate(length.begin(), length.begin() + n, 0.0);
     Indices met;
     double before = -INFINITY; // how far along the line the last ray met it
     for (int k = 0; k <= n; k++) {
-        double nearest = INFINITY, passed = 0, at = 0;
+        double nearest = INFINITY, reached = INFINITY, passed = 0, at = 0;
         met.push_back(-1);
-        for (int pair = k * n; pair < (k + 1) * n; passed += length[pair++])
-            if (ahead[pair] > 0 && distance[pair] < nearest)
-                nearest = distance[pair], at = passed + from_node[pair], met.back() = edge[pair];
+        for (int pair = k * n; pair < (k + 1) * n; passed += length[pair++]) {
+            double farther = distance[pair] - nearest;
+            if (ahead[pair] <= 0 || farther > rounding) continue;
+            if (farther > -rounding && ahead[pair] >= reached) continue;
+            nearest = distance[pair], reached = ahead[pair];
+            at = passed + from_node[pair], met.back() = edge[pair];
+        }
         if (met.back() < 0) throw std::invalid_argument("a leg does not reach the trailing edge");
         if (at <= before) throw std::invalid_argument("two legs cross");
         before = at;

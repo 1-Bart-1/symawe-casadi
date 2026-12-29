@@ -123,3 +123,20 @@ function write_airfoil!(numbers::AbstractMatrix, column, params::KulfanParameter
     numbers[2n_weights + 2, column] = params.TE_thickness
     return numbers
 end
+
+"The airfoil in a `column` that [`write_airfoil!`](@ref) fills."
+function read_airfoil(numbers::AbstractMatrix, column)
+    n_weights = (size(numbers, 1) - 2) ÷ 2
+    params = KulfanParameters(zeros(n_weights), zeros(n_weights), 0.0, 0.0)
+    return read_airfoil!(params, numbers, column)
+end
+
+"Set `params` to the airfoil in a `column`, as [`read_airfoil`](@ref) gives it."
+function read_airfoil!(params::KulfanParameters, numbers::AbstractMatrix, column)
+    n_weights = length(params.upper_weights)
+    params.upper_weights .= view(numbers, 1:n_weights, column)
+    params.lower_weights .= view(numbers, (n_weights + 1):2n_weights, column)
+    params.leading_edge_weight = numbers[2n_weights + 1, column]
+    params.TE_thickness = numbers[2n_weights + 2, column]
+    return params
+end

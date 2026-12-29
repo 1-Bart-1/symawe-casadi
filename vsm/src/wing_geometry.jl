@@ -826,18 +826,10 @@ function refine!(wing::AbstractWing{T}; recompute_mapping=true,
     end
 
     # Only sort sections if requested (skip for REFINE wings with fixed structural order)
-    #TODO: only works if can be sorted by global y position
     if sort_sections
-        sorted = true
-        for i in 1:(length(wing.unrefined_sections) - 1)
-            if span_order_key(wing.unrefined_sections[i]) <
-               span_order_key(wing.unrefined_sections[i+1])
-                sorted = false
-                break
-            end
-        end
-        sorted || sort!(wing.unrefined_sections;
-            by=span_order_key, rev=true)
+        order = order_sections(stack(section -> section.LE_point, wing.unrefined_sections),
+            wing.spanwise_direction)
+        issorted(order) || permute!(wing.unrefined_sections, order)
     elseif recompute_mapping
         normalize_span_order!(wing.unrefined_sections)
     end
@@ -1051,118 +1043,22 @@ end
 
 
 """
-    calculate_new_aero_data(sections, section_index, left_weight, right_weight)
+    blended_aero_data(left::Section, right::Section, share)
 
-Interpolate aerodynamic input between two adjacent sections (zero-copy variant).
+The aerodynamic input of a section at `share` of `left` and the rest of `right`.
 """
-function calculate_new_aero_data(
-    sections::AbstractVector{<:Section},
-    section_index::Int,
-    left_weight::Float64,
-    right_weight::Float64
-)
-    s_l = sections[section_index]
-    s_r = sections[section_index + 1]
-    aero_model = (s_l.aero_model, s_r.aero_model)
-    aero_data = (s_l.aero_data, s_r.aero_data)
-    return calculate_new_aero_data(
-        aero_model, aero_data,
-        1, left_weight, right_weight)
-end
-
-"""
-    calculate_new_aero_data(aero_model, aero_data, section_index,
-                            left_weight, right_weight)
-
-Interpolate aerodynamic input between two sections.
-"""
-function calculate_new_aero_data(aero_model,
-                                aero_data,
-                                section_index::Int,
-                                left_weight::Float64,
-                                right_weight::Float64)
-    
-    model_type = aero_model[section_index]
-    model_type_2 = aero_model[section_index+1]
-    if !(model_type isa AeroModel) || !(model_type_2 isa AeroModel)
-        throw(ArgumentError("Unsupported aero model type"))
-    end
-    if !isequal(model_type, model_type_2)
+function blended_aero_data(left::Section, right::Section, share)
+    model = left.aero_model
+    model == right.aero_model ||
         throw(ArgumentError("Different aero models over the span are not supported"))
-    end
-    
-    if isequal(model_type, INVISCID)
-        return nothing
-        
-    elseif isequal(model_type, POLAR_VECTORS)
-        polar_left = aero_data[section_index]
-        polar_right = aero_data[section_index + 1]
-        (polar_left isa Tuple{Vector{Float64}, Vector{Float64}, Vector{Float64},
-            Vector{Float64}}) ||
-            throw(ArgumentError("Provide polar vector data in the correct format."))
-        (polar_right isa Tuple{Vector{Float64}, Vector{Float64}, Vector{Float64},
-            Vector{Float64}}) ||
-            throw(ArgumentError("Provide polar vector data in the correct format."))
-        
-        alpha_left, CL_left, CD_left, CM_left = polar_left
-        alpha_right, CL_right, CD_right, CM_right = polar_right
-
-        (
-            length(alpha_left) == length(alpha_right) &&
-            all(isapprox.(diff(alpha_left), diff(alpha_right)))
-        ) || throw(ArgumentError("Alpha steps must be identical."))
-        
-        # Weighted interpolation
-        CL_data = CL_left .* left_weight .+ CL_right .* right_weight
-        CD_data = CD_left .* left_weight .+ CD_right .* right_weight
-        CM_data = CM_left .* left_weight .+ CM_right .* right_weight
-        
-        return (alpha_left, CL_data, CD_data, CM_data)
-            
-    elseif isequal(model_type, POLAR_MATRICES)
-        polar_left = aero_data[section_index]
-        polar_right = aero_data[section_index + 1]
-        (polar_left isa Tuple{Vector{Float64}, Vector{Float64}, Matrix{Float64},
-            Matrix{Float64}, Matrix{Float64}}) ||
-            throw(ArgumentError("Provide polar matrix data in the correct format."))
-        (polar_right isa Tuple{Vector{Float64}, Vector{Float64}, Matrix{Float64},
-            Matrix{Float64}, Matrix{Float64}}) ||
-            throw(ArgumentError("Provide polar matrix data in the correct format."))
-
-        alpha_left, delta_left, CL_left, CD_left, CM_left = polar_left
-        alpha_right, delta_right, CL_right, CD_right, CM_right = polar_right
-        
-        (
-            length(alpha_left) == length(alpha_right) &&
-            all(isapprox.(diff(alpha_left), diff(alpha_right)))
-        ) || throw(ArgumentError("Alpha steps must be identical."))
-        (
-            length(delta_left) == length(delta_right) &&
-            all(isapprox.(diff(delta_left), diff(delta_right)))
-        ) || throw(ArgumentError("Delta steps must be identical."))
-
-        # Weighted interpolation
-        CL_data = CL_left .* left_weight .+ CL_right .* right_weight
-        CD_data = CD_left .* left_weight .+ CD_right .* right_weight
-        CM_data = CM_left .* left_weight .+ CM_right .* right_weight
-        
-        return (alpha_left, delta_left, CL_data, CD_data, CM_data)
-
-    elseif isequal(model_type, POLY)
-        data_left = aero_data[section_index]
-        data_right = aero_data[section_index + 1]
-        (data_left isa NTuple{3, Vector{Float64}} &&
-         data_right isa NTuple{3, Vector{Float64}}) ||
-            throw(ArgumentError(
-                "POLY requires aero_data = (cl_coeffs, cd_coeffs, cm_coeffs)."))
-        return (
-            data_left[1] .* left_weight .+ data_right[1] .* right_weight,
-            data_left[2] .* left_weight .+ data_right[2] .* right_weight,
-            data_left[3] .* left_weight .+ data_right[3] .* right_weight,
-        )
-    else
-        throw(ArgumentError("Unsupported aero model: $(model_type)"))
-    end
+    model == INVISCID && return nothing
+    one, other = left.aero_data, right.aero_data
+    wanted = model == POLY ? NTuple{3, Vector{Float64}} :
+        model == POLAR_VECTORS ? PolarVectors : PolarMatrices
+    one isa wanted && other isa wanted || throw(ArgumentError(
+        "The aero_data of a $model section is not a $wanted."))
+    model == POLY || return blend_polars(one, other, share)
+    return map((mine, others) -> share .* mine .+ (1 - share) .* others, one, other)
 end
 
 """
@@ -1189,7 +1085,7 @@ function lay_refined_sections!(wing::AbstractWing{T}; reuse_aero_data::Bool=fals
     for (i, refined) in enumerate(wing.refined_sections)
         left, weight = laid.left[i], laid.weight[i]
         aero_data = reuse_aero_data ? nothing :
-            calculate_new_aero_data(sections, left, weight, 1 - weight)
+            blended_aero_data(sections[left], sections[left + 1], weight)
         reinit!(refined, view(laid.le, :, i), view(laid.te, :, i),
             sections[left].aero_model, aero_data)
     end
@@ -1197,24 +1093,23 @@ function lay_refined_sections!(wing::AbstractWing{T}; reuse_aero_data::Bool=fals
 end
 
 """
-    spanwise_extent(wing::AbstractWing)
-    spanwise_extent(wings, spanwise_direction)
+    edge_points(wings::AbstractVector{<:AbstractWing{T}}, arrays=PackedArrays{T}(), part=0)
 
-Lowest and highest projection of the unrefined sections' LE and TE points on `wing`'s
-`spanwise_direction`, or of all `wings` on `spanwise_direction`, as `(lo, hi)` [m].
+The packed leading and trailing edge points of the unrefined sections of `wings`, in
+`arrays`.
 """
-function spanwise_extent(wings, spanwise_direction)
-    axis = SVector{3}(spanwise_direction) / norm(spanwise_direction)
-    lo, hi = Inf, -Inf
+function edge_points(wings::AbstractVector{<:AbstractWing{T}}, arrays=PackedArrays{T}(),
+        part=0) where {T}
+    n_sections = sum(wing -> length(wing.unrefined_sections), wings)
+    points = arrays(:edge_points, 6n_sections, part)
+    place = 0
     for wing in wings, section in wing.unrefined_sections
-        for point in (section.LE_point, section.TE_point)
-            distance = dot(point, axis)
-            lo, hi = min(lo, distance), max(hi, distance)
+        for point in (section.LE_point, section.TE_point), axis in 1:3
+            store!(points, place += 1, point[axis])
         end
     end
-    return lo, hi
+    return points
 end
-spanwise_extent(wing::AbstractWing) = spanwise_extent((wing,), wing.spanwise_direction)
 
 """
     calculate_span(wing::AbstractWing)
@@ -1223,61 +1118,19 @@ spanwise_extent(wing::AbstractWing) = spanwise_extent((wing,), wing.spanwise_dir
 Extent [m] of the unrefined sections of `wing` along its spanwise direction, or of all
 `wings` together along `spanwise_direction`.
 """
-function calculate_span(wings, spanwise_direction)
-    lo, hi = spanwise_extent(wings, spanwise_direction)
-    return hi - lo
-end
-calculate_span(wing::AbstractWing) = calculate_span((wing,), wing.spanwise_direction)
-
-# Project point onto plane
-@inline function project_onto_plane!(point_proj, point, normal)
-    point_proj .= point .- (point ⋅ normal) .* normal
-    return nothing
-end
+calculate_span(wings::AbstractVector{<:AbstractWing{T}}, spanwise_direction,
+    arrays=PackedArrays{T}()) where {T} =
+    extent(edge_points(wings, arrays), pack_span(spanwise_direction, arrays), arrays)
+calculate_span(wing::AbstractWing) = calculate_span([wing], wing.spanwise_direction)
 
 """
     calculate_projected_area(wing::AbstractWing, z_plane_vector=[0.0, 0.0, 1.0])
 
-Calculate projected wing area onto plane defined by normal vector.
-
-Returns:
-    Float64: Projected area
+Area [m²] of the unrefined sections of `wing` projected along `z_plane_vector`.
 """
-function calculate_projected_area(wing::AbstractWing{T},
-                                z_plane_vector=[0.0, 0.0, 1.0]) where T
-    # Normalize plane normal vector
-    z_plane_vector = z_plane_vector ./ norm(z_plane_vector)
-
-    LE_current_proj = zeros(MVector{3, T})
-    TE_current_proj = zeros(MVector{3, T})
-    LE_next_proj = zeros(MVector{3, T})
-    TE_next_proj = zeros(MVector{3, T})
-
-    # Calculate area by decomposing each projected panel quadrilateral
-    # into two triangles: (A, B, C) and (A, C, D).
-    projected_area = zero(T)
-    for i in 1:(length(wing.unrefined_sections)-1)
-        # Get section points
-        LE_current = wing.unrefined_sections[i].LE_point
-        TE_current = wing.unrefined_sections[i].TE_point
-        LE_next = wing.unrefined_sections[i+1].LE_point
-        TE_next = wing.unrefined_sections[i+1].TE_point
-        
-        # Project points
-        project_onto_plane!(LE_current_proj, LE_current, z_plane_vector)
-        project_onto_plane!(TE_current_proj, TE_current, z_plane_vector)
-        project_onto_plane!(LE_next_proj, LE_next, z_plane_vector)
-        project_onto_plane!(TE_next_proj, TE_next, z_plane_vector)
-        
-        # Two triangles: A=LE_i, B=TE_i, C=TE_{i+1}, D=LE_{i+1}
-        projected_area += 0.5 *
-            norm(cross(TE_current_proj - LE_current_proj, TE_next_proj - LE_current_proj))
-        projected_area += 0.5 *
-            norm(cross(TE_next_proj - LE_current_proj, LE_next_proj - LE_current_proj))
-    end
-    
-    return projected_area
-end
+calculate_projected_area(wing::AbstractWing, z_plane_vector=[0.0, 0.0, 1.0]) =
+    wing_area([section.LE_point for section in wing.unrefined_sections],
+        [section.TE_point for section in wing.unrefined_sections], z_plane_vector)
 
 # Add span property to Wing struct
 Base.propertynames(w::AbstractWing) = (fieldnames(typeof(w))..., :span)

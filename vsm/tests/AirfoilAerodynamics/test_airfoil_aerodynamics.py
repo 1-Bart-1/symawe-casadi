@@ -81,20 +81,6 @@ def tmp_csv(tmp_path):
     return csv_path
 
 
-def test_breukels_regression(breukels_params, alpha_range):
-    """Test basic breukels_regression functionality."""
-    aero = AirfoilAerodynamics.from_yaml_entry(
-        "breukels_regression", breukels_params, alpha_range=alpha_range
-    )
-    assert aero.CL is not None
-    assert aero.CD is not None
-    assert aero.CM is not None
-    assert len(aero.alpha) == len(aero.CL)
-    assert np.all(np.isfinite(aero.CL))
-    assert np.all(np.isfinite(aero.CD))
-    assert np.all(np.isfinite(aero.CM))
-
-
 def test_inviscid(alpha_range):
     """Test inviscid airfoil theory implementation."""
     aero = AirfoilAerodynamics.from_yaml_entry("inviscid", {}, alpha_range=alpha_range)

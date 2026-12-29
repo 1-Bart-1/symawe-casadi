@@ -24,7 +24,6 @@ using Path = std::filesystem::path;
 
 constexpr double DEGREE = M_PI / 180;
 constexpr double INFLOW_LE_FRAC = 0.25; ///< of a strut's apparent wind, that at 3/4 of its chord
-constexpr double SAME_ANGLE = 1e-9;     ///< [rad]
 
 /// A section's polar and, where its files give one, its surface.
 struct Airfoil {
@@ -438,10 +437,7 @@ template <typename Of>
 VectorXd all_angles(const Sections &sections, std::vector<double> angles, Of &&of) {
     for (const auto &airfoil : sections.airfoils)
         for (double angle : of(airfoil->polar)) angles.push_back(angle);
-    std::ranges::sort(angles);
-    auto same = [](double one, double next) { return next - one < SAME_ANGLE; };
-    angles.erase(std::unique(angles.begin(), angles.end(), same), angles.end());
-    return vector_of(angles);
+    return vsm::different_angles(std::move(angles));
 }
 
 /// Give the panels between `laid` sections the polars and surfaces of the airfoils there.

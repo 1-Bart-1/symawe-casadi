@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import List, Tuple, Dict, Any, Optional
 import numpy as np
 import plotly.graph_objects as go
+from VSM.core.BodyAerodynamics import YAW_PITCH_ROLL_AXES
 from VSM.core.Solver import Solver
 import yaml
 
@@ -961,7 +962,7 @@ def update_plot(
         angle_of_attack,
         side_slip,
         body_rates=[yaw_rate, pitch_rate, roll_rate],
-        body_axis=[[0, 0, 1], [0, 1, 0], [1, 0, 0]],
+        body_axis=YAW_PITCH_ROLL_AXES,
     )
 
     # Populating the plot with updated aerodynamic details

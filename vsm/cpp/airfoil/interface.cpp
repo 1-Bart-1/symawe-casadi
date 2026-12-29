@@ -10,6 +10,7 @@
 
 #include "errors.hpp"
 #include "live_polars.hpp"
+#include "polar_files.hpp"
 #include "polars.hpp"
 #include "polynomial_polar.hpp"
 #include "section_aero.hpp"
@@ -18,6 +19,9 @@
 
 struct vsm_neuralfoil {
     std::shared_ptr<const vsm::NeuralFoil> network;
+};
+struct vsm_polar_table {
+    vsm::PolarTable polar;
 };
 struct vsm_section_aero {
     vsm::SectionAero aero;
@@ -451,6 +455,68 @@ int vsm_fill_nans(int n_tables, int n_alpha, int n_delta, double *values, int *n
     });
 }
 
+/* ---- Polars and contours ---- */
+
+namespace {
+
+PolarTable read(const struct vsm_polar_grid *given) {
+    const struct vsm_polar_grid &polar = checked(given, "polar");
+    int n_alpha = polar.n_alpha, n_delta = polar.n_delta;
+    check_counts({n_alpha, n_delta});
+    return {read(polar.alpha, n_alpha), read(polar.delta, n_delta),
+            read(polar.cl, n_alpha, n_delta), read(polar.cd, n_alpha, n_delta),
+            read(polar.cm, n_alpha, n_delta)};
+}
+
+} // namespace
+
+int vsm_blend_polars(const struct vsm_polar_grid *one, const struct vsm_polar_grid *other,
+                     double share, vsm_polar_table **blended) {
+    return guarded([&] {
+        checked(blended, "place for the polar") =
+            new vsm_polar_table{read(one).blended(read(other), share)};
+    });
+}
+
+int vsm_read_polar(const char *path, vsm_polar_table **table) {
+    return guarded([&] {
+        checked(table, "place for the polar") =
+            new vsm_polar_table{read_polar(&checked(path, "path"))};
+    });
+}
+
+int vsm_read_polar_matrices(const char *cl, const char *cd, const char *cm,
+                            vsm_polar_table **table) {
+    return guarded([&] {
+        checked(table, "place for the polar") = new vsm_polar_table{read_polar_matrices(
+            &checked(cl, "path"), &checked(cd, "path"), &checked(cm, "path"))};
+    });
+}
+
+int vsm_grid_of(const vsm_polar_table *table, struct vsm_polar_grid *polar) {
+    return guarded([&] {
+        const PolarTable &held = checked(table, "table").polar;
+        checked(polar, "place for the polar") = {
+            int(held.alpha.size()), int(held.delta.size()), held.alpha.data(), held.delta.data(),
+            held.cl.data(),         held.cd.data(),         held.cm.data()};
+    });
+}
+
+void vsm_free_polar_table(vsm_polar_table *table) { delete table; }
+
+int vsm_read_contour(const char *path, int capacity, int *count, double *x, double *y) {
+    return guarded([&] {
+        Contour contour = read_contour(&checked(path, "path"));
+        checked(count, "place for the count") = contour.size();
+        int n = std::min<int>(capacity, contour.size());
+        if (n < 1) return;
+        std::copy_n(contour.x.data(), n, &checked(x, "array"));
+        std::copy_n(contour.y.data(), n, &checked(y, "array"));
+    });
+}
+
+/* ---- Surfaces ---- */
+
 int vsm_make_section_aero(int n_nodes, int n_alpha, const double *alpha, int n_delta,
                           const double *delta, const double *x, const double *y,
                           const double *cp, const double *cf, vsm_section_aero **aero) {
@@ -498,6 +564,13 @@ int vsm_make_live_polars(const vsm_neuralfoil *network, int n_panels, const doub
         checked(live, "place for the live polars") = new vsm_live_polars{
             LivePolars(checked(network, "network").network, read_airfoils(airfoils, n_panels),
                        sampled, n_crit, n_stations)};
+    });
+}
+
+int vsm_copy_live_polars(const vsm_live_polars *live, vsm_live_polars **copy) {
+    return guarded([&] {
+        checked(copy, "place for the live polars") =
+            new vsm_live_polars{checked(live, "live polars").live};
     });
 }
 

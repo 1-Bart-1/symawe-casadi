@@ -4,7 +4,7 @@
 Write an `(alpha × delta)` coefficient matrix to a labelled CSV: the header row holds
 the flap deflections (`δ=…°`), the first column the angles of attack (`α=…°`), both in
 degrees. `alpha_range`/`delta_range` are radians; `label` (e.g. `"C_l"`) names the
-coefficient. The submodule-side writer; `read_aero_matrix` (main package) reads it back.
+coefficient. The submodule-side writer; `load_matrix_polar_data` (main package) reads it back.
 """
 function write_aero_matrix(filepath::AbstractString, matrix::Matrix{Float64},
         alpha_range::Vector{Float64}, delta_range::Vector{Float64}, label::AbstractString)

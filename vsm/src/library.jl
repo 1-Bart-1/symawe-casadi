@@ -155,6 +155,20 @@ function without_derivatives(what, number)
 end
 
 """
+    pack_span(direction, arrays, part=0)
+
+The `direction` of a span in `arrays`, which the library takes
+[`without_derivatives`](@ref).
+"""
+function pack_span(direction, arrays, part=0)
+    packed = arrays(:span, 3, part)
+    for axis in 1:3
+        store!(packed, axis, without_derivatives("the direction of the span", direction[axis]))
+    end
+    return packed
+end
+
+"""
     unpack!(array, packed)
 
 Fill `array` with the numbers of a `packed` one, see [`pack!`](@ref).
@@ -167,23 +181,6 @@ function unpack!(array::AbstractArray{T}, packed) where {T}
 end
 
 empty_pack(::Type{T}, count) where {T} = Matrix{Float64}(undef, count, slab_count(T))
-
-"""
-    PackedArrays{T}()
-
-Arrays of packed numbers of type `T` that are kept to be written again:
-`arrays(name, count, part=0)` is the one of `count` numbers by that name.
-"""
-struct PackedArrays{T}
-    known::Dict{Tuple{Symbol, Int}, Matrix{Float64}}
-end
-PackedArrays{T}() where {T} = PackedArrays{T}(Dict{Tuple{Symbol, Int}, Matrix{Float64}}())
-
-function (arrays::PackedArrays{T})(name::Symbol, count, part=0) where {T}
-    known = get(arrays.known, (name, part), nothing)
-    !isnothing(known) && size(known, 1) == count && return known
-    return arrays.known[(name, part)] = empty_pack(T, count)
-end
 
 # ---- structures of the interface ----
 
@@ -208,6 +205,27 @@ struct PanelPointers
     bound_2::Ptr{Cdouble}
     te_1::Ptr{Cdouble}
     te_2::Ptr{Cdouble}
+end
+
+"""
+    PackedArrays{T}()
+
+Arrays of packed numbers of type `T` that are kept to be written again:
+`arrays(name, count, part=0)` is the one of `count` numbers by that name. `panels` and
+`wing_panels` are what other structures of the interface point to.
+"""
+struct PackedArrays{T}
+    known::Dict{Tuple{Symbol, Int}, Matrix{Float64}}
+    panels::Base.RefValue{PanelPointers}
+    wing_panels::Vector{Cint}
+end
+PackedArrays{T}() where {T} = PackedArrays{T}(Dict{Tuple{Symbol, Int}, Matrix{Float64}}(),
+    Ref{PanelPointers}(), Cint[])
+
+function (arrays::PackedArrays{T})(name::Symbol, count, part=0) where {T}
+    known = get(arrays.known, (name, part), nothing)
+    !isnothing(known) && size(known, 1) == count && return known
+    return arrays.known[(name, part)] = empty_pack(T, count)
 end
 
 """
@@ -248,8 +266,9 @@ PanelArrays(arrays::PackedArrays{T}, count, part=0) where {T} = PanelArrays{T}(c
 panel_arrays(panels::PanelArrays) = (panels.x, panels.y, panels.z, panels.chord,
     panels.width, panels.aero_centre, panels.control_point, panels.bound_1,
     panels.bound_2, panels.te_1, panels.te_2)
+PanelPointers(panels::PanelArrays) = PanelPointers(map(pointer, panel_arrays(panels))...)
 Base.cconvert(::Type{Ptr{PanelPointers}}, panels::PanelArrays) =
-    Rooted(Ref(PanelPointers(map(pointer, panel_arrays(panels))...)), panels)
+    Rooted(Ref(PanelPointers(panels)), panels)
 
 "Copy the packed vectors `chosen` of all the packed `vectors` into `selected`."
 function select_vectors!(selected, vectors, chosen)
@@ -331,19 +350,42 @@ end
 Base.unsafe_convert(::Type{Ptr{PolarPointers}}, row::PolarRow) = pointer(row.pointers)
 
 """`struct vsm_circulation_settings`."""
-@with_kw struct CirculationSettings
-    loop::Cint = 0
-    max_iterations::Cint = 5000
-    tolerance::Cdouble = 1e-6
-    smallest_circulation::Cdouble = 0.0
-    unrelaxed::Cint = 0
-    relaxation::Cdouble = 0.03
-    damped::Cint = 1
-    patience::Cint = 0
-    improvement::Cdouble = 0.05
-    anderson_depth::Cint = 5
-    anderson_mixing::Cdouble = 1.0
-    pseudo_time_step::Cdouble = 0.03
+struct CirculationSettings
+    loop::Cint
+    max_iterations::Cint
+    anderson_iterations::Cint
+    newton_iterations::Cint
+    tolerance::Cdouble
+    smallest_circulation::Cdouble
+    atol::Cdouble
+    unrelaxed::Cint
+    relaxation::Cdouble
+    anderson_relaxation::Cdouble
+    at_aero_centre::Cint
+    damped::Cint
+    patience::Cint
+    improvement::Cdouble
+    anderson_depth::Cint
+    anderson_mixing::Cdouble
+    pseudo_time_step::Cdouble
+    falls_back::Cint
+    retried_above::Cdouble
+    physical_only::Cint
+end
+
+"""
+    CirculationSettings(; settings...)
+
+The library's settings of a solve whose loops follow one another as in VortexStepMethod.jl
+6.3.1, `VSM_AS_JULIA`, but for the `settings` given.
+"""
+function CirculationSettings(; settings...)
+    default = Ref{CirculationSettings}()
+    @ccall library.vsm_default_circulation_settings(2::Cint,
+        default::Ptr{CirculationSettings})::Cvoid
+    names = fieldnames(CirculationSettings)
+    held = NamedTuple{names}(ntuple(i -> getfield(default[], i), Val(length(names))))
+    return CirculationSettings(merge(held, values(settings))...)
 end
 
 """`struct vsm_circulation_report`."""
@@ -353,6 +395,10 @@ struct CirculationReport
     evaluations::Cint
     stagnated::Cint
     change::Cdouble
+    loop::Cint
+    relaxation::Cdouble
+    retried::Cint
+    physical::Cint
 end
 
 """`struct vsm_wing_flow`."""
@@ -391,18 +437,183 @@ function Base.cconvert(::Type{Ptr{FlowPointers}}, flow::WingFlow)
         pointer(viscosity))), flow)
 end
 
-"""`struct vsm_section_loads`."""
-struct LoadPointers
+"""`struct vsm_wings`."""
+struct WingsPointers
+    n::Cint
+    n_wings::Cint
+    wing_panels::Ptr{Cint}
+    panels::Ptr{PanelPointers}
+    polars::Ptr{PolarPointers}
+    corners::Ptr{Cdouble}
+    trailing_edge::Ptr{Cdouble}
+    aero_centre::Cdouble
+    control_point::Cdouble
+    spanwise::Ptr{Cdouble}
+    area::Ptr{Cdouble}
+    chord::Ptr{Cdouble}
+    n_cables::Cint
+    cable_1::Ptr{Cdouble}
+    cable_2::Ptr{Cdouble}
+    cable_diameter::Ptr{Cdouble}
+    cable_cd::Cdouble
+    cable_cf::Cdouble
+end
+
+"""`struct vsm_onset`."""
+struct OnsetPointers
+    n_winds::Cint
+    wind::Ptr{Cdouble}
+    rates::Ptr{Cdouble}
+    about::Ptr{Cdouble}
+    pitch_rate::Ptr{Cdouble}
+    inflow::Ptr{Cdouble}
+end
+
+"""`struct vsm_wing_settings`."""
+struct WingSettingsPointers
+    loops::CirculationSettings
+    core_fraction::Ptr{Cdouble}
+    stall_viscosity::Ptr{Cdouble}
+    rho::Ptr{Cdouble}
+    viscosity::Ptr{Cdouble}
+    moment_point::Ptr{Cdouble}
+    turns_at_aero_centre::Cint
+    with_leg_forces::Cint
+    with_span_friction::Cint
+    with_pitching::Cint
+end
+
+"""`struct vsm_wing_state`."""
+struct WingStatePointers
+    circulation::Ptr{Cdouble}
+    alpha::Ptr{Cdouble}
+    speed::Ptr{Cdouble}
+    velocity::Ptr{Cdouble}
+end
+
+"""`struct vsm_wing_loads`."""
+@with_kw struct WingLoadPointers
+    inflow::Ptr{Cdouble} = C_NULL
+    direction::Ptr{Cdouble} = C_NULL
+    cl::Ptr{Cdouble} = C_NULL
+    cd::Ptr{Cdouble} = C_NULL
+    cm::Ptr{Cdouble} = C_NULL
+    section_force::Ptr{Cdouble} = C_NULL
+    section_moment::Ptr{Cdouble} = C_NULL
+    force::Ptr{Cdouble} = C_NULL
+    moment::Ptr{Cdouble} = C_NULL
+    leg_force::Ptr{Cdouble} = C_NULL
+    leg_point::Ptr{Cdouble} = C_NULL
+    cable_force::Ptr{Cdouble} = C_NULL
+    cable_point::Ptr{Cdouble} = C_NULL
+    total_force::Ptr{Cdouble} = C_NULL
+    total_moment::Ptr{Cdouble} = C_NULL
+    wind::Ptr{Cdouble} = C_NULL
+    force_coefficient::Ptr{Cdouble} = C_NULL
+    moment_coefficient::Ptr{Cdouble} = C_NULL
+    lift::Ptr{Cdouble} = C_NULL
+    drag::Ptr{Cdouble} = C_NULL
+    side::Ptr{Cdouble} = C_NULL
+    own_lift::Ptr{Cdouble} = C_NULL
+    own_drag::Ptr{Cdouble} = C_NULL
+    own_side::Ptr{Cdouble} = C_NULL
+    induced_drag::Ptr{Cdouble} = C_NULL
+    centre_of_pressure::Ptr{Cdouble} = C_NULL
+    centres_of_pressure::Ptr{Cdouble} = C_NULL
+end
+
+# ---- polars and contours ----
+
+"""`struct vsm_polar_grid`."""
+struct PolarGridPointers
+    n_alpha::Cint
+    n_delta::Cint
+    alpha::Ptr{Cdouble}
+    delta::Ptr{Cdouble}
     cl::Ptr{Cdouble}
     cd::Ptr{Cdouble}
     cm::Ptr{Cdouble}
-    friction_drag::Ptr{Cdouble}
-    friction_span::Ptr{Cdouble}
-    force::Ptr{Cdouble}
-    moment::Ptr{Cdouble}
+end
+
+"A polar without trailing edge deflections, `(alpha, cl, cd, cm)`."
+const PolarVectors = NTuple{4, Vector{Float64}}
+"A polar over deflections, `(alpha, delta, cl, cd, cm)`."
+const PolarMatrices = Tuple{Vector{Float64}, Vector{Float64}, Matrix{Float64},
+    Matrix{Float64}, Matrix{Float64}}
+
+grid_of((alpha, cl, cd, cm)::PolarVectors) = (alpha, [0.0], cl, cd, cm)
+grid_of(polar::PolarMatrices) = polar
+
+"""
+    made_polar(make) -> PolarMatrices
+
+The numbers of the table of the library that `make`, given the place for it, makes.
+"""
+function made_polar(make)
+    table = Ref{Ptr{Cvoid}}(C_NULL)
+    checked(make(table), ArgumentError)
+    try
+        grid = Ref{PolarGridPointers}()
+        checked(@ccall library.vsm_grid_of(table[]::Ptr{Cvoid},
+            grid::Ptr{PolarGridPointers})::Cint)
+        (; n_alpha, n_delta, alpha, delta, cl, cd, cm) = grid[]
+        tables = map(values -> copy(unsafe_wrap(Array, values, (n_alpha, n_delta))),
+            (cl, cd, cm))
+        return (copy(unsafe_wrap(Array, alpha, n_alpha)),
+            copy(unsafe_wrap(Array, delta, n_delta)), tables...)
+    finally
+        @ccall library.vsm_free_polar_table(table[]::Ptr{Cvoid})::Cvoid
+    end
+end
+
+"""
+    blend_polars(one, other, share)
+
+`share` of the polar `one` and the rest of `other`, on the angles of both.
+"""
+function blend_polars(one::P, other::P, share
+        ) where {P <: Union{PolarVectors, PolarMatrices}}
+    first, second = grid_of(one), grid_of(other)
+    alpha, delta, tables... = GC.@preserve first second made_polar() do table
+        pointers(grid) = Ref(PolarGridPointers(length(grid[1]), length(grid[2]),
+            map(pointer, grid)...))
+        @ccall library.vsm_blend_polars(pointers(first)::Ptr{PolarGridPointers},
+            pointers(second)::Ptr{PolarGridPointers}, share::Cdouble,
+            table::Ptr{Ptr{Cvoid}})::Cint
+    end
+    return P <: PolarVectors ? (alpha, map(vec, tables)...) : (alpha, delta, tables...)
+end
+
+"""
+    read_contour(path) -> (x, y)
+
+The nodes of a `.dat` file, its lines that begin with two numbers.
+"""
+function read_contour(path)
+    count = Ref{Cint}(0)
+    nodes(x, y) = checked(@ccall(library.vsm_read_contour(path::Cstring, length(x)::Cint,
+        count::Ptr{Cint}, x::Ptr{Cdouble}, y::Ptr{Cdouble})::Cint), ArgumentError)
+    nodes(Float64[], Float64[])
+    x, y = zeros(count[]), zeros(count[])
+    nodes(x, y)
+    return x, y
 end
 
 # ---- geometry ----
+
+"""
+    order_sections(le, spanwise) -> Vector{Int}
+
+The indices of sections with the leading edges `le` (3 × n) from the one farthest along
+`spanwise` on, each followed by the nearest that is left.
+"""
+function order_sections(le, spanwise)
+    order = zeros(Cint, size(le, 2))
+    checked(@ccall(library.vsm_order_sections(length(order)::Cint,
+        plain_value.(le)::Ptr{Cdouble}, collect(plain_value.(spanwise))::Ptr{Cdouble},
+        order::Ptr{Cint})::Cint), ArgumentError)
+    return order .+ 1
+end
 
 """
     lay_sections(le, te, n_panels, spacing, billowing=0) -> (; le, te, left, weight)
@@ -487,18 +698,19 @@ function ring_induction(rings, points, panels::PanelArrays{T}, inflow, core_frac
 end
 
 """
-    curved_bound_induction(panels, inflow, aero_centre, core_fraction,
-                           induction=empty_pack(...)) -> induction
+    aero_centre_induction(panels, wing_panels, aero_centre, inflow, core_fraction,
+                          induction=empty_pack(...); with_shape) -> induction
 
-What the bound vortex of the one wing of `panels` being curved, swept or cut by oblique ribs
-adds to the induction of its rings without bound vortex at its aerodynamic centres.
+[`ring_induction`](@ref) at the aerodynamic centres of wings of `wing_panels` panels each. A
+panel does not see the bound vortices of its own wing, on whose line it lies, but
+`with_shape` what their being curved, swept or cut by oblique ribs adds.
 """
-function curved_bound_induction(panels::PanelArrays{T}, inflow, aero_centre, core_fraction,
-        induction=empty_pack(T, 3panels.count^2)) where {T}
-    checked(@ccall library.vsm_curved_bound_induction(panels.count::Cint,
-        directions_of(T)::Directions, panels::Ptr{PanelPointers}, inflow::Ptr{Cdouble},
-        aero_centre::Cdouble, core_fraction::Ptr{Cdouble}, 0::Cint, C_NULL::Ptr{Cdouble},
-        C_NULL::Ptr{Cdouble}, induction::Ptr{Cdouble})::Cint)
+function aero_centre_induction(panels::PanelArrays{T}, wing_panels, aero_centre, inflow,
+        core_fraction, induction=empty_pack(T, 3panels.count^2); with_shape) where {T}
+    checked(@ccall library.vsm_aero_centre_induction(panels.count::Cint,
+        length(wing_panels)::Cint, wing_panels::Ptr{Cint}, directions_of(T)::Directions,
+        panels::Ptr{PanelPointers}, aero_centre::Cdouble, inflow::Ptr{Cdouble},
+        core_fraction::Ptr{Cdouble}, with_shape::Cint, induction::Ptr{Cdouble})::Cint)
     return induction
 end
 
@@ -539,94 +751,7 @@ function solve_circulation(flow::WingFlow{T}, settings::CirculationSettings, sta
     return (; circulation, alpha, speed, report=report[])
 end
 
-"""
-    relaxation_limit(flow::WingFlow, at_aero_centre) -> Float64
-
-The largest relaxation factor the relaxed loop converges with in attached flow, its
-velocities taken at the aerodynamic centres or else at the control points.
-"""
-function relaxation_limit(flow::WingFlow, at_aero_centre)
-    limit = Ref(0.0)
-    checked(@ccall library.vsm_relaxation_limit(flow.panels.count::Cint,
-        flow::Ptr{FlowPointers}, at_aero_centre::Cint, limit::Ptr{Cdouble})::Cint)
-    return limit[]
-end
-
 # ---- loads ----
-
-"""
-    section_flow(panels, velocity, arrays=PackedArrays{T}()) -> (; alpha, speed)
-
-Packed angle of attack [rad] and speed across the span [m/s] of the packed `velocity` at
-each of `panels`, in `arrays`.
-"""
-function section_flow(panels::PanelArrays{T}, velocity, arrays=PackedArrays{T}()) where {T}
-    n = panels.count
-    alpha, speed = arrays(:flow_alpha, n), arrays(:flow_speed, n)
-    checked(@ccall library.vsm_section_flow(n::Cint, directions_of(T)::Directions,
-        velocity::Ptr{Cdouble}, panels.x::Ptr{Cdouble}, panels.z::Ptr{Cdouble},
-        alpha::Ptr{Cdouble}, speed::Ptr{Cdouble})::Cint)
-    return (; alpha, speed)
-end
-
-"""
-    section_loads(panels, polars, alpha, speed, direction, rho, viscosity,
-                  arrays=PackedArrays{T}(); velocity=nothing, pitch_rate=nothing)
-        -> (; cl, cd, cm, friction_drag, friction_span, force, moment)
-
-Packed coefficients at the angle `alpha` and `speed`, forces [N] turned by the angle
-`direction` and moments [N m] about the aerodynamic centres, in air of the packed density
-`rho` and `viscosity`, in `arrays`. The `velocity` at the control points adds the friction
-of the flow along the span, `pitch_rate` the moment of pitching.
-"""
-function section_loads(panels::PanelArrays{T}, polars, alpha, speed, direction, rho,
-        viscosity, arrays=PackedArrays{T}(); velocity=nothing, pitch_rate=nothing
-        ) where {T}
-    n = panels.count
-    out = (cl=arrays(:cl, n), cd=arrays(:cd, n), cm=arrays(:cm, n),
-        friction_drag=arrays(:friction_drag, n), friction_span=arrays(:friction_span, n),
-        force=arrays(:force, 3n), moment=arrays(:moment, 3n))
-    pointers = Ref(LoadPointers(map(pointer, values(out))...))
-    along = isnothing(velocity) ? C_NULL : pointer(velocity)
-    pitching = isnothing(pitch_rate) ? C_NULL : pointer(pitch_rate)
-    GC.@preserve out velocity pitch_rate checked(@ccall library.vsm_make_section_loads(
-        n::Cint, directions_of(T)::Directions, panels::Ptr{PanelPointers},
-        polars::Ptr{PolarPointers}, alpha::Ptr{Cdouble}, speed::Ptr{Cdouble},
-        direction::Ptr{Cdouble}, along::Ptr{Cdouble}, pitching::Ptr{Cdouble},
-        rho::Ptr{Cdouble}, viscosity::Ptr{Cdouble}, pointers::Ptr{LoadPointers})::Cint)
-    return out
-end
-
-"""
-    section_legs(panels, along, arrays=PackedArrays{T}(), part=0) -> (; leg, point)
-
-The packed legs from bound vortex to trailing edge at the sections of the one wing of
-`panels`, and the point at the share `along` of each, in `arrays`.
-"""
-function section_legs(panels::PanelArrays{T}, along, arrays=PackedArrays{T}(), part=0
-        ) where {T}
-    count = 3(panels.count + 1)
-    leg, point = arrays(:leg, count, part), arrays(:leg_point, count, part)
-    checked(@ccall library.vsm_legs(panels.count::Cint, directions_of(T)::Directions,
-        panels::Ptr{PanelPointers}, along::Cdouble, leg::Ptr{Cdouble},
-        point::Ptr{Cdouble})::Cint)
-    return (; leg, point)
-end
-
-"""
-    leg_forces(T, leg, inflow, induced, circulation, rho, force=similar(leg)) -> force
-
-Packed force [N] on each `leg` of [`section_legs`](@ref) in the `inflow` of the panels and
-the velocity `induced` at the legs' points.
-"""
-function leg_forces(::Type{T}, leg, inflow, induced, circulation, rho, force=similar(leg)
-        ) where {T}
-    checked(@ccall library.vsm_leg_forces(size(circulation, 1)::Cint,
-        directions_of(T)::Directions, leg::Ptr{Cdouble}, inflow::Ptr{Cdouble},
-        induced::Ptr{Cdouble}, circulation::Ptr{Cdouble}, rho::Ptr{Cdouble},
-        force::Ptr{Cdouble})::Cint)
-    return force
-end
 
 """
     trefftz_drag(T, te_1, te_2, inflow, circulation, rho, drag=empty_pack(T, 1)) -> drag
@@ -643,18 +768,132 @@ function trefftz_drag(::Type{T}, te_1, te_2, inflow, circulation, rho,
     return drag
 end
 
-"""
-    cable_drag(T, end_1, end_2, diameter, inflow, cd, cf, rho, force=similar(end_1))
-        -> force
+# ---- whole wings ----
 
-Packed force [N] on cables between the points `end_1` and `end_2` in the `inflow`, with the
-drag coefficient `cd` across them and the friction `cf` along them.
 """
-function cable_drag(::Type{T}, end_1, end_2, diameter, inflow, cd, cf, rho,
-        force=similar(end_1)) where {T}
-    checked(@ccall library.vsm_cable_drag(size(diameter, 1)::Cint,
-        directions_of(T)::Directions, end_1::Ptr{Cdouble}, end_2::Ptr{Cdouble},
-        diameter::Ptr{Cdouble}, inflow::Ptr{Cdouble}, cd::Cdouble, cf::Cdouble,
-        rho::Ptr{Cdouble}, force::Ptr{Cdouble})::Cint)
-    return force
+    apparent_wind(alpha, beta, va)
+
+Apparent wind vector in the body frame [m/s] at angle of attack `alpha` [rad], sideslip
+`beta` [rad] and apparent wind speed `va` [m/s].
+"""
+function apparent_wind(alpha, beta, va)
+    T = float(promote_type(typeof(alpha), typeof(beta), typeof(va)))
+    wind = empty_pack(T, 3)
+    checked(@ccall library.vsm_wind(directions_of(T)::Directions,
+        pack(T, (va,))::Ptr{Cdouble}, pack(T, (alpha,))::Ptr{Cdouble},
+        pack(T, (beta,))::Ptr{Cdouble}, wind::Ptr{Cdouble})::Cint)
+    return Vector(packed_vector(T, wind, 1))
+end
+
+"""
+    turning_inflow!(T, inflow, point, wind, rates, about) -> inflow
+
+Packed inflow at the points of a body that turns at `rates` [rad/s] about the point `about`,
+in one `wind` or one for each point.
+"""
+function turning_inflow!(::Type{T}, inflow, point, wind, rates, about) where {T}
+    checked(@ccall library.vsm_inflow((size(point, 1) ÷ 3)::Cint,
+        directions_of(T)::Directions, point::Ptr{Cdouble}, (size(wind, 1) ÷ 3)::Cint,
+        wind::Ptr{Cdouble}, rates::Ptr{Cdouble}, about::Ptr{Cdouble},
+        inflow::Ptr{Cdouble})::Cint)
+    return inflow
+end
+
+"""
+    extent(points, direction, arrays::PackedArrays)
+
+How far the packed `points` reach along the packed `direction`.
+"""
+function extent(points, direction, arrays::PackedArrays{T}) where {T}
+    found = arrays(:extent, 1)
+    checked(@ccall library.vsm_extent((size(points, 1) ÷ 3)::Cint,
+        directions_of(T)::Directions, points::Ptr{Cdouble}, direction::Ptr{Cdouble},
+        found::Ptr{Cdouble})::Cint)
+    return packed_number(T, found, 1)
+end
+
+"""
+    wing_area(le, te, normal)
+
+The area between two edges of 3-vectors, seen along `normal`.
+"""
+function wing_area(le, te, normal)
+    T = eltype(first(le))
+    area = empty_pack(T, 1)
+    checked(@ccall library.vsm_wing_area(length(le)::Cint, directions_of(T)::Directions,
+        pack_vectors(identity, le)::Ptr{Cdouble}, pack_vectors(identity, te)::Ptr{Cdouble},
+        Vector{Float64}(normal)::Ptr{Cdouble}, area::Ptr{Cdouble})::Cint)
+    return packed_number(T, area, 1)
+end
+
+"""`struct vsm_condition`."""
+struct Condition
+    speed::Cdouble
+    alpha::Cdouble
+    beta::Cdouble
+    rates::NTuple{3, Cdouble}
+    about::NTuple{3, Cdouble}
+end
+
+"""
+    wing_derivatives(wings, settings, condition, span, chord, circulation)
+        -> (; coefficients, derivatives, report)
+
+The six coefficients of force and moment of `wings` that fly in a [`Condition`](@ref), and
+their derivatives (6 × 5) to alpha, beta and the rates over 2V/`span`, 2V/`chord` and
+2V/`span`, solved from `circulation` on.
+"""
+function wing_derivatives(wings, settings, condition, span, chord, circulation)
+    coefficients, derivatives = zeros(6), zeros(6, 5)
+    report = Ref{CirculationReport}()
+    checked(@ccall library.vsm_wing_derivatives(wings::Ref{WingsPointers},
+        settings::Ref{WingSettingsPointers}, condition::Ref{Condition}, span::Cdouble,
+        chord::Cdouble, circulation::Ptr{Cdouble}, coefficients::Ptr{Cdouble},
+        derivatives::Ptr{Cdouble}, report::Ptr{CirculationReport})::Cint)
+    return (; coefficients, derivatives, report=report[])
+end
+
+"""
+    trim_angles(wings, settings, condition, alpha_range, tolerance, circulation)
+        -> (trims, slopes)
+
+The angles of attack [rad] between neighbours of `alpha_range` at which the pitching moment
+of `wings` changes sign, and the slope [1/rad] of its coefficient there.
+"""
+function trim_angles(wings, settings, condition, alpha_range, tolerance, circulation)
+    alpha, count = Vector{Float64}(alpha_range), Ref{Cint}(0)
+    pitching, trims, slopes = (zeros(length(alpha)) for _ in 1:3)
+    checked(@ccall(library.vsm_trim_angles(wings::Ref{WingsPointers},
+        settings::Ref{WingSettingsPointers}, condition::Ref{Condition},
+        length(alpha)::Cint, alpha::Ptr{Cdouble}, tolerance::Cdouble,
+        circulation::Ptr{Cdouble}, pitching::Ptr{Cdouble}, count::Ptr{Cint},
+        trims::Ptr{Cdouble}, slopes::Ptr{Cdouble})::Cint), SolveFailure)
+    return trims[1:count[]], slopes[1:count[]]
+end
+
+"""
+    load_wings(T, wings, onset, settings, state, loads)
+
+Write the loads of `wings` that fly as `state` says to where `loads` points. What the
+structures point into has to be kept by the caller.
+"""
+load_wings(::Type{T}, wings, onset, settings, state, loads) where {T} =
+    checked(@ccall library.vsm_load_wings(directions_of(T)::Directions,
+        wings::Ref{WingsPointers}, onset::Ref{OnsetPointers},
+        settings::Ref{WingSettingsPointers}, state::Ref{WingStatePointers},
+        loads::Ref{WingLoadPointers})::Cint)
+
+"""
+    elliptic_circulation(point, edge, spanwise, peak) -> Vector{Float64}
+
+An elliptic circulation of `peak` [m²/s] for the packed control points `point` of a wing,
+over how far its packed points `edge` reach along the packed `spanwise`.
+"""
+function elliptic_circulation(point, edge, spanwise, peak)
+    circulation = zeros(size(point, 1) ÷ 3)
+    checked(@ccall library.vsm_elliptic_circulation(length(circulation)::Cint,
+        point::Ptr{Cdouble}, (size(edge, 1) ÷ 3)::Cint, edge::Ptr{Cdouble},
+        spanwise::Ptr{Cdouble}, plain_value(peak)::Cdouble,
+        circulation::Ptr{Cdouble})::Cint)
+    return circulation
 end

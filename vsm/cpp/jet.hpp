@@ -9,12 +9,16 @@
 
 namespace vsm {
 
+/// The `Size` of a `Jet` of no more than `most` slabs, two or more, which keeps them in itself.
+constexpr int at_most(int most) { return -most; }
+
 /// A number and its first and second derivatives, in the slabs of an array of one number. `Size`
-/// is how many those are, where that is known when compiling.
+/// is how many those are, where that or the most of them is known when compiling.
 template <int Size = Eigen::Dynamic>
 class Jet {
 public:
-    using Slabs = Eigen::Array<double, Size, 1>;
+    using Slabs = Eigen::Array<double, (Size > 0 ? Size : Eigen::Dynamic), 1, Eigen::ColMajor,
+                               (Size < Eigen::Dynamic ? -Size : Size), 1>;
 
     Jet(Directions directions, Slabs slabs) : directions(directions), slabs(std::move(slabs)) {}
     /// A constant, in the directions of `like`.
@@ -47,6 +51,7 @@ public:
     Jet operator+(const Jet &other) const { return {directions, slabs + other.slabs}; }
     Jet operator-(const Jet &other) const { return {directions, slabs - other.slabs}; }
     Jet operator*(const Jet &other) const {
+        if constexpr (Size == 1) return {directions, slabs * other.slabs};
         Jet product(0, *this);
         for_products(directions, [&](int slab, int one, int another) {
             product.slabs(slab) += slabs(one) * other.slabs(another);
@@ -85,7 +90,8 @@ Jet<Size> pow(const Jet<Size> &base, double exponent) {
 }
 template <int Size>
 Jet<Size> sqrt(const Jet<Size> &square) {
-    return pow(square, 0.5);
+    double root = std::sqrt(square.value()), slope = 0.5 * root / square.value();
+    return square.mapped(root, slope, -0.5 * slope / square.value());
 }
 
 inline double value_of(double number) { return number; }

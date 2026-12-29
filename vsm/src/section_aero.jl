@@ -11,7 +11,7 @@ and turn one into coordinates with `AirfoilAero.kulfan_to_coordinates`.
 
 Mutable, so a live polar source can rewrite one shape every solve instead of building a
 new one, and the panel pointing at it follows without being told
-(`AirfoilAero.deform_kulfan!`). That also makes a panel's `live_shape` the very object it
+(`AirfoilAero.refresh_live_polars!`). That also makes a panel's `live_shape` the very object it
 was sampled from rather than a copy that compares equal to it.
 
 # Fields
@@ -124,21 +124,7 @@ Read Selig `.dat` airfoil coordinates (two whitespace-separated columns), skippi
 name/header line, comments, and any row that is not a finite pair. The single `.dat`
 reader; [`write_dat`](@ref VortexStepMethod.AirfoilAero.write_dat) is its writer.
 """
-function read_dat_coordinates(path::AbstractString)
-    x = Float64[]
-    y = Float64[]
-    for line in eachline(String(path))
-        fields = split(strip(line))
-        length(fields) >= 2 || continue
-        xp = tryparse(Float64, fields[1])
-        yp = tryparse(Float64, fields[2])
-        (xp === nothing || yp === nothing) && continue
-        (isfinite(xp) && isfinite(yp)) || continue
-        push!(x, xp)
-        push!(y, yp)
-    end
-    return x, y
-end
+read_dat_coordinates(path::AbstractString) = read_contour(path)
 
 """
     csv_fields(values) -> String

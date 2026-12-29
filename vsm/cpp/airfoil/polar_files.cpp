@@ -94,6 +94,10 @@ struct AngleTable {
 
     VectorXd column(const std::string &name) const {
         auto found = std::ranges::find(names, name);
+        if (found == names.end())
+            found = std::ranges::find_if(names, [&](const std::string &longer) {
+                return longer.find(name) != std::string::npos;
+            });
         if (found == names.end()) throw std::invalid_argument("there is no column " + name);
         return values.col(found - names.begin());
     }
@@ -139,7 +143,8 @@ int level_of(const VectorXd &levels, double value) {
 /// The rows of `table` in which all the coefficients are numbers.
 AngleTable complete_rows(const AngleTable &table) {
     MatrixXd wanted(table.values.rows(), 3);
-    wanted << table.column("cl"), table.column("cd"), table.column("cm");
+    int filled = 0;
+    for (const char *name : {"cl", "cd", "cm"}) wanted.col(filled++) = table.column(name);
     std::vector<int> rows;
     for (int row = 0; row < wanted.rows(); row++)
         if (!wanted.row(row).hasNaN()) rows.push_back(row);
@@ -208,7 +213,7 @@ MatrixXd interpolation(const VectorXd &grid, const VectorXd &wanted, bool held) 
 } // namespace
 
 PolarTable PolarTable::at(const VectorXd &wanted_alpha, const VectorXd &wanted_delta) const {
-    if (wanted_alpha == alpha && wanted_delta == delta) return *this;
+    if (same_grid(wanted_alpha, alpha) && same_grid(wanted_delta, delta)) return *this;
     MatrixXd held = interpolation(alpha, wanted_alpha, true);
     MatrixXd going_on = interpolation(alpha, wanted_alpha, false);
     MatrixXd turned = interpolation(delta, wanted_delta, false).transpose();
@@ -218,6 +223,34 @@ PolarTable PolarTable::at(const VectorXd &wanted_alpha, const VectorXd &wanted_d
         if (wanted_alpha(row) < alpha(0) || wanted_alpha(row) > alpha(alpha.size() - 1))
             found.cd.row(row) = found.cd.row(row).cwiseMax(0);
     return found;
+}
+
+PolarTable PolarTable::blended(const PolarTable &other, double share) const {
+    auto of_both = [](const VectorXd &one, const VectorXd &two) {
+        if (same_grid(one, two)) return one;
+        for (const VectorXd *own : {&one, &two})
+            if (std::ranges::adjacent_find(*own, std::greater_equal<>()) != own->end())
+                throw std::invalid_argument("the angles of a polar do not ascend, so it cannot be "
+                                            "read at those of another");
+        std::vector<double> angles(one.begin(), one.end());
+        angles.insert(angles.end(), two.begin(), two.end());
+        return different_angles(std::move(angles));
+    };
+    VectorXd all_alpha = of_both(alpha, other.alpha), all_delta = of_both(delta, other.delta);
+    PolarTable one = at(all_alpha, all_delta), two = other.at(all_alpha, all_delta);
+    auto mixed = [&](const MatrixXd &first, const MatrixXd &second) -> MatrixXd {
+        return share * first + (1 - share) * second;
+    };
+    return {all_alpha, all_delta, mixed(one.cl, two.cl), mixed(one.cd, two.cd),
+            mixed(one.cm, two.cm)};
+}
+
+VectorXd different_angles(std::vector<double> angles) {
+    constexpr double SAME_ANGLE = 1e-9; // [rad]
+    std::ranges::sort(angles);
+    auto same = [](double one, double next) { return next - one < SAME_ANGLE; };
+    angles.erase(std::unique(angles.begin(), angles.end(), same), angles.end());
+    return Eigen::Map<VectorXd>(angles.data(), angles.size());
 }
 
 PolarTable read_polar(const std::string &path) {
@@ -248,7 +281,7 @@ PolarTable read_polar_matrices(const std::string &cl, const std::string &cd,
     PolarTable polar{lift.alpha, lift.delta, lift.values, {}, {}};
     for (auto [path, table] : {std::pair(cd, &polar.cd), std::pair(cm, &polar.cm)}) {
         LabelledMatrix matrix = read_labelled(path);
-        if (matrix.alpha != lift.alpha || matrix.delta != lift.delta)
+        if (!same_grid(matrix.alpha, lift.alpha) || !same_grid(matrix.delta, lift.delta))
             throw std::invalid_argument(path + ": the angles are not those of " + cl);
         *table = matrix.values;
     }
@@ -261,6 +294,7 @@ Contour read_contour(const std::string &path) {
         std::istringstream lines(bytes);
         std::vector<double> x, y;
         for (std::string line; std::getline(lines, line);) {
+            for (char mark : {',', ';'}) std::ranges::replace(line, mark, ' ');
             std::istringstream fields(line);
             std::string first, second;
             if (!(fields >> first >> second)) continue;
@@ -268,7 +302,6 @@ Contour read_contour(const std::string &path) {
             if (!along || !up || !std::isfinite(*along) || !std::isfinite(*up)) continue;
             x.push_back(*along), y.push_back(*up);
         }
-        if (x.empty()) throw std::invalid_argument("there are no coordinates");
         int n = x.size();
         return Contour{Eigen::Map<VectorXd>(x.data(), n), Eigen::Map<VectorXd>(y.data(), n)};
     });
@@ -277,7 +310,7 @@ Contour read_contour(const std::string &path) {
 SectionAero read_surface(const std::string &contour, const std::string &cp,
                          const std::string &cf) {
     AngleTable pressure = read_angle_table(cp), friction = read_angle_table(cf);
-    if (friction.alpha != pressure.alpha || friction.delta != pressure.delta
+    if (!same_grid(friction.alpha, pressure.alpha) || !same_grid(friction.delta, pressure.delta)
         || friction.values.cols() != pressure.values.cols())
         throw std::invalid_argument(cf + ": the angles or nodes are not those of " + cp);
     VectorXd alpha = levels(pressure.alpha), delta = levels(pressure.delta);
