@@ -695,8 +695,12 @@ Base.copy(model::Model) =
 
 """
 How a [`Model`](@ref) is flown, as `model.run` has it from the settings until it is changed:
-the bounds `abs_tol` and `rel_tol` of the local error of every state, the steps per second
-`sample_freq` [Hz] and the time `sim_time` [s] of a simulation.
+the tolerances `abs_tol` and `rel_tol` of every state, the steps per second `sample_freq`
+[Hz] and the time `sim_time` [s] of a simulation.
+
+The steps from the next on are those of the `solver`: `:BDF`, backward differentiation
+formulas of order one to five, or `:Rodas5P`, a Rosenbrock method of order five. The
+tolerances bound the error of a step of Rodas5P, and a tenth of them that of BDF.
 
 A step solves what it holds of the wing's aerodynamics where it is the first of its flight
 or `aero_interval` steps after the last that did, 0 for never again; others go by that last
@@ -710,7 +714,8 @@ struct RunSettings
 end
 
 const RUN_SETTINGS = (:abs_tol, :rel_tol, :sample_freq, :sim_time, :aero_interval,
-                      :aero_keep_last, :min_wind)
+                      :aero_keep_last, :min_wind, :solver)
+const SOLVERS = (:BDF, :Rodas5P)
 Base.propertynames(::RunSettings) = RUN_SETTINGS
 
 function run_setting(run, name)
@@ -720,15 +725,23 @@ function run_setting(run, name)
     return numbers, index
 end
 
+function solver_number(name)
+    index = findfirst(==(Symbol(name)), SOLVERS)
+    isnothing(index) && throw(ArgumentError("solver is one of $SOLVERS"))
+    return index - 1
+end
+
 function Base.getproperty(run::RunSettings, name::Symbol)
     model = getfield(run, :model)
-    return GC.@preserve model unsafe_load(run_setting(run, name)...)
+    number = GC.@preserve model unsafe_load(run_setting(run, name)...)
+    return name === :solver ? SOLVERS[1+Int(number)] : number
 end
 
 function Base.setproperty!(run::RunSettings, name::Symbol, value)
     numbers, index = run_setting(run, name)
+    number = name === :solver ? solver_number(value) : value
     model = getfield(run, :model)
-    GC.@preserve model unsafe_store!(numbers, value, index)
+    GC.@preserve model unsafe_store!(numbers, number, index)
     return value
 end
 
@@ -1325,10 +1338,10 @@ end
 """
     start!(model, x=nothing; abstol=model.run.abs_tol, reltol=model.run.rel_tol, warm=false)
 
-Begin a flight at the state `x`, by default the one the model is at; the tolerances bound
-the local error of every state. A `warm` one takes the wing's circulation from where the
-model was last evaluated, as at the state that [`find_equilibrium`](@ref) found; others
-solve it from none.
+Begin a flight at the state `x`, by default the one the model is at; the tolerances
+bound the error of a step as the `solver` of `model.run` takes them. A `warm` one takes the
+wing's circulation from where the model was last evaluated, as at the state that
+[`find_equilibrium`](@ref) found; others solve it from none.
 """
 function start!(model::Model, x=nothing; abstol=model.run.abs_tol,
                 reltol=model.run.rel_tol, warm=false)

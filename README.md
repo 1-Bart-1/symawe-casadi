@@ -115,7 +115,7 @@ flowchart LR
     generated --> jacobian
 ```
 
-Each kind of component is one short function of CasADi symbols in `kernels/components.hpp`, and CasADi derives its small Jacobian. Both are compiled once, eight instances at a time, and serve every kite. `cpp/wiring.cpp` lays a kite out as index arrays over these kernels, with no compilation. From that one description follow the order to evaluate them in, the products that assemble the sparse Jacobian, and a block LU planned once on its pattern. Flights are stepped by Rodas5P, a stiffly accurate Rosenbrock method of order five.
+Each kind of component is one short function of CasADi symbols in `kernels/components.hpp`, and CasADi derives its small Jacobian. Both are compiled once, eight instances at a time, and serve every kite. `cpp/wiring.cpp` lays a kite out as index arrays over these kernels, with no compilation. From that one description follow the order to evaluate them in, the products that assemble the sparse Jacobian, and a block LU planned once on its pattern. Flights are stepped by backward differentiation formulas (BDF) of order one to five, which find the Jacobian anew only every so many steps, or by Rodas5P, a stiffly accurate Rosenbrock method of order five, where `solver` says so.
 
 ## Laws of your own
 

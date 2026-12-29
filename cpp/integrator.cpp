@@ -31,8 +31,7 @@ double thread_seconds() {
 #endif
 }
 
-constexpr double FIRST_STEP = 1e-4; ///< [s] tried at the start of a flight
-constexpr int MOST_TRIES = 100000;  ///< step sizes tried before one call to advance gives up
+constexpr int MOST_TRIES = 100000; ///< step sizes tried before one call to advance gives up
 
 /// Steinebach's coefficients (BIT Numerical Mathematics 63, 2023), in the form whose stages
 /// need no product with the Jacobian.
@@ -91,6 +90,12 @@ int extent_of(const std::vector<const Field *> &fields) {
 
 } // namespace
 
+Method method_of(double number) {
+    if (number != 0 && number != 1)
+        throw std::invalid_argument("the solver of a flight is 0, BDF, or 1, Rodas5P");
+    return Method(int(number));
+}
+
 /// The state's, parameters' and rates' fields of a network the driver can step.
 struct SteppingPlan::Shape {
     std::vector<const Field *> states, parameters, constants, rates;
@@ -128,17 +133,20 @@ SteppingPlan::SteppingPlan(const Network &network, const Shape &shape)
 }
 
 Integrator::Integrator(std::shared_ptr<const SteppingPlan> plan)
-    : plan(std::move(plan)),
+    : history(plan->n_states), plan(std::move(plan)),
       network_values{this->plan->network.values(), this->plan->network.values()},
       pool(this->plan->jacobian.pool()), jacobian_blocks(this->plan->lu.size, 0.0),
       factors(this->plan->lu.size), at_start(this->plan->n_states),
-      next(this->plan->n_states), stages(long(STAGES) * this->plan->n_states) {}
+      next(this->plan->n_states), stages(long(STAGES) * this->plan->n_states),
+      correction(this->plan->n_states), change(this->plan->n_states),
+      per_tolerance(this->plan->n_states) {}
 
 double Integrator::now() const { return timed ? thread_seconds() : 0; }
 
 void Integrator::start(Tolerances wanted) {
     tolerances = wanted;
     step_size = FIRST_STEP;
+    history.forget();
     evaluations = {};
     seconds = {};
 }
@@ -196,9 +204,9 @@ void Integrator::solve(double *b) {
     add_time(Part::SOLVE, since);
 }
 
-/// One step of size `h` from `x`, whose rate is `at_start`, to `next`. Returns the error
-/// estimate over the tolerance, root mean square over the states.
-double Integrator::try_step(double h, const double *x) {
+/// One step of Rodas5P of size `h` from `x`, whose rate is `at_start`, to `next`. Returns the
+/// error estimate over the tolerance, root mean square over the states.
+double Integrator::error_of_rodas5p(double h, const double *x) {
     int n = plan->n_states;
     factor(1 / (h * GAMMA));
     for (int k = 0; k < STAGES; k++) {
@@ -222,34 +230,50 @@ double Integrator::try_step(double h, const double *x) {
     return std::sqrt(sum / n);
 }
 
+double Integrator::step_rodas5p(double *x, double left) {
+    double h = step_size >= left ? left : std::min(step_size, left / 2);
+    if (!n_failed) {
+        std::copy_n(rate(x), plan->n_states, at_start.data());
+        differentiate();
+    }
+    double error = error_of_rodas5p(h, x);
+    double growth = std::isfinite(error) ? 0.9 * std::pow(std::max(error, 1e-12), -0.2) : 0.2;
+    double suggested = h * std::clamp(growth, 0.2, 6.0);
+    if (error <= 1) {
+        std::ranges::copy(next, x);
+        step_size = h < step_size ? std::max(step_size, suggested) : suggested;
+        return h;
+    }
+    step_size = suggested;
+    return 0;
+}
+
+/// Give the flight up, so that it goes on from nowhere.
+void Integrator::fail(const std::string &problem) {
+    history.forget();
+    throw std::runtime_error(problem);
+}
+
 void Integrator::advance(double *x, double duration) {
+    bool by_bdf = method == Method::BDF;
+    if (by_bdf) begin_bdf(x);
+    else history.forget();
     double time = 0;
-    bool moved = true;
+    n_failed = 0;
     for (int tries = 0; duration - time > 1e-12 * duration; tries++) {
         if (tries == MOST_TRIES)
-            throw std::runtime_error("the step did not end in " + std::to_string(MOST_TRIES)
-                                     + " tries");
+            fail("the step did not end in " + std::to_string(MOST_TRIES) + " tries");
         double left = duration - time;
-        double h = step_size >= left ? left : std::min(step_size, left / 2);
-        if (moved) {
-            std::copy_n(rate(x), plan->n_states, at_start.data());
-            differentiate();
-        }
-        double error = try_step(h, x);
-        moved = error <= 1;
-        double growth = std::isfinite(error) ? 0.9 * std::pow(std::max(error, 1e-12), -0.2) : 0.2;
-        double suggested = h * std::clamp(growth, 0.2, 6.0);
-        if (moved) {
-            std::ranges::copy(next, x);
+        double h = by_bdf ? step_bdf(x, left) : step_rodas5p(x, left);
+        if (h > 0) {
             time += h;
             evaluations.steps++;
-            step_size = h < step_size ? std::max(step_size, suggested) : suggested;
-        } else {
-            evaluations.rejected++;
-            step_size = suggested;
-            if (suggested < 1e-14 * duration)
-                throw std::runtime_error("no step size meets the tolerance");
+            n_failed = 0;
+            continue;
         }
+        evaluations.rejected++;
+        n_failed++;
+        if (step_size < 1e-14 * duration) fail("no step size meets the tolerance");
     }
 }
 

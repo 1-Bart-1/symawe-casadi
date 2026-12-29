@@ -1,5 +1,6 @@
 #include "settings.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 #include "schema.hpp"
@@ -24,6 +25,12 @@ WindField wind_field_of(const Value &name) {
     name.refuse("is " + name.text() + ", none of profile, per_point");
 }
 
+Method method_named(const Value &name) {
+    auto found = std::ranges::find(METHOD_NAMES, name.text());
+    if (found == std::end(METHOD_NAMES)) name.refuse("is no solver of a flight");
+    return Method(found - METHOD_NAMES);
+}
+
 Settings read_settings(std::string_view text) {
     Document document = read_settings_document(text);
     Value system = document["system"], solver = document["solver"], initial = document["initial"];
@@ -46,7 +53,8 @@ Settings read_settings(std::string_view text) {
                 .sim_time = system["sim_time"].number(),
                 .aero_interval = double(solver["aero_interval"].integer()),
                 .aero_keep_last = double(solver["aero_keep_last"].truth()),
-                .min_wind = solver["min_wind"].number()},
+                .min_wind = solver["min_wind"].number(),
+                .solver = double(method_named(solver["solver"]))},
         .start = {.elevation = single(initial["elevations"]),
                   .depower = single(initial["depowers"]),
                   .tether_lengths = per_winch(initial["l_tethers"]),
