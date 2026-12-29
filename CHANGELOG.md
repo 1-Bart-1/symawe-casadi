@@ -103,7 +103,7 @@
 
 ### Fixed
 
-- The CFD polars of the V3 kite in `2D_polars_CFD` have the numbers of their airfoils; they were numbered from the tip inwards, so `aero_geometry_CAD_CFD_polars.yaml` gave the middle of the wing the polar of the tip and the tip that of the middle. The kite has more lift with it: a coefficient of 0.460 for 0.407 at 4°, 0.772 for 0.707 at 8° and 1.046 for 0.901 at 12°.
+- The CFD polars in `2D_polars_CFD` of the V3 kite have the numbers of their airfoils, no longer reversed from middle to tip. The lift of the kite in `aero_geometry_CAD_CFD_polars.yaml` rises by 9 to 16 %, at 8° from 0.707 to 0.772. The folder `2D_polars_CFD_re5e5_converged_kasper_run_3_fitted_pchip`, which held the same polars, is gone.
 - Python solver package: the coefficients in the aircraft frame (`compute_aircraft_frame_coeffs_from_solver`, `build_malz_coeff_table_from_solver`) are found; they passed rates by names that `va_initialize` does not have. A lifting line of several wings sees the bound vortices of the other wings.
 - `VSM.convergence_analysis` and `VSM.sensitivity_analysis` run: they called `va_initialize` and `instantiate` with arguments these do not have.
 - `vsm_turn_legs`: a leg square to the bound vortex ends where it first meets the trailing edge. On a wing swept by 75 degrees rounding chose among several crossings, and could refuse the wing.

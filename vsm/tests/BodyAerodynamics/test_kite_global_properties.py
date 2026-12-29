@@ -23,14 +23,15 @@ def test_geometric_properties_mesh_independent(n_panels):
     assert 1.1 < results["area_all_panels"] / results["projected_area"] < 1.4
 
 
-@pytest.mark.parametrize("other", ["config_kite_CAD_CFD_polars_converged_fitted_pchip.yaml",
-                                   "aero_geometry_CAD_CFD_NF_combined.yaml"])
-def test_sections_have_the_lift_of_their_own_airfoil(other):
-    """The files of the V3 kite with CFD polars agree on the lift of every section, up to stall."""
+def test_sections_have_the_polar_of_their_own_airfoil():
+    """The two sets of CFD polars of the V3 kite agree on the lift, drag and moment of every section,
+    up to stall."""
     alpha = np.radians(np.arange(0.0, 10.5, 0.5))
 
-    def lift(file_path):
+    def coefficients(file_path):
         sections = BodyAerodynamics.instantiate(n_panels=36, file_path=file_path).wings[0].sections
-        return [np.interp(alpha, *section.polar_data[:, :2].T) for section in sections]
+        return [[np.interp(alpha, section.polar_data[:, 0], column)
+                 for column in section.polar_data[:, 1:4].T] for section in sections]
 
-    np.testing.assert_allclose(lift(V3_FILE), lift(V3_FILE.with_name(other)), rtol=0, atol=1e-3)
+    combined = V3_FILE.with_name("aero_geometry_CAD_CFD_NF_combined.yaml")
+    np.testing.assert_allclose(coefficients(V3_FILE), coefficients(combined), rtol=0, atol=1e-12)
