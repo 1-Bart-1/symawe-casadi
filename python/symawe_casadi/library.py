@@ -99,9 +99,13 @@ class Property(ctypes.Structure):
 
 
 class RunSettings(ctypes.Structure):
-    """How a model is flown, from the settings until it is changed: the bounds `abs_tol` and
-    `rel_tol` of the local error of every state, the steps per second `sample_freq` [Hz] and the
-    time `sim_time` [s] of a simulation.
+    """How a model is flown, from the settings until it is changed: the tolerances `abs_tol`
+    and `rel_tol` of every state, the steps per second `sample_freq` [Hz] and the time `sim_time`
+    [s] of a simulation.
+
+    The steps from the next on are those of the `solver`, one of `SOLVERS`: "BDF", backward
+    differentiation formulas of order one to five, or "Rodas5P", a Rosenbrock method of order
+    five. The tolerances bound the error of a step of Rodas5P, and a tenth of them that of BDF.
 
     A step solves what it holds of the wing's aerodynamics where it is the first of its flight
     or `aero_interval` steps after the last that did, 0 for never again; others go by that last
@@ -111,7 +115,20 @@ class RunSettings(ctypes.Structure):
     smoothly."""
 
     _fields_ = [(name, c_double) for name in ("abs_tol", "rel_tol", "sample_freq", "sim_time",
-                                              "aero_interval", "aero_keep_last", "min_wind")]
+                                              "aero_interval", "aero_keep_last", "min_wind",
+                                              "solver_number")]
+    SOLVERS = ("BDF", "Rodas5P")
+
+    @property
+    def solver(self):
+        """What steps the flight, one of `SOLVERS`."""
+        return self.SOLVERS[int(self.solver_number)]
+
+    @solver.setter
+    def solver(self, name):
+        if name not in self.SOLVERS:
+            raise ValueError(f"solver is one of {self.SOLVERS}")
+        self.solver_number = self.SOLVERS.index(name)
 
 
 class FlightWarning(UserWarning):

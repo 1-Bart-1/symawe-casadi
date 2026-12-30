@@ -581,7 +581,8 @@ end
         settings = replace(document("v3_settings.yml"),
                            "abs_tol: 1.0e-6" => "abs_tol: 1.0e-4",
                            "rel_tol: 1.0e-6" =>
-                               "rel_tol: 1.0e-3\n  aero_interval: 3\n  min_wind: 0.1",
+                               "rel_tol: 1.0e-3\n  aero_interval: 3\n  min_wind: 0.1\n" *
+                               "  solver: Rodas5P",
                            "sim_time: 20.0" => "sim_time: 0.3",
                            "sample_freq: 20" => "sample_freq: 50",
                            "g_earth: 9.81" => "g_earth: 1.62")
@@ -591,6 +592,8 @@ end
         @test (run.abs_tol, run.rel_tol) == (1e-4, 1e-3)
         @test (run.sample_freq, run.sim_time) == (50, 0.3)
         @test (run.aero_interval, run.aero_keep_last, run.min_wind) == (3, 0, 0.1)
+        @test (run.solver, earth.run.solver) == (:Rodas5P, :BDF)
+        @test_throws "solver is one of" run.solver = :FBDF
         x, p = state(model), parameters(model)
         lighter = rate(model, x, p)[end] - rate(earth, x, parameters(earth))[end]
         @test lighter ≈ 9.81 - 1.62
@@ -598,6 +601,8 @@ end
         @test size(coarse, 2) == 15
         @test coarse == fly!(start!(model, x; abstol=1e-4, reltol=1e-3), 15, 0.02)
         @test coarse != fly!(start!(earth, x), 15, 0.02)
+        run.solver = :BDF
+        @test coarse != simulate!(model, x, p)
         thick = parameters(model; diameter=4.0)
         told = check_run(model, x, thick)
         @test occursin("p.diameter", only(told))

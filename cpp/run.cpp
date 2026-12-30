@@ -8,6 +8,7 @@
 #include <stdexcept>
 
 #include "document.hpp"
+#include "settings.hpp"
 
 namespace symawe {
 namespace {
@@ -242,6 +243,18 @@ VectorXd vector_of(const Value &list) {
     return Eigen::Map<const VectorXd>(numbers.data(), numbers.size());
 }
 
+History::Place history_of(const Value &given) {
+    History::Place place{.order = given["order"].integer(), .wait = given["wait"].integer(),
+                         .step = given["step"].number(),
+                         .kept_raise = given["kept_raise"].number()};
+    std::vector<double> past = given["past_steps"].numbers(), array = given["array"].numbers();
+    if (past.size() != place.past_steps.size())
+        given["past_steps"].refuse("is not of as many steps as a history has");
+    std::ranges::copy(past, place.past_steps.begin());
+    place.array.assign(array.begin(), array.end());
+    return place;
+}
+
 const char *const AERO_SOLVES[] = {"now", "lagged", "threaded"};
 
 } // namespace
@@ -270,7 +283,14 @@ std::string write_flight(const Model &model) {
     text += ",\n \"flight\": {\"time\": " + text_of(at.time) + ", \"steps\": "
             + std::to_string(at.steps) + ", \"abs_tol\": " + text_of(at.tolerances.absolute)
             + ", \"rel_tol\": " + text_of(at.tolerances.relative) + ", \"step_size\": "
-            + text_of(at.step_size) + ", \"aero_solve\": "
+            + text_of(at.step_size) + ", \"solver\": "
+            + quoted(METHOD_NAMES[int(at.solver)]) + ",\n  \"history\": {\"order\": "
+            + std::to_string(at.history.order) + ", \"wait\": " + std::to_string(at.history.wait)
+            + ", \"step\": " + text_of(at.history.step) + ", \"kept_raise\": "
+            + text_of(at.history.kept_raise) + ", \"past_steps\": "
+            + list_of(at.history.past_steps.data(), at.history.past_steps.size())
+            + ",\n   \"array\": " + list_of(at.history.array.data(), at.history.array.size())
+            + "},\n  \"aero_solve\": "
             + quoted(AERO_SOLVES[int(at.aero_solve)]) + ",\n  \"circulation\": "
             + list_of(at.circulation) + ",\n  \"branch\": " + list_of(at.branch);
     text += ",\n  \"steps_since_solve\": " + std::to_string(at.steps_since_solve);
@@ -298,6 +318,8 @@ void read_flight(Model &model, std::string_view text) {
     at.steps = flight["steps"].number();
     at.tolerances = {flight["abs_tol"].number(), flight["rel_tol"].number()};
     at.step_size = flight["step_size"].number();
+    at.solver = method_named(flight["solver"]);
+    at.history = history_of(flight["history"]);
     std::string when = flight["aero_solve"].text();
     auto solve = std::ranges::find(AERO_SOLVES, when);
     if (solve == std::end(AERO_SOLVES)) flight["aero_solve"].refuse("is no time of a solve");

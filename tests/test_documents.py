@@ -348,7 +348,7 @@ def test_a_start_that_cannot_be_is_refused(start, message):
     (dict(kite=dict(mass=11.0)), "kite mass belongs to the structure: the column extra_mass"),
     (dict(winch=dict(max_force=1.0)), "winch max_force belongs to the winch controller"),
     (dict(winch=dict(colour="red")), "winch colour is not known"),
-    (dict(solver=dict(solver="FBDF")), "Rodas5P"),
+    (dict(solver=dict(solver="FBDF")), "FBDF, none of BDF, Rodas5P"),
     (dict(viewer=dict(zoom=1)), "viewer is not known"),
     (dict(system=dict(abs_tol=1e-6)), "system abs_tol belongs to solver"),
     (dict(environment=dict(wind_vec=[0, 0, 0], v_wind=1.0)), "wind_vec gives speed"),
@@ -362,10 +362,10 @@ def test_settings_that_are_none_are_refused_with_where_they_belong(change, messa
 
 def test_a_run_is_as_the_settings_say_until_it_is_changed():
     settings = SETTINGS | dict(system=dict(sample_freq=50, sim_time=0.2),
-                               solver=dict(abs_tol=1e-4, rel_tol=1e-3))
+                               solver=dict(abs_tol=1e-4, rel_tol=1e-3, solver="Rodas5P"))
     model = Model(System(hanging_line(3, stretch=1.05).document("line"), json.dumps(settings)))
     x, p = model.state(vel=[[1.0, 0, 0]] * 3), model.parameters()
-    assert (model.run.abs_tol, model.run.rel_tol) == (1e-4, 1e-3)
+    assert (model.run.abs_tol, model.run.rel_tol, model.run.solver) == (1e-4, 1e-3, "Rodas5P")
     states = model.simulate(x, p)
     assert len(states) == 10
     model.start(x, 1e-4, 1e-3)
@@ -373,7 +373,7 @@ def test_a_run_is_as_the_settings_say_until_it_is_changed():
     np.testing.assert_array_equal(states, given)
     model.run.sample_freq, model.run.abs_tol, model.run.rel_tol = 100, 1e-9, 1e-9
     copied = model.copy()
-    assert copied.run.sample_freq == 100
+    assert (copied.run.sample_freq, copied.run.solver) == (100, "Rodas5P")
     assert len(copied.simulate(x, p)) == 20
     model.start(x)
     fine = model.fly([p] * 20)
@@ -440,7 +440,9 @@ def test_settings_of_kiteutils_are_converted_without_a_loss_untold():
     assert masses["le"] == masses["te"] == 3.0
     here = {(section, key) for section, values in settings.items() for key in values}
     assert {(s, k) for s, values in old.items() for k in values} == here | set(told)
-    assert "Rodas5P" in told["solver", "solver"]
+    assert "dropped" in told["solver", "solver"]
+    kept, _, told = converted(OLD_SETTINGS.replace("DFBDF", "Rodas5P"), document)
+    assert kept["solver"]["solver"] == "Rodas5P" and ("solver", "solver") not in told
     System(json.dumps(structure), yaml.safe_dump(settings))
     # the bodies of the tube that a point of the wing rides are the wing's own mass
     cell("spanwise_stations", "points", ["le", "te", "rider"])(document)

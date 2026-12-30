@@ -5,6 +5,7 @@
 #include <string_view>
 #include <vector>
 
+#include "integrator.hpp"
 #include "system.hpp"
 
 namespace symawe {
@@ -30,5 +31,7 @@ Settings read_settings(std::string_view text);
 
 /// The wind field that `name` names.
 WindField wind_field_of(const Value &name);
+/// The method of stepping a flight that `name` names.
+Method method_named(const Value &name);
 
 } // namespace symawe

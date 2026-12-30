@@ -60,7 +60,7 @@ struct Environment {
 
 /// How a system is flown, unless a call says otherwise.
 struct RunSettings {
-    double abs_tol, rel_tol; ///< bounds of the local error of every state
+    double abs_tol, rel_tol; ///< of every state
     double sample_freq;      ///< steps per second [Hz]
     double sim_time;         ///< time of a simulation [s]
     /// Steps from one solve of what a step holds of the wing's aerodynamics to the next; 0 for
@@ -69,6 +69,7 @@ struct RunSettings {
     /// Whether a step whose solve fails goes by the last that did not, with a warning.
     double aero_keep_last = 0;
     double min_wind = 0.5; ///< [m/s] from which on a wing has all its wake, below half none
+    double solver = 0;     ///< the `Method` that the steps are flown by
 };
 
 /// Refuse the number of a wind profile that there is none of.

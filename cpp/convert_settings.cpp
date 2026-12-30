@@ -7,6 +7,7 @@
 #include <set>
 #include <stdexcept>
 
+#include "integrator.hpp"
 #include "schema.hpp"
 
 namespace symawe {
@@ -353,6 +354,10 @@ private:
             std::string key = key_of(child), text = flow_text(child);
             auto of_start = std::ranges::find(kept, key, &Kept::value_type::first);
             if (section == "initial" && of_start == kept.end()) continue;
+            if (section == "solver" && key == "solver"
+                && std::ranges::find(METHOD_NAMES, string_of(child.val()))
+                       == std::end(METHOD_NAMES))
+                continue;
             if (section == "initial") text = of_start->second;
             if (section == "environment" && key == "wind_vec")
                 has_wind = true, text = wind_vector(given);

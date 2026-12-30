@@ -157,7 +157,7 @@ The model is the problem's `p`, so that a callback changes its numbers in place:
 
 The rate of a quaternion draws it back to unit length, so it needs no projection.
 
-On the V3 kite over 2 s of the logged flight, the circulation refreshed every 0.05 s, `Rodas5P` of OrdinaryDiffEq and the library's own stepper end 7e-6 m apart at tolerances of 1e-4 and 1.5e-7 m apart at 1e-6. On a loaded machine the solver of OrdinaryDiffEq took 0.57 s and 0.50 s per simulated second at those tolerances, the smallest of three runs each, and the library's own 0.09 s and 0.38 s.
+On the V3 kite over 2 s of the logged flight, the circulation refreshed every 0.05 s, `Rodas5P` of OrdinaryDiffEq and that of the library (`run.solver`) end 7e-6 m apart at tolerances of 1e-4 and 1.5e-7 m apart at 1e-6. On a loaded machine the solver of OrdinaryDiffEq took 0.57 s and 0.50 s per simulated second at those tolerances, the smallest of three runs each, and the library's own 0.09 s and 0.38 s.
 
 ## Plots
 
@@ -229,6 +229,29 @@ On the V3 kite of `tests/data/v3` (steps of 0.05 s, the logged flight from 2.75 
 
 A worker of the caller does the same where the library is to start no thread: `snapshot_aero` takes the state the flight is at and the model's own numbers, `solve_aero` solves there and may run on another thread while the model steps, and `use_aero` hands its result to the next step.
 
+## What steps a flight
+
+`run.solver`, `solver: solver` in the settings file, picks the method that steps a flight. It may be changed at any time and counts from the next step on.
+
+```python
+model.run.solver = "Rodas5P"  # or "BDF", the default
+```
+
+```julia
+model.run.solver = :Rodas5P  # or :BDF, the default
+```
+
+In C it is `symawe_run(model)->solver = SYMAWE_SOLVER_RODAS5P`.
+
+| `run.solver` | method | choose it for |
+|---|---|---|
+| `BDF` | backward differentiation formulas of order one to five: many cheap steps on a Jacobian that serves for several of them | most flights, long lines above all |
+| `Rodas5P` | a Rosenbrock method of order five: fewer steps, each with a Jacobian and a factorization of its own | calls of a few milliseconds that each solve the circulation, single inflated tubes, motions that are hardly damped |
+
+The tolerances bound the error of a step of Rodas5P, and a tenth of them that of BDF, so that both end about as close to the true course at the same tolerances. BDF ends the V3 kite, after 2 s of the logged flight, within 2e-5 m of a solution at 1e-10 at tolerances of 1e-4, and within 2e-7 m at 1e-6.
+
+BDF goes on from its steps before, so a flight started anew at a state it reached goes on alike to the tolerances and not to the last bit, which `save_flight` is for. Every new solve of the circulation is a jump that shortens its steps after it: calls of a few milliseconds fly faster by BDF with an `aero_interval` that solves it every 0.05 s or so. Under BDF a fast motion that is hardly damped rings on at about the tolerance; `find_steady_state` keeps it to orders one and two, under which that dies out.
+
 ## How often and how the wing is solved
 
 `run` of a model says when a step solves, whatever `aero_solve` is, and the `solver` block of the settings file gives it its first values:
@@ -289,6 +312,7 @@ solver:
   aero_interval: 1 # steps from one solve of the wing's aerodynamics to the next; 0 for no more
   aero_keep_last: false # whether a failed solve keeps the last one, with a warning
   min_wind: 0.5 # apparent wind from which on a wing has all of its wake [m/s]
+  solver: BDF # or Rodas5P
 initial: # what is left out stays as the structure has it
   l_tethers: [250.0] # length the tethers of each winch are placed at [m]
   elevations: [70.0] # of the kite, seen from its winch or its fixed tether end [deg]
@@ -306,7 +330,7 @@ environment:
   height_gnd: 0.0 # height of the ground station above sea level [m]
 ```
 
-A model starts with these values. Wind, gravity and rest lengths are parameters, and `run` holds `abs_tol`, `rel_tol`, `sample_freq`, `sim_time`, `aero_interval`, `aero_keep_last` and `min_wind`, which `start`, `step`, `fly` and `simulate` take where a call gives none.
+A model starts with these values. Wind, gravity and rest lengths are parameters, and `run` holds `abs_tol`, `rel_tol`, `sample_freq`, `sim_time`, `aero_interval`, `aero_keep_last`, `min_wind` and `solver`, which `start`, `step`, `fly` and `simulate` take where a call gives none.
 
 A key of a KiteUtils.jl settings file that is not among these is refused with where it belongs now. The library makes both files of such a settings file and its structure, and tells what it moved and dropped: `symawe_convert_settings` in C, in Python `convert_settings.convert` on the two texts and the command `symawe-convert-settings` of the wheel, `python -m symawe_casadi.convert_settings`, on files, in Julia `convert_settings` on the two texts or on four paths. What is told is a line `section key: what` per key in C and for the command, a dictionary by `(section, key)` in Python and pairs `(section, key) => what` in Julia.
 
@@ -498,6 +522,6 @@ Its positions hold the points, then the four corners of every panel, then a fram
 
 A step that fails, because no step size meets the tolerances, because 100000 step sizes tried do not bring it to its end, as where the rate jumps wherever the state goes, or because a solve of the circulation does not converge, leaves the flight where that step began, and the log with the steps before it. `fly` and `simulate` raise `FlightFailed`, which says why and holds the states flown until then.
 
-`save_flight` writes where a flight is: the file of `save_state`, which `load_state` reads too, with the constants, the time, the size of the next step, the tolerances, the wing's circulation, and the solve that a lagged step awaits. A model of the same system that loads it, in another process or on another day, flies on to the last bit as the one that wrote it would have. The file of a simulation's flight holds the holding torque as it last filtered it as well, and `simulate` with `go_on` goes on with the model's flight, given the parameters and the torques of the steps to come: the steps it flies, the times it puts the kite back and the log are those of one call with all the steps.
+`save_flight` writes where a flight is: the file of `save_state`, which `load_state` reads too, with the constants, the time, the solver and its history, the tolerances, the wing's circulation, and the solve that a lagged step awaits. A model of the same system that loads it, in another process or on another day, flies on to the last bit as the one that wrote it would have. The file of a simulation's flight holds the holding torque as it last filtered it as well, and `simulate` with `go_on` goes on with the model's flight, given the parameters and the torques of the steps to come: the steps it flies, the times it puts the kite back and the log are those of one call with all the steps.
 
 A project file names a system's files relative to itself: `sim_settings` and `structural_geometry`, and `aero_geometry` and `vsm_settings` for its aerodynamic mesh, all of which `read_project` reads. `project_file` finds these and any others.
