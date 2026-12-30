@@ -35,7 +35,7 @@ export ShrinkWrap, shrink_wrap
 export fit_kulfan_parameters, kulfan_to_coordinates
 export NeuralFoilModel, NeuralFoilResult, load_neuralfoil_model
 export neuralfoil_aero, neuralfoil_section
-export InflatableProfile, leadingfoil_aero
+export InflatableProfile, leadingfoil_aero, leadingfoil_section_aero
 export KulfanBasis, deform_kulfan, control_point_deflection
 export chord_residual, chord_line
 export LivePolarSettings, LivePolars, panel_kulfan_parameters

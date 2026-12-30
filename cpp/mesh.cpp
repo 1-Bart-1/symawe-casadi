@@ -200,11 +200,9 @@ private:
     std::map<std::string, std::unique_ptr<NeuralFoil>> networks;
 };
 
-Airfoil swept(const NeuralFoil &network, const Contour &contour, const VectorXd &alpha,
-              const VectorXd &delta, double reynolds, const SweepSettings &settings) {
-    SectionSweep sweep = sweep_section(network, contour, alpha, delta, reynolds, settings);
-    return {{alpha, delta, sweep.cl, sweep.cd, sweep.cm},
-            std::make_shared<SectionAero>(std::move(sweep.surface))};
+Airfoil airfoil_of(const SectionSweep &sweep) {
+    return {{sweep.surface.alpha, sweep.surface.delta, sweep.cl, sweep.cd, sweep.cm},
+            std::make_shared<SectionAero>(sweep.surface)};
 }
 
 /// Polynomials (powers, [cl cd cm]) of the angle of attack [rad], tabulated; beyond `stall_angle`
@@ -284,19 +282,19 @@ private:
         settings.xtr_upper = info["xtr_upper"].number(1);
         settings.xtr_lower = info["xtr_lower"].number(1);
         Value size = info["model_size"];
-        return swept(networks[size.given() ? size.text() : "large"],
-                     read_contour(path(info["dat_file_path"])), sampled_angles(),
-                     VectorXd::Zero(1), reynolds(), settings);
+        return airfoil_of(sweep_section(networks[size.given() ? size.text() : "large"],
+                                        read_contour(path(info["dat_file_path"])),
+                                        sampled_angles(), VectorXd::Zero(1), reynolds(),
+                                        settings));
     }
 
     Airfoil leadingfoil(const Value &info) const {
-        VectorXd alpha = sampled_angles();
-        InflatableProfile profile{
+        leadingfoil_profile profile{
             info["t"].number(), info["eta"].number(), info["kappa"].number(),
             info["delta"].number(), info["lambda"].number(), info["phi"].number(0.65)};
-        AirfoilCoefficients found = vsm::leadingfoil(profile, alpha, reynolds());
-        return {{alpha, VectorXd::Zero(1), found.cl, found.cd, found.cm},
-                {}, vsm::leadingfoil_knows(profile, reynolds())};
+        Airfoil airfoil = airfoil_of(vsm::leadingfoil(profile, sampled_angles(), reynolds()));
+        airfoil.leadingfoil_knows = vsm::leadingfoil_knows(profile, reynolds());
+        return airfoil;
     }
 
     /// The angles of attack [rad] that networks are evaluated at.
@@ -383,9 +381,9 @@ Sections slice(const SurfaceMesh &mesh, const NeuralFoil &network, const Setting
         int own = std::ranges::min(valid, {}, [&](int other) { return std::abs(other - k); });
         auto &airfoil = airfoils[own];
         if (!airfoil)
-            airfoil = std::make_shared<Airfoil>(swept(
+            airfoil = std::make_shared<Airfoil>(airfoil_of(sweep_section(
                 network, contour_of(fit_kulfan(contours[own]).parameters), settings.alpha,
-                settings.delta, settings.reynolds, settings.sweep));
+                settings.delta, settings.reynolds, settings.sweep)));
         sections.airfoils.push_back(airfoil);
     }
     return sections;

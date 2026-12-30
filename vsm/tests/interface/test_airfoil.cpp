@@ -810,28 +810,45 @@ void test_tables(const std::string &directory, const Arrays &julia) {
                   "a table of holes");
 }
 
-void test_leadingfoil(const MatrixXd &answers) {
-    int n = answers.rows();
-    MatrixXd found(n, 4);
-    for (int i = 0; i < n; i++) {
-        auto given = answers.row(i);
-        vsm_inflatable_profile profile{given(0), given(1), given(2),
-                                       given(3), given(4), given(5)};
-        double alpha = given(6) * std::numbers::pi / 180;
-        succeed(vsm_evaluate_leadingfoil(&profile, given(7), 1, &alpha, &found(i, 0),
-                                         &found(i, 1), &found(i, 2), &found(i, 3)));
+/// The lift and the quarter-chord moment, nose up, of the pressure `cp` on a closed contour.
+Eigen::RowVector2d loads_of(const VectorXd &x, const VectorXd &y, const VectorXd &cp,
+                            double alpha) {
+    double along = 0, up = 0, moment = 0;
+    for (int k = 0, n = x.size(); k < n; k++) {
+        int next = (k + 1) % n;
+        double pressure = (cp(k) + cp(next)) / 2;
+        double force_x = -pressure * (y(next) - y(k)), force_y = pressure * (x(next) - x(k));
+        along += force_x, up += force_y;
+        moment += (y(k) + y(next)) / 2 * force_x - ((x(k) + x(next)) / 2 - 0.25) * force_y;
     }
-    check_close(found, answers.rightCols(4), 2e-6, "LeadingFoil.jl's coefficients");
+    return {up * std::cos(alpha) - along * std::sin(alpha), moment};
+}
 
-    vsm_inflatable_profile profile{0.0782, 0.1753, 0.0955, 0, 0.16, 0.65};
-    VectorXd alpha = VectorXd::LinSpaced(200, -std::numbers::pi, std::numbers::pi);
-    VectorXd together(200), alone(200);
-    succeed(vsm_evaluate_leadingfoil(&profile, 1e6, 200, alpha.data(), together.data(), nullptr,
-                                     nullptr, nullptr));
-    for (int i = 0; i < 200; i++)
-        succeed(vsm_evaluate_leadingfoil(&profile, 1e6, 1, &alpha(i), &alone(i), nullptr, nullptr,
-                                         nullptr));
-    check_close(together, alone, 1e-12, "the lift at many angles at once");
+void test_leadingfoil() {
+    constexpr int N = VSM_INFLATABLE_NODES;
+    vsm_inflatable_profile profile{0.1, 0.2, 0.1, -2, 0.2, 0.65};
+    VectorXd alpha = std::numbers::pi / 180 * VectorXd{{-5, 5, 15, 22, 60}};
+    MatrixXd polars(5, 4), cp(N, 5), cf(N, 5);
+    VectorXd x(N), y(N), friction(N);
+    vsm_sweep out{&polars(0, 0), &polars(0, 1), &polars(0, 2), &polars(0, 3),
+                  x.data(),      y.data(),      cp.data(),     cf.data()};
+    succeed(vsm_sweep_leadingfoil(&profile, 5e6, 5, alpha.data(), &out));
+    check_close(polars.topLeftCorner(3, 3),
+                MatrixXd{{-0.10242865, 0.0593004, 0.03607905},
+                         {1.071059, 0.01684575, -0.09063102},
+                         {1.96585613, 0.05074344, -0.08730754}},
+                2e-6, "LeadingFoil.jl's coefficients");
+    check(polars.col(3).head(3).minCoeff() > 0.9 && polars(4, 3) < 1e-6,
+          "they are trusted where the network was trained");
+
+    MatrixXd loads(4, 2);
+    for (int i = 0; i < 4; i++) loads.row(i) = loads_of(x, y, cp.col(i), alpha(i));
+    check_close(loads.col(0), polars.col(0).head(4), 0.02, "the lift of the pressure");
+    check_close(loads.col(1), polars.col(2).head(4), 0.004, "the moment of the pressure");
+    check(cp.col(4) == cp.col(3), "past the training the pressure is that at its last angle");
+    double reynolds = 5e6;
+    succeed(vsm_flat_plate_friction(N, {}, x.data(), &reynolds, friction.data()));
+    check_close(cf, friction.replicate(1, 5), 1e-15, "the friction is a flat plate's");
 
     auto known = [](const vsm_inflatable_profile &asked, double reynolds) {
         int answer = -1;
@@ -843,13 +860,11 @@ void test_leadingfoil(const MatrixXd &answers) {
     check(known({0.04, 0.2, 0.16, -2, 0.2, 0.65}, 5e6) == 0,
           "nor is a camber of four times the tube");
 
-    check_refused(vsm_evaluate_leadingfoil(&profile, 0, 1, alpha.data(), alone.data(), nullptr,
-                                           nullptr, nullptr),
-                  "Reynolds number", "a flow without a Reynolds number");
+    check_refused(vsm_sweep_leadingfoil(&profile, 0, 1, alpha.data(), &out), "Reynolds number",
+                  "a flow without a Reynolds number");
     profile.kappa = std::nan("");
-    check_refused(vsm_evaluate_leadingfoil(&profile, 1e6, 1, alpha.data(), alone.data(), nullptr,
-                                           nullptr, nullptr),
-                  "not finite", "a profile without a camber");
+    check_refused(vsm_sweep_leadingfoil(&profile, 1e6, 1, alpha.data(), &out), "finite",
+                  "a profile without a camber");
 }
 
 void test_polynomials(const Arrays &python) {
@@ -1016,7 +1031,7 @@ int main(int argc, char **argv) {
         test_contours(julia);
         test_deflections(julia);
         test_tables(directory, julia);
-        test_leadingfoil(read_npz(reference + "/leadingfoil_julia.npz").at("answers"));
+        test_leadingfoil();
         test_polynomials(python);
         vsm_neuralfoil *network;
         succeed(vsm_load_neuralfoil(directory.c_str(), "xlarge", &network));

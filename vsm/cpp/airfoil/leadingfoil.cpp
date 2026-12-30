@@ -2,14 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
-#include <map>
 #include <numbers>
 #include <stdexcept>
-#include <string>
 
-#include "leadingfoil_network.hpp"
-#include "npz.hpp"
-#include "swish_layers.hpp"
+#include "surface_pressure.hpp"
 
 namespace vsm {
 
@@ -17,73 +13,98 @@ namespace {
 
 constexpr double DEGREE = std::numbers::pi / 180;
 constexpr double FIRST_ALPHA = -10, LAST_ALPHA = 22; ///< [deg] of the training
+constexpr int FRONT_NODES = 24; ///< of the canopy up to its highest point
+constexpr int TOP_NODES = 12;   ///< of the tube from the canopy's upper face to the leading edge
 
-enum Row { LIFT, LOG_DRAG, MOMENT, CONFIDENCE };
+void check(int status) {
+    if (status != LEADINGFOIL_OK)
+        throw std::invalid_argument(
+            "LeadingFoil takes numbers that are finite, a tube wider than 0 and at most the chord, "
+            "and a Reynolds number above 0");
+}
 
-struct Network {
-    std::vector<Layer<double>> layers;
-    VectorXd input_mean, input_scale, output_mean, output_scale;
+/// The contour of a profile, and where its pressure is read.
+struct Outline {
+    Contour contour;
+    VectorXd tube_angles; ///< [deg] round the tube from its leading edge, positive over the top
+    int n_canopy;         ///< nodes on each face of the canopy
 };
 
-Network read_network() {
-    std::map<std::string, MatrixXd> arrays = parse_npz(LEADINGFOIL_NETWORK);
-    Network network{{}, arrays.at("input_mean"), arrays.at("input_scale"),
-                    arrays.at("output_mean"), arrays.at("output_scale")};
-    for (int i = 1; arrays.contains("weights_" + std::to_string(i)); i++)
-        network.layers.push_back({arrays.at("weights_" + std::to_string(i)),
-                                  arrays.at("biases_" + std::to_string(i))});
-    return network;
+Outline outline_of(const leadingfoil_profile &profile) {
+    int n_points = leadingfoil_canopy_points(FRONT_NODES);
+    VectorXd x(n_points), y(n_points), tube_x(FRONT_NODES), tube_y(FRONT_NODES);
+    check(leadingfoil_shape(&profile, FRONT_NODES, tube_x.data(), tube_y.data(), x.data(),
+                            y.data()));
+    double radius = profile.t / 2, seam = std::atan2(y[0], radius - x[0]) / DEGREE;
+    int n_canopy = n_points - 1, n_under = INFLATABLE_NODES - TOP_NODES - 2 * n_canopy;
+    VectorXd angles(TOP_NODES + n_under);
+    angles << VectorXd::LinSpaced(TOP_NODES, seam, 0),
+        VectorXd::LinSpaced(n_under + 1, 0, seam - 360).tail(n_under);
+    Outline outline{{VectorXd(INFLATABLE_NODES), VectorXd(INFLATABLE_NODES)}, angles, n_canopy};
+    outline.contour.x << x.tail(n_canopy).reverse(),
+        radius * (1 - (DEGREE * angles.array()).cos()), x.tail(n_canopy);
+    outline.contour.y << y.tail(n_canopy).reverse(), radius * (DEGREE * angles.array()).sin(),
+        y.tail(n_canopy);
+    return outline;
 }
 
-/// The squared distance of `value` outside `low` to `high`, over `width`.
-double excess(double value, double low, double high, double width) {
-    return std::pow(std::max({low - value, value - high, 0.0}) / width, 2);
+/// The rows of `values` at ascending `stations`, linear between them and level beyond, at `places`.
+MatrixXd interpolated(const VectorXd &stations, const MatrixXd &values, const VectorXd &places) {
+    MatrixXd found(places.size(), values.cols());
+    for (int i = 0; i < places.size(); i++) {
+        auto [low, share] =
+            place_in(stations, std::clamp(places(i), stations(0), stations(stations.size() - 1)));
+        found.row(i) = (1 - share) * values.row(low) + share * values.row(low + 1);
+    }
+    return found;
 }
 
-/// How far a shape and a Reynolds number lie outside those of the training.
-double shape_excess(const InflatableProfile &profile, double reynolds) {
-    return excess(profile.t, 0.03, 0.12, 0.01) + excess(profile.eta, 0.08, 0.4, 0.03) +
-           excess(profile.kappa, std::max(0.04, profile.t / 2), std::min(0.16, 2.5 * profile.t),
-                  0.01) +
-           excess(profile.delta, -8, 0, 1.5) + excess(profile.lambda, 0.1, 0.4, 0.05) +
-           excess(profile.phi, 0.65, 0.65, 0.1) +
-           excess(std::log(reynolds), std::log(1e6), std::log(2e7), 0.5);
-}
-
-double alpha_excess(double alpha) {
-    return excess(std::remainder(alpha, 2 * std::numbers::pi) / DEGREE, FIRST_ALPHA, LAST_ALPHA,
-                  5);
+/// The pressure coefficient (nodes, angles) round a profile at the angles of attack `degrees`.
+MatrixXd pressure_on(const Outline &outline, const leadingfoil_profile &profile,
+                     const VectorXd &degrees, double reynolds) {
+    int n = degrees.size();
+    VectorXd trained = degrees.unaryExpr([](double angle) {
+        return std::clamp(std::remainder(angle, 360), FIRST_ALPHA, LAST_ALPHA);
+    });
+    MatrixXd tube(+LEADINGFOIL_TUBE_STATIONS, n), upper(+LEADINGFOIL_CANOPY_STATIONS, n),
+        lower = upper;
+    leadingfoil_result result{};
+    result.tube = tube.data(), result.upper = upper.data(), result.lower = lower.data();
+    check(leadingfoil_evaluate(&profile, LEADINGFOIL_LARGE, reynolds, n, trained.data(), &result));
+    VectorXd tube_angles(+LEADINGFOIL_TUBE_STATIONS), canopy_x(+LEADINGFOIL_CANOPY_STATIONS);
+    leadingfoil_pressure_stations(tube_angles.data(), canopy_x.data());
+    const VectorXd &x = outline.contour.x;
+    MatrixXd pressure(INFLATABLE_NODES, n);
+    pressure << interpolated(canopy_x, upper, x.head(outline.n_canopy)),
+        interpolated(tube_angles, tube, outline.tube_angles),
+        interpolated(canopy_x, lower, x.tail(outline.n_canopy));
+    return pressure;
 }
 
 } // namespace
 
-AirfoilCoefficients leadingfoil(const InflatableProfile &profile, const VectorXd &alpha,
-                                double reynolds) {
-    static const Network network = read_network();
-    if (!(reynolds > 0))
-        throw std::invalid_argument("a Reynolds number of " + std::to_string(reynolds));
-    MatrixXd inputs(network.input_mean.size(), alpha.size());
-    inputs.topRows<5>().colwise() = Eigen::Vector<double, 5>(
-        profile.t, profile.eta, profile.kappa, profile.delta, profile.lambda);
-    inputs.row(5) = alpha.array().sin();
-    inputs.row(6) = alpha.array().cos();
-    inputs.row(7) = (2 * alpha.array()).sin();
-    inputs.row(8).setConstant(std::log(reynolds));
-    if (!inputs.allFinite() || !std::isfinite(profile.phi))
-        throw std::invalid_argument("an airfoil or a flow that is not finite");
-
-    inputs = network.input_scale.cwiseInverse().asDiagonal() *
-             (inputs.colwise() - network.input_mean);
-    MatrixXd outputs = through(network.layers, std::move(inputs));
-    outputs = (network.output_scale.asDiagonal() * outputs).colwise() + network.output_mean;
-    VectorXd outside = alpha.unaryExpr(&alpha_excess).array() + shape_excess(profile, reynolds);
-    return {outputs.row(LIFT), outputs.row(LOG_DRAG).array().exp(), outputs.row(MOMENT),
-            (-outside).array().exp() / (1 + (-outputs.row(CONFIDENCE).transpose().array()).exp())};
+SectionSweep leadingfoil(const leadingfoil_profile &profile, const VectorXd &alpha,
+                         double reynolds) {
+    int n = alpha.size();
+    VectorXd degrees = alpha / DEGREE;
+    MatrixXd cl(n, 1), cd = cl, cm = cl, confidence = cl;
+    leadingfoil_result result{};
+    result.cl = cl.data(), result.cd = cd.data(), result.cm = cm.data();
+    result.confidence = confidence.data();
+    check(leadingfoil_evaluate(&profile, LEADINGFOIL_LARGE, reynolds, n, degrees.data(), &result));
+    Outline outline = outline_of(profile);
+    return {cl, cd, cm, confidence,
+            SectionAero(alpha, VectorXd::Zero(1), outline.contour.x, outline.contour.y,
+                        pressure_on(outline, profile, degrees, reynolds),
+                        flat_plate_friction(outline.contour.x, reynolds).replicate(1, n))};
 }
 
-bool leadingfoil_knows(const InflatableProfile &profile, double reynolds) {
-    VectorXd alpha = DEGREE * VectorXd::LinSpaced(33, FIRST_ALPHA, LAST_ALPHA);
-    return leadingfoil(profile, alpha, reynolds).confidence.maxCoeff() >= TRUSTED;
+bool leadingfoil_knows(const leadingfoil_profile &profile, double reynolds) {
+    VectorXd degrees = VectorXd::LinSpaced(33, FIRST_ALPHA, LAST_ALPHA), confidence(33);
+    leadingfoil_result result{};
+    result.confidence = confidence.data();
+    check(leadingfoil_evaluate(&profile, LEADINGFOIL_LARGE, reynolds, 33, degrees.data(), &result));
+    return confidence.maxCoeff() >= TRUSTED;
 }
 
 } // namespace vsm

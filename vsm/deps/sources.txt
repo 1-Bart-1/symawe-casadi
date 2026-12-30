@@ -4,7 +4,6 @@ cpp
 engine
 include
 kernels
-data/leadingfoil
 data/neuralfoil
 LICENSE
 LICENSE-MIT

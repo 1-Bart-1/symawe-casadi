@@ -417,6 +417,17 @@ void vsm_default_sweep_settings(vsm_sweep_settings *settings) {
     vsm_default_shrink_wrap_settings(&settings->wrap);
 }
 
+static void write(const SectionSweep &sweep, const vsm_sweep *out) {
+    write(sweep.cl, out->cl);
+    write(sweep.cd, out->cd);
+    write(sweep.cm, out->cm);
+    write(sweep.confidence, out->confidence);
+    write(sweep.surface.x, out->x);
+    write(sweep.surface.y, out->y);
+    write(sweep.surface.cp, out->cp);
+    write(sweep.surface.cf, out->cf);
+}
+
 int vsm_sweep_section(const vsm_neuralfoil *network, int n, const double *x, const double *y,
                       int n_alpha, const double *alpha, int n_delta, const double *delta,
                       double reynolds, const vsm_sweep_settings *settings,
@@ -425,19 +436,12 @@ int vsm_sweep_section(const vsm_neuralfoil *network, int n, const double *x, con
         check_counts({n_alpha, n_delta});
         checked(settings, "settings");
         checked(out, "sweep");
-        SectionSweep sweep = sweep_section(
-            *checked(network, "network").network, read_contour(n, x, y), read(alpha, n_alpha),
-            read(delta, n_delta), reynolds,
-            {settings->n_crit, settings->xtr_upper, settings->xtr_lower,
-             deflection_of(settings->deflection), method_of(settings->wrap)});
-        write(sweep.cl, out->cl);
-        write(sweep.cd, out->cd);
-        write(sweep.cm, out->cm);
-        write(sweep.confidence, out->confidence);
-        write(sweep.surface.x, out->x);
-        write(sweep.surface.y, out->y);
-        write(sweep.surface.cp, out->cp);
-        write(sweep.surface.cf, out->cf);
+        write(sweep_section(
+                  *checked(network, "network").network, read_contour(n, x, y),
+                  read(alpha, n_alpha), read(delta, n_delta), reynolds,
+                  {settings->n_crit, settings->xtr_upper, settings->xtr_lower,
+                   deflection_of(settings->deflection), method_of(settings->wrap)}),
+              out);
     });
 }
 
@@ -649,21 +653,19 @@ int vsm_live_shape_offset(const vsm_live_polars *handle, const int *start, const
 
 /* ---- LeadingFoil ---- */
 
-static InflatableProfile given(const vsm_inflatable_profile *profile) {
+static_assert(VSM_INFLATABLE_NODES == INFLATABLE_NODES);
+
+static leadingfoil_profile given(const vsm_inflatable_profile *profile) {
     const auto &[t, eta, kappa, delta, lambda, phi] = checked(profile, "profile");
     return {t, eta, kappa, delta, lambda, phi};
 }
 
-int vsm_evaluate_leadingfoil(const vsm_inflatable_profile *profile, double reynolds, int n,
-                             const double *alpha, double *cl, double *cd, double *cm,
-                             double *confidence) {
+int vsm_sweep_leadingfoil(const vsm_inflatable_profile *profile, double reynolds, int n_alpha,
+                          const double *alpha, const vsm_sweep *out) {
     return guarded([&] {
-        check_counts({n});
-        AirfoilCoefficients found = leadingfoil(given(profile), read(alpha, n), reynolds);
-        write(found.cl, cl);
-        write(found.cd, cd);
-        write(found.cm, cm);
-        write(found.confidence, confidence);
+        check_counts({n_alpha});
+        checked(out, "sweep");
+        write(leadingfoil(given(profile), read(alpha, n_alpha), reynolds), out);
     });
 }
 

@@ -123,8 +123,9 @@ struct Polar {
                              const Numbers &alpha = range(-1, 1, 114)) {
         Numbers none(alpha.size());
         Polar found = {alpha, none, none, none};
-        check(vsm_evaluate_leadingfoil(&profile, reynolds, int(alpha.size()), alpha.data(),
-                                       found.cl.data(), found.cd.data(), found.cm.data(), nullptr));
+        vsm_sweep out = {};
+        out.cl = found.cl.data(), out.cd = found.cd.data(), out.cm = found.cm.data();
+        check(vsm_sweep_leadingfoil(&profile, reynolds, int(alpha.size()), alpha.data(), &out));
         return found;
     }
 

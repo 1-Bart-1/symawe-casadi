@@ -4,6 +4,11 @@ using BinaryBuilder, Pkg, TOML
 
 "What the compiled solver is made from, in the folder of its package."
 const SOLVER_SOURCES = readlines(joinpath(@__DIR__, "sources.txt"))
+# as CMakeLists.txt names it
+const LEADINGFOIL_COMMIT = "3ee5b95efc903d704c3ed7ca90b960622db73b3e"
+const LEADINGFOIL = ArchiveSource(
+    "https://github.com/OpenSourceAWE/LeadingFoil.jl/archive/$LEADINGFOIL_COMMIT.tar.gz",
+    "1d8687888090806c5d37affb66a5ef4998b9a3ff695edba7c3a9a6af6abc0783")
 
 """
     checked_out(root, parts) -> DirectorySource
@@ -22,13 +27,15 @@ end
 """
     build_library(arguments, name, root, sources; component, licences, options="")
 
-Build the CMake target `name` of the `sources` with GCC, install its `component` with the
+Build the CMake target `name` of the `sources` and LeadingFoil with GCC, install its `component` with the
 `licences`, and make the package `<name>_jll` of it, with the version of the package in
 `root`; one deployed `local` goes to the folder `jll` there. The kernels' code is generated
 by programs for the computer that builds, then compiled for the one the library is for.
 """
 function build_library(arguments, name, root, sources; component, licences, options="")
     version = VersionNumber(TOML.parsefile(joinpath(root, "Project.toml"))["version"])
+    options *= " -DFETCHCONTENT_SOURCE_DIR_LEADINGFOIL=" *
+               "\$WORKSPACE/srcdir/LeadingFoil.jl-$LEADINGFOIL_COMMIT"
     script = """
     cd \$WORKSPACE/srcdir
     case \$target in
@@ -60,7 +67,7 @@ function build_library(arguments, name, root, sources; component, licences, opti
         Platform("x86_64", "macos"), Platform("aarch64", "macos"),
         Platform("x86_64", "windows")]
     BinaryBuilder.devdir[] = joinpath(root, "jll") # else as when BinaryBuilder was compiled
-    build_tarballs(arguments, name, version, sources, script, platforms, products,
-        dependencies; preferred_gcc_version=v"13", lock_microarchitecture=false,
+    build_tarballs(arguments, name, version, [sources; LEADINGFOIL], script, platforms,
+        products, dependencies; preferred_gcc_version=v"13", lock_microarchitecture=false,
         allow_unsafe_flags=true, julia_compat="1.10")
 end

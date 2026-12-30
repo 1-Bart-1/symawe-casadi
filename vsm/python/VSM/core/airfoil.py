@@ -148,13 +148,19 @@ class InflatableProfile(ctypes.Structure):
         return cls(*(given[name] for name, _ in cls._fields_))
 
 
+class Sweep(ctypes.Structure):
+    _fields_ = [(name, ctypes.POINTER(c_double))
+                for name in ("cl", "cd", "cm", "confidence", "x", "y", "cp", "cf")]
+
+
 def leadingfoil(profile, alpha, reynolds):
-    """LeadingFoil's lift, drag and moment coefficient and its confidence, from 0 to 1, at `alpha`
-    [rad] for an airfoil with an inflated leading edge. `profile` holds `t`, `eta`, `kappa`,
+    """LeadingFoil's lift, drag and moment coefficient and its confidence, from 0 to 1, at ascending
+    `alpha` [rad] for an airfoil with an inflated leading edge. `profile` holds `t`, `eta`, `kappa`,
     `delta` [deg], `lambda` and any `phi` (0.65), the parameters of Masure's thesis."""
     found = np.zeros((4, len(alpha)))
-    call("vsm_evaluate_leadingfoil", byref(InflatableProfile.of(profile)), float(reynolds),
-         len(alpha), numbers(alpha), *found)
+    out = Sweep(*(row.ctypes.data_as(ctypes.POINTER(c_double)) for row in found))
+    call("vsm_sweep_leadingfoil", byref(InflatableProfile.of(profile)), float(reynolds),
+         len(alpha), numbers(alpha), byref(out))
     return found
 
 
