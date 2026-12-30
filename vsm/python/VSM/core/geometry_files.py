@@ -22,8 +22,6 @@ def read_wing(path, n_panels, spanwise_panel_distribution="uniform", ml_models_d
             raise ValueError(
                 f"Missing required '{needed}' in 'wing_airfoils' section of YAML config.")
     rows = table(airfoils)
-    if ml_models_dir is None and any(row["type"] == "masure_regression" for row in rows):
-        raise ValueError("ml_models_dir must be provided for masure_regression.")
     polars = AirfoilAerodynamics.from_yaml_entry_batch(
         airfoil_ids=[row["airfoil_id"] for row in rows],
         airfoil_types=[row["type"] for row in rows],

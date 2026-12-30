@@ -88,6 +88,9 @@ public:
             if (wing.body >= 0 && wing.panels() && std::ranges::none_of(system.stations, of_it))
                 warnings += (warnings.empty() ? "" : "\n") + std::string("the wing ") + wing.name
                             + " is a rigid body without stations";
+            if (wing.mesh && !wing.mesh->leadingfoil_knows)
+                warnings += (warnings.empty() ? "" : "\n") + std::string("the wing ") + wing.name
+                            + " has an airfoil unlike those LeadingFoil was trained on";
         }
     }
 

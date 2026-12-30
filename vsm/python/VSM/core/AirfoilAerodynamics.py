@@ -12,15 +12,9 @@ import numpy as np
 
 from . import airfoil
 
-MASURE_MODELS = {1e6: "ET_re1e6.pkl", 5e6: "ET_re5e6.pkl", 2e7: "ET_re2e7.pkl"}
-MASURE_INPUTS = ("t", "eta", "kappa", "delta", "lambda", "phi")
-
 
 class AirfoilAerodynamics:
     """The polar of one airfoil: `alpha` [rad], `CL`, `CD` and `CM`. Made by `from_yaml_entry`."""
-
-    _masure_model_cache = {}
-    _cached_types = ("masure_regression", "neuralfoil")
 
     def __init__(self):
         raise RuntimeError("Use AirfoilAerodynamics.from_yaml_entry(...) to instantiate.")
@@ -33,8 +27,9 @@ class AirfoilAerodynamics:
         `airfoil_type` and the keys of `airfoil_params` are "inviscid"; "breukels_regression"
         with `t` and `kappa`; "polars" with `csv_file_path`; "neuralfoil" with `dat_file_path`
         and optionally `model_size`, `xtr_lower`, `xtr_upper` and `n_crit`; or
-        "masure_regression" with `t`, `eta`, `kappa`, `delta`, `lambda` and `phi`, whose models
-        lie in `ml_models_dir`. Paths are relative to the folder of `file_path`.
+        "masure_regression" with `t`, `eta`, `kappa`, `delta`, `lambda` and any `phi`,
+        which LeadingFoil evaluates. Paths are relative to the folder of `file_path`; `ml_models_dir`
+        has no effect.
         """
         self = object.__new__(cls)
         self.source = airfoil_type.lower()
@@ -62,10 +57,11 @@ class AirfoilAerodynamics:
                 xtr_lower=airfoil_params.get("xtr_lower", 0.01))
             self.CL, self.CD, self.CM = found["cl"], found["cd"], found["cm"]
         else:
-            own = [airfoil_params[name] for name in MASURE_INPUTS]
-            model = cls._load_masure_regression_model(reynolds, ml_models_dir)
-            self.CD, self.CL, self.CM = model.predict(
-                np.column_stack([np.tile(own, (len(degrees), 1)), degrees])).T
+            self.CL, self.CD, self.CM, _ = airfoil.leadingfoil(airfoil_params, self.alpha,
+                                                               reynolds)
+            if not airfoil.leadingfoil_knows(airfoil_params, reynolds):
+                warnings.warn(f"LeadingFoil was not trained on airfoils like {airfoil_params} at "
+                              f"a Reynolds number of {reynolds:g}")
         return self
 
     def _read_polar(self, path):
@@ -86,12 +82,12 @@ class AirfoilAerodynamics:
     def from_yaml_entry_batch(cls, airfoil_ids, airfoil_types, airfoil_params_list,
                               alpha_range=None, reynolds=None, file_path=None,
                               ml_models_dir=None):
-        """`to_polar_array` of each airfoil by its id. With `ml_models_dir` the polars of the
-        slow models are kept there for the day."""
+        """`to_polar_array` of each airfoil by its id. With `ml_models_dir` the polars of a wing
+        with NeuralFoil's are kept there for the day."""
         if not len(airfoil_ids) == len(airfoil_types) == len(airfoil_params_list):
             raise ValueError("All input lists must have the same length")
         kept = None
-        if ml_models_dir is not None and any(kind.lower() in cls._cached_types
+        if ml_models_dir is not None and any(kind.lower() == "neuralfoil"
                                              for kind in airfoil_types):
             folder = cls._get_cache_dir(ml_models_dir)
             cls._cleanup_old_cache_files(folder)
@@ -102,30 +98,12 @@ class AirfoilAerodynamics:
             if kept.exists():
                 return pickle.loads(kept.read_bytes())
         polars = {
-            name: cls.from_yaml_entry(kind, given, alpha_range, reynolds, file_path,
-                                      ml_models_dir).to_polar_array()
+            name: cls.from_yaml_entry(kind, given, alpha_range, reynolds,
+                                      file_path).to_polar_array()
             for name, kind, given in zip(airfoil_ids, airfoil_types, airfoil_params_list)}
         if kept is not None:
             kept.write_bytes(pickle.dumps(polars))
         return polars
-
-    @classmethod
-    def _load_masure_regression_model(cls, reynolds, ml_models_dir):
-        if reynolds in cls._masure_model_cache:
-            return cls._masure_model_cache[reynolds]
-        if reynolds not in MASURE_MODELS:
-            raise ValueError(f"No model available for Re={reynolds}. Available: 5e6, 1e6, 2e7")
-        if ml_models_dir is None:
-            raise ValueError("ml_models_dir must be provided for masure_regression.")
-        path = Path(ml_models_dir) / MASURE_MODELS[reynolds]
-        if not path.exists():
-            raise FileNotFoundError(f"Model file {path} not found; the README says where the "
-                                    "regression models are downloaded.")
-        with warnings.catch_warnings(), path.open("rb") as file:
-            warnings.filterwarnings("ignore", category=UserWarning)
-            model = update_estimator(pickle.load(file))
-        cls._masure_model_cache[reynolds] = model
-        return model
 
     @staticmethod
     def _get_cache_dir(ml_models_dir):
@@ -149,15 +127,3 @@ def today():
 def angles(alpha_range):
     first, last, step = alpha_range
     return np.arange(first, last + step, step, dtype=float)
-
-
-def update_estimator(model):
-    """Give the trees of a model written by an older scikit-learn what a newer one reads."""
-    steps = getattr(model, "named_steps", {}).values() or getattr(model, "estimators_", [])
-    for part in steps:
-        update_estimator(part)
-    if not hasattr(model, "monotonic_cst"):
-        model.monotonic_cst = None
-    if not hasattr(model, "_support_missing_values"):
-        model._support_missing_values = lambda X: False
-    return model

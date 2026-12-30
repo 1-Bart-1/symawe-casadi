@@ -170,6 +170,54 @@ void check_a_neuralfoil_airfoil() {
                     2, "a neuralfoil airfoil has the lift of its contour");
 }
 
+void check_an_airfoil_with_an_inflated_leading_edge() {
+    Json mesh = ribbed_mesh(6, numbers(DEGREE * Vector3d(-5, 5, 15)), {},
+                            [](double alpha, double) -> Vector3d { // of LeadingFoil.jl
+                                if (alpha < 0) return {-0.10242865, 0.0593004, 0.03607905};
+                                if (alpha < 0.2) return {1.071059, 0.01684575, -0.09063102};
+                                return {1.96585613, 0.05074344, -0.08730754};
+                            });
+    std::string folder = empty_folder("mesh");
+    Json info = {{"t", 0.1}, {"eta", 0.2}, {"kappa", 0.1}, {"delta", -2}, {"lambda", 0.2},
+                 {"phi", 0.65}};
+    std::string geometry = write_geometry(folder, airfoil("masure_regression", info),
+                                          {{"alpha_range", {-5, 15, 10}}, {"reynolds", 5e6}});
+    check_alike(loads(with_files(system_of(of_points()), geometry, write_settings(folder))),
+                loads(system_of(of_points(mesh))), 1e-5,
+                "an airfoil by Masure's parameters has LeadingFoil's coefficients");
+    auto warnings = [&] {
+        return sc::Model(with_files(system_of(of_points()), geometry, write_settings(folder)))
+            .check_run();
+    };
+    check(warnings().find("LeadingFoil") == std::string::npos, "one like the trained is no news");
+    info["phi"] = 0.25;
+    geometry = write_geometry(folder, airfoil("masure_regression", info), {{"reynolds", 5e6}});
+    check(warnings().find("unlike those LeadingFoil was trained on") != std::string::npos,
+          "a run warns of a wing with an airfoil unlike those of the training");
+}
+
+void check_the_pressure_on_an_inflated_leading_edge() {
+    std::string folder = empty_folder("mesh");
+    Json info = {{"t", 0.1}, {"eta", 0.2}, {"kappa", 0.1}, {"delta", -2}, {"lambda", 0.2}};
+    std::string geometry = write_geometry(folder, airfoil("masure_regression", info),
+                                          {{"alpha_range", {-10, 22, 1}}, {"reynolds", 5e6}});
+    auto loads_by = [&](const char *mode) {
+        Wing wing = {.stations = chords(), .shape = PRESSED, .row = {{"aero_mode", mode}}};
+        return loads(with_files(system_of(wing), geometry, write_settings(folder)));
+    };
+    MatrixXd pressed = loads_by("pressure"), whole = loads_by("continuous");
+    check_alike(pressed.col(0), whole.col(0), 1e-9,
+                "LeadingFoil's pressure keeps the force of its coefficients");
+    double inside = 0;
+    for (int rib = 0; rib < int(RIBS.size()); rib++)
+        for (int point : {1, 2}) {
+            int column = 4 + 4 * rib + point; // behind the wing's own two and two other points
+            inside += pressed(2, column) - whole(2, column);
+        }
+    check(inside > 0.5 * whole(2, 0) && inside < 0.7 * whole(2, 0),
+          "and spreads the lift between the edges of the wing");
+}
+
 void check_the_pressure_in_files() {
     std::string folder = empty_folder("mesh");
     Contour contour = thick_contour();
@@ -572,7 +620,7 @@ void check_what_a_rigid_wing_refuses() {
 void check_files_that_cannot_be_flown() {
     std::string folder = empty_folder("mesh");
     for (const auto &[foil, settings, message] :
-         {std::tuple(airfoil("masure_regression"), Json::object(), "masure_regression"),
+         {std::tuple(airfoil("masure_regression", {{"t", 0.08}}), Json::object(), "eta"),
           {airfoil("polars", {{"csv_file_path", "missing.csv"}}), Json::object(), "missing.csv"},
           {airfoil("inviscid"), {{"spanwise_panel_distribution", "GUESS"}}, "GUESS"},
           {airfoil("inviscid"), {{"spanwise_direction", {1, 0, 0}}}, "spanwise_direction"},
@@ -610,7 +658,9 @@ void check_a_geometry_of_other_sections() {
 
 int main() {
     return run({check_polar_files, check_a_given_mesh_wins, check_the_formulas_of_airfoils,
-                check_a_neuralfoil_airfoil, check_the_pressure_in_files,
+                check_a_neuralfoil_airfoil,
+                check_an_airfoil_with_an_inflated_leading_edge,
+                check_the_pressure_on_an_inflated_leading_edge, check_the_pressure_in_files,
                 check_the_mesh_of_the_v3_kite, check_the_flight_of_the_v3_kite,
                 check_the_loads_of_a_rigid_wing, check_the_scale_and_offset_of_panels,
                 check_the_mass_in_the_row_of_a_wing, check_the_inertia_of_the_points,

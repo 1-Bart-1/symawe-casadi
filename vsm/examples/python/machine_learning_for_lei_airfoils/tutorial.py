@@ -1,7 +1,6 @@
 # Step 1: Import necessary libraries
 import numpy as np
 import matplotlib.pyplot as plt
-from pathlib import Path
 from VSM.core.AirfoilAerodynamics import AirfoilAerodynamics
 
 # Import the LEI utilities
@@ -11,12 +10,7 @@ from utils_masure_regression_lei_parametric import (
 )
 
 
-## USER INPUT
-PROJECT_DIR = Path(__file__).resolve().parents[3]
-ml_models_dir = Path(PROJECT_DIR) / "data" / "ml_models"
-
-
-def main(ml_models_dir):
+def main():
     """
     Layout:
       Row 1 (2 cols):
@@ -50,7 +44,6 @@ def main(ml_models_dir):
         airfoil_params=params,
         alpha_range=alpha_range,
         reynolds=Re,
-        ml_models_dir=ml_models_dir,
     )
 
     # Extract arrays for polars
@@ -309,4 +302,4 @@ def main(ml_models_dir):
 
 
 if __name__ == "__main__":
-    main(ml_models_dir)
+    main()

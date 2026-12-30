@@ -19,7 +19,6 @@ spanwise_panel_distribution = "uniform"
 cad_derived_geometry_dir = (
     Path(PROJECT_DIR) / "data" / "TUDELFT_V3_KITE" / "CAD_derived_geometry"
 )
-ml_models_dir = PROJECT_DIR / "data" / "ml_models"
 
 
 def make_body() -> BodyAerodynamics:
@@ -29,7 +28,6 @@ def make_body() -> BodyAerodynamics:
         n_panels=n_panels,
         file_path=cad_derived_geometry_dir / "aero_geometry_CAD_CFD_polars.yaml",
         spanwise_panel_distribution=spanwise_panel_distribution,
-        ml_models_dir=ml_models_dir,
     )
     # # Match the yaw sweep tilt rotation (even 0 deg, to mirror panel rebuild)
     # body.rotate(

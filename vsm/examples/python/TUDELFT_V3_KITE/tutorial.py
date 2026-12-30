@@ -83,7 +83,6 @@ def main():
     #     file_path=(
     #         cad_derived_geometry_dir / "aero_geometry_CAD_masure_regression.yaml"
     #     ),
-    #     ml_models_dir=(Path(PROJECT_DIR) / "data" / "ml_models"),
     #     spanwise_panel_distribution=spanwise_panel_distribution,
     # )
 

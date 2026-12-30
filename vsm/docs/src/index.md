@@ -60,4 +60,4 @@ A wing can also be read from a YAML file, or made from a CAD mesh ([From CAD mes
 
 ## Licence and citation
 
-LGPL-3.0-only. The package contains work of its predecessor and the networks of [NeuralFoil](https://github.com/peterdsharpe/NeuralFoil), both under the MIT licence; their notices are in `LICENSE-MIT` and `data/neuralfoil/LICENSE`. In research, please cite [Cayon, Gaunaa and Schmehl (2023)](https://doi.org/10.3390/en16073061).
+LGPL-3.0-only. The package contains work of its predecessor and the networks of [NeuralFoil](https://github.com/peterdsharpe/NeuralFoil), both under the MIT licence; their notices are in `LICENSE-MIT` and `data/neuralfoil/LICENSE`. The network of [LeadingFoil.jl](https://github.com/OpenSourceAWE/LeadingFoil.jl) is LGPL-3.0-only too. In research, please cite [Cayon, Gaunaa and Schmehl (2023)](https://doi.org/10.3390/en16073061).

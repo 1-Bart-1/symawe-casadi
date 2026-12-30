@@ -14,7 +14,6 @@ dependencies = ["numpy", "scipy", "PyYAML", "pandas", "matplotlib>=3.7.1", "plot
 
 [project.optional-dependencies]
 casadi = ["casadi>=3.6"]
-masure = ["scikit-learn"]
 surfplan = ["SurfplanAdapter"]
 examples = ["neuralfoil", "odfpy"]
 test = ["pytest", "pytest-xdist", "seaborn", "casadi>=3.6", "neuralfoil"]

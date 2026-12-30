@@ -118,6 +118,17 @@ struct Polar {
         return polynomial(4, factors, 3.14159265358979323846 / 9, alpha);
     }
 
+    /// LeadingFoil's, from computed flows about airfoils with an inflated leading edge.
+    static Polar leadingfoil(const vsm_inflatable_profile &profile, double reynolds,
+                             const Numbers &alpha = range(-1, 1, 114)) {
+        Numbers none(alpha.size());
+        Polar found = {alpha, none, none, none};
+        vsm_sweep out = {};
+        out.cl = found.cl.data(), out.cd = found.cd.data(), out.cm = found.cm.data();
+        check(vsm_sweep_leadingfoil(&profile, reynolds, int(alpha.size()), alpha.data(), &out));
+        return found;
+    }
+
     /// `share` of this one and the rest of `other`, on the angles of both.
     Polar blended(const Polar &other, double share) const {
         vsm_polar_grid one = grid(), another = other.grid();

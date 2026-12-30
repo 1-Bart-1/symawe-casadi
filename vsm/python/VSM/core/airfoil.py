@@ -1,4 +1,4 @@
-"""The compiled airfoil tools, `vsm_airfoil.h`: NeuralFoil and polynomial polars."""
+"""The compiled airfoil tools, `vsm_airfoil.h`: NeuralFoil, LeadingFoil and polynomial polars."""
 
 import ctypes
 import weakref
@@ -137,6 +137,39 @@ def taken_polar(function, *arguments):
                                 for name in ("alpha", "cl", "cd", "cm")])
     finally:
         library.vsm_free_polar_table(table)
+
+
+class InflatableProfile(ctypes.Structure):
+    _fields_ = [(name, c_double) for name in ("t", "eta", "kappa", "delta", "lambda", "phi")]
+
+    @classmethod
+    def of(cls, profile):
+        given = {"phi": 0.65, **profile}
+        return cls(*(given[name] for name, _ in cls._fields_))
+
+
+class Sweep(ctypes.Structure):
+    _fields_ = [(name, ctypes.POINTER(c_double))
+                for name in ("cl", "cd", "cm", "confidence", "x", "y", "cp", "cf")]
+
+
+def leadingfoil(profile, alpha, reynolds):
+    """LeadingFoil's lift, drag and moment coefficient and its confidence, from 0 to 1, at ascending
+    `alpha` [rad] for an airfoil with an inflated leading edge. `profile` holds `t`, `eta`, `kappa`,
+    `delta` [deg], `lambda` and any `phi` (0.65), the parameters of Masure's thesis."""
+    found = np.zeros((4, len(alpha)))
+    out = Sweep(*(row.ctypes.data_as(ctypes.POINTER(c_double)) for row in found))
+    call("vsm_sweep_leadingfoil", byref(InflatableProfile.of(profile)), float(reynolds),
+         len(alpha), numbers(alpha), byref(out))
+    return found
+
+
+def leadingfoil_knows(profile, reynolds):
+    """Whether LeadingFoil was trained on airfoils like `profile` at such a Reynolds number."""
+    known = c_int()
+    call("vsm_leadingfoil_knows", byref(InflatableProfile.of(profile)), float(reynolds),
+         byref(known))
+    return bool(known.value)
 
 
 def breukels(t, kappa, alpha):

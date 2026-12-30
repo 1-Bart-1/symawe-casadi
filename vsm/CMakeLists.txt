@@ -24,11 +24,18 @@ include(cmake/dependencies.cmake)
 include(cmake/kernels.cmake)
 include(cmake/library.cmake)
 
+set(leadingfoil_commit 3ee5b95efc903d704c3ed7ca90b960622db73b3e)
+FetchContent_Declare(leadingfoil
+  URL https://github.com/OpenSourceAWE/LeadingFoil.jl/archive/${leadingfoil_commit}.tar.gz
+  URL_HASH SHA256=1d8687888090806c5d37affb66a5ef4998b9a3ff695edba7c3a9a6af6abc0783
+  SOURCE_SUBDIR cpp SYSTEM EXCLUDE_FROM_ALL)
+FetchContent_MakeAvailable(leadingfoil)
+
 add_library(vsm_core STATIC
   engine/compiled_network.cpp engine/elimination.cpp engine/network.cpp cpp/circulation.cpp
   cpp/instances.cpp cpp/loads.cpp cpp/panels.cpp cpp/sections.cpp cpp/stability.cpp
   cpp/surface_mesh.cpp cpp/vortex_wing.cpp cpp/wing.cpp cpp/wings_solved.cpp
-  cpp/airfoil/arrow.cpp cpp/airfoil/interface.cpp cpp/airfoil/kulfan.cpp
+  cpp/airfoil/arrow.cpp cpp/airfoil/interface.cpp cpp/airfoil/kulfan.cpp cpp/airfoil/leadingfoil.cpp
   cpp/airfoil/live_polars.cpp cpp/airfoil/neuralfoil.cpp cpp/airfoil/npz.cpp
   cpp/airfoil/polar_files.cpp cpp/airfoil/section_aero.cpp cpp/airfoil/shrink_wrap.cpp
   cpp/airfoil/surface_pressure.cpp)
@@ -40,7 +47,7 @@ target_compile_options(vsm_core PUBLIC
 if(WIN32) # GCC there does not align the stack for what it moves as aligned
   target_compile_options(vsm_core PUBLIC -Wa,-muse-unaligned-vector-move)
 endif()
-target_link_libraries(vsm_core PUBLIC Eigen3::Eigen m)
+target_link_libraries(vsm_core PUBLIC Eigen3::Eigen leadingfoil m)
 # Eigen sums a product in blocks of these cache sizes [bytes], not of those of the core it is on
 target_compile_definitions(vsm_core PUBLIC EIGEN_NO_CPUID EIGEN_DEFAULT_L1_CACHE_SIZE=32768
   EIGEN_DEFAULT_L2_CACHE_SIZE=262144 EIGEN_DEFAULT_L3_CACHE_SIZE=2097152)
@@ -51,7 +58,7 @@ add_library(vortex_step_method SHARED $<TARGET_OBJECTS:vsm_core>)
 add_library(vortex_step_method::vortex_step_method ALIAS vortex_step_method)
 target_include_directories(vortex_step_method INTERFACE include)
 target_compile_features(vortex_step_method INTERFACE cxx_std_20)
-target_link_libraries(vortex_step_method PRIVATE Eigen3::Eigen m)
+target_link_libraries(vortex_step_method PRIVATE Eigen3::Eigen leadingfoil m)
 self_contained(vortex_step_method vsm_)
 
 install(TARGETS vortex_step_method LIBRARY DESTINATION VSM COMPONENT vsm_python

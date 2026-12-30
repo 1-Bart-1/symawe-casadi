@@ -165,6 +165,9 @@ void check_airfoils() {
     vsm::Polar half = kite.blended(polar, 0.5);
     check(half.alpha.size() > kite.alpha.size() && half.alpha.front() == -1.0,
           "polars on other angles blend on those of both");
+    vsm::Polar inflated = vsm::Polar::leadingfoil({0.1, 0.2, 0.1, -2, 0.2, 0.65}, 5e6, {0, 0.1});
+    check(inflated.cl[1] > inflated.cl[0] + 0.3 && inflated.cd[0] > 0 && inflated.cm[0] < 0,
+          "LeadingFoil gives an inflated airfoil its lift, drag and moment");
 }
 
 } // namespace

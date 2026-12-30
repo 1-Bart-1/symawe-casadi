@@ -27,4 +27,10 @@ Number flat_plate_friction(const Number &fraction, const Number &reynolds) {
     return larger<Number>(0.664 / sqrt(local), 0.027 / pow(local, 1.0 / 7));
 }
 
+/// That at each of the chord `fractions`.
+inline VectorXd flat_plate_friction(const VectorXd &fractions, double reynolds) {
+    return fractions.unaryExpr(
+        [&](double fraction) { return flat_plate_friction(fraction, reynolds); });
+}
+
 } // namespace vsm

@@ -935,7 +935,7 @@ void Model::look_at_live_polars() {
         std::string name = "\"" + system().wings[wing].name + "\"";
         double confidence = read("p.live_confidence")(0, network().wings[wing].panels).minCoeff();
         double drift = read("p.live_drift")(0, wing);
-        if (confidence < 0.5)
+        if (confidence < vsm::TRUSTED)
             warn_once("live confidence of " + name,
                       "the live polars of the wing " + name + " are of a section far from those "
                       "their network was trained on: it trusts them by " + rounded(confidence)

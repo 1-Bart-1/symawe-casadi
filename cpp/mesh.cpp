@@ -9,6 +9,7 @@
 #include <map>
 #include <stdexcept>
 
+#include "airfoil/leadingfoil.hpp"
 #include "airfoil/polar_files.hpp"
 #include "document.hpp"
 #include "surface_mesh.hpp"
@@ -29,6 +30,7 @@ constexpr double INFLOW_LE_FRAC = 0.25; ///< of a strut's apparent wind, that at
 struct Airfoil {
     PolarTable polar;
     std::shared_ptr<const SectionAero> surface;
+    bool leadingfoil_knows = true; ///< whether it was trained on such airfoils, if it is used
 };
 
 /// Sections along a wing from +y to -y, each with an airfoil.
@@ -198,11 +200,9 @@ private:
     std::map<std::string, std::unique_ptr<NeuralFoil>> networks;
 };
 
-Airfoil swept(const NeuralFoil &network, const Contour &contour, const VectorXd &alpha,
-              const VectorXd &delta, double reynolds, const SweepSettings &settings) {
-    SectionSweep sweep = sweep_section(network, contour, alpha, delta, reynolds, settings);
-    return {{alpha, delta, sweep.cl, sweep.cd, sweep.cm},
-            std::make_shared<SectionAero>(std::move(sweep.surface))};
+Airfoil airfoil_of(const SectionSweep &sweep) {
+    return {{sweep.surface.alpha, sweep.surface.delta, sweep.cl, sweep.cd, sweep.cm},
+            std::make_shared<SectionAero>(sweep.surface)};
 }
 
 /// Polynomials (powers, [cl cd cm]) of the angle of attack [rad], tabulated; beyond `stall_angle`
@@ -230,8 +230,7 @@ public:
         if (info["cl_coeffs"].given()) return {polynomial(info), {}};
         if (kind == "breukels_regression") return {breukels(info), {}};
         if (kind == "neuralfoil") return neuralfoil(info);
-        if (kind == "masure_regression")
-            type.refuse("is masure_regression, whose models of scikit-learn cannot be read");
+        if (kind == "masure_regression") return leadingfoil(info);
         if (kind == "inviscid") return {inviscid(), {}};
         PolarTable polar =
             info["cl_file_path"].given()
@@ -282,17 +281,32 @@ private:
         settings.n_crit = info["n_crit"].number(9);
         settings.xtr_upper = info["xtr_upper"].number(1);
         settings.xtr_lower = info["xtr_lower"].number(1);
-        VectorXd alpha = angles(-180, 180, 1);
-        if (Value range = airfoils["alpha_range"]; range.given()) {
-            std::vector<double> parts = range.numbers();
-            if (parts.size() != 3) range.refuse("must be [first, last, step]");
-            alpha = angles(parts[0], parts[1], parts[2]);
-        }
         Value size = info["model_size"];
-        return swept(networks[size.given() ? size.text() : "large"],
-                     read_contour(path(info["dat_file_path"])), alpha, VectorXd::Zero(1),
-                     airfoils["reynolds"].number(1e6), settings);
+        return airfoil_of(sweep_section(networks[size.given() ? size.text() : "large"],
+                                        read_contour(path(info["dat_file_path"])),
+                                        sampled_angles(), VectorXd::Zero(1), reynolds(),
+                                        settings));
     }
+
+    Airfoil leadingfoil(const Value &info) const {
+        leadingfoil_profile profile{
+            info["t"].number(), info["eta"].number(), info["kappa"].number(),
+            info["delta"].number(), info["lambda"].number(), info["phi"].number(0.65)};
+        Airfoil airfoil = airfoil_of(vsm::leadingfoil(profile, sampled_angles(), reynolds()));
+        airfoil.leadingfoil_knows = vsm::leadingfoil_knows(profile, reynolds());
+        return airfoil;
+    }
+
+    /// The angles of attack [rad] that networks are evaluated at.
+    VectorXd sampled_angles() const {
+        Value range = airfoils["alpha_range"];
+        if (!range.given()) return angles(-180, 180, 1);
+        std::vector<double> parts = range.numbers();
+        if (parts.size() != 3) range.refuse("must be [first, last, step]");
+        return angles(parts[0], parts[1], parts[2]);
+    }
+
+    double reynolds() const { return airfoils["reynolds"].number(1e6); }
 
     Value airfoils;
     Path directory;
@@ -367,9 +381,9 @@ Sections slice(const SurfaceMesh &mesh, const NeuralFoil &network, const Setting
         int own = std::ranges::min(valid, {}, [&](int other) { return std::abs(other - k); });
         auto &airfoil = airfoils[own];
         if (!airfoil)
-            airfoil = std::make_shared<Airfoil>(swept(
+            airfoil = std::make_shared<Airfoil>(airfoil_of(sweep_section(
                 network, contour_of(fit_kulfan(contours[own]).parameters), settings.alpha,
-                settings.delta, settings.reynolds, settings.sweep));
+                settings.delta, settings.reynolds, settings.sweep)));
         sections.airfoils.push_back(airfoil);
     }
     return sections;
@@ -594,6 +608,8 @@ AeroMesh lay_mesh(KiteSystem &system, int index, Sections sections, const Settin
     if (airfoils.size() != shape.size())
         throw std::invalid_argument("UNCHANGED panels need as many struts as sections");
     add_airfoils(mesh, sections, airfoils);
+    mesh.leadingfoil_knows = std::ranges::all_of(
+        sections.airfoils, [](const auto &airfoil) { return airfoil->leadingfoil_knows; });
     mesh.chord_weight.assign(shape.size() - 1, 0.5);
     mesh.strut_left.resize(shape.size()), mesh.strut_weight.resize(shape.size());
     check(vsm_follow_sections(n_struts, strut_le.data(), strut_te.data(), shape.size(),

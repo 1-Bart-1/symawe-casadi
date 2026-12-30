@@ -118,6 +118,9 @@ AirfoilResponse(n_cases::Int, n_stations::Int=0) =
     AirfoilResponse((zeros(n_cases) for _ in 1:4)...,
                     (zeros(n_stations, n_cases) for _ in 1:2)...)
 
+"The place of `array` for the library, which leaves out what is empty."
+pointer_or_null(array) = isempty(array) ? Ptr{Cdouble}(C_NULL) : pointer(array)
+
 """
     evaluate!(response::AirfoilResponse, model::NeuralFoilModel, cases::AirfoilCases)
         -> response
@@ -127,7 +130,6 @@ enforced by averaging each case with its mirror image. Allocates nothing.
 """
 function evaluate!(response::AirfoilResponse, model::NeuralFoilModel, cases::AirfoilCases)
     n_cases = same_length(cases.alpha, response.cl)
-    pointer_or_null(array) = isempty(array) ? Ptr{Cdouble}(C_NULL) : pointer(array)
     GC.@preserve response cases begin
         flow = Ref(AirfoilFlowPointers(pointer(cases.alpha), pointer(cases.reynolds),
             pointer(cases.n_crit), pointer(cases.xtr_upper), pointer(cases.xtr_lower)))

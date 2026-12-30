@@ -150,11 +150,9 @@ LiveSections::parameters(const VectorXd &alpha, int n_kept) const {
     std::vector<VectorXd> pressure = polars.pressure(bent, alpha, reynolds);
     Eigen::Matrix2Xd traction = Eigen::Matrix2Xd::Zero(2, map->panel.size());
     Eigen::Matrix3Xd pattern(3, n_panels);
-    for (int k = 0; k < n_panels; k++) {
-        auto friction = [&](double fraction) { return flat_plate_friction(fraction, reynolds[k]); };
-        pattern.col(k) =
-            map->load(k, {bent[k], pressure[k], rest[k].x.unaryExpr(friction)}, traction);
-    }
+    for (int k = 0; k < n_panels; k++)
+        pattern.col(k) = map->load(
+            k, {bent[k], pressure[k], flat_plate_friction(rest[k].x, reynolds[k])}, traction);
     return {{"p.live_alpha", reference.transpose()},
             {"p.live_polars", samples},
             {"p.live_confidence", sampled.confidence.transpose()},

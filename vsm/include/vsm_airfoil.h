@@ -292,6 +292,35 @@ VSM_API int vsm_live_pressure(const vsm_live_polars *live, const int *start, con
 VSM_API int vsm_live_shape_offset(const vsm_live_polars *live, const int *start, const double *x,
                                   double *offset);
 
+/* ---- LeadingFoil ---- */
+
+/* An airfoil with an inflated leading edge by the parameters of Masure's thesis, over chord but
+ * for `delta`. */
+struct vsm_inflatable_profile {
+    double t;          /* diameter of the tube */
+    double eta, kappa; /* chordwise position and height of the largest camber */
+    double delta;      /* reflex of the trailing edge [deg] */
+    double lambda;     /* tension of the camber */
+    double phi;        /* tension of the leading edge: 0.65, else only the confidence falls */
+};
+
+enum { VSM_INFLATABLE_NODES = 160 }; /* of the contour of such an airfoil */
+
+/* The coefficients of a profile and its surface at ascending angles of attack, over the whole
+ * circle, from the network of LeadingFoil.jl trained on Masure's computed flows. In `out` `n_delta`
+ * is 1 and `n_nodes` VSM_INFLATABLE_NODES. It learned from `t` of 0.03 to 0.12, `eta`
+ * of 0.08 to 0.4, `kappa` of 0.04 to 0.16 and of `t` / 2 to 2.5 `t`, `delta` of -8 to 0, `lambda`
+ * of 0.1 to 0.4, Reynolds numbers of 1e6 to 2e7 and angles of -10 to 22 degrees, away from which
+ * the `confidence` falls from 1 to 0; at larger angles the airfoil is stalled, and the pressure is
+ * that at the nearest of these. The friction is that of a flat plate: LeadingFoil gives none. */
+VSM_API int vsm_sweep_leadingfoil(const struct vsm_inflatable_profile *profile, double reynolds,
+                                  int n_alpha, const double *alpha, const struct vsm_sweep *out);
+
+/* Whether that network was trained on such airfoils at such a Reynolds number, 1 or 0: whether its
+ * confidence reaches 0.5 at any angle of attack of the training. */
+VSM_API int vsm_leadingfoil_knows(const struct vsm_inflatable_profile *profile, double reynolds,
+                                  int *known);
+
 /* ---- Polynomial polars ---- */
 
 /* Breukels' regression for an inflatable leading edge of tube diameter `t` and an airfoil of
