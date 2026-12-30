@@ -196,6 +196,28 @@ void check_an_airfoil_with_an_inflated_leading_edge() {
           "a run warns of a wing with an airfoil unlike those of the training");
 }
 
+void check_the_pressure_on_an_inflated_leading_edge() {
+    std::string folder = empty_folder("mesh");
+    Json info = {{"t", 0.1}, {"eta", 0.2}, {"kappa", 0.1}, {"delta", -2}, {"lambda", 0.2}};
+    std::string geometry = write_geometry(folder, airfoil("masure_regression", info),
+                                          {{"alpha_range", {-10, 22, 1}}, {"reynolds", 5e6}});
+    auto loads_by = [&](const char *mode) {
+        Wing wing = {.stations = chords(), .shape = PRESSED, .row = {{"aero_mode", mode}}};
+        return loads(with_files(system_of(wing), geometry, write_settings(folder)));
+    };
+    MatrixXd pressed = loads_by("pressure"), whole = loads_by("continuous");
+    check_alike(pressed.col(0), whole.col(0), 1e-9,
+                "LeadingFoil's pressure keeps the force of its coefficients");
+    double inside = 0;
+    for (int rib = 0; rib < int(RIBS.size()); rib++)
+        for (int point : {1, 2}) {
+            int column = 4 + 4 * rib + point; // behind the wing's own two and two other points
+            inside += pressed(2, column) - whole(2, column);
+        }
+    check(inside > 0.5 * whole(2, 0) && inside < 0.7 * whole(2, 0),
+          "and spreads the lift between the edges of the wing");
+}
+
 void check_the_pressure_in_files() {
     std::string folder = empty_folder("mesh");
     Contour contour = thick_contour();
@@ -637,7 +659,8 @@ void check_a_geometry_of_other_sections() {
 int main() {
     return run({check_polar_files, check_a_given_mesh_wins, check_the_formulas_of_airfoils,
                 check_a_neuralfoil_airfoil,
-                check_an_airfoil_with_an_inflated_leading_edge, check_the_pressure_in_files,
+                check_an_airfoil_with_an_inflated_leading_edge,
+                check_the_pressure_on_an_inflated_leading_edge, check_the_pressure_in_files,
                 check_the_mesh_of_the_v3_kite, check_the_flight_of_the_v3_kite,
                 check_the_loads_of_a_rigid_wing, check_the_scale_and_offset_of_panels,
                 check_the_mass_in_the_row_of_a_wing, check_the_inertia_of_the_points,

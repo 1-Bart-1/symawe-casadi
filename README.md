@@ -28,7 +28,7 @@ libsymawe_casadi_path = "/path/to/build/libsymawe_casadi.so"
 libvortex_step_method_path = "/path/to/build/vsm/libvortex_step_method.so"
 ```
 
-For the exact versions this repository is tested with, install from a checkout: `uv sync --locked --all-packages` takes those of `uv.lock`, `./bin/install` (and `vsm/bin/install`) those of `Manifest-v<version>.toml.default`. What the library is built from is pinned by checksum in `cmake/dependencies.cmake` and `vsm/cmake/dependencies.cmake`.
+For the exact versions this repository is tested with, install from a checkout: `uv sync --locked --all-packages` takes those of `uv.lock`, `./bin/install` (and `vsm/bin/install`) those of `Manifest-v<version>.toml.default`. What the library is built from is pinned by checksum in `cmake/dependencies.cmake`, `vsm/cmake/dependencies.cmake` and, for LeadingFoil, `vsm/CMakeLists.txt`.
 
 ### Trying a change on one platform
 

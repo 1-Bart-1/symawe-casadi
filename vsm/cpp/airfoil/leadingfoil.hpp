@@ -14,9 +14,9 @@ constexpr int INFLATABLE_NODES = 160; ///< of the contour of such an airfoil
 /// without a deflection.
 ///
 /// The confidence falls to zero away from the shapes, angles and Reynolds numbers of the training.
-/// The contour goes round the tube to where the canopy leaves it and along both faces of the canopy,
-/// which is without thickness. Its pressure is that of the nearest angle from -10 to 22 degrees, its
-/// friction that of a flat plate.
+/// The contour goes round the tube to where the canopy leaves it and along both faces of the
+/// canopy, which is without thickness. Its pressure is that of the nearest angle from -10 to 22
+/// degrees, its friction that of a flat plate.
 SectionSweep leadingfoil(const leadingfoil_profile &profile, const VectorXd &alpha,
                          double reynolds);
 

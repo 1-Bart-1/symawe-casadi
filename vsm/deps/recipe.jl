@@ -5,10 +5,8 @@ using BinaryBuilder, Pkg, TOML
 "What the compiled solver is made from, in the folder of its package."
 const SOLVER_SOURCES = readlines(joinpath(@__DIR__, "sources.txt"))
 # as CMakeLists.txt names it
-const LEADINGFOIL_COMMIT = "3ee5b95efc903d704c3ed7ca90b960622db73b3e"
-const LEADINGFOIL = ArchiveSource(
-    "https://github.com/OpenSourceAWE/LeadingFoil.jl/archive/$LEADINGFOIL_COMMIT.tar.gz",
-    "1d8687888090806c5d37affb66a5ef4998b9a3ff695edba7c3a9a6af6abc0783")
+const LEADINGFOIL = GitSource("https://github.com/OpenSourceAWE/LeadingFoil.jl.git",
+    "3ee5b95efc903d704c3ed7ca90b960622db73b3e")
 
 """
     checked_out(root, parts) -> DirectorySource
@@ -34,8 +32,8 @@ by programs for the computer that builds, then compiled for the one the library 
 """
 function build_library(arguments, name, root, sources; component, licences, options="")
     version = VersionNumber(TOML.parsefile(joinpath(root, "Project.toml"))["version"])
-    options *= " -DFETCHCONTENT_SOURCE_DIR_LEADINGFOIL=" *
-               "\$WORKSPACE/srcdir/LeadingFoil.jl-$LEADINGFOIL_COMMIT"
+    leadingfoil = "\$WORKSPACE/srcdir/LeadingFoil.jl"
+    options *= " -DFETCHCONTENT_SOURCE_DIR_LEADINGFOIL=$leadingfoil"
     script = """
     cd \$WORKSPACE/srcdir
     case \$target in

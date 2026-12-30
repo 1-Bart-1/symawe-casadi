@@ -24,8 +24,9 @@ include(cmake/dependencies.cmake)
 include(cmake/kernels.cmake)
 include(cmake/library.cmake)
 
+set(leadingfoil_commit 3ee5b95efc903d704c3ed7ca90b960622db73b3e)
 FetchContent_Declare(leadingfoil
-  URL https://github.com/OpenSourceAWE/LeadingFoil.jl/archive/3ee5b95efc903d704c3ed7ca90b960622db73b3e.tar.gz
+  URL https://github.com/OpenSourceAWE/LeadingFoil.jl/archive/${leadingfoil_commit}.tar.gz
   URL_HASH SHA256=1d8687888090806c5d37affb66a5ef4998b9a3ff695edba7c3a9a6af6abc0783
   SOURCE_SUBDIR cpp SYSTEM EXCLUDE_FROM_ALL)
 FetchContent_MakeAvailable(leadingfoil)

@@ -3,7 +3,7 @@ using VortexStepMethod.ObjAdapter
 using VortexStepMethod
 using VortexStepMethod: load_polar_data
 using VortexStepMethod.AirfoilAero: InflatableProfile, NeuralFoilSolver, leadingfoil_aero,
-                                    resolve_airfoil
+                                    leadingfoil_section_aero, resolve_airfoil
 import YAML
 
 obj_path = normpath(joinpath(@__DIR__, "..", "..",
@@ -153,6 +153,21 @@ obj_path = normpath(joinpath(@__DIR__, "..", "..",
                                    alpha_range=60:10:90) # stalled, but a known airfoil
         @test_throws ArgumentError leadingfoil_aero(InflatableProfile(; t=0.1, eta=0.2,
             kappa=0.1, delta=-2, lambda=0.2), 5, 0)
+    end
+
+    @testset "LeadingFoil's pressure has the lift of its polar" begin
+        profile = InflatableProfile(; t=0.1, eta=0.2, kappa=0.1, delta=-2, lambda=0.2)
+        alphas = deg2rad.([-5, 5, 15])
+        aero = leadingfoil_section_aero(profile, alphas, 5e6)
+        cl = leadingfoil_aero(profile, [-5, 5, 15], 5e6).CL
+        for (alpha, expected) in zip(alphas, cl)
+            x, y, cp, cf = section_surface(aero, alpha, 0.0)
+            along, up = circshift(x, -1) .- x, circshift(y, -1) .- y
+            mean_cp = (cp .+ circshift(cp, -1)) ./ 2
+            lift = sum(mean_cp .* (along .* cos(alpha) .+ up .* sin(alpha)))
+            @test lift ≈ expected atol = 0.02
+            @test all(>(0), cf)
+        end
     end
 
     @testset "write_yaml emits nested and scalar values" begin

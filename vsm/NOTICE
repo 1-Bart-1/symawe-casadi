@@ -1,3 +1,8 @@
 The compiled library contains code of Eigen 3.4 (https://eigen.tuxfamily.org), unchanged and
 under the Mozilla Public License 2.0, https://mozilla.org/MPL/2.0/. Its source is at
 https://gitlab.com/libeigen/eigen/-/archive/3.4.0/eigen-3.4.0.tar.gz.
+
+It contains LeadingFoil.jl (https://github.com/OpenSourceAWE/LeadingFoil.jl, copyright 2026 Bart van
+de Lint) at the commit 3ee5b95efc903d704c3ed7ca90b960622db73b3e, unchanged, with its trained
+networks, under the LGPL-3.0-only. The shape of its profiles comes from the Vortex-Step-Method, under
+the MIT licence in LICENSE-MIT.
