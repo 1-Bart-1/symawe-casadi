@@ -3,7 +3,7 @@ in ``test_panel_kernels.py`` and all in ``tests/interface/test_solved_wings.cpp`
 
 ``python tests/BodyAerodynamics/panel_kernel_cases.py OUT.npz`` writes every
 numeric output of ``Solver.solve`` for every case. The committed reference
-``data/panel_kernel_reference.npz`` was written with VSM at ``1201f6f``, the
+``data/panel_kernel_reference.npz`` was written on the data here with VSM at ``1201f6f``, the
 last commit before the force law moved into ``VSM.core.panel_kernels``, so
 the comparison pins them to the original per-panel loop. Single numbers are arrays of one, as the
 reader in C++ takes them.
