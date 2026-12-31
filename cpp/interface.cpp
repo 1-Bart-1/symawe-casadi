@@ -120,6 +120,7 @@ template <typename With>
 auto with_list(const KiteSystem &system, const std::string &kind, With with) {
     if (kind == "points") return with(system.points);
     if (kind == "segments") return with(system.segments);
+    if (kind == "faces") return with(system.faces);
     if (kind == "pulleys") return with(system.pulleys);
     if (kind == "tethers") return with(system.tethers);
     if (kind == "winches") return with(system.winches);

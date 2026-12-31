@@ -55,7 +55,7 @@ add_library(symawe_core STATIC ${CMAKE_CURRENT_BINARY_DIR}/definitions.cpp
 target_include_directories(symawe_core PUBLIC cpp)
 find_package(Threads REQUIRED) # a model may solve its aerodynamics on a thread of its own
 target_link_libraries(symawe_core PUBLIC vsm_core Threads::Threads PRIVATE ryml::ryml)
-add_compiled_kernels(symawe_core kernels/lines.cpp kernels/wing.cpp kernels/bodies.cpp)
+add_compiled_kernels(symawe_core kernels/lines.cpp kernels/fabric.cpp kernels/wing.cpp kernels/bodies.cpp)
 
 add_library(symawe_casadi SHARED cpp/interface.cpp)
 add_library(symawe_casadi::symawe_casadi ALIAS symawe_casadi)

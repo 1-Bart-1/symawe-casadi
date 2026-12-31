@@ -386,6 +386,28 @@ void check_tubes(const KiteSystem &v3) {
         }
 }
 
+/// The V3 with fabric between its struts, cut too small in one bay and too large in the next.
+void check_fabric(const KiteSystem &v3) {
+    KiteSystem system = v3;
+    const AeroMesh &mesh = *v3.wings[0].mesh;
+    for (size_t strut = 0; strut + 1 < mesh.strut_le.size(); strut++) {
+        std::array<int, 3> corners = {mesh.strut_le[strut], mesh.strut_te[strut],
+                                      mesh.strut_te[strut + 1]};
+        auto side = [&](int from, int to) {
+            return (v3.points[corners[to]].pos - v3.points[corners[from]].pos).norm();
+        };
+        system.faces.push_back({.name = std::to_string(strut),
+                                .points = corners,
+                                .rest_lengths = (strut % 2 ? 1.03 : 0.97)
+                                                * Vector3d(side(0, 1), side(1, 2), side(2, 0)),
+                                .stiffness = 1e4,
+                                .poisson_ratio = 0.3,
+                                .damping = 5,
+                                .areal_density = 0.2});
+    }
+    check_system("V3 with fabric", system);
+}
+
 /// No kernel with derivatives was left out of the systems above.
 void check_all_kernels_met() {
     for (const Kernel &kernel : registry())
@@ -479,6 +501,7 @@ int main(int, char **arguments) {
     check_aerodynamics(v3);
     check_flaps(v3, arguments[3]);
     check_stations(v3);
+    check_fabric(v3);
     check_system("V3 reeling, without a mesh", read_system(points, settings, ""));
     check_tubes(read_system(read_text(directory + "/v3_beam_structure.yml"), settings, ""));
     check_chain(5);

@@ -248,6 +248,8 @@ std::vector<int> kites_of(const KiteSystem &system) {
     std::vector<std::vector<int>> joined(kite.size());
     auto join = [&](int a, int b) { joined[a].push_back(b), joined[b].push_back(a); };
     for (const Segment &segment : system.segments) join(segment.src, segment.dst);
+    for (const Face &face : system.faces)
+        for (int corner : {1, 2}) join(face.points[0], face.points[corner]);
     for (const Tube &tube : system.tubes) join(n + tube.body_a, n + tube.body_b);
     std::vector<char> held(kite.size(), 0);
     for (const Winch &winch : system.winches) held[winch.point] = 1;
@@ -278,6 +280,8 @@ int base_point_of(const KiteSystem &system, const std::vector<int> &members) {
     if (members.empty()) return -1;
     Groups joined(n + n_bodies);
     for (const Segment &segment : system.segments) joined.join(segment.src, segment.dst);
+    for (const Face &face : system.faces)
+        for (int corner : {1, 2}) joined.join(face.points[0], face.points[corner]);
     for (const Tube &tube : system.tubes) joined.join(n + tube.body_a, n + tube.body_b);
     for (int k = 0; k < n; k++) {
         const Point &point = system.points[k];

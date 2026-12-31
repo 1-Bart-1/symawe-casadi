@@ -77,6 +77,18 @@ struct Parameters<Segment> {
 };
 
 template <>
+struct Parameters<Face> {
+    static constexpr const char *PREFIX = "face_";
+    static inline const HeldList<Face> LIST = {
+        {"rest_lengths", &Face::rest_lengths},
+        {"stiffness", &Face::stiffness},
+        {"poisson_ratio", &Face::poisson_ratio},
+        {"damping", &Face::damping},
+        {"areal_density", &Face::areal_density}};
+    static inline const HeldList<Face> CONSTANTS = {};
+};
+
+template <>
 struct Parameters<Pulley> {
     static constexpr const char *PREFIX = "pulley_";
     static inline const HeldList<Pulley> LIST = {
@@ -220,6 +232,7 @@ void for_each_held(const KiteSystem &system, bool constant, With with) {
     of_kind(std::vector{system.environment}, {"environment"});
     of_kind(system.points, names_of(system.points));
     of_kind(system.segments, names_of(system.segments));
+    of_kind(system.faces, names_of(system.faces));
     of_kind(system.pulleys, names_of(system.pulleys));
     of_kind(system.winches, names_of(system.winches));
     of_kind(system.bodies, names_of(system.bodies));

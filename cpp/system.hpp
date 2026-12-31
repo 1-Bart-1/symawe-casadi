@@ -143,6 +143,18 @@ struct Segment {
     double cross_section() const { return 0.25 * M_PI * diameter * diameter; }
 };
 
+/// A triangle of fabric between three points, which bears tension only.
+struct Face {
+    std::string name;
+    std::array<int, 3> points;
+    Vector3d rest_lengths; ///< [m] of its sides: first to second point, second to third, third
+                           ///< to first
+    double stiffness;      ///< Young's modulus times the thickness [N/m]
+    double poisson_ratio;
+    double damping;        ///< viscosity times the thickness [N s/m]
+    double areal_density;  ///< [kg/m^2]
+};
+
 /// Two segments of one rope running over a pulley.
 struct Pulley {
     std::string name;
@@ -407,6 +419,7 @@ struct KiteSystem {
     Environment environment;
     std::vector<Point> points;
     std::vector<Segment> segments;
+    std::vector<Face> faces; ///< of the canopies that are of a material
     std::vector<Pulley> pulleys;
     std::vector<Tether> tethers;
     std::vector<Winch> winches;

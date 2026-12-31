@@ -1,8 +1,8 @@
 # The components of a system, whose numbers are read and changed where the library holds
 # them.
 
-const KINDS = (:points, :segments, :pulleys, :tethers, :winches, :bodies, :tubes, :stations,
-               :flaps)
+const KINDS = (:points, :segments, :faces, :pulleys, :tethers, :winches, :bodies, :tubes,
+               :stations, :flaps)
 
 struct FoundProperty
     numbers::Ptr{Cdouble}

@@ -39,7 +39,7 @@ endfunction()
 
 add_interface_test(package ${v3} ${unpacked}/v3_conditions.json ${unpacked})
 
-foreach(name aerodynamics crosswind flaps live_polars mechanics mesh outputs parameters pressure
+foreach(name aerodynamics crosswind fabric flaps live_polars mechanics mesh outputs parameters pressure
     right_hand_side systems transforms tubes)
   add_interface_test(${name})
   target_link_libraries(test_kite_${name} PRIVATE Eigen3::Eigen ryml::ryml

@@ -46,6 +46,7 @@ using Rows = std::vector<Row>;
 
 std::vector<Point> &list_of(KiteSystem &system, Point *) { return system.points; }
 std::vector<Segment> &list_of(KiteSystem &system, Segment *) { return system.segments; }
+std::vector<Face> &list_of(KiteSystem &system, Face *) { return system.faces; }
 std::vector<Pulley> &list_of(KiteSystem &system, Pulley *) { return system.pulleys; }
 std::vector<Tether> &list_of(KiteSystem &system, Tether *) { return system.tethers; }
 std::vector<Winch> &list_of(KiteSystem &system, Winch *) { return system.winches; }
@@ -139,6 +140,7 @@ const std::map<std::string, Rows> &table() {
              {{"rest_length", {}, {"rest_length"}, "it follows the length of its tether or pulley"},
               {"wind", {}, {"segment_wind"}}},
              worked_out("", {"length", "tension", "rest_rate"})))},
+        {"faces", with_held<Face>(worked_out("face_", {"tension"}))},
         {"pulleys",
          with_held<Pulley>(
              {{"first_length",

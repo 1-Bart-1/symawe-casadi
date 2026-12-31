@@ -48,8 +48,8 @@ class System:
     reads and sets one, `system.points[0].pos[2]` an element of an array.
     """
 
-    KINDS = ("points", "segments", "pulleys", "tethers", "winches", "bodies", "tubes",
-             "stations", "flaps")
+    KINDS = ("points", "segments", "faces", "pulleys", "tethers", "winches", "bodies",
+             "tubes", "stations", "flaps")
 
     def __init__(self, structure, settings, conditions=None, strict=True):
         texts = (text.encode() if isinstance(text, str) else text
