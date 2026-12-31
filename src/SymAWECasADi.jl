@@ -699,8 +699,10 @@ the tolerances `abs_tol` and `rel_tol` of every state, the steps per second `sam
 [Hz] and the time `sim_time` [s] of a simulation.
 
 The steps from the next on are those of the `solver`: `:BDF`, backward differentiation
-formulas of order one to five, or `:Rodas5P`, a Rosenbrock method of order five. The
-tolerances bound the error of a step of Rodas5P, and a tenth of them that of BDF.
+formulas of order one to five, `:Rodas5P`, a Rosenbrock method of order five, or `:Euler`,
+implicit Euler steps of `fixed_step` [s] that hardly damp motions slower than 20 Hz, for
+flights that are watched live. The tolerances bound the error of a step of Rodas5P, and a
+tenth of them that of BDF; Euler steps go by none.
 
 A step solves what it holds of the wing's aerodynamics where it is the first of its flight
 or `aero_interval` steps after the last that did, 0 for never again; others go by that last
@@ -714,8 +716,8 @@ struct RunSettings
 end
 
 const RUN_SETTINGS = (:abs_tol, :rel_tol, :sample_freq, :sim_time, :aero_interval,
-                      :aero_keep_last, :min_wind, :solver)
-const SOLVERS = (:BDF, :Rodas5P)
+                      :aero_keep_last, :min_wind, :solver, :fixed_step)
+const SOLVERS = (:BDF, :Rodas5P, :Euler)
 Base.propertynames(::RunSettings) = RUN_SETTINGS
 
 function run_setting(run, name)

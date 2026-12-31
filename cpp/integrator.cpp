@@ -91,8 +91,8 @@ int extent_of(const std::vector<const Field *> &fields) {
 } // namespace
 
 Method method_of(double number) {
-    if (number != 0 && number != 1)
-        throw std::invalid_argument("the solver of a flight is 0, BDF, or 1, Rodas5P");
+    if (number != 0 && number != 1 && number != 2)
+        throw std::invalid_argument("the solver of a flight is 0, BDF, 1, Rodas5P, or 2, Euler");
     return Method(int(number));
 }
 
@@ -255,8 +255,8 @@ void Integrator::fail(const std::string &problem) {
 }
 
 void Integrator::advance(double *x, double duration) {
-    bool by_bdf = method == Method::BDF;
-    if (by_bdf) begin_bdf(x);
+    if (method == Method::BDF) begin_bdf(x);
+    else if (method == Method::EULER) begin_euler(x);
     else history.forget();
     double time = 0;
     n_failed = 0;
@@ -264,7 +264,9 @@ void Integrator::advance(double *x, double duration) {
         if (tries == MOST_TRIES)
             fail("the step did not end in " + std::to_string(MOST_TRIES) + " tries");
         double left = duration - time;
-        double h = by_bdf ? step_bdf(x, left) : step_rodas5p(x, left);
+        double h = method == Method::BDF     ? step_bdf(x, left)
+                   : method == Method::EULER ? step_euler(x, left)
+                                             : step_rodas5p(x, left);
         if (h > 0) {
             time += h;
             evaluations.steps++;
@@ -273,7 +275,8 @@ void Integrator::advance(double *x, double duration) {
         }
         evaluations.rejected++;
         n_failed++;
-        if (step_size < 1e-14 * duration) fail("no step size meets the tolerance");
+        if (step_size < 1e-14 * duration)
+            fail("no step size meets the tolerance or has a solution");
     }
 }
 

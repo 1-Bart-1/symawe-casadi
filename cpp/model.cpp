@@ -1007,6 +1007,8 @@ void Model::solve_for_step(const double *p) {
 const VectorXd &Model::step_with(const double *p, double duration) {
     double since = flight.now();
     flight.method = method_of(run_settings.solver);
+    if (!(run_settings.fixed_step > 0)) throw std::invalid_argument("fixed_step is not above 0");
+    flight.fixed_step = run_settings.fixed_step;
     if (given_aero) {
         use(p);
         last_solved = std::exchange(given_aero, {});

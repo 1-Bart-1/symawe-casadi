@@ -140,6 +140,21 @@ double History::accept(const double *correction, const double *per_tolerance, do
     return most;
 }
 
+void History::follow(const double *x, double share) {
+    double *state = own(0), *slope = own(1), *curvature = own(2);
+    for (int i = 0; i < n; i++) {
+        double rise = x[i] - (state[i] - curvature[i]);
+        curvature[i] = share / 2 * (rise - slope[i]);
+        slope[i] += 2 * curvature[i];
+        state[i] = x[i];
+    }
+    std::shift_right(now.past_steps.begin(), now.past_steps.end(), 1);
+    now.past_steps[0] = now.step;
+    now.order = 2;
+    now.wait = 3;
+    now.kept_raise = 0;
+}
+
 /// Add the column of the next order from the kept correction.
 void History::raise_order() {
     int q = now.order;

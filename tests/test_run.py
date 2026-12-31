@@ -199,9 +199,51 @@ def test_a_solver_that_there_is_not_is_refused():
     model = Model(hanging_line(4))
     with pytest.raises(ValueError, match="solver is one of"):
         model.run.solver = "FBDF"
-    model.run.solver_number = 2
-    with pytest.raises(LibraryError, match="0, BDF, or 1, Rodas5P"):
+    model.run.solver_number = 3
+    with pytest.raises(LibraryError, match="2, Euler"):
         model.step(0.1)
+
+
+def test_euler_steps_are_of_the_size_given():
+    model = Model(hanging_line(4))
+    model.run.solver, model.run.fixed_step = "Euler", 0.004
+    model.fly(5, 0.02)
+    assert model.statistics["steps"] == 25
+    model.run.fixed_step = 0.0
+    with pytest.raises(LibraryError, match="fixed_step is not above 0"):
+        model.step(0.02)
+
+
+def test_euler_steps_hardly_damp_a_slow_swing():
+    def swung(solver):
+        model = Model(hanging_line(1))
+        model.run.solver = solver
+        model.start(model.state(vel=[[1.0, 0.0, 0.0]]))
+        states = model.fly(500, 0.02)
+        return np.array([model.row(x, "x.pos", "1")[0] for x in states])
+
+    swing, exact = swung("Euler"), swung("BDF")
+    late = slice(-150, None)  # one and a half periods of 2 s
+    assert np.ptp(swing[late]) == pytest.approx(np.ptp(exact[late]), rel=5e-3)
+    np.testing.assert_allclose(swing, exact, atol=0.03 * np.ptp(exact))
+
+
+def test_euler_steps_let_a_fast_ringing_die_out():
+    model = Model(hanging_line(1, end_mass=0.1, stretch=1.05))
+    model.run.solver = "Euler"
+    parameters = model.parameters(unit_damping=0.0)
+    model.start()
+    states = model.fly([parameters] * 50, 0.02)  # rings at 160 Hz
+    assert abs(model.row(states[-1], "x.vel", "1")[2]) < 1e-3
+
+
+def test_euler_steps_pass_a_line_that_falls_slack_and_taut():
+    def fallen(solver):
+        model = Model(hanging_line(4, stretch=0.9))
+        model.run.solver = solver
+        return model.fly(50, 0.02)
+
+    np.testing.assert_allclose(fallen("Euler")[:, :12], fallen("BDF")[:, :12], atol=0.03)
 
 
 @pytest.mark.parametrize("solver", RunSettings.SOLVERS)

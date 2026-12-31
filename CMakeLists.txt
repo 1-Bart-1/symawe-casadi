@@ -46,12 +46,11 @@ endforeach()
 configure_file(cpp/definitions.cpp.in definitions.cpp @ONLY)
 
 add_library(symawe_core STATIC ${CMAKE_CURRENT_BINARY_DIR}/definitions.cpp
-  cpp/bdf.cpp cpp/convert_settings.cpp cpp/document.cpp cpp/equilibrium.cpp cpp/factorization.cpp
-  cpp/history.cpp cpp/integrator.cpp
-  cpp/laws.cpp cpp/live_sections.cpp cpp/mesh.cpp cpp/model.cpp cpp/panels.cpp cpp/place_tethers.cpp
-  cpp/properties.cpp cpp/read_settings.cpp cpp/read_structure.cpp cpp/run.cpp cpp/schema.cpp
-  cpp/sha256.cpp cpp/system.cpp cpp/transforms.cpp cpp/tube_laws.cpp cpp/wiring.cpp
-  cpp/write_structure.cpp)
+  cpp/bdf.cpp cpp/convert_settings.cpp cpp/document.cpp cpp/equilibrium.cpp cpp/euler.cpp
+  cpp/factorization.cpp cpp/history.cpp cpp/integrator.cpp cpp/laws.cpp cpp/live_sections.cpp
+  cpp/mesh.cpp cpp/model.cpp cpp/panels.cpp cpp/place_tethers.cpp cpp/properties.cpp
+  cpp/read_settings.cpp cpp/read_structure.cpp cpp/run.cpp cpp/schema.cpp cpp/sha256.cpp
+  cpp/system.cpp cpp/transforms.cpp cpp/tube_laws.cpp cpp/wiring.cpp cpp/write_structure.cpp)
 target_include_directories(symawe_core PUBLIC cpp)
 find_package(Threads REQUIRED) # a model may solve its aerodynamics on a thread of its own
 target_link_libraries(symawe_core PUBLIC vsm_core Threads::Threads PRIVATE ryml::ryml)

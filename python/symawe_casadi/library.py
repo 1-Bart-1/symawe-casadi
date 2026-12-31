@@ -104,8 +104,10 @@ class RunSettings(ctypes.Structure):
     [s] of a simulation.
 
     The steps from the next on are those of the `solver`, one of `SOLVERS`: "BDF", backward
-    differentiation formulas of order one to five, or "Rodas5P", a Rosenbrock method of order
-    five. The tolerances bound the error of a step of Rodas5P, and a tenth of them that of BDF.
+    differentiation formulas of order one to five, "Rodas5P", a Rosenbrock method of order five,
+    or "Euler", implicit Euler steps of `fixed_step` [s] that hardly damp motions slower than
+    20 Hz, for flights that are watched live. The tolerances bound the error of a step of
+    Rodas5P, and a tenth of them that of BDF; Euler steps go by none.
 
     A step solves what it holds of the wing's aerodynamics where it is the first of its flight
     or `aero_interval` steps after the last that did, 0 for never again; others go by that last
@@ -116,8 +118,8 @@ class RunSettings(ctypes.Structure):
 
     _fields_ = [(name, c_double) for name in ("abs_tol", "rel_tol", "sample_freq", "sim_time",
                                               "aero_interval", "aero_keep_last", "min_wind",
-                                              "solver_number")]
-    SOLVERS = ("BDF", "Rodas5P")
+                                              "solver_number", "fixed_step")]
+    SOLVERS = ("BDF", "Rodas5P", "Euler")
 
     @property
     def solver(self):
