@@ -101,11 +101,11 @@ how the wings' loads are found (`aero_mode`) and what their motion adds (`unstea
 of each point's own.
 
 The `points`, `segments`, `faces`, `pulleys`, `tethers`, `winches`, `bodies`, `tubes`,
-`stations` and `flaps` of a system are properties of it, by index or name, and so are its `environment`,
-its `wings` and the first of them, its `wing`, `nothing` where there is none. Their numbers
-are those that a model is built from, and of `model.system` those of the model:
-`system.segments["kcu"].diameter` reads and sets one, `system.points[1].pos[3]` an element
-of an array.
+`stations` and `flaps` of a system are properties of it, by index or name, and so are its
+`environment`, its `wings` and the first of them, its `wing`, `nothing` where there is
+none. Their numbers are those that a model is built from, and of `model.system` those of
+the model: `system.segments["kcu"].diameter` reads and sets one,
+`system.points[1].pos[3]` an element of an array.
 """
 mutable struct System <: Handle
     handle::Ptr{Cvoid}

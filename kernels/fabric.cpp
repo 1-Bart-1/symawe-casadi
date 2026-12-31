@@ -21,10 +21,10 @@ const Define face{{
                               q["damping"]};
         SX pos = horzcat(q["pos_1"], q["pos_2"], q["pos_3"]);
         SX vel = horzcat(q["vel_1"], q["vel_2"], q["vel_3"]);
-        SX forces = fabric.corner_forces(pos, vel);
-        SX moved = SX::sym("moved", 3, 3);
-        SX strain_rate = SX::substitute(SX::jtimes(fabric.strain(moved), moved, vel), moved, pos);
-        auto [lower, higher] = principal_values(fabric.tension(fabric.strain(pos), strain_rate));
+        SX slope = fabric.strain_slope(pos);
+        SX borne = fabric.tension(fabric.strain(pos), mtimes(slope, vec(vel)));
+        SX forces = fabric.corner_forces(slope, borne);
+        auto [lower, higher] = principal_values(borne);
         return {{"force_1", column(forces, 0)},
                 {"force_2", column(forces, 1)},
                 {"force_3", column(forces, 2)},

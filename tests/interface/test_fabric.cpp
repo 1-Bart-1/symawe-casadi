@@ -175,31 +175,106 @@ struct Disk {
     }
 };
 
+/// A round membrane of `n_rings` rings clamped at its rim, under a pressure of `load` times its
+/// stiffness over its radius that stays upright, with a guess of how it bulges.
+struct Bulge {
+    sc::Model model;
+    sc::Numbers guess, p;
+
+    Bulge(int n_rings, double load, double rise, const Json &point = Json::object())
+        : model(membrane(n_rings, point)), p(parameters(model, {{"g", {0}}})) {
+        Disk disk(n_rings);
+        MatrixXd places(3, disk.places.size() - disk.rim.size());
+        VectorXd areas = disk.areas();
+        for (int k = 0; k < places.cols(); k++) {
+            double radius = disk.places[k].norm();
+            places.col(k) = disk.places[k] + Vector3d(0, 0, rise * (1 - radius * radius));
+            set_column(model, p, "p.external_force", point_name(k),
+                       numbers(Vector3d(0, 0, load * STIFFNESS * areas[k])));
+        }
+        guess = state(model, {{"pos", columns_of(places)}});
+    }
+    static sc::System membrane(int n_rings, const Json &point) {
+        Disk disk(n_rings);
+        Json blocks = canopy(disk.places, disk.triangles, disk.rim);
+        for (Json &row : blocks["points"]) row.update(point);
+        return system_of(blocks);
+    }
+    sc::Numbers at_rest() {
+        symawe_equilibrium_settings settings = symawe_default_equilibrium_settings();
+        settings.hold_pose = 0, settings.rtol = 1e-9;
+        sc::Balance found = model.find_equilibrium(guess, p, settings);
+        check(found.converged(), "a membrane under pressure comes to rest");
+        return found.x;
+    }
+};
+
 void check_a_round_membrane_under_pressure() {
-    // Hencky's membrane, clamped at its rim, for a Poisson's ratio of 0.3: the centre rises by
+    // Hencky's membrane for a Poisson's ratio of 0.3: the centre rises by
     // 0.65344 (p a / E t)^(1/3) radii and bears 0.4311 E t (p a / E t)^(2/3)
     double load = 1e-4, rise = 0.65344 * std::cbrt(load);
-    Disk disk(8);
-    sc::Model model(system_of(canopy(disk.places, disk.triangles, disk.rim)));
-    sc::Numbers p = parameters(model, {{"g", {0}}});
-    MatrixXd guess(3, disk.places.size() - disk.rim.size());
-    VectorXd areas = disk.areas();
-    for (int k = 0; k < guess.cols(); k++) {
-        guess.col(k) = disk.places[k] + Vector3d(0, 0, 0.5 * rise * (1 - disk.places[k].norm()));
-        set_column(model, p, "p.external_force", point_name(k),
-                   numbers(Vector3d(0, 0, load * STIFFNESS * areas[k])));
-    }
-    symawe_equilibrium_settings settings = symawe_default_equilibrium_settings();
-    settings.hold_pose = 0, settings.rtol = 1e-9;
-    sc::Balance found =
-        model.find_equilibrium(state(model, {{"pos", columns_of(guess)}}), p, settings);
-    check(found.converged(), "a membrane under pressure comes to rest");
-    check_close(part_of(model, found.x, "x.pos")(2, 0), rise, 5e-3, 0,
+    Bulge bulge(8, load, 0.5 * rise);
+    sc::Numbers x = bulge.at_rest();
+    check_close(part_of(bulge.model, x, "x.pos")(2, 0), rise, 5e-3, 0,
                 "a round membrane bulges as Hencky found");
-    double tension = evaluate(model, found.x, p, {"face_tension"})["face_tension"]
-                         .leftCols(6).mean();
-    check_close(tension, 0.4311 * STIFFNESS * std::pow(load, 2.0 / 3), 2e-2, 0,
-                "the middle of a round membrane is pulled alike all around, as Hencky found");
+    MatrixXd tension = evaluate(bulge.model, x, bulge.p, {"face_tension"})["face_tension"];
+    check_close(tension.leftCols(6).mean(), 0.4311 * STIFFNESS * std::pow(load, 2.0 / 3), 2e-2,
+                0, "the middle of a round membrane is pulled alike all around, as Hencky found");
+}
+
+void check_a_flight_of_fabric_settles_at_rest() {
+    Bulge bulge(3, 1e-4, 0.01, {{"world_frame_damping", 20.0}});
+    sc::Table flown = flight(bulge.model, bulge.guess, bulge.p, 100, 0.02);
+    sc::Numbers last(flown.numbers.end() - bulge.guess.size(), flown.numbers.end());
+    check_close(part_of(bulge.model, last, "x.pos"),
+                part_of(bulge.model, bulge.at_rest(), "x.pos"), 0, 1e-7,
+                "damped fabric flies to where it is in balance");
+}
+
+// ---- fabric between tubes ----
+
+/// The blocks of two tubes of 2 m along x, 1 m apart and clamped at x = 0, with three points
+/// riding each and four faces between them, cut `cut` of the width between the tubes.
+Json bay(double cut) {
+    std::vector<Vector3d> places;
+    for (double y : {0.0, 1.0})
+        for (double x : {0.0, 1.0, 2.0}) places.emplace_back(x, y, 0);
+    Json blocks = canopy(places, {{0, 1, 3}, {1, 4, 3}, {1, 2, 4}, {2, 5, 4}});
+    for (Json &face : blocks["canopy_faces"])
+        face["rest_lengths"] = {1.0, std::hypot(1.0, cut), cut};
+    for (Json &face : {std::ref(blocks["canopy_faces"][1]), std::ref(blocks["canopy_faces"][3])})
+        face["rest_lengths"] = {cut, 1.0, std::hypot(1.0, cut)};
+    for (int side = 0; side < 2; side++) {
+        std::string name = side ? "right" : "left";
+        for (double x : {0.0, 2.0})
+            blocks["bodies"].push_back(
+                {{"name", name + (x ? "_tip" : "_root")}, {"pos_ENU", {x, double(side), 0.0}},
+                 {"Q_KA2ENU", {1, 0, 0, 0}}, {"extra_mass", 1.0}, {"fixed", x == 0},
+                 {"extra_inertia_KA", {{0.1, 0, 0}, {0, 0.1, 0}, {0, 0, 0.1}}}});
+        blocks["tubes"].push_back({{"name", name}, {"bodies", {name + "_root", name + "_tip"}},
+                                   {"EA", 1e5}, {"GA", 2e4}, {"GJ", 300}, {"EIy", 800},
+                                   {"EIz", 500}});
+        for (int k = 0; k < 3; k++) blocks["points"][3 * side + k]["tube"] = name;
+    }
+    return blocks;
+}
+
+void check_fabric_between_tubes() {
+    Json blocks = bay(0.98);
+    sc::Model model(system_of(blocks));
+    sc::Numbers p = parameters(model), x = at_rest(model, p);
+    MatrixXd tips = part_of(model, x, "x.body_pos");
+    int left = column_of(model, "x.body_pos", "left_tip");
+    int right = column_of(model, "x.body_pos", "right_tip");
+    check(tips(1, left) > 1e-3 && tips(1, right) < 1 - 1e-3,
+          "fabric cut short pulls the tubes it spans together");
+    blocks["wings"][0]["canopy_material"] = nullptr;
+    sc::Model bare(system_of(blocks));
+    sc::Numbers loads = parameters(bare);
+    set_part(bare, loads, "p.external_force",
+             columns_of(evaluate(model, x, p, {"force"})["force"]));
+    check_close(part_of(bare, at_rest(bare, loads), "x.body_pos"), tips, 1e-7, 1e-9,
+                "the tubes bend as under the forces of the fabric on the points that ride them");
 }
 
 // ---- documents ----
@@ -222,7 +297,8 @@ void check_fabric_that_cannot_be() {
                  {"parameters", {{"density", 724.0}, {"youngs_modulus", 1e9}}}};
     Json blocks = canopy(square, {{0, 1, 2}});
     blocks["canopy_faces"][0]["points"].push_back("p3");
-    check_refused([&] { system_of(blocks); }, "must be three", "a face of fabric with four corners");
+    check_refused([&] { system_of(blocks); }, "must be three",
+                  "a face of fabric with four corners");
     check_refused([&] { system_of(canopy(CORNERS, {{0, 1, 2}}, {}, Json::object(), rope)); },
                   "law membrane", "a canopy of a material that is no fabric");
     check_refused([&] { triangle({{"rest_lengths", {1, 1, 2.5}}}); }, "sides of a triangle",
@@ -235,5 +311,6 @@ int main() {
     return run({check_the_three_states_of_fabric, check_fabric_moving_as_one_piece,
                 check_the_damping_of_fabric, check_the_derivatives_of_fabric,
                 check_the_weight_of_fabric, check_a_round_membrane_under_pressure,
+                check_a_flight_of_fabric_settles_at_rest, check_fabric_between_tubes,
                 check_fabric_read_back, check_fabric_that_cannot_be});
 }

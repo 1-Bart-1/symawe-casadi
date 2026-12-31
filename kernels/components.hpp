@@ -169,10 +169,10 @@ inline SX length_control(const SX &length, const SX &reel_vel, const SX &set_len
 
 constexpr double FABRIC_SLACK_FRAC = 1e-4; ///< of its taut stiffness that wrinkled fabric keeps
 
-/// The lower and the higher principal value of the symmetric 2 x 2 tensor `v` = 11, 22, 12.
-inline std::array<SX, 2> principal_values(const SX &v) {
-    SX mean = 0.5 * (v(0) + v(1));
-    SX gap = smooth_norm(vertcat(0.5 * (v(0) - v(1)), v(2)));
+/// The lower and the higher principal value of a symmetric 2 x 2 `tensor` = 11, 22, 12.
+inline std::array<SX, 2> principal_values(const SX &tensor) {
+    SX mean = 0.5 * (tensor(0) + tensor(1));
+    SX gap = smooth_norm(vertcat(0.5 * (tensor(0) - tensor(1)), tensor(2)));
     return {mean - gap, mean + gap};
 }
 
@@ -218,13 +218,16 @@ struct FabricTriangle {
         SX elastic = SX::substitute(SX::gradient(energy(at), at), at, strain);
         return vertcat(elastic(0), elastic(1), 0.5 * elastic(2)) + damping * strain_rate;
     }
-    /// Forces [N] on the corners at the columns of `pos`, which move at those of `vel`.
-    SX corner_forces(const SX &pos, const SX &vel) const {
+    /// How the strain changes with each coordinate of the corners at the columns of `pos`.
+    SX strain_slope(const SX &pos) const {
         SX moved = SX::sym("moved", 3, 3);
-        SX by_corner = SX::substitute(SX::jacobian(strain(moved), moved), moved, pos);
-        SX borne = tension(strain(pos), mtimes(by_corner, vec(vel)));
+        return SX::substitute(SX::jacobian(strain(moved), moved), moved, pos);
+    }
+    /// Forces [N] on the corners, a column each, of the membrane forces `borne` in a triangle
+    /// whose strain changes with its corners by `slope`.
+    SX corner_forces(const SX &slope, const SX &borne) const {
         SX work = vertcat(borne(0), borne(1), 2 * borne(2));
-        return reshape(-rest_area() * mtimes(by_corner.T(), work), 3, 3);
+        return reshape(-rest_area() * mtimes(slope.T(), work), 3, 3);
     }
 };
 

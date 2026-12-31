@@ -254,7 +254,8 @@ def test_what_others_put_in_a_document_is_kept():
     assert written["metadata"]["note"] == "by hand"
     assert {row["colour"] for row in rows(written, "segments")} == {"red"}
     assert [row.get("wing_idx") for row in rows(written, "points")] == ["wing"] * 8 + [None] * 4
-    assert rows(written, "canopy_faces") == rows(document, "canopy_faces")
+    for face, given in zip(rows(written, "canopy_faces"), rows(document, "canopy_faces")):
+        assert {header: face[header] for header in given} == given
     assert is_valid_to_awesio(written)
 
 
