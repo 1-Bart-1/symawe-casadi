@@ -14,7 +14,10 @@ pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="the libraries a
 JULIA = """#!/bin/bash
 case "$*" in
     *VERSION.minor*) printf 12 ;;
-    *build_tarballs.jl*) mkdir -p ../jll ../vsm/jll; echo built >> ../builds; exit "${JULIA_EXIT:-0}" ;;
+    *build_tarballs.jl*)
+        mkdir -p ../jll ../vsm/jll
+        echo built >> ../builds
+        exit "${JULIA_EXIT:-0}" ;;
 esac
 """
 
