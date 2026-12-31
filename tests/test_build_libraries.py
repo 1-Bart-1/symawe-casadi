@@ -67,7 +67,7 @@ def test_a_changed_source_is_built(checkout, source):
 
 def test_another_platform_is_built(checkout):
     assert builds(checkout)
-    assert builds(checkout, "aarch64-linux-gnu")
+    assert builds(checkout, "x86_64-w64-mingw32")
 
 
 def test_a_failed_build_is_built_again(checkout):
