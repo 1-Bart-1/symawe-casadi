@@ -88,6 +88,7 @@
 
 ### Changed
 
+- `./bin/build_libraries`, and so `./bin/install`, builds nothing where the last build in the checkout was of the same sources for the same platforms.
 - Python solver package: airfoils of type `masure_regression` are evaluated by [LeadingFoil.jl](https://github.com/OpenSourceAWE/LeadingFoil.jl), which is compiled into the library, in place of scikit-learn models of 7 GB that had to be downloaded. Their polars change: by LeadingFoil.jl's own comparison on shapes held out of the training, the mean error in lift falls from 0.029 to 0.010, in drag from 0.0041 to 0.0014 and in moment from 0.0042 to 0.0016. Any Reynolds number from 1e6 to 2e7 will do, and an airfoil unlike those of the training gives a warning. The extra `masure` is gone.
 - BREAKING: `compute_trim_angle` and `compute_rigid_body_stability_derivatives` of the Python solver package take no steps of differences or numbers of bisections (`derivative_step`, `max_bisection_iter`, `step_sizes`), nor does `build_malz_coeff_table_from_solver` (`beta_step_deg`, `p_hat_step`, `q_hat_step`, `r_hat_step`), and `central_diff` is gone: the derivatives are those of the solved flow itself. `stability_derivatives` and `trim_angle` of the Julia package take no `backend` for the same reason. All refuse a solve that does not converge.
 - Julia solver package: `LivePolars` keeps, deforms and samples its airfoils in the library, a `deepcopy` apart from the original (`vsm_copy_live_polars`); its `offsets` have to lie on both sides of zero.
