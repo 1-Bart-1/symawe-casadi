@@ -106,7 +106,7 @@ class RunSettings(ctypes.Structure):
     The steps from the next on are those of the `solver`, one of `SOLVERS`: "BDF", backward
     differentiation formulas of order one to five, "Rodas5P", a Rosenbrock method of order five,
     or "Euler", implicit Euler steps of `fixed_step` [s] that hardly damp motions slower than
-    20 Hz, for flights that are watched live. The tolerances bound the error of a step of
+    4 Hz, for flights that are watched live. The tolerances bound the error of a step of
     Rodas5P, and a tenth of them that of BDF; Euler steps go by none.
 
     A step solves what it holds of the wing's aerodynamics where it is the first of its flight

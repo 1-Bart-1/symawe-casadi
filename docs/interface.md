@@ -231,7 +231,7 @@ A worker of the caller does the same where the library is to start no thread: `s
 
 ## What steps a flight
 
-`run.solver`, `solver: solver` in the settings file, picks the method that steps a flight. It may be changed at any time and counts from the next step on.
+`run.solver`, `solver: solver` in the settings file, picks the method that steps a flight. It may be changed at any time and counts from the next step on, which begins without the history of the steps before.
 
 ```python
 model.run.solver = "Rodas5P"  # or "Euler", or "BDF", the default
@@ -253,7 +253,7 @@ The tolerances bound the error of a step of Rodas5P, and a tenth of them that of
 
 BDF goes on from its steps before, so a flight started anew at a state it reached goes on alike to the tolerances and not to the last bit, which `save_flight` is for. Every new solve of the circulation is a jump that shortens its steps after it: calls of a few milliseconds fly faster by BDF with an `aero_interval` that solves it every 0.05 s or so. Under BDF a fast motion that is hardly damped rings on at about the tolerance; `find_steady_state` keeps it to orders one and two, under which that dies out.
 
-Euler steps are for a live simulation: their size stays, so the frames of a flight take more nearly the same time. What they add to a motion's own damping, as a share of the critical one, is 0.003 % at 1 Hz, 0.2 % at 4 Hz and 5.5 % at 16 Hz, where implicit Euler steps without the correction add 0.8, 3 and 12 %. A step that has no solution is halved, and grows back. Built for WebAssembly and run in Node.js, 1 s of steered flight in frames of 20 ms takes, on one core of a machine shared with others (smallest time of each frame over 9 runs):
+Euler steps are for a live simulation: their size stays, so the frames of a flight take more nearly the same time. What steps of 2.5 ms add to a motion's own damping, as a share of the critical one, is 0.003 % at 1 Hz, 0.2 % at 4 Hz and 5.5 % at 16 Hz, where implicit Euler steps without the correction add 0.8, 3 and 12 %. A step that has no solution is halved, and grows back. Built for WebAssembly and run in Node.js, 1 s of steered flight in frames of 20 ms takes, on one core of a machine shared with others (smallest time of each frame over 9 runs):
 
 | | BDF at 1e-3 | Euler | largest error of a point by Euler, after 1 s |
 |---|---|---|---|
@@ -533,6 +533,6 @@ Its positions hold the points, then the four corners of every panel, then a fram
 
 A step that fails, because no step size meets the tolerances or, by Euler steps, has a solution, because 100000 step sizes tried do not bring it to its end, as where the rate jumps wherever the state goes, or because a solve of the circulation does not converge, leaves the flight where that step began, and the log with the steps before it. `fly` and `simulate` raise `FlightFailed`, which says why and holds the states flown until then.
 
-`save_flight` writes where a flight is: the file of `save_state`, which `load_state` reads too, with the constants, the time, the solver and its history, the tolerances, the wing's circulation, and the solve that a lagged step awaits. A model of the same system that loads it, in another process or on another day, flies on to the last bit as the one that wrote it would have. The file of a simulation's flight holds the holding torque as it last filtered it as well, and `simulate` with `go_on` goes on with the model's flight, given the parameters and the torques of the steps to come: the steps it flies, the times it puts the kite back and the log are those of one call with all the steps.
+`save_flight` writes where a flight is: the file of `save_state`, which `load_state` reads too, with the constants, the time, the solver, its fixed step and its history, the tolerances, the wing's circulation, and the solve that a lagged step awaits. A model of the same system that loads it, in another process or on another day, flies on to the last bit as the one that wrote it would have. The file of a simulation's flight holds the holding torque as it last filtered it as well, and `simulate` with `go_on` goes on with the model's flight, given the parameters and the torques of the steps to come: the steps it flies, the times it puts the kite back and the log are those of one call with all the steps.
 
 A project file names a system's files relative to itself: `sim_settings` and `structural_geometry`, and `aero_geometry` and `vsm_settings` for its aerodynamic mesh, all of which `read_project` reads. `project_file` finds these and any others.

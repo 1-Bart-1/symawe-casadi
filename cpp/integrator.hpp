@@ -66,6 +66,9 @@ public:
 
     /// Begin a new flight, without a history.
     void start(Tolerances tolerances);
+    /// Take the steps from here on by the method `wanted`, without a history where it is another.
+    void step_by(Method wanted);
+    Method stepped_by() const { return method; }
     /// Go on with the parameters `p`, or where that is null with the flight's own, which any
     /// others leave alone.
     void use(const double *p);
@@ -76,9 +79,9 @@ public:
     /// own. They may be changed between calls.
     double *own_numbers() { return network_values[0].data() + plan->n_states; }
     const double *own_numbers() const { return network_values[0].data() + plan->n_states; }
-    /// Integrate the state `x` over `duration` [s] by the `method`, BDF and Euler steps on a new
-    /// history where the last does not end in it; throws where no step size meets the tolerances
-    /// or has a solution, and where 100000 tried do not reach its end.
+    /// Integrate the state `x` over `duration` [s], by BDF and Euler steps on a new history where
+    /// the last does not end in it; throws where no step size meets the tolerances or has a
+    /// solution, and where 100000 tried do not reach its end.
     void advance(double *x, double duration);
 
     /// The state's rate at `x`, valid until the next call.
@@ -94,7 +97,6 @@ public:
     double now() const;
     void add_time(Part part, double since) { seconds[int(part)] += now() - since; }
 
-    Method method = Method::BDF; ///< may be changed between calls
     Tolerances tolerances;
     double fixed_step = 0; ///< [s] of Euler steps, of which a call takes a whole number
     double step_size = 0;  ///< [s] that the next step may have
@@ -123,6 +125,7 @@ private:
     double error_of_bdf(double h, const double *x);
     [[noreturn]] void fail(const std::string &problem);
 
+    Method method = Method::BDF;
     bool given = false;
     std::array<Numbers, 2> network_values; ///< with the flight's own parameters, and with others
     Numbers pool, jacobian_blocks, factors;
@@ -130,10 +133,11 @@ private:
     Numbers next;             ///< state in the step that is tried
     Numbers at_start, stages; ///< of Rodas5P: the rate where the step starts, and its stages; of an
                               ///< Euler step: the state it adds its rate to
-    Numbers correction, change, per_tolerance; ///< of BDF, as what follows
-    double factored_shift = 0; ///< [1/s]
-    int jacobian_age = 0;      ///< steps tried since it was found
-    double contraction = 1;    ///< of the last iterations on these factors
+    Numbers change;            ///< of the state, in an iteration of a step of BDF or Euler
+    double factored_shift = 0; ///< [1/s] of the factors at hand, by BDF and Euler
+    int jacobian_age = 0;      ///< steps since it was found, by BDF and Euler
+    Numbers correction, per_tolerance; ///< of BDF
+    double contraction = 1;            ///< of BDF's last iterations on these factors
 };
 
 } // namespace symawe

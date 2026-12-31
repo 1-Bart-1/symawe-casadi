@@ -62,7 +62,7 @@ properties:
         minimum: 0
         default: 0.5
       solver:
-        description: What steps the flight, backward differentiation formulas of order one to five, the Rosenbrock method Rodas5P, or implicit Euler steps of a fixed size that hardly damp motions slower than 20 Hz.
+        description: What steps the flight, backward differentiation formulas of order one to five, the Rosenbrock method Rodas5P, or implicit Euler steps of a fixed size that hardly damp motions slower than 4 Hz.
         type: string
         enum: [BDF, Rodas5P, Euler]
         default: BDF

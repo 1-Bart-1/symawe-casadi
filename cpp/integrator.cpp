@@ -138,7 +138,7 @@ Integrator::Integrator(std::shared_ptr<const SteppingPlan> plan)
       pool(this->plan->jacobian.pool()), jacobian_blocks(this->plan->lu.size, 0.0),
       factors(this->plan->lu.size), at_start(this->plan->n_states),
       next(this->plan->n_states), stages(long(STAGES) * this->plan->n_states),
-      correction(this->plan->n_states), change(this->plan->n_states),
+      change(this->plan->n_states), correction(this->plan->n_states),
       per_tolerance(this->plan->n_states) {}
 
 double Integrator::now() const { return timed ? thread_seconds() : 0; }
@@ -149,6 +149,11 @@ void Integrator::start(Tolerances wanted) {
     history.forget();
     evaluations = {};
     seconds = {};
+}
+
+void Integrator::step_by(Method wanted) {
+    if (wanted != method) history.forget();
+    method = wanted;
 }
 
 void Integrator::use(const double *p) {
@@ -257,7 +262,6 @@ void Integrator::fail(const std::string &problem) {
 void Integrator::advance(double *x, double duration) {
     if (method == Method::BDF) begin_bdf(x);
     else if (method == Method::EULER) begin_euler(x);
-    else history.forget();
     double time = 0;
     n_failed = 0;
     for (int tries = 0; duration - time > 1e-12 * duration; tries++) {

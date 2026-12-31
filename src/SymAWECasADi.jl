@@ -700,7 +700,7 @@ the tolerances `abs_tol` and `rel_tol` of every state, the steps per second `sam
 
 The steps from the next on are those of the `solver`: `:BDF`, backward differentiation
 formulas of order one to five, `:Rodas5P`, a Rosenbrock method of order five, or `:Euler`,
-implicit Euler steps of `fixed_step` [s] that hardly damp motions slower than 20 Hz, for
+implicit Euler steps of `fixed_step` [s] that hardly damp motions slower than 4 Hz, for
 flights that are watched live. The tolerances bound the error of a step of Rodas5P, and a
 tenth of them that of BDF; Euler steps go by none.
 

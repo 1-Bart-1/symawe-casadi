@@ -20,7 +20,7 @@ int main(int n_arguments, char **arguments) {
     constexpr int REPEATS = 20;
     int n = n_arguments > 1 ? std::atoi(arguments[1]) : 20;
     symawe::Integrator flight(std::make_shared<symawe::SteppingPlan>(chain(n)));
-    flight.method = symawe::Method::RODAS5P;
+    flight.step_by(symawe::Method::RODAS5P);
     std::vector<double> x;
     double seconds = INFINITY;
     for (int repeat = 0; repeat < REPEATS; repeat++) {

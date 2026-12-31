@@ -1,6 +1,7 @@
 /// The steps of an `Integrator` of a fixed size by implicit Euler steps, corrected by how the rate
-/// changes slowly: motions slower than `CUTOFF` are hardly damped, and faster ones die out as by
-/// implicit Euler steps. A linear system that decays does so at any step size.
+/// changes slowly: motions far slower than `CUTOFF` are hardly damped, those near it in part, and
+/// faster ones die out as by implicit Euler steps. A linear system that decays does so at any step
+/// size.
 #include <algorithm>
 #include <cmath>
 
@@ -42,7 +43,7 @@ bool Integrator::iterate_euler(double h, const double *x) {
 
 /// Go on from the state `x`, on a new history where the last does not end in it.
 void Integrator::begin_euler(const double *x) {
-    if (!history.ends_in(x) || history.order() != 2) {
+    if (!history.ends_in(x)) {
         step_size = fixed_step;
         history.begin(x, rate(x), step_size);
     }
@@ -65,7 +66,7 @@ double Integrator::step_euler(double *x, double left) {
             factored_shift = 1 / h;
         }
         if (iterate_euler(h, x)) break;
-        if (renew) {
+        if (jacobian_age == 0) {
             step_size = h / 2;
             return 0;
         }

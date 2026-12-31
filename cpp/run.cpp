@@ -284,7 +284,8 @@ std::string write_flight(const Model &model) {
             + std::to_string(at.steps) + ", \"abs_tol\": " + text_of(at.tolerances.absolute)
             + ", \"rel_tol\": " + text_of(at.tolerances.relative) + ", \"step_size\": "
             + text_of(at.step_size) + ", \"solver\": "
-            + quoted(METHOD_NAMES[int(at.solver)]) + ",\n  \"history\": {\"order\": "
+            + quoted(METHOD_NAMES[int(at.solver)]) + ", \"fixed_step\": "
+            + text_of(at.fixed_step) + ",\n  \"history\": {\"order\": "
             + std::to_string(at.history.order) + ", \"wait\": " + std::to_string(at.history.wait)
             + ", \"step\": " + text_of(at.history.step) + ", \"kept_raise\": "
             + text_of(at.history.kept_raise) + ", \"past_steps\": "
@@ -319,6 +320,7 @@ void read_flight(Model &model, std::string_view text) {
     at.tolerances = {flight["abs_tol"].number(), flight["rel_tol"].number()};
     at.step_size = flight["step_size"].number();
     at.solver = method_named(flight["solver"]);
+    if (Value step = flight["fixed_step"]; step.given()) at.fixed_step = step.number();
     at.history = history_of(flight["history"]);
     std::string when = flight["aero_solve"].text();
     auto solve = std::ranges::find(AERO_SOLVES, when);
