@@ -332,9 +332,9 @@ initial: # what is left out stays as the structure has it
   v_reel_outs: [0.0] # of each winch [m/s]
   depowers: [25.0] # [%], for segments with depower_lengths
 lines: # see Lines below
-  tether_segments: 6 # as the structure has it where unset
-  bridle_segments: 1
-  sag: false
+  tether_segments: 6 # of each tether that a winch reels; as the structure has it where unset
+  bridle_segments: 1 # that each other line becomes, the two sides of a rope over a pulley too
+  sag: false # whether segments bend and go slack smoothly, their drag integrated along them
 environment:
   wind_vec: [7.6, 0.0, 0.0] # at the reference height, east, north and up [m/s]
   wind_field: profile # or per_point
@@ -355,23 +355,14 @@ A key of a KiteUtils.jl settings file that is not among these is refused with wh
 
 A segment's `material` gives its `density` and either a `youngs_modulus` or a law of its own: `force` [N] at each of two or more rising `strain`s, linear between them and beyond. `p.unit_stiffness` and the compression fractions have no effect on a segment with such a law; its damping is `unit_damping` over the rest length.
 
-The `lines` of the settings file say how finely the lines outside the wing are modelled:
-
-```yaml
-lines:
-  tether_segments: 12 # of each tether that a winch reels; as the structure has it where unset
-  bridle_segments: 3  # that each other line becomes, the two sides of a rope over a pulley too
-  sag: true           # segments bend and go slack smoothly, and their drag is integrated
-```
-
-`tether_segments` must be a multiple of the segments the structure gives the tether. The new points lie evenly on each line, and the parts are named after it: `line_1`, `line_2`. Where a program sets the rest length of a line, such as a steering tape, it gives each part its share. A document that `write_system` writes holds the parts as lines, so settings with `bridle_segments` split them again.
+The `lines` of the [settings file](#settings-file) say how finely the lines outside the wing are modelled. `tether_segments` must be a multiple of the segments the structure gives the tether. The new points lie evenly on each line, those of a tether with its `body_frame_damping`, and the parts are named after it: `line_1`, `line_2`. Where a program sets the rest length of a line, such as a steering tape, it gives each part its share. A document that `write_system` writes holds the parts as lines, so settings with `bridle_segments` split them again.
 
 Without `sag` a segment is a straight spring, which keeps its `compression_frac` of stiffness when it is slack, and its drag is that of the wind at its middle, half on each end, as SymbolicAWEModels.jl has it. With `sag` each segment is a line that hangs as a parabola under the air and its weight, in balance at every instant, without states of its own:
 
 - Its tension T follows from the strain ε of its chord, its stiffness EA and the load F across it: T² (T − EA ε) = EA (1 + ε) F² / 24. Taut, that is the straight spring; slack, the line pulls by its load alone and never pushes, so `p.compression_frac` and `p.compression_damping_frac` have no effect, and its damping fades out as it goes slack and at most cancels the pull.
 - Its drag is ½ ρ d (`drag_coeff` |vₙ| vₙ + π `friction_coeff` |vₜ| vₜ) per metre, of the wind vₙ across and vₜ along it, as equations 9.6 and 9.7 of [Poland's thesis](https://doi.org/10.4233/uuid:09296015-51b1-4148-bce5-97d92485ca32) have it. It is integrated along the segment from the wind at its ends and its middle, and each end bears its share by leverage. A slack line bows with the wind, so it bears the share (chord / rest length)² of that.
 
-One segment of 8 m and 2.5 mm in a wind of 20 m/s across pulls within 1 % of a line of forty while its ends are at most 1 % nearer than its length, within 4 % at 5 % and within 10 % at 20 %. It leaves out the line's own sideways motion: thrown from slack to taut, its peak pull is 5 % above that of a line of 24 segments, and that of three segments 2 %. So split a line whose slowest mode matters, such as a main tether. Segments with a law of their own stay straight, and rods, which are segments with a `compression_frac` of 1, stay straight and whole.
+One segment of 8 m and 2.5 mm in a wind of 20 m/s across pulls within 1 % of a line of forty while its ends are at most 1 % nearer than its length, within 4 % at 5 % and within 10 % at 20 %. It leaves out the line's own sideways motion: thrown from slack to taut, its peak pull is 5 % above that of a line of 24 segments, and that of three segments 2 %. So split a line whose slowest mode matters, such as a main tether. Segments with a law of their own stay straight, and rods, which are segments with a `compression_frac` of 1, stay straight and whole. A tether, or a side of a rope over a pulley, shares its length evenly over its segments, so one that has both rods and lines is refused where it would be split.
 
 ## Fabric
 
