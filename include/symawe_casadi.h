@@ -328,15 +328,18 @@ SYMAWE_API int symawe_find_steady_state(symawe_model *model, const double *x_sta
 SYMAWE_API int symawe_reposition(symawe_model *model, const char *transforms, int update_vel,
                                  double *x);
 
-/* What steps a flight: backward differentiation formulas of order one to five, or the Rosenbrock
- * method Rodas5P of order five. The tolerances bound the error of a step of Rodas5P, and a tenth
- * of them that of BDF, which takes more steps. */
-typedef enum { SYMAWE_SOLVER_BDF, SYMAWE_SOLVER_RODAS5P } symawe_solver;
+/* What steps a flight: backward differentiation formulas of order one to five, the Rosenbrock
+ * method Rodas5P of order five, or implicit Euler steps of a fixed size, corrected so that they
+ * hardly damp motions slower than 4 Hz, for flights that are watched live. The tolerances bound
+ * the error of a step of Rodas5P, and a tenth of them that of BDF, which takes more steps; Euler
+ * steps go by none. */
+typedef enum { SYMAWE_SOLVER_BDF, SYMAWE_SOLVER_RODAS5P, SYMAWE_SOLVER_EULER } symawe_solver;
 
 /* How a model is flown, from the settings until it is changed: the tolerances of every state, the
  * steps per second [Hz] and the time of a simulation [s]. `symawe_simulate` takes the first two;
  * the others are for the caller, who gives each call its steps. The steps from the next on are
- * those of the `solver`, a `symawe_solver`.
+ * those of the `solver`, a `symawe_solver`; Euler steps last `fixed_step` [s], or as much less as
+ * makes a call a whole number of equal ones, and are halved where one has no solution.
  *
  * A step solves what it holds of the wing's aerodynamics, the circulation above all, where it is
  * the first of its flight or `aero_interval` steps after the last that did, 0 for never again;
@@ -348,7 +351,7 @@ typedef struct {
     double abs_tol, rel_tol;
     double sample_freq, sim_time;
     double aero_interval, aero_keep_last, min_wind;
-    double solver;
+    double solver, fixed_step;
 } symawe_run_settings;
 /* The model's own, which last as long as it. */
 SYMAWE_API symawe_run_settings *symawe_run(symawe_model *model);

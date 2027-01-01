@@ -141,6 +141,9 @@ void check_work(const KiteSystem &v3) {
     for (int step = 0; step < 3; step++)
         solving = std::max(solving, allocations_of([&] { model.step(0.05); }));
     check_at_most(solving, MAX_SOLVING, "times a step that solves asks for memory");
+    model.run_settings.solver = double(Method::EULER);
+    model.run_settings.aero_interval = 0;
+    check(allocations_of([&] { model.step(0.05); }) == 0, "a step by Euler asks for memory");
 }
 
 } // namespace

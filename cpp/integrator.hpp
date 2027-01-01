@@ -1,5 +1,6 @@
 /// Time integration of a network on its sparse Jacobian, by backward differentiation formulas,
-/// BDF, or by Rodas5P, a stiffly accurate, L-stable Rosenbrock method of order five.
+/// BDF, by Rodas5P, a stiffly accurate, L-stable Rosenbrock method of order five, or by corrected
+/// implicit Euler steps of a fixed size.
 #pragma once
 
 #include <array>
@@ -39,12 +40,13 @@ private:
 enum class Part { RIGHT_HAND_SIDE, JACOBIAN, FACTORIZATION, SOLVE, CIRCULATION, FLIGHT, COUNT };
 
 /// What a flight is stepped by, and the names that settings and files have for them.
-enum class Method { BDF, RODAS5P };
-constexpr const char *METHOD_NAMES[] = {"BDF", "Rodas5P"};
+enum class Method { BDF, RODAS5P, EULER };
+constexpr const char *METHOD_NAMES[] = {"BDF", "Rodas5P", "Euler"};
 /// The method of a `number`, refused where there is none of it.
 Method method_of(double number);
 
-/// Of a state. They bound the error of a step of Rodas5P, and a tenth of them that of BDF.
+/// Of a state. They bound the error of a step of Rodas5P, and a tenth of them that of BDF; Euler
+/// steps go by none.
 struct Tolerances {
     double absolute, relative;
 };
@@ -55,14 +57,18 @@ struct Evaluations {
     long rates = 0, jacobians = 0, factorizations = 0, steps = 0, rejected = 0;
 };
 
-/// One flight of a network, continued from call to call on its last step size and, by BDF, on its
-/// history. The Jacobian is found anew in each call, so that going on depends on no more.
+/// One flight of a network, continued from call to call on its last step size and, by BDF and by
+/// Euler steps, on its history. The Jacobian is found anew in each call, so that going on depends
+/// on no more.
 class Integrator {
 public:
     explicit Integrator(std::shared_ptr<const SteppingPlan> plan);
 
     /// Begin a new flight, without a history.
     void start(Tolerances tolerances);
+    /// Take the steps from here on by the method `wanted`, without a history where it is another.
+    void step_by(Method wanted);
+    Method stepped_by() const { return method; }
     /// Go on with the parameters `p`, or where that is null with the flight's own, which any
     /// others leave alone.
     void use(const double *p);
@@ -73,9 +79,9 @@ public:
     /// own. They may be changed between calls.
     double *own_numbers() { return network_values[0].data() + plan->n_states; }
     const double *own_numbers() const { return network_values[0].data() + plan->n_states; }
-    /// Integrate the state `x` over `duration` [s] by the `method`, BDF on a new history where the
-    /// last does not end in it; throws where no step size meets the tolerances, and where 100000
-    /// tried do not reach its end.
+    /// Integrate the state `x` over `duration` [s], by BDF and Euler steps on a new history where
+    /// the last does not end in it; throws where no step size meets the tolerances or has a
+    /// solution, and where 100000 tried do not reach its end.
     void advance(double *x, double duration);
 
     /// The state's rate at `x`, valid until the next call.
@@ -91,9 +97,9 @@ public:
     double now() const;
     void add_time(Part part, double since) { seconds[int(part)] += now() - since; }
 
-    Method method = Method::BDF; ///< may be changed between calls
     Tolerances tolerances;
-    double step_size = 0; ///< [s] that the next step may have
+    double fixed_step = 0; ///< [s] of Euler steps, of which a call takes a whole number
+    double step_size = 0;  ///< [s] that the next step may have
     History history;
     bool timed = false;
     Resting resting = 0; ///< the kinds of idle stages that add nothing, and are left out
@@ -109,23 +115,29 @@ private:
     /// choose the next step size. Returns how far [s] it went, 0 where it did not.
     double step_rodas5p(double *x, double left);
     double step_bdf(double *x, double left);
+    double step_euler(double *x, double left);
     double error_of_rodas5p(double h, const double *x);
     void begin_bdf(const double *x);
+    void begin_euler(const double *x);
+    bool iterate_euler(double h, const double *x);
     bool iterate(const double *f);
     bool correct();
     double error_of_bdf(double h, const double *x);
     [[noreturn]] void fail(const std::string &problem);
 
+    Method method = Method::BDF;
     bool given = false;
     std::array<Numbers, 2> network_values; ///< with the flight's own parameters, and with others
     Numbers pool, jacobian_blocks, factors;
     int n_failed = 0;         ///< tries of the step at hand
     Numbers next;             ///< state in the step that is tried
-    Numbers at_start, stages; ///< of Rodas5P: the rate where the step starts, and its stages
-    Numbers correction, change, per_tolerance; ///< of BDF, as what follows
-    double factored_shift = 0; ///< [1/s]
-    int jacobian_age = 0;      ///< steps tried since it was found
-    double contraction = 1;    ///< of the last iterations on these factors
+    Numbers at_start, stages; ///< of Rodas5P: the rate where the step starts, and its stages; of an
+                              ///< Euler step: the state it adds its rate to
+    Numbers change;            ///< of the state, in an iteration of a step of BDF or Euler
+    double factored_shift = 0; ///< [1/s] of the factors at hand, by BDF and Euler
+    int jacobian_age = 0;      ///< steps since it was found, by BDF and Euler
+    Numbers correction, per_tolerance; ///< of BDF
+    double contraction = 1;            ///< of BDF's last iterations on these factors
 };
 
 } // namespace symawe

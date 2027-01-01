@@ -38,7 +38,7 @@ properties:
     additionalProperties: false
     properties:
       abs_tol:
-        description: Tolerance of every state, which bounds the error of a step of Rodas5P, and a tenth of it that of BDF [m, m/s, rad, rad/s].
+        description: Tolerance of every state, which bounds the error of a step of Rodas5P, and a tenth of it that of BDF; Euler steps go by none [m, m/s, rad, rad/s].
         type: number
         exclusiveMinimum: 0
         default: 1.0e-6
@@ -62,12 +62,17 @@ properties:
         minimum: 0
         default: 0.5
       solver:
-        description: What steps the flight, backward differentiation formulas of order one to five or the Rosenbrock method Rodas5P.
+        description: What steps the flight, backward differentiation formulas of order one to five, the Rosenbrock method Rodas5P, or implicit Euler steps of a fixed size that hardly damp motions slower than 4 Hz.
         type: string
-        enum: [BDF, Rodas5P]
+        enum: [BDF, Rodas5P, Euler]
         default: BDF
+      fixed_step:
+        description: Length of the steps of the solver Euler [s].
+        type: number
+        exclusiveMinimum: 0
+        default: 0.0025
     movedKeys:
-      solver: "is dropped: the library steps with BDF or Rodas5P"
+      solver: "is dropped: the library steps with BDF, Rodas5P or Euler"
       linear_solver: "is dropped: the library solves by sparse blocks"
       max_order: "is dropped: BDF chooses its order itself, up to five"
       max_iter: "belongs to the call of find_equilibrium, as max_iterations"

@@ -70,6 +70,7 @@ struct RunSettings {
     double aero_keep_last = 0;
     double min_wind = 0.5; ///< [m/s] from which on a wing has all its wake, below half none
     double solver = 0;     ///< the `Method` that the steps are flown by
+    double fixed_step = 0.0025; ///< [s] of the steps of `Method::EULER`
 };
 
 /// Refuse the number of a wind profile that there is none of.

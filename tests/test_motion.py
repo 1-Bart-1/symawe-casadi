@@ -3,7 +3,6 @@ import pytest
 
 from conftest import SETTINGS, at_rest, hanging_line, rates, system_of
 from symawe_casadi import Model
-from symawe_casadi.library import RunSettings
 
 G = SETTINGS["system"]["g_earth"]
 
@@ -46,7 +45,7 @@ def test_a_point_on_its_sphere_moves_only_along_its_radial():
     assert abs(radius[-1] - 5) > 0.1
 
 
-@pytest.mark.parametrize("solver", RunSettings.SOLVERS)
+@pytest.mark.parametrize("solver", ["BDF", "Rodas5P"])
 def test_a_swinging_line_ends_closer_to_its_course_the_tighter_the_tolerances(line, solver):
     model = Model(line)
     p = model.parameters()

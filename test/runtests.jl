@@ -582,7 +582,7 @@ end
                            "abs_tol: 1.0e-6" => "abs_tol: 1.0e-4",
                            "rel_tol: 1.0e-6" =>
                                "rel_tol: 1.0e-3\n  aero_interval: 3\n  min_wind: 0.1\n" *
-                               "  solver: Rodas5P",
+                               "  solver: Rodas5P\n  fixed_step: 0.005",
                            "sim_time: 20.0" => "sim_time: 0.3",
                            "sample_freq: 20" => "sample_freq: 50",
                            "g_earth: 9.81" => "g_earth: 1.62")
@@ -593,6 +593,7 @@ end
         @test (run.sample_freq, run.sim_time) == (50, 0.3)
         @test (run.aero_interval, run.aero_keep_last, run.min_wind) == (3, 0, 0.1)
         @test (run.solver, earth.run.solver) == (:Rodas5P, :BDF)
+        @test (run.fixed_step, earth.run.fixed_step) == (0.005, 0.0025)
         @test_throws "solver is one of" run.solver = :FBDF
         x, p = state(model), parameters(model)
         lighter = rate(model, x, p)[end] - rate(earth, x, parameters(earth))[end]

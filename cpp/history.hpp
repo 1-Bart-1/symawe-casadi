@@ -1,4 +1,5 @@
-/// The past of a flight stepped by a backward differentiation formula, BDF, of variable order.
+/// The past of a flight stepped by a backward differentiation formula, BDF, of variable order, or
+/// by corrected Euler steps.
 #pragma once
 
 #include <array>
@@ -53,6 +54,9 @@ public:
     /// where the step `may_grow` not, the order stays and it is 1.
     double accept(const double *correction, const double *per_tolerance, double error,
                   bool may_grow);
+    /// Go on at order two to the state `x` of a corrected Euler step: the second column takes the
+    /// `share` of the change of the rate since the first, which follows it.
+    void follow(const double *x, double share);
     /// Go on with the order below, where there is one.
     bool lower_order();
 

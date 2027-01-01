@@ -19,12 +19,11 @@ runner=$(sed -n "s/.*{runner: \([^,]*\), target: $target}.*/\1/p" .github/workfl
     head -n 1)
 [[ -n $runner ]] || { echo "the workflow CI tests on no platform $target" >&2; exit 1; }
 
-mapfile -t sources < <(cat deps/sources.txt; sed 's|^|vsm/|' vsm/deps/sources.txt)
-sources+=(deps vsm/deps bin/build_libraries)
+source deps/build_inputs.sh
 libraries=""
 while read -r run commit; do
     if git cat-file -e "$commit^{commit}" 2> /dev/null &&
-        git diff --quiet "$commit" HEAD -- "${sources[@]}"; then
+        git diff --quiet "$commit" HEAD -- "${inputs[@]}"; then
         libraries=$run
         break
     fi

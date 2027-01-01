@@ -857,8 +857,11 @@ void Model::record() {
 
 FlightState Model::flight_state() const {
     int n_numbers = n_parameters() + plan->stepping->n_constants;
+    Method method = method_of(run_settings.solver);
+    History::Place history = flight.history.place();
+    if (method != flight.stepped_by()) history.order = 0;
     return {flown_time, flown_steps, flight.tolerances, flight.step_size,
-            flight.history.place(), when_solved, method_of(run_settings.solver), state,
+            history, when_solved, method, run_settings.fixed_step, state,
             Eigen::Map<const VectorXd>(flight.own_numbers(), n_numbers), flown_circulation,
             branch_circulation, awaited, given_aero, last_solved, steps_since_solve,
             held_torque};
@@ -893,6 +896,8 @@ void Model::resume(const FlightState &from) {
     }
     set_aero_solve(from.aero_solve);
     run_settings.solver = double(from.solver);
+    run_settings.fixed_step = from.fixed_step;
+    flight.step_by(from.solver);
     solver.reset();
     state = from.state;
     std::ranges::copy(from.numbers, flight.own_numbers());
@@ -1006,7 +1011,11 @@ void Model::solve_for_step(const double *p) {
 
 const VectorXd &Model::step_with(const double *p, double duration) {
     double since = flight.now();
-    flight.method = method_of(run_settings.solver);
+    Method method = method_of(run_settings.solver);
+    if (method == Method::EULER && !(run_settings.fixed_step > 0))
+        throw std::invalid_argument("fixed_step is not above 0");
+    flight.step_by(method);
+    flight.fixed_step = run_settings.fixed_step;
     if (given_aero) {
         use(p);
         last_solved = std::exchange(given_aero, {});
