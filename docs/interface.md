@@ -331,6 +331,10 @@ initial: # what is left out stays as the structure has it
   elevations: [70.0] # of the kite, seen from its winch or its fixed tether end [deg]
   v_reel_outs: [0.0] # of each winch [m/s]
   depowers: [25.0] # [%], for segments with depower_lengths
+lines: # see Lines below
+  tether_segments: 6 # as the structure has it where unset
+  bridle_segments: 1
+  sag: false
 environment:
   wind_vec: [7.6, 0.0, 0.0] # at the reference height, east, north and up [m/s]
   wind_field: profile # or per_point
