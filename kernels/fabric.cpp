@@ -10,7 +10,8 @@ namespace {
 using namespace physics;
 
 /// What a triangle of fabric pulls on its corners with and weighs on each, and the lower and
-/// the higher principal membrane force in it.
+/// the higher principal membrane force in it, that which goes with Green's strain (second
+/// Piola-Kirchhoff).
 const Define face{{
     "face",
     {{"pos_1", 3}, {"pos_2", 3}, {"pos_3", 3}, {"vel_1", 3}, {"vel_2", 3}, {"vel_3", 3},

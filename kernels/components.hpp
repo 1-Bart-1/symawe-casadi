@@ -168,6 +168,7 @@ inline SX length_control(const SX &length, const SX &reel_vel, const SX &set_len
 // ---- fabric -----------------------------------------------------------------------------
 
 constexpr double FABRIC_SLACK_FRAC = 1e-4; ///< of its taut stiffness that wrinkled fabric keeps
+constexpr double FABRIC_TAUT_STRAIN = -1e-11; ///< above which fabric is taut, as where it is cut
 
 /// The lower and the higher principal value of a symmetric 2 x 2 `tensor` = 11, 22, 12.
 inline std::array<SX, 2> principal_values(const SX &tensor) {
@@ -209,7 +210,7 @@ struct FabricTriangle {
         SX taut = stiffness / (2 * (1 - sq(poisson_ratio)))
                   * (sq(trace) - 2 * (1 - poisson_ratio) * det);
         SX wrinkled = if_else(higher > 0, 0.5 * stiffness * sq(higher), 0);
-        SX borne = if_else(lower + poisson_ratio * higher >= 0, taut, wrinkled);
+        SX borne = if_else(lower + poisson_ratio * higher >= FABRIC_TAUT_STRAIN, taut, wrinkled);
         return (1 - FABRIC_SLACK_FRAC) * borne + FABRIC_SLACK_FRAC * taut;
     }
     /// The membrane forces 11, 22, 12 [N/m] at a `strain` that changes at `strain_rate` [1/s].

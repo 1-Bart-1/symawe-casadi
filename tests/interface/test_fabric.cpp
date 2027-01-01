@@ -126,6 +126,23 @@ void check_the_derivatives_of_fabric() {
     }
 }
 
+void check_fabric_as_it_is_cut_is_taut() {
+    sc::Model model(triangle());
+    sc::Numbers x = state(model), p = parameters(model);
+    MatrixXd by_state = matrix(model.linearize(x, p, {"force"}).first);
+    for (const Eigen::Vector2d &along : {Eigen::Vector2d(1, 0), {0, 1}}) {
+        sc::Numbers change(x.size());
+        set_part(model, change, "x.pos",
+                 columns_of(stretched(along.x(), along.y()) - stretched(0, 0)));
+        Eigen::Matrix2d law;
+        law << 1, POISSON, POISSON, 1;
+        Eigen::Vector2d borne = STIFFNESS / (1 - POISSON * POISSON) * law * along;
+        VectorXd force = by_state * vector(change);
+        check_close(Eigen::Vector2d(force[3], force[7]), -0.5 * borne, 1e-9, 1e-6,
+                    "fabric in the shape it is cut to answers as taut fabric along each axis");
+    }
+}
+
 void check_the_weight_of_fabric() {
     MatrixXd mass = evaluate(triangle(), {"mass"})["mass"];
     check_close(mass, MatrixXd::Constant(1, 3, AREAL_DENSITY * 0.5 / 3), 1e-12, 0,
@@ -281,6 +298,43 @@ void check_fabric_between_tubes() {
                 "the tubes bend as under the forces of the fabric on the points that ride them");
 }
 
+// ---- points that hang from a kite by fabric alone ----
+
+/// The blocks of two faces at a height of 10 m on a tether, the last point of which, `loose`, is
+/// no point of the wing and has the columns of `point`.
+Json canopy_on_a_tether(const Json &tether, const Json &point = Json::object()) {
+    std::vector<Vector3d> places = {{0, 0, 10}, {1, 0, 10}, {0, 1, 10}, {1, 1, 10}};
+    Json blocks = canopy(places, {{0, 1, 2}, {3, 2, 1}});
+    blocks["points"][3].update(point);
+    blocks["points"].push_back({{"name", "ground"}, {"fixed", true}, {"pos_ENU", {0, 0, 0}},
+                                {"extra_mass", 0.0}});
+    Json line = hanging_line(1);
+    blocks["materials"].push_back(line["materials"][0]);
+    blocks["segments"] = line["segments"];
+    blocks["segments"][0].update({{"points", {"ground", "p0"}}, {"rest_length", 10.0}});
+    blocks["tethers"] = {with({{"name", "tether"}, {"segments", {"0"}}}, tether)};
+    return blocks;
+}
+
+void check_fabric_moves_with_its_tether() {
+    sc::Model model(system_of(canopy_on_a_tether({{"init_stretched_length", 12.0}})));
+    MatrixXd expected(3, 4);
+    expected << 0, 1, 0, 1, 0, 0, 1, 1, 12, 12, 12, 12;
+    check_close(part_of(model, state(model), "x.pos").leftCols(4), expected, 0, 1e-9,
+                "what hangs by fabric moves with the end of the tether that carries it");
+}
+
+void check_the_damping_of_a_point_held_by_fabric() {
+    double damping = 3, vel = 0.2;
+    Json blocks = canopy_on_a_tether(Json::object(), {{"body_frame_damping", damping}});
+    sc::Model model(system_of(blocks));
+    sc::Numbers x = state(model);
+    set_column(model, x, "x.vel", "p3", {0, 0, vel});
+    MatrixXd acc = evaluate(model, x, parameters(model, {{"g", {0}}}), {"acc"})["acc"];
+    check_close(acc.col(column_of(model, "x.pos", "p3")), Vector3d(0, 0, -damping * vel), 1e-9,
+                1e-6, "a point that hangs by fabric is damped against the wing it hangs from");
+}
+
 // ---- documents ----
 
 void check_fabric_read_back() {
@@ -309,12 +363,26 @@ void check_fabric_that_cannot_be() {
                   "fabric cut to sides that close no triangle");
 }
 
+void check_a_run_of_fabric_that_cannot_be() {
+    sc::Model model(triangle());
+    check(model.check_run().empty(), "nothing is suspicious of fabric as it is read");
+    check(model.check_run({}, parameters(model, {{"face_damping", {-1}}}))
+              == "p.face_damping of face0 is negative", "a negative damping of fabric is told of");
+    check_refused([&] { model.check_run({}, parameters(model, {{"face_rest_lengths",
+                                                                {1, 1, 2.5}}})); },
+                  "p.face_rest_lengths of face0 must be the sides of a triangle",
+                  "a run of fabric whose sides were set to close no triangle");
+}
+
 } // namespace
 
 int main() {
     return run({check_the_three_states_of_fabric, check_fabric_moving_as_one_piece,
                 check_the_damping_of_fabric, check_the_derivatives_of_fabric,
-                check_the_weight_of_fabric, check_a_round_membrane_under_pressure,
-                check_a_flight_of_fabric_settles_at_rest, check_fabric_between_tubes,
-                check_fabric_read_back, check_fabric_that_cannot_be});
+                check_fabric_as_it_is_cut_is_taut, check_the_weight_of_fabric,
+                check_a_round_membrane_under_pressure, check_a_flight_of_fabric_settles_at_rest,
+                check_fabric_between_tubes,
+                check_fabric_moves_with_its_tether, check_the_damping_of_a_point_held_by_fabric,
+                check_fabric_read_back, check_fabric_that_cannot_be,
+                check_a_run_of_fabric_that_cannot_be});
 }

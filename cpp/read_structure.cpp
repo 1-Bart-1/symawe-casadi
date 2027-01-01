@@ -342,8 +342,7 @@ private:
                       .poisson_ratio = at("poisson_ratio").number(),
                       .damping = at("damping").number(),
                       .areal_density = fabric["areal_density"].number()};
-            Vector3d sides = face.rest_lengths;
-            if (!(2 * sides.maxCoeff() < sides.sum()))
+            if (!closes_triangle(face.rest_lengths))
                 (cut.given() ? cut : at("points")).refuse("must be the sides of a triangle");
             system.faces.push_back(face);
         }

@@ -131,6 +131,7 @@ private:
 
     std::set<int> hanging_from(const Tether &tether, const std::vector<int> &along) const {
         std::set<int> own(tether.segments.begin(), tether.segments.end()), hanging;
+        std::vector<std::pair<int, int>> pairs = joined_points(system, own);
         std::set<int> met(along.begin(), along.end());
         std::vector<int> queue = {along.back()};
         auto reach = [&](int point) {
@@ -144,11 +145,9 @@ private:
         while (!queue.empty()) {
             int current = queue.back();
             queue.pop_back();
-            for (size_t k = 0; k < system.segments.size(); k++) {
-                const Segment &segment = system.segments[k];
-                if (own.contains(k)) continue;
-                if (segment.src == current) reach(segment.dst);
-                if (segment.dst == current) reach(segment.src);
+            for (auto [a, b] : pairs) {
+                if (a == current) reach(b);
+                if (b == current) reach(a);
             }
             for (int body : carriers(current))
                 for (int sibling : riders.at(joined.of(body)))
