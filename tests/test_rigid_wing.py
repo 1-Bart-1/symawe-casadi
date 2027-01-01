@@ -286,9 +286,9 @@ def test_the_air_drags_a_line_from_a_rigid_wing_by_the_speed_of_both_its_ends():
     model, x = hung_wing(wind=wind)
     p = model.parameters()
     by_name, _, _ = moving(model, x, p)
-    found = model.evaluate(x, p, "end_drag", "segment_wind")
+    found = model.evaluate(x, p, "drag_src", "drag_dst", "segment_wind")
     for end in ("le", "te"):
-        line = model.names("end_drag").index(f"bridle_{end}")
+        line = model.names("drag_src").index(f"bridle_{end}")
         apart = by_name["bob"][0] - by_name[end][0]
         length, along = np.linalg.norm(apart), apart / np.linalg.norm(apart)
         flow = found["segment_wind"][line] - 0.5 * (by_name["bob"][1] + by_name[end][1])
@@ -297,7 +297,8 @@ def test_the_air_drags_a_line_from_a_rigid_wing_by_the_speed_of_both_its_ends():
         rho = model.evaluate(x, p, "rho")["rho"][model.names("pos").index("bob"), 0]
         expected = 0.5 * rho * 0.958 * np.linalg.norm(flow) * length * 0.004 * across
         assert np.linalg.norm(by_name[end][1]) > 0.5 and height > 90
-        np.testing.assert_allclose(2 * found["end_drag"][line], expected, rtol=2e-4)
+        drag = found["drag_src"][line] + found["drag_dst"][line]
+        np.testing.assert_allclose(drag, expected, rtol=2e-4)
 
 
 @pytest.mark.parametrize("station, wing, message", [

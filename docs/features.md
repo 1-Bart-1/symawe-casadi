@@ -28,7 +28,7 @@ What the packages here offer beside those they replace: SymbolicAWEModels.jl (SA
 | Put a flying kite back, with rates | `reposition!` | `Model.reposition` | `tests/interface/test_transforms.cpp::check_flying_kites` |
 | Move a fixed point with the kite it is put back with | `reposition!` | `Model.reposition`: a fixed point among the `points` of a transform moves in the model's own memory | `tests/interface/test_transforms.cpp::check_a_fixed_point` |
 | The frame of a body along a line | `frame_quaternion`, `frame_quaternion_xy` | the same | `tests/interface/test_transforms.cpp::check_the_frame_along_a_line` |
-| Refine lines and tubes | when authored | `split_lines`, `split_tubes` | `tests/test_model.py::test_split_line_keeps_its_mass_and_stiffness`, `tests/test_tubes.py::test_split_cantilever_bends_as_one_built_that_fine` |
+| Refine lines and tubes | when authored | `lines` of the settings, `split_lines`, `split_tubes` | `tests/test_lines.py::test_tethers_and_bridle_lines_have_the_segments_the_settings_ask_for`, `tests/test_model.py::test_split_line_keeps_its_mass_and_stiffness`, `tests/test_tubes.py::test_split_cantilever_bends_as_one_built_that_fine` |
 | Build a model | symbolic, compiled and cached per kite | no compilation per kite | `tests/test_model.py::test_flight_settles_in_the_state_at_rest` |
 
 ## Kite: components
@@ -37,6 +37,7 @@ What the packages here offer beside those they replace: SymbolicAWEModels.jl (SA
 |---|---|---|---|
 | Lines: stiffness and damping over the rest length, slack fractions | yes | yes | `tests/interface/test_mechanics.cpp::check_the_law_of_a_line`, `tests/test_model.py::test_hanging_line_carries_the_weight_below_each_segment` |
 | Fabric: triangles of a canopy that bear tension only, by a strain energy | a pull request of SAM | `canopy_faces` of a wing with a `canopy_material`, `system.faces` | `tests/interface/test_fabric.cpp::check_the_three_states_of_fabric`, `::check_a_round_membrane_under_pressure` |
+| Lines that sag between their points and go slack smoothly, with the drag of the wind across them integrated | no | `sag` of the settings' `lines` | `tests/test_lines.py::test_one_sagging_segment_pulls_as_a_line_of_many`, `::test_one_segment_bears_the_drag_of_a_line_swept_about_its_end` |
 | Line drag and mass | yes | yes | `tests/test_model.py::test_crosswind_drag_blows_the_line_downwind` |
 | Line force as a law of strain | a Julia function | a table in the material, `law: force_over_strain`, or a law of one's own | `tests/interface/test_mechanics.cpp::check_a_mass_at_rest_on_a_line` |
 | How far the segments are stretched | `segment_stretch_stats` | `segment_stretch_stats` | `tests/interface/test_parameters.cpp::check_the_stretch_of_segments` |

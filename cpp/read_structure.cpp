@@ -234,7 +234,7 @@ public:
                 station_points.push_back(point);
                 if (rigid(wing_of_station(row))) held_points.insert(point);
             }
-        read_segments();
+        read_segments(settings.lines.sag);
         read_pulleys();
         read_tethers();
         read_bodies();
@@ -244,9 +244,12 @@ public:
         read_wings();
         read_faces();
         place_tethers(system, tether_starts);
-        for (Pulley &pulley : system.pulleys)
-            pulley.length = rest_length(system, {pulley.first, pulley.second});
+        for (Pulley &pulley : system.pulleys) {
+            pulley.first_length = rest_length(system, pulley.first);
+            pulley.length = pulley.first_length + rest_length(system, pulley.second);
+        }
         if (start.elevation) raise(system, *start.elevation);
+        split_lines(system, settings.lines);
         return std::move(system);
     }
 
@@ -264,7 +267,7 @@ private:
     }
     Value depower_lengths(int row) const { return segments.at(row, "depower_lengths"); }
 
-    void read_segments() {
+    void read_segments(bool sag) {
         std::set<int> on_wing(station_points.begin(), station_points.end());
         for (int row = 0; row < segments.size(); row++) {
             auto at = [&](const char *header) { return segments.at(row, header); };
@@ -285,6 +288,7 @@ private:
                             .compression_damping_frac =
                                 at("compression_damping_frac").number(),
                             .cd_tether = at("drag_coeff").number(),
+                            .friction_coeff = at("friction_coeff").number(),
                             .depower_lengths = {},
                             .has_drag = !(on_wing.contains(src) && on_wing.contains(dst)),
                             .has_spring =
@@ -303,6 +307,7 @@ private:
                     material["force"].refuse("must have a number for each of two or more rising "
                                              "strains");
             }
+            segment.sags = sag && segment.is_line() && segment.law.name.empty();
             segment.unit_damping = at("unit_damping")
                                        .number(at("damping_per_stiffness").number()
                                                * segment.unit_stiffness);
@@ -353,11 +358,19 @@ private:
         for (int row = 0; row < pulleys.size(); row++) {
             auto at = [&](const char *header) { return pulleys.at(row, header); };
             auto [first, second] = find_pair(segment_index, at("segments"));
+            std::vector<std::vector<int>> sides = {{first}, {second}};
+            if (Value given = at("sides"); given.given())
+                for (int side : {0, 1}) {
+                    sides[side] = find_all(segment_index, given.items()[side]);
+                    if (sides[side].front() != (side == 0 ? first : second))
+                        given.refuse("must start each with one of the pulley's segments");
+                }
             system.pulleys.push_back(
                 {.name = at("name").text(),
-                 .first = first,
-                 .second = second,
+                 .first = sides[0],
+                 .second = sides[1],
                  .length = 0,
+                 .first_length = 0,
                  .efficiency = at("efficiency").number(),
                  .damping = at("damping").number(),
                  .friction_epsilon = at("friction_epsilon").number(),

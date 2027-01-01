@@ -12,6 +12,30 @@ void require_parts(int n_parts) {
     if (n_parts < 1) throw std::invalid_argument("a line or tube splits into one part or more");
 }
 
+/// The parts that the segments of a `chain` became, in order from its end at the point `at`.
+std::vector<int> chain_of_parts(const std::vector<Segment> &segments,
+                                const std::vector<std::vector<int>> &became,
+                                const std::vector<int> &chain, int at) {
+    std::vector<int> parts;
+    for (int k : chain) {
+        std::vector<int> own = became[k];
+        bool forwards = segments[k].src == at;
+        if (!forwards) std::ranges::reverse(own);
+        parts.insert(parts.end(), own.begin(), own.end());
+        at = forwards ? segments[k].dst : segments[k].src;
+    }
+    return parts;
+}
+
+/// The point where the rope of a `pulley` runs over it.
+int pulley_point(const KiteSystem &system, const Pulley &pulley) {
+    const Segment &first = system.segments[pulley.first.front()];
+    const Segment &second = system.segments[pulley.second.front()];
+    for (int point : {first.src, first.dst})
+        if (point == second.src || point == second.dst) return point;
+    throw std::invalid_argument("the segments of the pulley " + pulley.name + " do not meet");
+}
+
 } // namespace
 
 Eigen::Quaterniond quaternion_of(const Vector4d &quat) {
@@ -42,59 +66,83 @@ void settle_rest_lengths(KiteSystem &system) {
         double stretch = tether.length / rest_length(system, tether.segments);
         for (int k : tether.segments) system.segments[k].rest_length *= stretch;
     }
-    for (const Pulley &pulley : system.pulleys)
-        system.segments[pulley.second].rest_length +=
-            pulley.length - rest_length(system, {pulley.first, pulley.second});
+    for (const Pulley &pulley : system.pulleys) {
+        for (int k : pulley.first)
+            system.segments[k].rest_length = pulley.first_length / pulley.first.size();
+        for (int k : pulley.second)
+            system.segments[k].rest_length =
+                (pulley.length - pulley.first_length) / pulley.second.size();
+    }
 }
 
-void split_lines(KiteSystem &system, int n_parts) {
-    require_parts(n_parts);
-    if (n_parts == 1) return;
+void split_lines(KiteSystem &system, const std::vector<int> &parts) {
+    for (int n_parts : parts) require_parts(n_parts);
+    if (std::ranges::all_of(parts, [](int n_parts) { return n_parts == 1; })) return;
     settle_rest_lengths(system);
-    std::set<int> in_pulley;
-    for (const Pulley &pulley : system.pulleys) in_pulley.insert({pulley.first, pulley.second});
-    std::vector<Segment> kept, parts;
-    std::vector<std::vector<int>> became(system.segments.size()); // in `kept`, then in `parts`
-    for (size_t k = 0; k < system.segments.size(); k++) {
-        const Segment &line = system.segments[k];
-        if (line.has_drag && !in_pulley.contains(k)) continue;
-        became[k] = {static_cast<int>(kept.size())};
-        kept.push_back(line);
+    std::vector<int> pulley_points;
+    for (const Pulley &pulley : system.pulleys)
+        pulley_points.push_back(pulley_point(system, pulley));
+    const std::vector<Segment> lines = std::move(system.segments);
+    system.segments.clear();
+    std::vector<std::vector<int>> became(lines.size());
+    for (size_t k = 0; k < lines.size(); k++) {
+        if (parts[k] != 1) continue;
+        became[k] = {static_cast<int>(system.segments.size())};
+        system.segments.push_back(lines[k]);
     }
-    for (size_t k = 0; k < system.segments.size(); k++) {
-        if (!became[k].empty()) continue;
-        const Segment &line = system.segments[k];
+    for (size_t k = 0; k < lines.size(); k++) {
+        if (parts[k] == 1) continue;
+        const Segment &line = lines[k];
         const Point start = system.points[line.src], end = system.points[line.dst];
-        for (int i = 1; i <= n_parts; i++) {
-            became[k].push_back(kept.size() + parts.size());
+        for (int i = 1; i <= parts[k]; i++) {
+            became[k].push_back(system.segments.size());
             Segment part = line;
             part.name = line.name + "_" + std::to_string(i);
             if (part.part_of.empty()) part.part_of = line.name;
-            part.rest_length = line.rest_length / n_parts;
-            if (part.depower_lengths) *part.depower_lengths /= n_parts;
+            part.rest_length = line.rest_length / parts[k];
+            if (part.depower_lengths) *part.depower_lengths /= parts[k];
             if (i > 1) part.src = system.points.size() - 1;
-            if (i < n_parts) {
+            if (i < parts[k]) {
                 part.dst = system.points.size();
-                double share = double(i) / n_parts;
+                double share = double(i) / parts[k];
                 system.points.push_back({.name = line.name + "_point_" + std::to_string(i),
                                          .pos = start.pos + share * (end.pos - start.pos),
                                          .vel = start.vel + share * (end.vel - start.vel)});
             }
-            parts.push_back(part);
+            system.segments.push_back(part);
         }
     }
-    kept.insert(kept.end(), parts.begin(), parts.end());
-    system.segments = std::move(kept);
-    for (Pulley &pulley : system.pulleys) {
-        pulley.first = became[pulley.first][0];
-        pulley.second = became[pulley.second][0];
-    }
-    for (Tether &tether : system.tethers) {
-        std::vector<int> chain;
-        for (int k : tether.segments)
-            chain.insert(chain.end(), became[k].begin(), became[k].end());
-        tether.segments = std::move(chain);
-    }
+    for (size_t k = 0; k < system.pulleys.size(); k++)
+        for (std::vector<int> Pulley::*side : {&Pulley::first, &Pulley::second}) {
+            std::vector<int> &chain = system.pulleys[k].*side;
+            chain = chain_of_parts(lines, became, chain, pulley_points[k]);
+        }
+    for (Tether &tether : system.tethers)
+        tether.segments = chain_of_parts(lines, became, tether.segments, tether.start);
+}
+
+void split_lines(KiteSystem &system, int n_parts) {
+    std::vector<int> parts;
+    for (const Segment &line : system.segments) parts.push_back(line.is_line() ? n_parts : 1);
+    split_lines(system, parts);
+}
+
+void split_lines(KiteSystem &system, const LineSettings &settings) {
+    std::vector<int> parts;
+    for (const Segment &line : system.segments)
+        parts.push_back(line.is_line() ? settings.bridle_segments : 1);
+    for (const Winch &winch : system.winches)
+        for (int index : winch.tethers) {
+            const Tether &tether = system.tethers[index];
+            int present = tether.segments.size();
+            int asked = settings.tether_segments.value_or(present);
+            if (asked % present != 0)
+                throw std::invalid_argument(
+                    "the tether " + tether.name + " is of " + std::to_string(present)
+                    + " segments in the structure, so tether_segments must be a multiple of that");
+            for (int k : tether.segments) parts[k] = asked / present;
+        }
+    split_lines(system, parts);
 }
 
 void split_tubes(KiteSystem &system, int n_parts) {

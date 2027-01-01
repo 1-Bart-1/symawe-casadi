@@ -22,6 +22,7 @@ struct Start {
 struct Settings {
     Environment environment;
     RunSettings run;
+    LineSettings lines;
     Start start;
 };
 

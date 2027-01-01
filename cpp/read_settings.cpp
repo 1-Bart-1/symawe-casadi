@@ -34,7 +34,7 @@ Method method_named(const Value &name) {
 Settings read_settings(std::string_view text) {
     Document document = read_settings_document(text);
     Value system = document["system"], solver = document["solver"], initial = document["initial"];
-    Value environment = document["environment"];
+    Value environment = document["environment"], lines = document["lines"];
     std::vector<double> wind = environment["wind_vec"].numbers();
     Settings settings{
         .environment = {.g = system["g_earth"].number(),
@@ -56,10 +56,15 @@ Settings read_settings(std::string_view text) {
                 .min_wind = solver["min_wind"].number(),
                 .solver = double(method_named(solver["solver"])),
                 .fixed_step = solver["fixed_step"].number()},
+        .lines = {.sag = lines["sag"].truth(),
+                  .tether_segments = {},
+                  .bridle_segments = lines["bridle_segments"].integer()},
         .start = {.elevation = single(initial["elevations"]),
                   .depower = single(initial["depowers"]),
                   .tether_lengths = per_winch(initial["l_tethers"]),
                   .reel_out_speeds = per_winch(initial["v_reel_outs"])}};
+    if (Value asked = lines["tether_segments"]; asked.given())
+        settings.lines.tether_segments = asked.integer();
     if (settings.start.elevation) *settings.start.elevation *= M_PI / 180;
     if (settings.start.depower) *settings.start.depower /= 100;
     return settings;

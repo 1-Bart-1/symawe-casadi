@@ -103,6 +103,34 @@ inline SX segment_drag(const SX &length, const SX &unit_vector, const SX &appare
     return 0.5 * rho * drag_coeff * smooth_norm(apparent_wind) * length * diameter * crossflow;
 }
 
+/// Force [N/m] of the air on a metre of line: the drag of the wind's part across it, and the
+/// skin friction of its part along it, on the circumference.
+inline SX line_air_load(const SX &apparent_wind, const SX &unit_vector, const SX &rho,
+                        const SX &drag_coeff, const SX &friction_coeff, const SX &diameter) {
+    SX axial = along(apparent_wind, unit_vector), crossflow = apparent_wind - axial;
+    return 0.5 * rho * diameter
+           * (drag_coeff * smooth_norm(crossflow) * crossflow
+              + casadi::pi * friction_coeff * smooth_norm(axial) * axial);
+}
+
+/// Tension [N] along the chord of an elastic line that sags as a parabola under the `load` [N]
+/// across it: the positive root of T^2 (T - spring_force) = EA (1 + strain) load^2 / 24, with
+/// `strain` that of the chord and `spring_force` [N] what it gives a straight line.
+inline SX sagged_tension(const SX &strain, const SX &unit_stiffness, const SX &load) {
+    constexpr double TINY = 1e-12;
+    constexpr int NEWTON_STEPS = 6; // to rounding from this start, which is never below the root
+    SX spring_force = unit_stiffness * strain, taut = spring_force > 0;
+    SX size = if_else(taut, spring_force, -spring_force) + TINY;
+    SX pull = unit_stiffness * (1 + strain) * sq(load) / 24 + TINY * TINY * TINY;
+    SX untensioned = pow(pull, 1.0 / 3);
+    SX tension = if_else(taut, size + fmin(untensioned, pull / sq(size)),
+                         fmin(untensioned, sqrt(pull / size)));
+    for (int step = 0; step < NEWTON_STEPS; step++)
+        tension -= (sq(tension) * (tension - spring_force) - pull)
+                   / (tension * (3 * tension - 2 * spring_force));
+    return tension;
+}
+
 /// Drag [N] of a lumped body of `area` [m^2] in the `apparent_wind`.
 inline SX point_drag(const SX &apparent_wind, const SX &rho, const SX &drag_coeff,
                      const SX &area) {

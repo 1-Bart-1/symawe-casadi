@@ -479,8 +479,8 @@ end
 """
     split_lines!(system, n_parts)
 
-Split every line that carries drag and runs over no pulley into `n_parts` segments, as stiff
-and as heavy together as the line.
+Split every line outside the wing into `n_parts` segments, as stiff and as heavy together as
+the line. The settings' `lines` do so for tethers and bridle lines apart.
 """
 function split_lines!(system::System, n_parts)
     setfield!(system, :version, version(system) + 1)

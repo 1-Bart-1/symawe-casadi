@@ -63,7 +63,7 @@ public:
     std::string write(const std::string &name) {
         std::map<std::string, Rows> blocks = {
             {"materials", as_read("materials")}, {"points", points()},
-            {"segments", segments()},            {"pulleys", as_read("pulleys")},
+            {"segments", segments()},            {"pulleys", pulleys()},
             {"tethers", tethers()},              {"winches", winches()},
             {"bodies", bodies()},                {"tubes", tubes()}};
         if (!system.wings.empty()) {
@@ -148,6 +148,22 @@ private:
                            {"rest_length", yaml(segment.rest_length)}};
             if (segment.depower_lengths)
                 cells.emplace_back("depower_lengths", yaml(*segment.depower_lengths));
+            return cells;
+        });
+    }
+
+    Rows pulleys() {
+        auto names_of = [&](const std::vector<int> &side) {
+            std::vector<std::string> segments;
+            for (int k : side) segments.push_back(yaml(system.segments[k].name));
+            return segments;
+        };
+        return rows_of("pulleys", system.pulleys, [&](const Pulley &pulley) {
+            std::vector<std::string> first = names_of(pulley.first);
+            std::vector<std::string> second = names_of(pulley.second);
+            Cells cells = {{"segments", list({first.front(), second.front()})}};
+            if (first.size() > 1 || second.size() > 1)
+                cells.emplace_back("sides", list({list(first), list(second)}));
             return cells;
         });
     }

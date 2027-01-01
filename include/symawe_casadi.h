@@ -76,7 +76,7 @@ SYMAWE_API int symawe_add_project_mesh(symawe_system *system, const char *projec
 SYMAWE_API char *symawe_write_system(const symawe_system *system, const char *name);
 SYMAWE_API void symawe_free_text(char *text);
 
-/* Split every line that carries drag and runs over no pulley into `n_parts` segments. */
+/* Split every line outside the wing into `n_parts` segments. */
 SYMAWE_API int symawe_split_lines(symawe_system *system, int n_parts);
 /* Split every tube into `n_parts` elements of equal length. */
 SYMAWE_API int symawe_split_tubes(symawe_system *system, int n_parts);

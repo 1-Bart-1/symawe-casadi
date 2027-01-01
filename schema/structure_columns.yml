@@ -81,6 +81,12 @@ columns:
       description: Drag coefficient of the line, on its diameter times its length.
       unit: "-"
       value: {$ref: "#/definitions/non_negative", default: 1.1}
+    friction_coeff:
+      description: >
+        Skin friction coefficient of a line that sags, as the settings' `lines` ask, on its
+        circumference times its length.
+      unit: "-"
+      value: {$ref: "#/definitions/non_negative", default: 0.01}
     unit_damping:
       description: Damping force per rate of strain; where unset, `damping_per_stiffness` gives it.
       unit: N*s
@@ -178,6 +184,16 @@ columns:
       read: false
 
   pulleys:
+    sides:
+      description: >
+        The equal segments of each side of the rope, in order from the pulley, where a side is of
+        more than the one in `segments`.
+      unit: "-"
+      value:
+        type: array
+        items: {$ref: "#/definitions/name_list"}
+        minItems: 2
+        maxItems: 2
     type:
       description: Every pulley lets its rope run.
       unit: "-"

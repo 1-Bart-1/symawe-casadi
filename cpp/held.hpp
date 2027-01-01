@@ -68,6 +68,7 @@ struct Parameters<Segment> {
         {"diameter", &Segment::diameter},
         {"density", &Segment::density},
         {"cd_tether", &Segment::cd_tether},
+        {"friction_coeff", &Segment::friction_coeff},
         {"unit_stiffness", &Segment::unit_stiffness},
         {"unit_damping", &Segment::unit_damping},
         {"compression_frac", &Segment::compression_frac},

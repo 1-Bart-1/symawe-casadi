@@ -280,12 +280,14 @@ void check_choices(const KiteSystem &v3) {
         system.segments[k].law = {"force_over_strain"};
         system.segments[k].table = {{-1, 0, 0.01, 0.02 + 0.001 * k}, {-1, 0, 200, 900}};
     }
+    for (size_t k = 1; k < system.segments.size(); k += 3) system.segments[k].sags = true;
     for (Winch &winch : system.winches) {
         winch.law = {"CascadedLengthWinch",
                      {{"v_max", {5}}, {"position_gain", {2}}, {"velocity_gain", {30}}}};
         winch.brake = false;
     }
-    check_system("V3 in a wind per point, its winches cascaded, some lines by a law", system);
+    check_system("V3 in a wind per point, its winches cascaded, some lines by a law and some "
+                 "sagging", system);
 }
 
 /// The V3 with its aerodynamics held, and with the corrections for its motion.

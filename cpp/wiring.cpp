@@ -703,14 +703,17 @@ private:
     void add_rest_lengths() {
         int n = system.segments.size();
         std::vector<char> follows_pulley(n, 0), follows_any(n, 0);
-        Indices first = column(system.pulleys, &Pulley::first);
-        Indices second = column(system.pulleys, &Pulley::second);
-        for (const Indices *side : {&first, &second})
-            for (int k : *side) follows_pulley[k] = follows_any[k] = 1;
-        Combination of_tethers, of_pulleys, prescribed;
-        for (auto [side, sign] : {std::pair(&first, 1), std::pair(&second, -1)})
-            for (size_t k = 0; k < side->size(); k++)
-                of_pulleys.push_back({int(k), (*side)[k], double(sign)});
+        Combination of_tethers, of_pulleys, of_ropes, prescribed;
+        for (size_t p = 0; p < system.pulleys.size(); p++) {
+            const Pulley &pulley = system.pulleys[p];
+            for (int k : pulley.first) of_pulleys.push_back({int(p), k, 1.0 / pulley.first.size()});
+            for (int k : pulley.second) {
+                of_pulleys.push_back({int(p), k, -1.0 / pulley.second.size()});
+                of_ropes.push_back({int(p), k, 1.0 / pulley.second.size()});
+            }
+            for (const Indices *side : {&pulley.first, &pulley.second})
+                for (int k : *side) follows_pulley[k] = follows_any[k] = 1;
+        }
         for (size_t t = 0; t < system.tethers.size(); t++) {
             const Indices &members = system.tethers[t].segments;
             for (int k : members) {
@@ -722,7 +725,7 @@ private:
             if (!follows_any[k]) prescribed.push_back({k, k, 1});
         add_fields(names_of(system.segments), {{"rest_length", 1}, {"rest_rate", 1}});
         net.combine("rest_length", "p.rest_length", prescribed);
-        net.copy("rest_length", second, "p.pulley_length");
+        net.combine("rest_length", "p.pulley_length", of_ropes);
         for (auto [target, of_pulley, of_tether] :
              {std::tuple("rest_length", "x.pulley_len", "x.tether_len"),
               std::tuple("rest_rate", "pulley_rate", "tether_vel")}) {
@@ -735,10 +738,14 @@ private:
         const std::vector<Segment> &segments = system.segments;
         add_brakes();
         add_rest_lengths();
-        add_fields(names_of(segments), {{"tension", 1}, {"spring", 3}, {"end_drag", 3}});
+        add_fields(names_of(segments), {{"tension", 1}, {"spring", 3}, {"drag_src", 3},
+                                        {"drag_dst", 3}});
         add_segment_wind(column(segments, &Segment::src), column(segments, &Segment::dst));
         auto has_law = [](const Segment &segment) { return !segment.law.name.empty(); };
-        pull(kernel_segment, indices_where(segments, std::not_fn(has_law)));
+        pull(kernel_segment, indices_where(segments, [&](const Segment &segment) {
+                 return !has_law(segment) && !segment.sags;
+             }));
+        add_sagged_segments();
         Indices by_law = indices_where(segments, has_law);
         if (by_law.empty()) return;
         std::vector<std::string> names = pick(names_of(segments), by_law);
@@ -780,6 +787,14 @@ private:
         apply<Face>(kernel_face, range(faces.size()), inputs, {}, outputs);
     }
 
+    void add_sagged_segments() {
+        const std::vector<Segment> &segments = system.segments;
+        Indices sagged = indices_where(segments, [](const Segment &one) { return one.sags; });
+        pull(kernel_sagged_segment, sagged,
+             {{"wind_src", {"wind", pick(column(segments, &Segment::src), sagged)}},
+              {"wind_dst", {"wind", pick(column(segments, &Segment::dst), sagged)}}});
+    }
+
     /// The tables of force that the segments `which` have, over all their strains together; no
     /// force where one has none.
     Tables force_tables(const Indices &which) const {
@@ -813,17 +828,20 @@ private:
         apply<Segment>(kernel, which, inputs, {},
                        {{"tension", {{"tension", which}}},
                         {"spring", {{"force", src}, {"force", dst, -1.0}, {"spring", which}}},
-                        {"end_drag", {{"force", src}, {"force", dst}, {"end_drag", which}}},
+                        {"drag_src", {{"force", src}, {"drag_src", which}}},
+                        {"drag_dst", {{"force", dst}, {"drag_dst", which}}},
                         {"end_mass", {{"mass", src}, {"mass", dst}}}});
     }
 
     /// The pulleys, whose rope is of the material of their first segment.
     void add_pulleys() {
         const std::vector<Pulley> &pulleys = system.pulleys;
-        Indices first = column(pulleys, &Pulley::first);
+        Indices first, second;
+        for (const Pulley &pulley : pulleys)
+            first.push_back(pulley.first.front()), second.push_back(pulley.second.front());
         apply<Pulley>(kernel_pulley, range(pulleys.size()),
                       {{"tension_1", {"tension", first}},
-                       {"tension_2", {"tension", column(pulleys, &Pulley::second)}},
+                       {"tension_2", {"tension", second}},
                        {"pulley_vel", "x.pulley_vel"}, {"density", {"p.density", first}},
                        {"diameter", {"p.diameter", first}}},
                       {}, {{"acc", {"d.pulley_vel"}}});
@@ -953,10 +971,13 @@ private:
                   {{"pos_src", {"pos", column(segments, &Segment::src)}},
                    {"pos_dst", {"pos", column(segments, &Segment::dst)}}},
                   {}, {{"length", {"length"}}});
-        Combination drag;
-        for (size_t k = 0; k < segments.size(); k++)
-            for (int end : {segments[k].src, segments[k].dst}) drag.push_back({int(k), end, 1});
-        net.combine("drag_force", "end_drag", drag);
+        for (auto [end, drag] : {std::pair(&Segment::src, "drag_src"),
+                                 std::pair(&Segment::dst, "drag_dst")}) {
+            Combination at_points;
+            for (size_t k = 0; k < segments.size(); k++)
+                at_points.push_back({int(k), segments[k].*end, 1});
+            net.combine("drag_force", drag, at_points);
+        }
         Combination sum, mean;
         for (size_t t = 0; t < system.tethers.size(); t++)
             for (int k : system.tethers[t].segments) {
@@ -2061,10 +2082,7 @@ Initial initial_values(const KiteSystem &system, const Network &network) {
     set("x.pos", columns_at(columns(system.points, &Point::pos), free));
     set("x.vel", columns_at(columns(system.points, &Point::vel), free));
     set("x.pulley_vel", Constant(column(system.pulleys, &Pulley::vel)).columns);
-    std::vector<double> pulley_len;
-    for (const Pulley &pulley : system.pulleys)
-        pulley_len.push_back(system.segments[pulley.first].rest_length);
-    set("x.pulley_len", Constant(pulley_len).columns);
+    set("x.pulley_len", Constant(column(system.pulleys, &Pulley::first_length)).columns);
     set("x.tether_len", Constant(column(system.tethers, &Tether::length)).columns);
     set("x.winch_vel", Constant(column(system.winches, &Winch::initial_vel)).columns);
     set("x.body_pos", columns(system.bodies, &Body::pos));
