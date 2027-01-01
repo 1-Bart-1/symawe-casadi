@@ -294,6 +294,7 @@ Agreement not shown:
 Plots:
 
 - Plots are in the Julia package only.
+- The fabric of a canopy is not drawn, nor its tension.
 - The lofted skin of the airfoils is not drawn: the wings are drawn as their panels. No call gives the contour of every section at a state; `symawe_live_contour` gives that of one panel of a wing whose polars are live, after a solve.
 - Of SAM's plots these are less: the speed of a replay is set when it is made and not changed in the figure, a model's `plot!` draws one figure, the last made of it, and a click does not colour what it picked.
 
