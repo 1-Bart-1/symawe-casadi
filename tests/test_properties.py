@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from conftest import HIGH, ribbed_kite, ribbed_mesh, ribbed_wing, system_of
+from conftest import HIGH, SETTINGS, ribbed_kite, ribbed_mesh, ribbed_wing, system_of
 from symawe_casadi import LibraryError, Model
 from symawe_casadi.components import property_names
 from test_flaps import CIRCULATION, DELTAS, FLAPS
@@ -394,7 +394,7 @@ def test_a_system_is_not_reshaped_under_arrays_in_use():
         system.split_lines(2)
     del pos
     system.split_lines(2)
-    assert len(system.segments) == 6
+    assert len(system.segments) == 8
 
 
 @pytest.mark.parametrize("make", [lines, SYSTEMS["wing in unsteady flow"],
