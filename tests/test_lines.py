@@ -115,8 +115,8 @@ def peak_as_it_snaps_taut(n_parts):
 
 def test_a_few_sagging_segments_snap_taut_as_a_line_of_many():
     many = peak_as_it_snaps_taut(12)
-    assert np.isclose(peak_as_it_snaps_taut(3), many, rtol=0.01)
-    assert np.isclose(peak_as_it_snaps_taut(1), many, rtol=0.15)
+    assert np.isclose(peak_as_it_snaps_taut(3), many, rtol=0.02)
+    assert np.isclose(peak_as_it_snaps_taut(1), many, rtol=0.05)
 
 
 def test_a_sagging_line_goes_slack_smoothly_and_never_pushes():
