@@ -99,7 +99,8 @@ const Define sagged_segment{{
         SX elastic = sagged_tension(strain, stiffness, smooth_norm(load - along(load, chord)));
         SX stretching = elastic / (3 * elastic - 2 * stiffness * strain);
         SX rate = dot(q["vel_dst"] - q["vel_src"], chord) - q["rest_rate"];
-        SX tension = elastic + stretching * q["unit_damping"] / q["rest_length"] * rate;
+        SX damping = stretching * q["unit_damping"] / q["rest_length"] * rate;
+        SX tension = fmax(elastic + damping, 0);
         return {{"tension", tension},
                 {"spring", tension * chord},
                 {"drag_src", drag_src},

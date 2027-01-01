@@ -130,6 +130,13 @@ def test_a_sagging_line_goes_slack_smoothly_and_never_pushes():
     assert tension(0.9 * LENGTH) < -1000
 
 
+def test_the_damping_of_a_sagging_line_does_not_push_when_its_ends_close_in():
+    system = stretched([1.0001 * LENGTH, 0, 0], held=False, sag=True)
+    found = rates(system, "tension", "spring", state=dict(vel=[[-20.0, 0, 0]]))
+    assert found["tension"][0, 0] == 0
+    np.testing.assert_array_equal(found["spring"][0], np.zeros(3))
+
+
 def test_a_rod_stays_straight_among_sagging_lines():
     ends, rod = [0.99 * LENGTH, 0, 0], dict(compression_frac=1.0)
     out = [rates(stretched(ends, (0, 20.0, 0), line=rod, sag=sag), "tension", "drag_src")
