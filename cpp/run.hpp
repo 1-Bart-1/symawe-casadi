@@ -45,8 +45,8 @@ std::string write_log(const FlightLog &log);
 FlightLog read_log(std::string_view text);
 
 /// How far the segments in tension are stretched, as shares of their rest lengths: the largest,
-/// the mean, and the segment of the largest, -1 where none is in tension. The two segments of a
-/// pulley count as one, under the first's index.
+/// the mean, and the segment of the largest, -1 where none is in tension. The segments of a
+/// pulley's rope count as one, under the index of the first.
 struct StretchStats {
     double largest = 0, mean = 0;
     int segment = -1;
