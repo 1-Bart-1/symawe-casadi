@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <functional>
 #include <set>
 #include <stdexcept>
@@ -179,14 +180,18 @@ private:
         return rows;
     }
 
-    /// Tethers where they are placed; the damping of their points stands with the points.
+    /// Tethers where they are placed. The damping of their points stands with the points, and
+    /// with a tether too where that damps no point that has none.
     Rows tethers() {
         return rows_of("tethers", system.tethers, [&](const Tether &tether) {
             std::vector<std::string> members;
             for (int k : tether.segments) members.push_back(yaml(system.segments[k].name));
+            bool damped = std::ranges::none_of(inner_points(system, tether), [&](int k) {
+                return system.points[k].damping_b.isZero(0);
+            });
             return Cells{{"segments", list(members)},      {"init_stretched_length", UNSET},
                          {"init_tether_force", UNSET},     {"init_stretch_frac", UNSET},
-                         {"body_frame_damping", UNSET}};
+                         {"body_frame_damping", damped ? yaml(tether.damping_b) : UNSET}};
         });
     }
 

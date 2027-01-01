@@ -186,12 +186,12 @@ columns:
   pulleys:
     sides:
       description: >
-        The equal segments of each side of the rope, in order from the pulley, where a side is of
-        more than the one in `segments`.
+        The segments of each side of the rope, of one rest length, in order from the pulley,
+        where a side is of more than the one in `segments`.
       unit: "-"
       value:
         type: array
-        items: {$ref: "#/definitions/name_list"}
+        items: {$ref: "#/definitions/name_list", minItems: 1}
         minItems: 2
         maxItems: 2
     type:
@@ -217,7 +217,9 @@ columns:
 
   tethers:
     body_frame_damping:
-      description: The points' column of this name, for the inner points that give none.
+      description: >
+        The points' column of this name, for the inner points that give none and for those that
+        the tether is split at.
       unit: 1/s
       value: {$ref: "#/definitions/per_axis", default: 0}
 

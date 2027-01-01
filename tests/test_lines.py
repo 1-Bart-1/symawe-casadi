@@ -5,7 +5,9 @@ import json
 import numpy as np
 import pytest
 
-from conftest import SETTINGS, at_rest, rates, system_of
+from scipy.spatial.transform import Rotation
+
+from conftest import SETTINGS, at_rest, rates, ribbed_kite, ribbed_mesh, system_of
 from symawe_casadi import LibraryError, Model, System
 
 DIAMETER, DENSITY, STIFFNESS, DRAG, FRICTION = 0.0025, 724.0, 2.7e5, 1.1, 0.01
@@ -19,20 +21,23 @@ def with_lines(**lines):
     return {**SETTINGS, "lines": lines}
 
 
-def stretched(end, wind=(0, 0, 0), held=True, line=(), **lines):
-    """A line of 8 m from the origin to `end`, of the columns `line` besides its own."""
+def stretched(end, wind=(0, 0, 0), held=True, line=(), blocks=None, **lines):
+    """A line of 8 m from the origin to `end`, of the columns `line` besides its own, among
+    other `blocks`."""
     return system_of(
         wind, settings=with_lines(**lines), materials=[MATERIAL],
         points=[dict(name="base", pos_ENU=[0, 0, 0], fixed=True),
                 dict(name="end", pos_ENU=list(end), fixed=held, extra_mass=5.0)],
         segments=[dict(name="line", points=["base", "end"], rest_length=LENGTH,
                        diameter=DIAMETER, material="line", drag_coeff=DRAG,
-                       friction_coeff=FRICTION, unit_damping=100.0) | dict(line)])
+                       friction_coeff=FRICTION, unit_damping=100.0) | dict(line)],
+        **(blocks or {}))
 
 
-def block_and_tackle(**lines):
+def block_and_tackle(lower=(), pulley=(), **lines):
     """A weight under a rope over a pulley, whose sides are held at the left and the right, and
-    under nothing else; a winch's tether of two segments hangs beside it."""
+    under nothing else; a winch's tether of two segments hangs beside it, the `lower` of them
+    and the `pulley` with columns of their own."""
     line = dict(diameter=DIAMETER, material="line", drag_coeff=DRAG, unit_damping=100.0)
     return system_of(
         (5.0, 0, 0), settings=with_lines(**lines), materials=[MATERIAL],
@@ -44,10 +49,22 @@ def block_and_tackle(**lines):
         segments=[dict(name="a", points=["left", "weight"], rest_length=4.1, **line),
                   dict(name="b", points=["weight", "right"], rest_length=4.1, **line),
                   dict(name="upper", points=["left", "middle"], rest_length=2.0, **line),
-                  dict(name="lower", points=["middle", "low"], rest_length=2.0, **line)],
-        pulleys=[dict(name="block", segments=["a", "b"], efficiency=1.0, damping=50.0)],
+                  dict(name="lower", points=["middle", "low"], rest_length=2.0, **line)
+                  | dict(lower)],
+        pulleys=[dict(name="block", segments=["a", "b"], efficiency=1.0, damping=50.0)
+                 | dict(pulley)],
         tethers=[dict(name="tether", segments=["upper", "lower"])],
         winches=[dict(name="drum", tethers=["tether"], winch_point="left", brake=True)])
+
+
+def hang_as_parabola(model, x, span, n_parts):
+    """Puts the points between the parts of a line of the `span` along x where the wind along y
+    hangs it, and returns their shares of the way along it."""
+    share = np.arange(1, n_parts) / n_parts
+    depth = np.sqrt(3 / 8 * span * max(LENGTH - span, 1e-3))
+    for k, along in enumerate(share, 1):
+        model.row(x, "x.pos", f"line_point_{k}")[1] = 4 * depth * along * (1 - along)
+    return share
 
 
 def force_at_base(span, wind, n_parts):
@@ -56,9 +73,7 @@ def force_at_base(span, wind, n_parts):
     model = Model(stretched([span, 0, 0], (0, wind, 0), sag=True, bridle_segments=n_parts))
     x, p = model.state(), model.parameters()
     if n_parts > 1:
-        share = np.arange(1, n_parts) / n_parts
-        depth = np.sqrt(3 / 8 * span * max(LENGTH - span, 1e-3))
-        model.part(x, "x.pos")[:, 1] = 4 * depth * share * (1 - share)
+        hang_as_parabola(model, x, span, n_parts)
         x, found = model.find_equilibrium(x, p, hold_pose=False, rtol=1e-6)
         assert found.converged
     return model.evaluate(x, p, "force")["force"][0]
@@ -102,10 +117,7 @@ def peak_as_it_snaps_taut(n_parts):
     model = Model(stretched([span, 0, 0], (0, 20.0, 0), held=False, sag=True,
                             bridle_segments=n_parts))
     x, p = model.state(), model.parameters()
-    for k in range(1, n_parts):
-        share = k / n_parts
-        depth = np.sqrt(3 / 8 * span * (LENGTH - span))
-        model.row(x, "x.pos", f"line_point_{k}")[1] = 4 * depth * share * (1 - share)
+    for k, share in enumerate(hang_as_parabola(model, x, span, n_parts), 1):
         model.row(x, "x.vel", f"line_point_{k}")[0] = share * speed
     model.row(x, "x.vel", "end")[0] = speed
     model.start(x, 1e-7, 1e-7)
@@ -168,6 +180,48 @@ def test_tethers_and_bridle_lines_have_the_segments_the_settings_ask_for():
     assert rods.names("segments") == ["line"]
     with pytest.raises(LibraryError, match="tether_segments must be a multiple"):
         block_and_tackle(tether_segments=3)
+
+
+def test_the_rods_of_a_tether_stay_whole_and_keep_their_length():
+    rod = dict(compression_frac=1.0)
+    blocks = dict(tethers=[dict(name="tether", segments=["line"])],
+                  winches=[dict(name="drum", tethers=["tether"], winch_point="base", brake=True)])
+    system = stretched([LENGTH, 0, 0], line=rod, tether_segments=3, blocks=blocks)
+    assert system.names("segments") == ["line"]
+    with pytest.raises(LibraryError, match="tether cannot be split"):
+        block_and_tackle(lower=rod, tether_segments=4)
+    with pytest.raises(LibraryError, match="tether cannot be split"):
+        block_and_tackle(lower=rod).split_lines(2)
+
+
+def test_the_points_that_a_tether_is_split_at_have_its_damping():
+    kite = ribbed_kite(Rotation.identity())
+    kite["tethers"][0]["body_frame_damping"] = [1.0, 2.0, 3.0]
+    kite["segments"].append(dict(name="bridle", points=["tied", "rib1_0"], diameter=0.001,
+                                 material="line"))
+    conditions = {"mesh": ribbed_mesh()}
+
+    def dampings(system):
+        return [system.points[f"line_point_{k}"].damping_b.tolist() for k in (1, 2)]
+
+    def again(system, **lines):
+        return System(system.document("kite"), json.dumps(with_lines(**lines)),
+                      json.dumps(conditions))
+
+    whole, split = (system_of(conditions=conditions, settings=with_lines(**lines), **kite)
+                    for lines in ({}, dict(tether_segments=3)))
+    for system in (split, again(split), again(whole, tether_segments=3)):
+        assert dampings(system) == [[1.0, 2.0, 3.0]] * 2
+        assert not system.points["tied"].damping_b.any()
+    split.points["line_point_1"].damping_b = np.zeros(3)
+    assert dampings(again(split)) == [[0.0] * 3, [1.0, 2.0, 3.0]]
+
+
+@pytest.mark.parametrize("sides, problem", [([[], ["b"]], "sides"),
+                                            ([["a", "upper"], ["b"]], "of one rest length")])
+def test_sides_of_a_pulley_that_are_empty_or_uneven_are_refused(sides, problem):
+    with pytest.raises(LibraryError, match=problem):
+        block_and_tackle(pulley=dict(sides=sides))
 
 
 @pytest.mark.parametrize("sag", [False, True])

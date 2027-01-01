@@ -364,6 +364,10 @@ private:
                     sides[side] = find_all(segment_index, given.items()[side]);
                     if (sides[side].front() != (side == 0 ? first : second))
                         given.refuse("must start each with one of the pulley's segments");
+                    double length = system.segments[sides[side].front()].rest_length;
+                    for (int k : sides[side])
+                        if (std::abs(system.segments[k].rest_length - length) > 1e-6 * length)
+                            given.refuse("must each be of segments of one rest length");
                 }
             system.pulleys.push_back(
                 {.name = at("name").text(),
@@ -385,20 +389,13 @@ private:
                           .start = find(point_index, tethers.at(row, "start_point")),
                           .end = find(point_index, tethers.at(row, "end_point")),
                           .segments = find_all(segment_index, tethers.at(row, "segments")),
-                          .length = 0};
+                          .length = 0,
+                          .damping_b = per_axis(tethers.at(row, "body_frame_damping"))};
             if (tether.segments.empty()) tethers.at(row, "segments").refuse("must name a segment");
             tether_starts.push_back(
                 {.stretched_length = number_if_given(tethers.at(row, "init_stretched_length")),
                  .force = number_if_given(tethers.at(row, "init_tether_force")),
                  .stretch_frac = number_if_given(tethers.at(row, "init_stretch_frac"))});
-            std::set<int> starts, ends;
-            for (int k : tether.segments) {
-                starts.insert(system.segments[k].src), ends.insert(system.segments[k].dst);
-            }
-            Value damping = tethers.at(row, "body_frame_damping");
-            for (int point : starts)
-                if (ends.contains(point))
-                    tether_damping[point] = per_axis(damping);
             system.tethers.push_back(tether);
         }
     }
@@ -534,15 +531,16 @@ private:
                         .wind = system.environment.wind_ground,
                         .fix_static = at("fix_static").truth(),
                         .fix_sphere = at("fix_sphere").truth()};
-            if (auto damping = tether_damping.find(row);
-                damping != tether_damping.end() && point.damping_b.isZero(0))
-                point.damping_b = damping->second;
             if (Value body = at("body"); body.given() && !of_wings.contains(body.text()))
                 point.body = find(body_index, body);
             if (Value tube = at("tube"); tube.given()) point.tube = find(tube_index, tube);
             if (Value wing = at("wing_idx"); wing.given()) point.wing = find(wing_index, wing);
             system.points.push_back(point);
         }
+        for (const Tether &tether : system.tethers)
+            for (int k : inner_points(system, tether))
+                if (Vector3d &damping = system.points[k].damping_b; damping.isZero(0))
+                    damping = tether.damping_b;
     }
 
     /// Winches; a tether is on one at most.
@@ -806,7 +804,6 @@ private:
     std::vector<int> station_points;
     std::set<int> held_points; ///< on the stations of rigid wings
     std::set<int> damped_bodies; ///< whose rows give their angular damping
-    std::map<int, Vector3d> tether_damping; ///< of the points between a tether's segments
     std::vector<TetherStart> tether_starts;
     KiteSystem system;
 };

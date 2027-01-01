@@ -36,6 +36,15 @@ int pulley_point(const KiteSystem &system, const Pulley &pulley) {
     throw std::invalid_argument("the segments of the pulley " + pulley.name + " do not meet");
 }
 
+/// Refuses a `chain` of segments that share a length evenly and would not once split.
+void require_even(const std::string &name, const std::vector<int> &chain,
+                  const std::vector<int> &parts) {
+    for (int k : chain)
+        if (parts[k] != parts[chain.front()])
+            throw std::invalid_argument(name + " cannot be split: some of its segments stay whole, "
+                                        "as rods and segments within a wing do");
+}
+
 } // namespace
 
 Eigen::Quaterniond quaternion_of(const Vector4d &quat) {
@@ -61,6 +70,14 @@ double rest_length(const KiteSystem &system, const std::vector<int> &segments) {
     return length;
 }
 
+std::vector<int> inner_points(const KiteSystem &system, const Tether &tether) {
+    std::vector<int> inner;
+    for (int k : tether.segments)
+        for (int point : {system.segments[k].src, system.segments[k].dst})
+            if (point != tether.start && point != tether.end) inner.push_back(point);
+    return inner;
+}
+
 void settle_rest_lengths(KiteSystem &system) {
     for (const Tether &tether : system.tethers) {
         double stretch = tether.length / rest_length(system, tether.segments);
@@ -78,10 +95,18 @@ void settle_rest_lengths(KiteSystem &system) {
 void split_lines(KiteSystem &system, const std::vector<int> &parts) {
     for (int n_parts : parts) require_parts(n_parts);
     if (std::ranges::all_of(parts, [](int n_parts) { return n_parts == 1; })) return;
-    settle_rest_lengths(system);
+    std::vector<Vector3d> damping(parts.size(), Vector3d::Zero());
+    for (const Tether &tether : system.tethers) {
+        require_even("the tether " + tether.name, tether.segments, parts);
+        for (int k : tether.segments) damping[k] = tether.damping_b;
+    }
     std::vector<int> pulley_points;
-    for (const Pulley &pulley : system.pulleys)
+    for (const Pulley &pulley : system.pulleys) {
+        for (const std::vector<int> *side : {&pulley.first, &pulley.second})
+            require_even("the rope of the pulley " + pulley.name, *side, parts);
         pulley_points.push_back(pulley_point(system, pulley));
+    }
+    settle_rest_lengths(system);
     const std::vector<Segment> lines = std::move(system.segments);
     system.segments.clear();
     std::vector<std::vector<int>> became(lines.size());
@@ -107,7 +132,8 @@ void split_lines(KiteSystem &system, const std::vector<int> &parts) {
                 double share = double(i) / parts[k];
                 system.points.push_back({.name = line.name + "_point_" + std::to_string(i),
                                          .pos = start.pos + share * (end.pos - start.pos),
-                                         .vel = start.vel + share * (end.vel - start.vel)});
+                                         .vel = start.vel + share * (end.vel - start.vel),
+                                         .damping_b = damping[k]});
             }
             system.segments.push_back(part);
         }
@@ -140,7 +166,8 @@ void split_lines(KiteSystem &system, const LineSettings &settings) {
                 throw std::invalid_argument(
                     "the tether " + tether.name + " is of " + std::to_string(present)
                     + " segments in the structure, so tether_segments must be a multiple of that");
-            for (int k : tether.segments) parts[k] = asked / present;
+            for (int k : tether.segments)
+                if (system.segments[k].is_line()) parts[k] = asked / present;
         }
     split_lines(system, parts);
 }

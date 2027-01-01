@@ -126,8 +126,9 @@ class System:
             library.symawe_add_mesh(self.whole(), *paths, bytes(directory))
 
     def split_lines(self, n_parts):
-        """Split every line outside the wing into `n_parts` segments, as stiff and as heavy
-        together as the line. The settings' `lines` do so for tethers and bridle lines apart."""
+        """Split every line outside the wing, but no rod, a segment with a `compression_frac` of
+        1, into `n_parts` segments, as stiff and as heavy together as the line. The settings'
+        `lines` do so for tethers and bridle lines apart."""
         library.symawe_split_lines(self.whole(), n_parts)
 
     def split_tubes(self, n_parts):

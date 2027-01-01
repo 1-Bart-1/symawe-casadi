@@ -479,8 +479,9 @@ end
 """
     split_lines!(system, n_parts)
 
-Split every line outside the wing into `n_parts` segments, as stiff and as heavy together as
-the line. The settings' `lines` do so for tethers and bridle lines apart.
+Split every line outside the wing, but no rod, a segment with a `compression_frac` of 1,
+into `n_parts` segments, as stiff and as heavy together as the line. The settings' `lines`
+do so for tethers and bridle lines apart.
 """
 function split_lines!(system::System, n_parts)
     setfield!(system, :version, version(system) + 1)
@@ -1224,7 +1225,7 @@ end
 
 The largest and the mean stretch of the segments in tension at a state, as shares of their
 rest lengths, and the index of the most stretched one, 0 where none is in tension, as in
-SymbolicAWEModels.jl. The two segments of a pulley count as one, the first.
+SymbolicAWEModels.jl. The segments of a pulley's rope count as one, the first.
 """
 function segment_stretch_stats(model::Model, x, p)
     stretch, segment = zeros(2), Ref{Cint}(0)

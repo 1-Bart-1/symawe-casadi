@@ -181,6 +181,7 @@ struct Tether {
     int start, end; ///< points
     std::vector<int> segments;
     double length; ///< initial rest length [m]
+    Vector3d damping_b = Vector3d::Zero(); ///< [1/s] of the points that it is split at
 };
 
 /// A drum reeling its tethers together.
@@ -499,6 +500,9 @@ inline bool closes_triangle(const Vector3d &sides) { return 2 * sides.maxCoeff()
 /// The rest length [m] of a pulley's or a tether's `segments` together.
 double rest_length(const KiteSystem &system, const std::vector<int> &segments);
 
+/// The points between the segments of a `tether`, each as often as segments end there.
+std::vector<int> inner_points(const KiteSystem &system, const Tether &tether);
+
 /// Give the segments of the pulleys and tethers the rest lengths that these have.
 void settle_rest_lengths(KiteSystem &system);
 
@@ -512,7 +516,9 @@ struct LineSettings {
 /// Split each segment into its number of `parts`.
 ///
 /// The new points lie evenly on each line and carry only the line's own mass; each part keeps
-/// the line's material, so the chain is as stiff and as heavy as the line it replaces.
+/// the line's material, so the chain is as stiff and as heavy as the line it replaces. The
+/// segments of a tether share its length evenly, as those of a pulley's side do, so they must
+/// have as many parts each.
 void split_lines(KiteSystem &system, const std::vector<int> &parts);
 
 /// Split every line, but no rod, into `n_parts` segments.
