@@ -312,7 +312,7 @@ Json canopy_on_a_tether(const Json &tether, const Json &point = Json::object()) 
     blocks["materials"].push_back(line["materials"][0]);
     blocks["segments"] = line["segments"];
     blocks["segments"][0].update({{"points", {"ground", "p0"}}, {"rest_length", 10.0}});
-    blocks["tethers"] = {with({{"name", "tether"}, {"segments", {"0"}}}, tether)};
+    blocks["tethers"] = Json::array({with({{"name", "tether"}, {"segments", {"0"}}}, tether)});
     return blocks;
 }
 
