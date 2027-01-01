@@ -7,18 +7,21 @@ from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).parents[1] / "bin" / "build_libraries"
+ROOT = Path(__file__).parents[1]
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="the libraries are built on Linux")
 
 JULIA = """#!/bin/bash
 case "$*" in
     *VERSION.minor*) printf 12 ;;
-    *build_tarballs.jl*)
-        mkdir -p ../jll ../vsm/jll
-        echo built >> ../builds
-        exit "${JULIA_EXIT:-0}" ;;
+    *vsm/deps/build_tarballs.jl*) library=vortex_step_method package=../vsm ;;
+    *deps/build_tarballs.jl*) library=symawe_casadi package=.. ;;
 esac
+[[ -n ${library:-} ]] || exit 0
+echo built >> ../builds
+mkdir -p products "$package/jll/${library}_jll"
+touch "products/$library.v1.0.0.${*: -1}.tar.gz"
+exit "${JULIA_EXIT:-0}"
 """
 
 
@@ -32,7 +35,8 @@ def checkout(tmp_path):
         (tmp_path / name).write_text(text)
     for folder in ("bin", "tools"):
         (tmp_path / folder).mkdir()
-    shutil.copy(SCRIPT, tmp_path / "bin")
+    shutil.copy(ROOT / "bin/build_libraries", tmp_path / "bin")
+    shutil.copy(ROOT / "deps/build_inputs.sh", tmp_path / "deps")
     (tmp_path / "tools/julia").write_text(JULIA)
     (tmp_path / "tools/julia").chmod(0o755)
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
@@ -40,13 +44,15 @@ def checkout(tmp_path):
     return tmp_path
 
 
-def builds(checkout, *platforms, **env):
-    """Whether a run of the script built the libraries."""
+def builds(checkout, *platforms, julia_exit=0):
+    """Whether a run of the script, which ends as `julia` does, built the libraries."""
     log = checkout / "builds"
     log.unlink(missing_ok=True)
     path = f"{checkout / 'tools'}{os.pathsep}{os.environ['PATH']}"
-    subprocess.run([checkout / "bin/build_libraries", *platforms], cwd=checkout,
-                   env={**os.environ, "PATH": path, **env}, capture_output=True)
+    run = subprocess.run([checkout / "bin/build_libraries", *platforms], cwd=checkout, text=True,
+                         env={**os.environ, "PATH": path, "JULIA_EXIT": str(julia_exit)},
+                         capture_output=True)
+    assert run.returncode == julia_exit, run.stderr
     return log.exists()
 
 
@@ -71,11 +77,16 @@ def test_another_platform_is_built(checkout):
 
 
 def test_a_failed_build_is_built_again(checkout):
-    assert builds(checkout, JULIA_EXIT="1")
+    assert builds(checkout, julia_exit=1)
     assert builds(checkout)
 
 
-def test_a_deleted_package_is_built_again(checkout):
-    assert builds(checkout)
-    shutil.rmtree(checkout / "jll")
-    assert builds(checkout)
+@pytest.mark.parametrize("output", [
+    "jll/symawe_casadi_jll", "vsm/jll/vortex_step_method_jll",
+    "binaries/products/symawe_casadi.v1.0.0.x86_64-w64-mingw32.tar.gz",
+    "binaries/products/vortex_step_method.v1.0.0.x86_64-w64-mingw32.tar.gz"])
+def test_a_deleted_output_is_built_again(checkout, output):
+    assert builds(checkout, "x86_64-w64-mingw32")
+    deleted = checkout / output
+    shutil.rmtree(deleted) if deleted.is_dir() else deleted.unlink()
+    assert builds(checkout, "x86_64-w64-mingw32")
