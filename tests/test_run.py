@@ -195,13 +195,85 @@ def test_a_flight_changes_its_solver_with_the_next_step():
     np.testing.assert_allclose(switched, model.fly(3, 0.1)[-1], rtol=0, atol=1e-4)
 
 
+@pytest.mark.parametrize("before, after", [("BDF", "Euler"), ("Euler", "BDF")])
+def test_a_change_of_solver_begins_anew_from_the_state_it_is_at(tmp_path, before, after):
+    model, anew, resumed = (Model(hanging_line(4, stretch=1.05)) for _ in range(3))
+    anew.run.solver = after
+    for run in (model.run, anew.run):
+        run.abs_tol = run.rel_tol = 1e-2  # BDF is at order one to three in this flight
+    model.start()
+    for _ in range(10):
+        model.run.solver = before
+        state = model.step(0.001)
+        model.run.solver = after
+        model.save_flight(tmp_path / "flight.json")
+        resumed.load_flight(tmp_path / "flight.json")
+        anew.start(state)
+        expected = anew.step(0.001)
+        assert np.array_equal(model.step(0.001), expected)
+        assert np.array_equal(resumed.step(0.001), expected)
+
+
 def test_a_solver_that_there_is_not_is_refused():
     model = Model(hanging_line(4))
     with pytest.raises(ValueError, match="solver is one of"):
         model.run.solver = "FBDF"
-    model.run.solver_number = 2
-    with pytest.raises(LibraryError, match="0, BDF, or 1, Rodas5P"):
+    model.run.solver_number = 3
+    with pytest.raises(LibraryError, match="2, Euler"):
         model.step(0.1)
+
+
+def test_euler_steps_are_of_the_size_given():
+    model = Model(hanging_line(4))
+    model.run.solver, model.run.fixed_step = "Euler", 0.004
+    model.fly(5, 0.02)
+    assert model.statistics["steps"] == 25
+    model.run.fixed_step = 0.0
+    with pytest.raises(LibraryError, match="fixed_step is not above 0"):
+        model.step(0.02)
+    model.run.solver = "BDF"
+    model.step(0.02)
+
+
+def test_an_euler_step_halved_again_and_again_keeps_its_jacobian():
+    model = Model(hanging_line(4, stretch=0.9))
+    model.run.solver, model.run.fixed_step = "Euler", 0.1
+    model.fly(20, 0.1)  # falls taut
+    counts = model.statistics
+    assert counts["rejected"] > 10
+    assert counts["jacobians"] - 20 < 0.8 * counts["rejected"]  # beside one for each call
+
+
+def test_euler_steps_hardly_damp_a_slow_swing():
+    def swung(solver):
+        model = Model(hanging_line(1))
+        model.run.solver = solver
+        model.start(model.state(vel=[[1.0, 0.0, 0.0]]))
+        states = model.fly(500, 0.02)
+        return np.array([model.row(x, "x.pos", "1")[0] for x in states])
+
+    swing, exact = swung("Euler"), swung("BDF")
+    late = slice(-150, None)  # one and a half periods of 2 s
+    assert np.ptp(swing[late]) == pytest.approx(np.ptp(exact[late]), rel=5e-3)
+    np.testing.assert_allclose(swing, exact, atol=0.03 * np.ptp(exact))
+
+
+def test_euler_steps_let_a_fast_ringing_die_out():
+    model = Model(hanging_line(1, end_mass=0.1, stretch=1.05))
+    model.run.solver = "Euler"
+    parameters = model.parameters(unit_damping=0.0)
+    model.start()
+    states = model.fly([parameters] * 50, 0.02)  # rings at 160 Hz
+    assert abs(model.row(states[-1], "x.vel", "1")[2]) < 1e-3
+
+
+def test_euler_steps_pass_a_line_that_falls_slack_and_taut():
+    def fallen(solver):
+        model = Model(hanging_line(4, stretch=0.9))
+        model.run.solver = solver
+        return model.fly(50, 0.02)
+
+    np.testing.assert_allclose(fallen("Euler")[:, :12], fallen("BDF")[:, :12], atol=0.03)
 
 
 @pytest.mark.parametrize("solver", RunSettings.SOLVERS)
@@ -215,12 +287,13 @@ def test_a_flight_resumed_from_a_file_equals_the_uninterrupted_one_to_the_last_b
         return model
 
     whole, first = kite(), kite()
+    whole.run.fixed_step = first.run.fixed_step = 0.004
     states = whole.fly(8, 0.01)
     first.fly(5, 0.01)
     first.save_flight(tmp_path / "flight.json")
     resumed = kite("BDF")
     resumed.load_flight(tmp_path / "flight.json")
-    assert resumed.run.solver == solver
+    assert (resumed.run.solver, resumed.run.fixed_step) == (solver, 0.004)
     assert resumed.aero_solve == aero_solve and resumed.flight_time == first.flight_time
     assert np.array_equal(resumed.fly(3, 0.01), states[5:])
     assert np.array_equal(resumed.log["p.induced_vel"], whole.log["p.induced_vel"][5:])

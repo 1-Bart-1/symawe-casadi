@@ -84,6 +84,7 @@ struct FlightState {
     History::Place history;
     AeroSolve aero_solve;
     Method solver;
+    double fixed_step;
     VectorXd state, numbers, circulation, branch; ///< the numbers are the model's own
     std::optional<AeroSnapshot> awaited;
     std::optional<VectorXd> given_aero;
