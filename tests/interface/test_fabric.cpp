@@ -224,11 +224,15 @@ void check_a_round_membrane_under_pressure() {
 
 void check_a_flight_of_fabric_settles_at_rest() {
     Bulge bulge(3, 1e-4, 0.01, {{"world_frame_damping", 20.0}});
-    sc::Table flown = flight(bulge.model, bulge.guess, bulge.p, 100, 0.02);
-    sc::Numbers last(flown.numbers.end() - bulge.guess.size(), flown.numbers.end());
-    check_close(part_of(bulge.model, last, "x.pos"),
-                part_of(bulge.model, bulge.at_rest(), "x.pos"), 0, 1e-7,
-                "damped fabric flies to where it is in balance");
+    MatrixXd balance = part_of(bulge.model, bulge.at_rest(), "x.pos");
+    for (symawe_solver solver : {SYMAWE_SOLVER_BDF, SYMAWE_SOLVER_EULER}) {
+        bulge.model.run().solver = solver;
+        sc::Table flown = flight(bulge.model, bulge.guess, bulge.p, 100, 0.02);
+        sc::Numbers last(flown.numbers.end() - bulge.guess.size(), flown.numbers.end());
+        check_close(part_of(bulge.model, last, "x.pos"), balance, 0, 1e-7,
+                    "damped fabric flies to where it is in balance, by solver " +
+                        std::to_string(solver));
+    }
 }
 
 // ---- fabric between tubes ----
