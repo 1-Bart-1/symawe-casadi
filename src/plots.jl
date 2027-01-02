@@ -11,11 +11,13 @@ export plot_geometry, plot_flight, plot_flight!, plot_wing, plot_sphere_trajecto
     plot_geometry(system; more...)
 
 A figure of the system in three dimensions at the state `x`, or of a [`System`](@ref) as it
-is given: its points, segments and bodies, its tubes along their centre lines, and the
-panels of its wings. Of several `models`, each at its own of the `states` and `ps`, the
-first is drawn so and of the others, pale, the points, segments and tubes.
+is given: its segments and bodies, its fabric, the points that this does not join, its
+tubes along their centre lines, and the panels of its wings. Of several `models`, each at
+its own of the `states` and `ps`, the first is drawn so and of the others, pale, the
+points, segments, sides of fabric and tubes.
 
-With `tension` the segments have the colour of their tension [N]. `forces` draws the force
+With `tension` the segments have the colour of their tension [N], and every face of fabric
+that of its higher principal membrane force [N/m]. `forces` draws the force
 of the air on every panel, the largest as long as the mean chord, and `frames` the axes x,
 y and z of every wing and body. With a `radius` [m] only what is that near the middle of
 the wings' panels is in view; without panels it is the first wing's origin, without a wing

@@ -12,6 +12,34 @@ columns(matrix) = Vector.(eachcol(matrix))
 entries(fig) = [[entry.label[] for (_, group) in legend.entrygroups[] for entry in group]
                 for legend in blocks(fig, Legend)]
 
+"""Two faces of fabric that make a square of 1 m."""
+const SHEET = """
+    metadata:
+      {name: sheet, description: "", note: "", awesIO_version: 0.1.0,
+       schema: structure_schema.yml, n_points: 4, connectivity_sha:
+       9de5d752da5ad8cdb313b6900b0d7a0fc14b8d4ccfd17dd65dad6dd5e7c6e4d1}
+    materials:
+      headers: [name, law, parameters]
+      units: ["-", "-", "-"]
+      data: [[fabric, membrane, {areal_density: 0.17, membrane_stiffness: 1.5e+5}]]
+    points:
+      headers: [name, fixed, body, pos_ENU, extra_mass]
+      units: ["-", "-", "-", m, kg]
+      data: [[p0, false, null, [0, 0, 0], 0], [p1, false, null, [1, 0, 0], 0],
+             [p2, false, null, [0, 1, 0], 0], [p3, false, null, [1, 1, 0], 0]]
+    segments: {headers: [name, points], units: ["-", "-"], data: []}
+    wings:
+      headers: [name, pos_ENU, Q_KA2ENU, canopy_material, canopy_model, aero_mode,
+                dynamics_type, origin_idx, z_ref_points, y_ref_points]
+      units: ["-", m, "-", "-", "-", "-", "-", "-", "-", "-"]
+      data: [[canopy, [0, 0, 0], [1, 0, 0, 0], fabric, membrane, none, PARTICLE_DYNAMICS,
+              p0, [p0, p1], [p0, p2]]]
+    canopy_faces:
+      headers: [name, wing, points]
+      units: ["-", "-", "-"]
+      data: [[lower, canopy, [p0, p1, p2]], [upper, canopy, [p3, p2, p1]]]
+    """
+
 @testset "plots" begin
     model = Model(v3_system(); vortex=VortexSettings())
     x, p = state(model), parameters(model)
@@ -64,6 +92,21 @@ entries(fig) = [[entry.label[] for (_, group) in legend.entrygroups[] for entry 
         @test [norm(last(tube) - first(tube)) for tube in tubes] ≈
               vec(rest["c.tube_rest_length"])
         @test_throws ArgumentError plot_wing(Model(beam))
+    end
+
+    @testset "fabric is drawn between its corners, by its tension" begin
+        sheet = Model(System(SHEET, document("v3_settings.yml")))
+        pulled = state(sheet)
+        part(sheet, pulled, "x.pos") .*= [1.05, 1.02, 1]
+        found = evaluate(sheet, pulled, nothing, "pos", "face_tension")
+        fig = plot_geometry(sheet, pulled; tension=true)
+        ax = only(blocks(fig, Axis3))
+        fabric = only(drawn(ax, Mesh))
+        corners = Makie.GeometryBasics.coordinates(fabric[1][])
+        @test Vector.(corners) ≈ columns(found["pos"][:, [1, 2, 3, 4, 3, 2]])
+        @test fabric.color[] ≈ repeat(found["face_tension"][2, :]; inner=3)
+        @test only(blocks(fig, Colorbar)).label[] == "tension of fabric [N/m]"
+        @test only(entries(fig)) == ["fabric"]
     end
 
     @testset "a line without a wing is drawn, and flown by its last point" begin
