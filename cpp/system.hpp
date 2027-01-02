@@ -428,7 +428,7 @@ struct KiteSystem {
     Environment environment;
     std::vector<Point> points;
     std::vector<Segment> segments;
-    std::vector<Face> faces; ///< of the canopies that are of a material
+    std::vector<Face> faces; ///< of the canopies that are membranes
     std::vector<Pulley> pulleys;
     std::vector<Tether> tethers;
     std::vector<Winch> winches;

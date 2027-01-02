@@ -17,7 +17,7 @@ In C++, `include/symawe_casadi.hpp` has the classes `System`, `Component`, `Mode
 | turn it to an elevation, azimuth and heading | `symawe_place` | `System.place` | `place!` |
 | write it, with its wing or without | `symawe_write_system`, `symawe_remove_wing` | `System.document`, `write`, `remove_wing` | `write_system`, `remove_wing!` |
 | names of its components | `symawe_count`, `symawe_name` | `System.names` | `component_names` |
-| what its segments and tubes join | `symawe_ends` | `System.ends` | `ends` |
+| what its segments, tubes and faces join | `symawe_ends` | `System.ends` | `ends` |
 | the centre line of every tube between its bodies | `symawe_tube_lines` | `System.tube_lines` | `tube_lines` |
 | numbers of a system or of a model, read and changed where they are | `symawe_find_property`, `symawe_property_name`, `symawe_model_system` | `System.segments[...]`, `Model.system` | `system.segments[...]`, `model.system`, `property_names` |
 | assemble a model, copy it | `symawe_build_model`, `symawe_copy_model` | `Model`, `Model.copy` | `Model`, `copy` |
@@ -177,8 +177,8 @@ replay(model, states; speed=2, follow=1)
 
 | function | draws |
 |---|---|
-| `plot_geometry(model, x, p)`, `plot_geometry(system)` | the system in three dimensions: points, segments, bodies, tubes along their centre lines as their bodies turn them, the wings' panels and the force of the air on each. `tension` colours the segments by their tension, `frames` adds the axes of every wing and body, `radius` [m] keeps only what is that near the wings' panels in view, and `follow`, a wing's number or name, draws all in that wing's frame, so that the view goes with it |
-| `plot_geometry(models, states, ps)` | the first of several models so, and of the others, pale, the points, segments and tubes, each at its own state |
+| `plot_geometry(model, x, p)`, `plot_geometry(system)` | the system in three dimensions: points, segments, bodies, fabric, tubes along their centre lines as their bodies turn them, the wings' panels and the force of the air on each. `tension` colours the segments by their tension [N] and fabric by its higher principal membrane force [N/m], `frames` adds the axes of every wing and body, `radius` [m] keeps only what is that near the wings' panels in view, and `follow`, a wing's number or name, draws all in that wing's frame, so that the view goes with it |
+| `plot_geometry(models, states, ps)` | the first of several models so, and of the others, pale, the points, segments, sides of fabric and tubes, each at its own state |
 | `MakieControlPlots.plot(model)`, `MakieControlPlots.plot(models)` | `plot_geometry` of a model, or of several, in their own states |
 | `plot!(model, x, p)`, `plot!(models, states, ps)` | the figure that `plot_geometry` made of the model, or of the first of the models, again at another state |
 | `plot_flight(model, states, p)` | the path of every wing, or of a `point`, and each of the `outputs` over time on an axis of its own: any field by name, or `field => names` for some of its components; a vector gives a line for each of x, y and z, and angles are in degrees. `plot_flight!(figure, ...)` adds a second flight to compare, each under its `label` |
@@ -199,7 +199,7 @@ for step in 1:1000
 end
 ```
 
-A state `x` and parameters `p` left out are the model's own, and `p` may be a matrix with a column for every state of a flight. `ends(system, "segments")` gives the two points that each segment joins and `ends(system, "tubes")` the two bodies of each tube, by index, which is what the drawing of a system goes by.
+A state `x` and parameters `p` left out are the model's own, and `p` may be a matrix with a column for every state of a flight. `ends(system, "segments")` gives the two points that each segment joins, `ends(system, "tubes")` the two bodies of each tube and `ends(system, "faces")` the three corners of each face of fabric, by index, which is what the drawing of a system goes by.
 
 ## Aerodynamics on another core
 
@@ -366,7 +366,9 @@ One segment of 8 m and 2.5 mm in a wind of 20 m/s across pulls within 1 % of a l
 
 ## Fabric
 
-The `canopy_faces` of a wing that names a `canopy_material` are its fabric: each a flat triangle between three points that bears tension only. The material is of the law `membrane`, whose `membrane_stiffness` is Young's modulus times the thickness [N/m] and whose `areal_density` [kg/m²] each face shares among its corners as mass. A face of four corners is refused: split it in two. The faces of a wing without a `canopy_material` are kept in the document and bear nothing.
+The `canopy_model` of a wing says what its `canopy_faces` are. With `membrane` they are fabric: each a flat triangle between three points that bears tension only. With `none`, the default, they are kept in the document and bear and weigh nothing, so that the canopy is the segments between its points, also where the wing names a `canopy_material`, as the files of SymbolicAWEModels.jl do. `system.faces` are the faces that bear load, empty without a membrane, and a document written back always states the model.
+
+The `canopy_material` of a membrane is of the law `membrane`, whose `membrane_stiffness` is Young's modulus times the thickness [N/m] and whose `areal_density` [kg/m²] each face shares among its corners as mass. A face of four corners is refused: split it in two.
 
 A face has one strain all over, Green's, from the sides it is cut to: `rest_lengths` [m], from the first point to the second, the second to the third and the third to the first, or the sides as the points are placed where the column is unset. Its forces are the gradient of a strain energy per area at rest, which has three states by the principal strains e1 ≥ e2 and Poisson's ratio ν, `poisson_ratio`, 0.3 unless given:
 
@@ -378,7 +380,7 @@ A face has one strain all over, Green's, from the sides it is cut to: `rest_leng
 
 A wrinkled or slack face keeps 1e-4 of its taut energy besides, so that its points stay held. `damping` [N s/m], the fabric's viscosity times its thickness, resists the rate of the strain in every state. The fabric bears no pressure of its own: the air loads the points.
 
-`system.faces` are the faces of fabric, with `rest_lengths`, `stiffness`, `poisson_ratio`, `damping` and `areal_density` to read and set, and `tension`, the lower and the higher principal membrane force [N/m]. That is the force that goes with Green's strain (second Piola-Kirchhoff). Fabric stretched to λ times its length pulls with λ times as much per metre of its width as cut, which is the number to compare with a measurement or a strength. `write_system` writes the sides they are cut to, so that a kite written as it has deformed is read back with the same fabric, and `poisson_ratio` and `damping`. A `stiffness` or `areal_density` set on a face is not written: both belong to the material in the document, which stays as it was read.
+`system.faces` have `rest_lengths`, `stiffness`, `poisson_ratio`, `damping` and `areal_density` to read and set, and `tension`, the lower and the higher principal membrane force [N/m]. That is the force that goes with Green's strain (second Piola-Kirchhoff). Fabric stretched to λ times its length pulls with λ times as much per metre of its width as cut, which is the number to compare with a measurement or a strength. `write_system` writes the sides they are cut to, so that a kite written as it has deformed is read back with the same fabric, and `poisson_ratio` and `damping`. A `stiffness` or `areal_density` set on a face is not written: both belong to the material in the document, which stays as it was read.
 
 ## Rigid wings, stations and plates
 

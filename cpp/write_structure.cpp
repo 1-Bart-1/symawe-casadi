@@ -259,6 +259,7 @@ private:
             if (wing.aero_mode != AeroMode::LAW && !wing.law.name.empty())
                 mode = "{mode: " + mode + ", " + entries(wing.law, "panel_law") + "}";
             cells.emplace_back("aero_mode", mode);
+            cells.emplace_back("canopy_model", yaml(table.at(k, "canopy_model").text()));
             rows.push_back({int(k), cells});
         }
         return rows;
