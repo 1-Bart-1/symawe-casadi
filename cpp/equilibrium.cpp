@@ -768,9 +768,8 @@ Equilibrium find_equilibrium(Model &model, const VectorXd &x, const VectorXd &p,
         Vector3d moment = structure.moment(found.x, found.force, k);
         double sideslip = NAN;
         if (settings.flying && n_wings)
-            // the heading is that of the axis from the leading to the trailing edge
             sideslip = std::remainder(
-                model.read("course")(0, k) - model.read("heading")(0, k) - M_PI, 2 * M_PI);
+                model.read("course")(0, k) - model.read("heading")(0, k), 2 * M_PI);
         balance.kites.push_back({moment, found.spin.col(k).cross(centre),
                                  holds ? -moment.dot(centre.normalized()) : 0, sideslip});
     }

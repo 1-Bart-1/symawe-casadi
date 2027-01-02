@@ -65,9 +65,12 @@ columns_of(logged, names, slots) =
               recorded("body_omega") atol = 1e-5
         @test last_state.turn_rates ≈ recorded("body_omega") atol = 1e-5
         for (name, column) in ("elevation" => :elevations, "azimuth" => :azimuths,
-                               "heading" => :headings, "course" => :courses)
+                               "heading" => :headings)
             @test getfield(last_state, column) ≈ output(name) atol = 1e-6
         end
+        # the course was half a turn off in the package this was recorded with
+        turned = last_state.courses[1] - only(output("course"))
+        @test abs(rem2pi(turned, RoundNearest)) ≈ π atol = 1e-6
         aero_force = (:aero_force_KA_x, :aero_force_KA_y, :aero_force_KA_z)
         @test columns_of(last_state, aero_force, 1) ≈ output("aero_force_b") rtol = 0.005
     end

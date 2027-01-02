@@ -4,6 +4,8 @@
 
 ### Added
 
+- Julia: `schema_text(name)`, the text of a definition of the documents, and `add_mesh!(system, project)`, which gives a system the aerodynamic mesh that a project file names. SymbolicAWEModels.jl builds its systems with them.
+- KiteUtils 0.15 is allowed beside 0.14 in the Julia package.
 - `run.solver` `Euler`, `solver: Euler` in the settings file: steps of a fixed size, `run.fixed_step`, for flights that are watched live. At 2.5 ms they add less than 0.2 % of critical damping to motions slower than 4 Hz and 5.5 % at 16 Hz, and let much faster ones die out; `docs/interface.md` says what they cost and how far they stray.
 - Airfoils of type `masure_regression`, with an inflated leading edge, in the kite library and the C++ and Julia packages of the solver, which refused them or had none: the polars and the surface pressure of LeadingFoil.jl, so that a wing of them flies with `aero_mode: pressure` too. `vsm_sweep_leadingfoil` and `vsm_leadingfoil_knows`, whether the network was trained on such an airfoil, in C, `Polar::leadingfoil` in C++, `leadingfoil_aero`, `leadingfoil_section_aero` and `InflatableProfile` in Julia. `check_run` and a simulation warn of a wing with an airfoil unlike those of the training.
 - The loops of a wing's solve follow one another in one place, `vsm_solve_circulation` of the solver package's C functions: the loop chosen, the relaxed one after it where it fails and may be followed, and a relaxed loop that fails once more with less relaxation. The Python and the Julia solver package and the kite library all call it. `vsm_default_circulation_settings` gives the settings with which it goes as the Python package 2.3.0 or as VortexStepMethod.jl 6.3.1, and the report says which loop ran last, with what relaxation, and whether it was run again.
@@ -107,6 +109,7 @@
 
 ### Fixed
 
+- `course` is 0 for a wing flying towards zenith and a quarter turn for one flying to the right as seen from the ground, as `heading` and KiteUtils.jl 0.15 have it. It was half a turn off; the `sideslip` of an `Equilibrium` is as it was.
 - The CFD polars in `2D_polars_CFD` of the V3 kite have the numbers of their airfoils, no longer reversed from middle to tip. The lift of the kite in `aero_geometry_CAD_CFD_polars.yaml` rises by 9 to 16 %, at 8° from 0.707 to 0.772. The folder `2D_polars_CFD_re5e5_converged_kasper_run_3_fitted_pchip`, which held the same polars, is gone.
 - Python solver package: the coefficients in the aircraft frame (`compute_aircraft_frame_coeffs_from_solver`, `build_malz_coeff_table_from_solver`) are found; they passed rates by names that `va_initialize` does not have. A lifting line of several wings sees the bound vortices of the other wings.
 - `VSM.convergence_analysis` and `VSM.sensitivity_analysis` run: they called `va_initialize` and `instantiate` with arguments these do not have.
