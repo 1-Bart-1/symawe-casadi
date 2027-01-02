@@ -168,6 +168,19 @@ def test_without_a_new_version_nothing_is_released(release):
     assert (status, writes) == (2, []) and "## Unreleased" in output
 
 
+def test_a_version_held_up_is_released_after_later_merges(release):
+    release.merge_version()
+    release.run_ci("main", "success")
+    miss_secret(release)
+    release.merge("## Unreleased\n\n- a later change\n\n"
+                  "## SymAWECasADi v0.1.0 2027-01-02\n\n- a kite\n")
+    status, output, writes = release.run("--yes")
+    assert (status, writes) == (1, []) and "JLL_TOKEN" in output
+    release.world["answers"][f"{REPOSITORY}/actions/secrets"] = {"secrets": [{"name": "JLL_TOKEN"}]}
+    assert release.run("--yes")[::2] == (0, ["release v0.1.0: - a kite\n\n"])
+    assert git(release.origin, "rev-parse", "v0.1.0") == release.commit
+
+
 def test_nothing_is_released_without_a_yes(release):
     release.merge_version()
     release.run_ci("main", "success")
@@ -192,6 +205,17 @@ def test_what_is_missing_is_named_before_the_tag_is_made(release, lack, named):
     release.merge_version()
     release.run_ci("main", "success")
     lack(release)
+    status, output, writes = release.run("--yes")
+    assert (status, writes) == (1, []) and named in output
+
+
+@pytest.mark.parametrize("conclusion, named", [
+    (None, "has not run on the tag"), ("failure", "did not pass")])
+def test_a_tag_without_its_libraries_is_reported(release, conclusion, named):
+    release.merge_version()
+    git(release.origin, "tag", "v0.1.0")
+    if conclusion:
+        release.run_ci("v0.1.0", conclusion)
     status, output, writes = release.run("--yes")
     assert (status, writes) == (1, []) and named in output
 

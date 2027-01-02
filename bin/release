@@ -12,8 +12,8 @@ The steps follow from merging a new version with its section of CHANGELOG.md:
   6. SymAWECasADi is registered there
   -n, --dry-run  show every step and change nothing
   -y, --yes      ask nothing
-  --sha <commit> release this commit of main, else its head; a version that has its tag goes
-                 on from the tag
+  --sha <commit> release the version of this commit of main, else of its head; it is made from
+                 its tag, else from the newest commit whose CHANGELOG.md opens with it
   -h, --help     print this
 It ends with 0 where a step was taken, is under way or nothing is left, with 1 where
 something is missing and with 2 where no new version was merged. It needs gh, logged in as
@@ -64,12 +64,32 @@ registered() {
     esac
 }
 
+# the header of the top section of CHANGELOG.md at the commit $1
+top_header() {
+    git show "$1:CHANGELOG.md" | grep -m 1 '^## ' || true
+}
+
+names_version() {
+    [[ " $1 " == *" v$version "* ]]
+}
+
+# the newest commit of main, up to $commit, whose CHANGELOG.md opens with $version, else $commit
+version_commit() {
+    local candidate
+    if git show "$commit:CHANGELOG.md" | grep '^## ' | grep -F "v$version" > /dev/null; then
+        for candidate in $(git rev-list --first-parent "$commit"); do
+            names_version "$(top_header "$candidate")" && { echo "$candidate"; return; }
+        done
+    fi
+    echo "$commit"
+}
+
 # Each check sets `state` (finished, ready, waiting or missing) and `message`.
 
 check_version() {
     local top
-    top=$(git show "$commit:CHANGELOG.md" | grep -m 1 '^## ' || true)
-    if [[ $tagged == true || " $top " == *" v$version "* ]]; then
+    top=$(top_header "$commit")
+    if [[ $tagged == true ]] || names_version "$top"; then
         state=finished message="v$version is the version of the commit ${commit:0:7}"
     else
         state=missing message="no new version: CHANGELOG.md opens with \"$top\", not with a section for the v$version of Project.toml"
@@ -84,7 +104,7 @@ check_tests() {
         success*) state=finished message="passed: ${run#* }" ;;
         running*) state=waiting message="under way: ${run#* }" ;;
         "") state=missing message="CI has not run on main at ${commit:0:7}" ;;
-        *) state=missing message="CI did not pass: $run" ;;
+        *) state=missing message="CI did not pass, run its failed jobs again or merge a fix that keeps v$version on top of CHANGELOG.md: $run" ;;
     esac
 }
 
@@ -105,16 +125,19 @@ take_tag() {
 }
 
 check_library() {
-    local known run=""
+    local known run
     known=$(registered "$library_folder")
     [[ -n $known ]] && { state=finished message="symawe_casadi_jll $known is published"; return; }
-    [[ $tagged == true ]] && run=$(ci_run "v$version")
+    state=waiting message="CI on the tag attaches archives and wheels and publishes $library_repository"
+    [[ $tagged == true ]] || return 0
+    run=$(ci_run "v$version")
     case "$run" in
         success*)
             state=finished message="archives, wheels and symawe_casadi_jll are published"
             library_commit=$(lookup "repos/$library_repository/commits/main" --jq .sha)
             ;;
-        ""|running*) state=waiting message="CI on the tag attaches archives and wheels and publishes $library_repository ${run#* }" ;;
+        running*) message+=": ${run#* }" ;;
+        "") state=missing message="CI has not run on the tag v$version; where it does not start within minutes, delete the release with its tag (gh release delete v$version --cleanup-tag, and git tag -d v$version in a checkout that has it) and run this again" ;;
         *) state=missing message="CI on the tag did not pass, mend it and run its failed jobs again: $run" ;;
     esac
 }
@@ -184,6 +207,8 @@ version=$(git show "$commit:Project.toml" | sed -n 's/^version = "\(.*\)"$/\1/p'
 tagged=false
 if git rev-parse --verify --quiet "v$version^{commit}" > "$work/tagged"; then
     tagged=true commit=$(<"$work/tagged")
+else
+    commit=$(version_commit)
 fi
 
 status=0 blocked=false number=0
