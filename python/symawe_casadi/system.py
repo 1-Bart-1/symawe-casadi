@@ -97,11 +97,11 @@ class System:
                 for k in range(count)]
 
     def ends(self, kind):
-        """The indices of the two points that each of the "segments" joins, or of the two bodies
-        of each of the "tubes", a row each."""
-        ends = np.zeros((len(self.names(kind)), 2), np.intc)
-        for index, pair in enumerate(ends):
-            library.symawe_ends(self.handle, kind.encode(), index, pair)
+        """The indices of the two points that each of the "segments" joins, of the two bodies of
+        each of the "tubes" or of the three points of each of the "faces", a row each."""
+        ends = np.zeros((len(self.names(kind)), 3 if kind == "faces" else 2), np.intc)
+        for index, joined in enumerate(ends):
+            library.symawe_ends(self.handle, kind.encode(), index, joined)
         return ends
 
     def tube_lines(self, body_pos, body_quat, parts=12):

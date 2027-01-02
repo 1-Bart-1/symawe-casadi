@@ -30,6 +30,7 @@ Json canopy(const std::vector<Vector3d> &places, const Triangles &triangles,
                               {"points", corners}}, face));
     }
     Json wing = {{"name", "canopy"}, {"canopy_material", material["name"]},
+                 {"canopy_model", "membrane"},
                  {"aero_mode", "none"}, {"dynamics_type", "PARTICLE_DYNAMICS"},
                  {"origin_idx", "p0"}, {"z_ref_points", {"p0", "p1"}},
                  {"y_ref_points", {"p0", "p2"}}};
@@ -289,7 +290,7 @@ void check_fabric_between_tubes() {
     int right = column_of(model, "x.body_pos", "right_tip");
     check(tips(1, left) > 1e-3 && tips(1, right) < 1 - 1e-3,
           "fabric cut short pulls the tubes it spans together");
-    blocks["wings"][0]["canopy_material"] = nullptr;
+    blocks["wings"][0]["canopy_model"] = "none";
     sc::Model bare(system_of(blocks));
     sc::Numbers loads = parameters(bare);
     set_part(bare, loads, "p.external_force",
@@ -359,6 +360,10 @@ void check_fabric_that_cannot_be() {
                   "a face of fabric with four corners");
     check_refused([&] { system_of(canopy(CORNERS, {{0, 1, 2}}, {}, Json::object(), rope)); },
                   "law membrane", "a canopy of a material that is no fabric");
+    Json unnamed = canopy(CORNERS, {{0, 1, 2}});
+    unnamed["wings"][0].erase("canopy_material");
+    check_refused([&] { system_of(unnamed); }, "canopy_material must name the fabric",
+                  "a membrane of no material");
     check_refused([&] { triangle({{"rest_lengths", {1, 1, 2.5}}}); }, "sides of a triangle",
                   "fabric cut to sides that close no triangle");
 }

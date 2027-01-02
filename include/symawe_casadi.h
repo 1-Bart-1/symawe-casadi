@@ -101,8 +101,8 @@ SYMAWE_API int symawe_place(symawe_system *system, const char *transforms);
 SYMAWE_API int symawe_count(const symawe_system *system, const char *kind);
 /* The name of component `index` of a `kind`, valid until the system is changed. */
 SYMAWE_API const char *symawe_name(const symawe_system *system, const char *kind, int index);
-/* The two that component `index` of a `kind` joins, by index: the points of one of the
- * "segments" or the bodies of one of the "tubes". */
+/* What component `index` of a `kind` joins, by index: the two points of one of the "segments",
+ * the two bodies of one of the "tubes" or the three points of one of the "faces". */
 SYMAWE_API int symawe_ends(const symawe_system *system, const char *kind, int index, int *ends);
 
 /* What the numbers of a property stand for. */

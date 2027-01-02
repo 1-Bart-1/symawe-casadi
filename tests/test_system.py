@@ -3,15 +3,19 @@ import pytest
 
 from conftest import hanging_line
 from symawe_casadi import LibraryError, Model
+from test_properties import fabric
 from test_tubes import LENGTH, cantilever
 
 
-def test_what_segments_and_tubes_join_is_a_row_each():
+def test_what_segments_tubes_and_faces_join_is_a_row_each():
     line = hanging_line(3)
     for system in (line, Model(line).system):
         assert system.ends("segments").tolist() == [[0, 1], [1, 2], [2, 3]]
     assert cantilever(2).ends("tubes").tolist() == [[0, 1], [1, 2]]
-    with pytest.raises(LibraryError, match="only segments and tubes have ends"):
+    canopy = fabric()
+    corners = [canopy.names("points").index(name) for name in ("rib0_0", "rib0_te", "rib1_te")]
+    assert canopy.ends("faces").tolist() == [corners]
+    with pytest.raises(LibraryError, match="only segments, tubes and faces have ends"):
         line.ends("points")
 
 

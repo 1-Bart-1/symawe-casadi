@@ -446,11 +446,11 @@ end
 """
     ends(system, kind)
 
-The indices of the two points that each of the "segments" joins, or of the two bodies of
-each of the "tubes", a column each.
+The indices of the two points that each of the "segments" joins, of the two bodies of each
+of the "tubes" or of the three points of each of the "faces", a column each.
 """
 function ends(system::Handle, kind)
-    joined = zeros(Cint, 2, count_of(system, kind))
+    joined = zeros(Cint, kind == "faces" ? 3 : 2, count_of(system, kind))
     for index in axes(joined, 2)
         checked(@ccall library.symawe_ends(system::Ptr{Cvoid}, kind::Cstring,
                                            (index - 1)::Cint,

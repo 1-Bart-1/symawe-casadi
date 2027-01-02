@@ -85,7 +85,8 @@ def tube(model="timoshenko"):
 def fabric():
     """A wing of points without aerodynamics, a face of fabric cut too small between two of its
     ribs."""
-    blocks = ribbed_kite(TURNED, canopy_material="fabric", aero_mode="none")
+    blocks = ribbed_kite(TURNED, canopy_material="fabric", canopy_model="membrane",
+                         aero_mode="none")
     blocks["materials"].append(dict(name="fabric", law="membrane",
                                     parameters=dict(areal_density=0.2, membrane_stiffness=1e3)))
     blocks["canopy_faces"] = [dict(name="face", wing="wing", damping=5.0,

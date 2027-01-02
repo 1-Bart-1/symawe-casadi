@@ -123,7 +123,7 @@ void check_what_segments_and_tubes_join() {
         if (k < 2)
             check(tube.ends("tubes", k) == std::pair(k, k + 1), "a tube names its bodies");
     }
-    check_refused([&] { line.ends("points", 0); }, "only segments and tubes have ends",
+    check_refused([&] { line.ends("points", 0); }, "only segments, tubes and faces have ends",
                   "the ends of a point");
 }
 
