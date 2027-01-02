@@ -249,13 +249,13 @@ jobs:
         with:
           merge-multiple: true
       - run: |
-          mv binaries/products/*.tar.gz . && rm -- *-logs.v*.tar.gz
-          sha256sum -- *.tar.gz *.whl > SHA256SUMS
-      - run: gh release upload "$GITHUB_REF_NAME" ./*.tar.gz ./*.whl SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
+          mv binaries/products/symawe_casadi.v*.tar.gz .
+          sha256sum -- symawe_casadi* > SHA256SUMS
+      - run: gh release upload "$GITHUB_REF_NAME" symawe_casadi* SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
         env:
           GH_TOKEN: ${{ github.token }}
   packages:
-    name: Julia packages of the libraries
+    name: Julia package of the library
     if: github.ref_type == 'tag'
     needs: attach
     runs-on: ubuntu-24.04
