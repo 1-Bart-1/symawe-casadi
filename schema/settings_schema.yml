@@ -29,7 +29,7 @@ properties:
       log_file: belongs to the program that replays logs
       log_level: belongs to the program that prints
       time_lapse: belongs to the viewer
-      segments: "belongs to the structure: its segments are all in there"
+      segments: "is tether_segments of the section lines"
       zoom: belongs to the viewer
       kite_scale: belongs to the viewer
       fixed_font: belongs to the viewer
@@ -78,6 +78,24 @@ properties:
       max_iter: "belongs to the call of find_equilibrium, as max_iterations"
       relaxation: "is dropped: that of the circulation is in VortexSettings"
       dtmax: "is dropped: the tolerances bound the step"
+  lines:
+    description: How finely the tethers and the bridle are modelled.
+    type: object
+    additionalProperties: false
+    properties:
+      tether_segments:
+        description: Segments of each tether that a winch reels, a multiple of those the structure gives it; what the structure gives where unset [-].
+        type: integer
+        minimum: 1
+      bridle_segments:
+        description: Segments that each other line becomes, those over pulleys included, but not those within a wing [-].
+        type: integer
+        minimum: 1
+        default: 1
+      sag:
+        description: Whether each segment of a line bends under the air and its weight and goes slack smoothly, its drag being that of the wind across it, integrated along it, and of friction. Without it a segment is a straight spring with the drag of SymbolicAWEModels.jl. Segments of a `compression_frac` of 1, which are rods, and those of a material with a law of its own stay straight.
+        type: boolean
+        default: false
   initial:
     description: Where the flight starts; what is not given stays as the structure has it.
     type: object

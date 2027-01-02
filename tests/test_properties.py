@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from conftest import HIGH, ribbed_kite, ribbed_mesh, ribbed_wing, system_of
+from conftest import HIGH, SETTINGS, ribbed_kite, ribbed_mesh, ribbed_wing, system_of
 from symawe_casadi import LibraryError, Model
 from symawe_casadi.components import property_names
 from test_flaps import CIRCULATION, DELTAS, FLAPS
@@ -43,12 +43,13 @@ WORKED_OUT = {
              "aero_moment_b"}}
 
 
-def lines(wind_field="profile", profile_law=3, **winch):
+def lines(wind_field="profile", profile_law=3, lines_as=None, **winch):
     """A mass between a pulley's rope and a slack line that a winch reels, all with drag."""
     line = dict(diameter=0.01, material="line", unit_damping=50.0, compression_frac=0.1,
                 compression_damping_frac=0.7)
     return system_of(
         (8.0, 2.0, 0.5), {"wind_field": wind_field, "profile_law": profile_law},
+        {**SETTINGS, "lines": lines_as or {}},
         materials=[dict(name="line", law="linear",
                         parameters=dict(density=724.0, youngs_modulus=1e7))],
         points=[dict(name=name, fixed=name != "mass", pos_ENU=pos, extra_mass=2.0, area=0.3,
@@ -151,6 +152,10 @@ def plates():
 SYSTEMS = {
     "lines": lines,
     "lines in a wind per point": lambda: lines("per_point"),
+    "sagging lines": lambda: lines(lines_as={"sag": True}),
+    "sagging lines in a wind per point": lambda: lines("per_point", lines_as={"sag": True}),
+    "lines in parts": lambda: lines(lines_as={"sag": True, "bridle_segments": 2,
+                                              "tether_segments": 3}),
     "lines of a length controller": lambda: controlled(1.7),
     "lines of a length controller at its speed": lambda: controlled(2.2),
     "tube": tube, "springs": lambda: tube("elastic"), "fabric": fabric,
@@ -390,7 +395,7 @@ def test_a_system_is_not_reshaped_under_arrays_in_use():
         system.split_lines(2)
     del pos
     system.split_lines(2)
-    assert len(system.segments) == 6
+    assert len(system.segments) == 8
 
 
 @pytest.mark.parametrize("make", [lines, SYSTEMS["wing in unsteady flow"],

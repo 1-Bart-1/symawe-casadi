@@ -136,13 +136,17 @@ struct Segment {
     double unit_damping;   ///< [N s]
     double compression_frac, compression_damping_frac; ///< of both, where it is slack
     double cd_tether;    ///< drag coefficient, on the diameter times the length
+    double friction_coeff; ///< of the skin of one that sags, on its circumference times length
     std::optional<Vector2d> depower_lengths; ///< rest lengths [m] at 0 and 100 % depower
     Flag has_drag = true;
     Flag has_spring = true; ///< unless a rigid wing holds both its ends
+    bool sags = false; ///< under the air and its weight, and bears nothing when it is slack
     LawChoice law = {}; ///< of its elastic force, instead of the stiffness; without a name none
     std::optional<ForceLaw> table; ///< that the law `force_over_strain` reads
 
     double cross_section() const { return 0.25 * M_PI * diameter * diameter; }
+    /// Whether it is a line in the air, neither within a wing nor a rod as stiff when pushed.
+    bool is_line() const { return has_drag && compression_frac < 1; }
 };
 
 /// A triangle of fabric between three points, which bears tension only.
@@ -157,11 +161,13 @@ struct Face {
     double areal_density;  ///< [kg/m^2]
 };
 
-/// Two segments of one rope running over a pulley.
+/// One rope running over a pulley. Each side of it is a chain of equal segments, in order from
+/// the pulley.
 struct Pulley {
     std::string name;
-    int first, second;
-    double length; ///< rest length [m] of both together
+    std::vector<int> first, second;
+    double length;       ///< rest length [m] of both sides together
+    double first_length; ///< [m] of the first side at the start
     double efficiency;
     double damping;          ///< [N s/m]
     double friction_epsilon; ///< [m/s]
@@ -175,6 +181,7 @@ struct Tether {
     int start, end; ///< points
     std::vector<int> segments;
     double length; ///< initial rest length [m]
+    Vector3d damping_b = Vector3d::Zero(); ///< [1/s] of the points that it is split at
 };
 
 /// A drum reeling its tethers together.
@@ -493,14 +500,32 @@ inline bool closes_triangle(const Vector3d &sides) { return 2 * sides.maxCoeff()
 /// The rest length [m] of a pulley's or a tether's `segments` together.
 double rest_length(const KiteSystem &system, const std::vector<int> &segments);
 
+/// The points between the segments of a `tether`, each as often as segments end there.
+std::vector<int> inner_points(const KiteSystem &system, const Tether &tether);
+
 /// Give the segments of the pulleys and tethers the rest lengths that these have.
 void settle_rest_lengths(KiteSystem &system);
 
-/// Split every line that carries drag and runs over no pulley into `n_parts` segments.
+/// How finely the lines are modelled.
+struct LineSettings {
+    bool sag;
+    std::optional<int> tether_segments; ///< of each tether that a winch reels, if not as it is
+    int bridle_segments;                ///< that every other line becomes
+};
+
+/// Split each segment into its number of `parts`.
 ///
 /// The new points lie evenly on each line and carry only the line's own mass; each part keeps
-/// the line's material, so the chain is as stiff and as heavy as the line it replaces.
+/// the line's material, so the chain is as stiff and as heavy as the line it replaces. The
+/// segments of a tether share its length evenly, as those of a pulley's side do, so they must
+/// have as many parts each.
+void split_lines(KiteSystem &system, const std::vector<int> &parts);
+
+/// Split every line, but no rod, into `n_parts` segments.
 void split_lines(KiteSystem &system, int n_parts);
+
+/// Split the lines as the `settings` ask.
+void split_lines(KiteSystem &system, const LineSettings &settings);
 
 /// Split every tube, each a Timoshenko one, into `n_parts` elements of equal length.
 ///

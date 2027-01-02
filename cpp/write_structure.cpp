@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <functional>
 #include <set>
 #include <stdexcept>
@@ -63,7 +64,7 @@ public:
     std::string write(const std::string &name) {
         std::map<std::string, Rows> blocks = {
             {"materials", as_read("materials")}, {"points", points()},
-            {"segments", segments()},            {"pulleys", as_read("pulleys")},
+            {"segments", segments()},            {"pulleys", pulleys()},
             {"tethers", tethers()},              {"winches", winches()},
             {"bodies", bodies()},                {"tubes", tubes()}};
         if (!system.wings.empty()) {
@@ -152,6 +153,22 @@ private:
         });
     }
 
+    Rows pulleys() {
+        auto names_of = [&](const std::vector<int> &side) {
+            std::vector<std::string> segments;
+            for (int k : side) segments.push_back(yaml(system.segments[k].name));
+            return segments;
+        };
+        return rows_of("pulleys", system.pulleys, [&](const Pulley &pulley) {
+            std::vector<std::string> first = names_of(pulley.first);
+            std::vector<std::string> second = names_of(pulley.second);
+            Cells cells = {{"segments", list({first.front(), second.front()})}};
+            if (first.size() > 1 || second.size() > 1)
+                cells.emplace_back("sides", list({list(first), list(second)}));
+            return cells;
+        });
+    }
+
     /// The faces as read, those of fabric as they are cut.
     Rows faces() {
         Rows rows = as_read("canopy_faces");
@@ -163,14 +180,18 @@ private:
         return rows;
     }
 
-    /// Tethers where they are placed; the damping of their points stands with the points.
+    /// Tethers where they are placed. The damping of their points stands with the points, and
+    /// with a tether too where that damps no point that has none.
     Rows tethers() {
         return rows_of("tethers", system.tethers, [&](const Tether &tether) {
             std::vector<std::string> members;
             for (int k : tether.segments) members.push_back(yaml(system.segments[k].name));
+            bool damped = std::ranges::none_of(inner_points(system, tether), [&](int k) {
+                return system.points[k].damping_b.isZero(0);
+            });
             return Cells{{"segments", list(members)},      {"init_stretched_length", UNSET},
                          {"init_tether_force", UNSET},     {"init_stretch_frac", UNSET},
-                         {"body_frame_damping", UNSET}};
+                         {"body_frame_damping", damped ? yaml(tether.damping_b) : UNSET}};
         });
     }
 

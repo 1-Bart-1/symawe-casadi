@@ -76,7 +76,8 @@ SYMAWE_API int symawe_add_project_mesh(symawe_system *system, const char *projec
 SYMAWE_API char *symawe_write_system(const symawe_system *system, const char *name);
 SYMAWE_API void symawe_free_text(char *text);
 
-/* Split every line that carries drag and runs over no pulley into `n_parts` segments. */
+/* Split every line outside the wing into `n_parts` segments, but no rod, a segment with a
+ * `compression_frac` of 1. */
 SYMAWE_API int symawe_split_lines(symawe_system *system, int n_parts);
 /* Split every tube into `n_parts` elements of equal length. */
 SYMAWE_API int symawe_split_tubes(symawe_system *system, int n_parts);
@@ -458,7 +459,7 @@ SYMAWE_API char *symawe_check_run(symawe_model *model, const double *x, const do
 
 /* How far the segments in tension are stretched at a state, as shares of their rest lengths:
  * the largest and the mean in `stretch`, and in `segment` the index of the most stretched one,
- * -1 where none is in tension. The two segments of a pulley count as one, the first. */
+ * -1 where none is in tension. The segments of a pulley's rope count as one, the first. */
 SYMAWE_API int symawe_segment_stretch_stats(symawe_model *model, const double *x,
                                             const double *p, double *stretch, int *segment);
 

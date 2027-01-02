@@ -313,7 +313,7 @@ class Model:
     def segment_stretch_stats(self, x, p):
         """The largest and the mean stretch of the segments in tension at a state, as shares of
         their rest lengths, and the name of the most stretched one, None where none is in
-        tension. The two segments of a pulley count as one, the first."""
+        tension. The segments of a pulley's rope count as one, the first."""
         stretch, segment = np.zeros(2), np.zeros(1, np.int32)
         library.symawe_segment_stretch_stats(self.handle, self.checked_state(x),
                                              self.checked_parameters(p), stretch, segment)

@@ -311,7 +311,7 @@ private:
         MatrixXd braked = model.read("p.pulley_brake"), length = model.read("p.pulley_length");
         MatrixXd density = model.read("p.density"), diameter = model.read("p.diameter");
         for (size_t k = 0; k < model.system().pulleys.size(); k++) {
-            int rope = model.system().pulleys[k].first;
+            int rope = model.system().pulleys[k].first.front();
             if (braked(0, k) != 0) continue;
             double area = M_PI / 4 * diameter(0, rope) * diameter(0, rope);
             scalars.push_back({net.field("x.pulley_len").at(0, k),

@@ -143,11 +143,7 @@ const std::map<std::string, Rows> &table() {
         {"faces", with_held<Face>(worked_out("face_", {"tension"}))},
         {"pulleys",
          with_held<Pulley>(
-             {{"first_length",
-               [](KiteSystem &system, int index) {
-                   return place_of(system.segments[system.pulleys.at(index).first].rest_length);
-               },
-               {"x.pulley_len"}},
+             {{"first_length", in(&Pulley::first_length), {"x.pulley_len"}},
               {"vel", in(&Pulley::vel), {"x.pulley_vel"}},
               {"acc", {}, {"d.pulley_vel"}}})},
         {"tethers",

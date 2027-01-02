@@ -45,7 +45,8 @@ std::vector<Output> segment_loads(
     SX mass = rope_mass(q["rest_length"], q["density"], q["diameter"]);
     return {{"tension", tension},
             {"spring", tension * along},
-            {"end_drag", 0.5 * drag},
+            {"drag_src", 0.5 * drag},
+            {"drag_dst", 0.5 * drag},
             {"end_mass", 0.5 * mass}};
 }
 
@@ -69,6 +70,42 @@ const Define segment{{
                                    q["unit_damping"], q["compression_frac"],
                                    q["compression_damping_frac"]);
         });
+    }}};
+
+/// A segment that sags under the air and its weight, without a state for it. The air's load is
+/// integrated along the chord by Simpson's rule and shared by the ends as their levers are. Slack,
+/// the line bows with the wind, and its mean square slope to the chord takes from that load.
+const Define sagged_segment{{
+    "sagged_segment",
+    segment_inputs({{"wind_src", 3}, {"wind_dst", 3}, {"unit_stiffness"}, {"friction_coeff"},
+                    {"g"}}),
+    {{"rho_0"}, {"temp_ref"}, {"height_ground"}},
+    [](const Symbols &q) -> std::vector<Output> {
+        SX delta = q["pos_dst"] - q["pos_src"], length = smooth_norm(delta);
+        SX chord = delta / length;
+        SX rho = air_density(0.5 * (q["pos_src"](2) + q["pos_dst"](2)), q["rho_0"],
+                             q["temp_ref"], q["height_ground"]);
+        auto air_load = [&](const SX &apparent_wind) {
+            return line_air_load(apparent_wind, chord, rho, q["cd_tether"], q["friction_coeff"],
+                                 q["diameter"]);
+        };
+        SX share = length / 6 * sq(fmin(1, length / q["rest_length"]));
+        SX middle = 2 * air_load(q["wind"] - 0.5 * (q["vel_src"] + q["vel_dst"]));
+        SX drag_src = share * (air_load(q["wind_src"] - q["vel_src"]) + middle);
+        SX drag_dst = share * (air_load(q["wind_dst"] - q["vel_dst"]) + middle);
+        SX mass = rope_mass(q["rest_length"], q["density"], q["diameter"]);
+        SX load = drag_src + drag_dst - vertcat(0, 0, mass * q["g"]);
+        SX strain = length / q["rest_length"] - 1, stiffness = q["unit_stiffness"];
+        SX elastic = sagged_tension(strain, stiffness, smooth_norm(load - along(load, chord)));
+        SX stretching = elastic / (3 * elastic - 2 * stiffness * strain);
+        SX rate = dot(q["vel_dst"] - q["vel_src"], chord) - q["rest_rate"];
+        SX damping = stretching * q["unit_damping"] / q["rest_length"] * rate;
+        SX tension = fmax(elastic + damping, 0);
+        return {{"tension", tension},
+                {"spring", tension * chord},
+                {"drag_src", drag_src},
+                {"drag_dst", drag_dst},
+                {"end_mass", 0.5 * mass}};
     }}};
 
 const Define segment_strain{{

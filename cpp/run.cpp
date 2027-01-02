@@ -400,9 +400,14 @@ StretchStats segment_stretch_stats(Model &model, const VectorXd &x, const Vector
     Eigen::RowVectorXd length = model.read("length"), rest = model.read("rest_length");
     std::vector<char> counted(length.size(), 1);
     for (const Pulley &pulley : model.system().pulleys) {
-        length[pulley.first] += length[pulley.second];
-        rest[pulley.first] += rest[pulley.second];
-        counted[pulley.second] = 0;
+        int line = pulley.first.front();
+        for (const std::vector<int> *side : {&pulley.first, &pulley.second})
+            for (int k : *side) {
+                if (k == line) continue;
+                length[line] += length[k];
+                rest[line] += rest[k];
+                counted[k] = 0;
+            }
     }
     StretchStats stats;
     int n_stretched = 0;
