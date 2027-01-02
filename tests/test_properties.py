@@ -4,15 +4,15 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from conftest import HIGH, ribbed_mesh, ribbed_wing, system_of
+from conftest import HIGH, ribbed_kite, ribbed_mesh, ribbed_wing, system_of
 from symawe_casadi import LibraryError, Model
 from symawe_casadi.components import property_names
 from test_flaps import CIRCULATION, DELTAS, FLAPS
 from test_live_polars import wing_of as pressure_wing
 from test_rigid_wing import ALPHA, CD, CL, wing_of
 
-KINDS = ("environment", "points", "segments", "pulleys", "tethers", "winches", "bodies", "tubes",
-         "stations", "flaps", "wing")
+KINDS = ("environment", "points", "segments", "faces", "pulleys", "tethers", "winches", "bodies",
+         "tubes", "stations", "flaps", "wing")
 TURNED = Rotation.from_euler("xyz", [0.2, -0.1, 0.6])
 DRUM = dict(drum_radius=0.1, gear_ratio=1.5, inertia_total=0.05, coulomb_friction=5.0,
             viscous_coefficient=2.0)
@@ -29,7 +29,7 @@ STATE = {("points", "pos"): "pos", ("points", "vel"): "vel",
 "What a model works out, which no system lets one set."
 WORKED_OUT = {
     "points": {"acc", "force", "aero_force", "drag_force", "mass", "rho"},
-    "segments": {"wind", "length", "tension", "rest_rate"},
+    "segments": {"wind", "length", "tension", "rest_rate"}, "faces": {"tension"},
     "pulleys": {"acc"}, "tethers": {"vel", "stretched_length", "force"},
     "winches": {"acc", "holding_torque", "length", "force", "friction"},
     "bodies": {"acc", "omega_rate_b", "force", "moment", "total_mass", "total_com_offset",
@@ -80,6 +80,19 @@ def tube(model="timoshenko"):
         tubes=[dict(name="tube", bodies=["a", "b"], model=model, damping=0.01,
                     anchor_a=[0.1, 0, 0], anchor_b=[-0.2, 0, 0],
                     **(rigidities if model.startswith("timo") else springs))])
+
+
+def fabric():
+    """A wing of points without aerodynamics, a face of fabric cut too small between two of its
+    ribs."""
+    blocks = ribbed_kite(TURNED, canopy_material="fabric", canopy_model="membrane",
+                         aero_mode="none")
+    blocks["materials"].append(dict(name="fabric", law="membrane",
+                                    parameters=dict(areal_density=0.2, membrane_stiffness=1e3)))
+    blocks["canopy_faces"] = [dict(name="face", wing="wing", damping=5.0,
+                                   points=["rib0_0", "rib0_te", "rib1_te"],
+                                   rest_lengths=[1.1, 0.9, 1.5])]
+    return system_of((8.0, 2.0, 0.5), **blocks)
 
 
 def wing(mode="continuous", unsteady=None, mesh=None, stations=(), **more):
@@ -140,7 +153,7 @@ SYSTEMS = {
     "lines in a wind per point": lambda: lines("per_point"),
     "lines of a length controller": lambda: controlled(1.7),
     "lines of a length controller at its speed": lambda: controlled(2.2),
-    "tube": tube, "springs": lambda: tube("elastic"),
+    "tube": tube, "springs": lambda: tube("elastic"), "fabric": fabric,
     "wing": wing, "twisted wing": twisted, "wing of held forces": lambda: wing("direct"),
     "wing in a wind per point": lambda: ribbed_wing(
         TURNED, ribbed_mesh(), conditions={"wind_field": "per_point"}),

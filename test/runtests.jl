@@ -677,7 +677,7 @@ end
         distances = [norm(found["pos"][:, from] - found["pos"][:, to])
                      for (from, to) in eachcol(ends(model.system, "segments"))]
         @test distances ≈ vec(found["length"])
-        @test_throws "only segments and tubes have ends" ends(model.system, "points")
+        @test_throws "only segments, tubes and faces have ends" ends(model.system, "points")
     end
 
     @testset "a tube's centre line is the one SymbolicAWEModels.jl draws" begin

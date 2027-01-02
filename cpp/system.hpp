@@ -11,6 +11,7 @@
 #include <memory>
 #include <numeric>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -142,6 +143,18 @@ struct Segment {
     std::optional<ForceLaw> table; ///< that the law `force_over_strain` reads
 
     double cross_section() const { return 0.25 * M_PI * diameter * diameter; }
+};
+
+/// A triangle of fabric between three points, which bears tension only.
+struct Face {
+    std::string name;
+    std::array<int, 3> points;
+    Vector3d rest_lengths; ///< [m] of its sides: first to second point, second to third, third
+                           ///< to first
+    double stiffness;      ///< Young's modulus times the thickness [N/m]
+    double poisson_ratio;
+    double damping;        ///< viscosity times the thickness [N s/m]
+    double areal_density;  ///< [kg/m^2]
 };
 
 /// Two segments of one rope running over a pulley.
@@ -408,6 +421,7 @@ struct KiteSystem {
     Environment environment;
     std::vector<Point> points;
     std::vector<Segment> segments;
+    std::vector<Face> faces; ///< of the canopies that are membranes
     std::vector<Pulley> pulleys;
     std::vector<Tether> tethers;
     std::vector<Winch> winches;
@@ -473,6 +487,9 @@ inline Eigen::Matrix3d matrix_of(const Symmetric &i) {
 /// `vector` turned by the scalar-first quaternion `quat`.
 Vector3d rotated(const Vector4d &quat, const Vector3d &vector);
 
+/// Whether a triangle can have the `sides`.
+inline bool closes_triangle(const Vector3d &sides) { return 2 * sides.maxCoeff() < sides.sum(); }
+
 /// The rest length [m] of a pulley's or a tether's `segments` together.
 double rest_length(const KiteSystem &system, const std::vector<int> &segments);
 
@@ -498,13 +515,18 @@ void split_tubes(KiteSystem &system, int n_parts);
 /// their points stay, and every segment has line drag.
 void remove_wing(KiteSystem &system);
 
+/// The pairs of points that a segment, but for those `without`, or the side of a face joins.
+std::vector<std::pair<int, int>> joined_points(const KiteSystem &system,
+                                               const std::set<int> &without = {});
+
 /// The points of the wing `index`: those that say so, those of its frame, stations and struts,
 /// and those riding its body.
 std::vector<int> wing_points(const KiteSystem &system, int index);
 
 /// The wing whose frame damps each point, or -1 for none: the wing it is a point of or rides
-/// the body of, else the one wing that the free points it is joined to by segments, not through
-/// a point that is held, touch. Throws for a free point with such damping that has none.
+/// the body of, else the one wing that the free points it is joined to by segments and faces,
+/// not through a point that is held, touch. Throws for a free point with such damping that has
+/// none.
 std::vector<int> damping_wings(const KiteSystem &system);
 
 /// The wing whose frame damps each body, or -1 for none: the one its row names, else the one it
@@ -512,12 +534,12 @@ std::vector<int> damping_wings(const KiteSystem &system);
 std::vector<int> damping_wings_of_bodies(const KiteSystem &system);
 
 /// The wing whose kite each point, and after the points each body, flies with: the one nearest
-/// along segments, bodies and tubes, not through what is held, else the first.
+/// along segments, faces, bodies and tubes, not through what is held, else the first.
 std::vector<int> kites_of(const KiteSystem &system);
 
 /// The point a wing of the points `members` flies about: that of the first winch joined to them
-/// by segments, bodies and tubes, else the first fixed point that is, else -1 for the world's
-/// origin.
+/// by segments, faces, bodies and tubes, else the first fixed point that is, else -1 for the
+/// world's origin.
 int base_point_of(const KiteSystem &system, const std::vector<int> &members);
 
 } // namespace symawe

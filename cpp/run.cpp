@@ -68,7 +68,8 @@ public:
             find(errors, field, "must be positive", not_positive);
         warn("p.winch_inertia", "is very small",
              [](double value) { return value > 0 && value < SMALL_INERTIA; });
-        for (const char *field : {"p.unit_damping", "p.pulley_damping", "p.tube_damping"})
+        for (const char *field : {"p.unit_damping", "p.pulley_damping", "p.tube_damping",
+                                  "p.face_damping"})
             warn(field, "is negative", [](double value) { return value < 0; });
         if (system.segments.empty()) return;
         MatrixXd diameter = model.read("p.diameter"), stiffness = model.read("p.unit_stiffness");
@@ -79,6 +80,14 @@ public:
             if (segment.law.name.empty() && !(stiffness(0, k) > 0))
                 add(warnings, "p.unit_stiffness", k, "is not positive");
         }
+    }
+
+    void look_at_fabric() {
+        if (system.faces.empty()) return;
+        MatrixXd rest_lengths = model.read("p.face_rest_lengths");
+        for (int k = 0; k < rest_lengths.cols(); k++)
+            if (!closes_triangle(rest_lengths.col(k)))
+                add(errors, "p.face_rest_lengths", k, "must be the sides of a triangle");
     }
 
     void look_at_wing() {
@@ -139,6 +148,7 @@ std::string check_run(Model &model, const VectorXd &x, const VectorXd &p) {
         model.evaluate_only(fields, x, p);
         inspection.look_at_masses();
         inspection.look_at_lines();
+        inspection.look_at_fabric();
         inspection.look_at_wing();
     }
     if (!inspection.errors.empty())

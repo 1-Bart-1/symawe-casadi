@@ -165,6 +165,73 @@ inline SX length_control(const SX &length, const SX &reel_vel, const SX &set_len
     return velocity_gain * (wanted - reel_vel);
 }
 
+// ---- fabric -----------------------------------------------------------------------------
+
+constexpr double FABRIC_SLACK_FRAC = 1e-4; ///< of its taut stiffness that wrinkled fabric keeps
+constexpr double FABRIC_TAUT_STRAIN = -1e-11; ///< above which fabric is taut, as where it is cut
+
+/// The lower and the higher principal value of a symmetric 2 x 2 `tensor` = 11, 22, 12.
+inline std::array<SX, 2> principal_values(const SX &tensor) {
+    SX mean = 0.5 * (tensor(0) + tensor(1));
+    SX gap = smooth_norm(vertcat(0.5 * (tensor(0) - tensor(1)), tensor(2)));
+    return {mean - gap, mean + gap};
+}
+
+/// A flat triangle of fabric that bears tension only, as a membrane of constant strain: its
+/// sides at rest are `rest_lengths` [m] from the first corner to the second, from the second to
+/// the third and from the third to the first, `stiffness` is Young's modulus times the thickness
+/// [N/m] and `damping` the viscosity times the thickness [N s/m].
+struct FabricTriangle {
+    SX rest_lengths, stiffness, poisson_ratio, damping;
+
+    /// Twice the triangle's area at rest [m^2] and how far along its first side its third
+    /// corner lies [m].
+    std::array<SX, 2> rest_shape() const {
+        SX along = (sq(rest_lengths(0)) + sq(rest_lengths(2)) - sq(rest_lengths(1)))
+                   / (2 * rest_lengths(0));
+        return {rest_lengths(0) * sqrt(sq(rest_lengths(2)) - sq(along)), along};
+    }
+    SX rest_area() const { return 0.5 * rest_shape()[0]; }
+    /// Green's strain 11, 22, 12 with corners at the columns of `pos`, on axes along the first
+    /// side at rest and across it.
+    SX strain(const SX &pos) const {
+        auto [twice_area, along] = rest_shape();
+        SX side = column(pos, 1) - column(pos, 0), to_third = column(pos, 2) - column(pos, 0);
+        SX across = (to_third - along / rest_lengths(0) * side) * rest_lengths(0) / twice_area;
+        side = side / rest_lengths(0);
+        return 0.5 * vertcat(sumsqr(side) - 1, sumsqr(across) - 1, dot(side, across));
+    }
+    /// Strain energy per area at rest [J/m^2]: that of a plane stress where both principal
+    /// stresses pull, of the higher principal strain alone where the fabric wrinkles across it,
+    /// and none where it is slack, but for the share that keeps it from collapsing.
+    SX energy(const SX &strain) const {
+        auto [lower, higher] = principal_values(strain);
+        SX trace = strain(0) + strain(1), det = strain(0) * strain(1) - sq(strain(2));
+        SX taut = stiffness / (2 * (1 - sq(poisson_ratio)))
+                  * (sq(trace) - 2 * (1 - poisson_ratio) * det);
+        SX wrinkled = if_else(higher > 0, 0.5 * stiffness * sq(higher), 0);
+        SX borne = if_else(lower + poisson_ratio * higher >= FABRIC_TAUT_STRAIN, taut, wrinkled);
+        return (1 - FABRIC_SLACK_FRAC) * borne + FABRIC_SLACK_FRAC * taut;
+    }
+    /// The membrane forces 11, 22, 12 [N/m] at a `strain` that changes at `strain_rate` [1/s].
+    SX tension(const SX &strain, const SX &strain_rate) const {
+        SX at = SX::sym("strain", 3);
+        SX elastic = SX::substitute(SX::gradient(energy(at), at), at, strain);
+        return vertcat(elastic(0), elastic(1), 0.5 * elastic(2)) + damping * strain_rate;
+    }
+    /// How the strain changes with each coordinate of the corners at the columns of `pos`.
+    SX strain_slope(const SX &pos) const {
+        SX moved = SX::sym("moved", 3, 3);
+        return SX::substitute(SX::jacobian(strain(moved), moved), moved, pos);
+    }
+    /// Forces [N] on the corners, a column each, of the membrane forces `borne` in a triangle
+    /// whose strain changes with its corners by `slope`.
+    SX corner_forces(const SX &slope, const SX &borne) const {
+        SX work = vertcat(borne(0), borne(1), 2 * borne(2));
+        return reshape(-rest_area() * mtimes(slope.T(), work), 3, 3);
+    }
+};
+
 // ---- the wing ---------------------------------------------------------------------------
 
 /// Rotation matrix from wing body to world, its columns the body axes.

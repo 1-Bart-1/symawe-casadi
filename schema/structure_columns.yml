@@ -265,6 +265,12 @@ columns:
         in SymbolicAWEModels.jl where it is left out.
       unit: "-"
       value: {enum: [PARTICLE_DYNAMICS, RIGID_DYNAMICS], default: RIGID_DYNAMICS}
+    canopy_model:
+      description: >
+        What the wing's `canopy_faces` are: `membrane`, fabric of its `canopy_material` that
+        bears tension only, or `none`, faces that bear and weigh nothing.
+      unit: "-"
+      value: {enum: [none, membrane], default: none}
     aero_mode:
       description: >
         How the air loads the wing: none, continuous, direct, pressure, linearized or plate, or
@@ -366,7 +372,22 @@ columns:
             minItems: 6
             maxItems: 6
 
-  canopy_faces: {}
+  canopy_faces:
+    rest_lengths:
+      description: >
+        Sides of a face of a `membrane` canopy as it is cut, from the first point to
+        the second, from the second to the third and from the third to the first; where unset,
+        the sides as the points are placed.
+      unit: m
+      value: {$ref: "#/definitions/vec3", items: {type: number, exclusiveMinimum: 0}}
+    poisson_ratio:
+      description: Poisson's ratio of the fabric.
+      unit: "-"
+      value: {type: number, minimum: 0, maximum: 0.5, default: 0.3}
+    damping:
+      description: Viscosity of the fabric times its thickness.
+      unit: N*s/m
+      value: {$ref: "#/definitions/non_negative", default: 0}
 
   bodies:
     com_offset_b:

@@ -100,12 +100,12 @@ how the wings' loads are found (`aero_mode`) and what their motion adds (`unstea
 `wind_field` is `profile`, the ground wind along the height profile, or `per_point`, a wind
 of each point's own.
 
-The `points`, `segments`, `pulleys`, `tethers`, `winches`, `bodies`, `tubes`, `stations` and
-`flaps` of a system are properties of it, by index or name, and so are its `environment`,
-its `wings` and the first of them, its `wing`, `nothing` where there is none. Their numbers
-are those that a model is built from, and of `model.system` those of the model:
-`system.segments["kcu"].diameter` reads and sets one, `system.points[1].pos[3]` an element
-of an array.
+The `points`, `segments`, `faces`, `pulleys`, `tethers`, `winches`, `bodies`, `tubes`,
+`stations` and `flaps` of a system are properties of it, by index or name, and so are its
+`environment`, its `wings` and the first of them, its `wing`, `nothing` where there is
+none. Their numbers are those that a model is built from, and of `model.system` those of
+the model: `system.segments["kcu"].diameter` reads and sets one,
+`system.points[1].pos[3]` an element of an array.
 """
 mutable struct System <: Handle
     handle::Ptr{Cvoid}
@@ -434,8 +434,8 @@ end
 """
     component_names(system, kind)
 
-The names of the components of a `kind`, in order: "points", "segments", "pulleys",
-"tethers", "winches", "bodies", "tubes", "stations", "flaps" or "wing".
+The names of the components of a `kind`, in order: "points", "segments", "faces",
+"pulleys", "tethers", "winches", "bodies", "tubes", "stations", "flaps" or "wing".
 """
 function component_names(system::Handle, kind)
     name(k) =
@@ -446,11 +446,11 @@ end
 """
     ends(system, kind)
 
-The indices of the two points that each of the "segments" joins, or of the two bodies of
-each of the "tubes", a column each.
+The indices of the two points that each of the "segments" joins, of the two bodies of each
+of the "tubes" or of the three points of each of the "faces", a column each.
 """
 function ends(system::Handle, kind)
-    joined = zeros(Cint, 2, count_of(system, kind))
+    joined = zeros(Cint, kind == "faces" ? 3 : 2, count_of(system, kind))
     for index in axes(joined, 2)
         checked(@ccall library.symawe_ends(system::Ptr{Cvoid}, kind::Cstring,
                                            (index - 1)::Cint,

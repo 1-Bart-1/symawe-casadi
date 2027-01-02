@@ -36,6 +36,7 @@ What the packages here offer beside those they replace: SymbolicAWEModels.jl (SA
 | Feature | In SAM | Here | Test |
 |---|---|---|---|
 | Lines: stiffness and damping over the rest length, slack fractions | yes | yes | `tests/interface/test_mechanics.cpp::check_the_law_of_a_line`, `tests/test_model.py::test_hanging_line_carries_the_weight_below_each_segment` |
+| Fabric: triangles of a canopy that bear tension only, by a strain energy | a pull request of SAM | `canopy_faces` of a wing whose `canopy_model` is `membrane`, `system.faces` | `tests/interface/test_fabric.cpp::check_the_three_states_of_fabric`, `::check_a_round_membrane_under_pressure`, `tests/test_fabric.py::test_a_square_airbag_wrinkles_to_the_shape_others_found` |
 | Line drag and mass | yes | yes | `tests/test_model.py::test_crosswind_drag_blows_the_line_downwind` |
 | Line force as a law of strain | a Julia function | a table in the material, `law: force_over_strain`, or a law of one's own | `tests/interface/test_mechanics.cpp::check_a_mass_at_rest_on_a_line` |
 | How far the segments are stretched | `segment_stretch_stats` | `segment_stretch_stats` | `tests/interface/test_parameters.cpp::check_the_stretch_of_segments` |
@@ -127,6 +128,7 @@ What the packages here offer beside those they replace: SymbolicAWEModels.jl (SA
 | A view that goes with the kite | the camera in the body's frame | `follow`: all is drawn in the frame of a wing | `test/plots.jl::"a kite that is followed is drawn as its wing sees it"` |
 | A figure that is drawn again as the model flies | `plot!(sam)` | `plot!(model)` | `test/plots.jl::"a figure is drawn again as its model flies"` |
 | Several models in one figure | the others as ghosts | `plot_geometry(models, states, ps)`, the others pale | `test/plots.jl::"several models are drawn together, the others pale"` |
+| Fabric drawn, and coloured by its tension | a pull request of SAM | `plot_geometry`, with `tension=true` by the higher principal membrane force | `test/plots.jl::"fabric is drawn between its corners, by its tension"` |
 | Tubes drawn as curved beams | `beam_centerline` | `tube_lines`, the places of a point riding the tube, which `plot_geometry` draws | `test/runtests.jl::"a tube's centre line is the one SymbolicAWEModels.jl draws"`, `test/plots.jl::"a tube is drawn along its centre line as its bodies turn"`, `tests/interface/test_systems.cpp::check_the_line_of_a_bent_tube` |
 | Plot a flight: path and outputs over time, two flights compared | plots of a log over time | `plot_flight`, `plot_flight!` | `test/plots.jl::"a flight is drawn as its path and its outputs over time"` |
 | Angle of attack and loads along the span | `plot_aoa` | `plot_wing`: angle of attack, lift coefficient, circulation and force of every panel | `test/plots.jl::"the wing's solution is drawn along its span"` |

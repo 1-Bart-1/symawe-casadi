@@ -1,4 +1,5 @@
 /// The C interface: handles around the library's objects, exceptions turned into messages.
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <span>
@@ -120,6 +121,7 @@ template <typename With>
 auto with_list(const KiteSystem &system, const std::string &kind, With with) {
     if (kind == "points") return with(system.points);
     if (kind == "segments") return with(system.segments);
+    if (kind == "faces") return with(system.faces);
     if (kind == "pulleys") return with(system.pulleys);
     if (kind == "tethers") return with(system.tethers);
     if (kind == "winches") return with(system.winches);
@@ -265,8 +267,10 @@ int symawe_ends(const symawe_system *system, const char *kind, int index, int *e
             ends[0] = joined.segments[index].src, ends[1] = joined.segments[index].dst;
         else if (kind == std::string("tubes"))
             ends[0] = joined.tubes[index].body_a, ends[1] = joined.tubes[index].body_b;
+        else if (kind == std::string("faces"))
+            std::ranges::copy(joined.faces[index].points, ends);
         else
-            throw std::invalid_argument("only segments and tubes have ends");
+            throw std::invalid_argument("only segments, tubes and faces have ends");
     });
 }
 

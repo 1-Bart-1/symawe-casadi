@@ -12,16 +12,6 @@ void require_parts(int n_parts) {
     if (n_parts < 1) throw std::invalid_argument("a line or tube splits into one part or more");
 }
 
-/// The points at the other ends of the segments at each point.
-std::vector<std::vector<int>> neighbours_of(const KiteSystem &system) {
-    std::vector<std::vector<int>> neighbours(system.points.size());
-    for (const Segment &segment : system.segments) {
-        neighbours[segment.src].push_back(segment.dst);
-        neighbours[segment.dst].push_back(segment.src);
-    }
-    return neighbours;
-}
-
 } // namespace
 
 Eigen::Quaterniond quaternion_of(const Vector4d &quat) {
@@ -171,6 +161,18 @@ double ForceLaw::at(double x) const {
     return force[cell] + slope * (x - strain[cell]);
 }
 
+std::vector<std::pair<int, int>> joined_points(const KiteSystem &system,
+                                               const std::set<int> &without) {
+    std::vector<std::pair<int, int>> pairs;
+    for (size_t k = 0; k < system.segments.size(); k++)
+        if (!without.contains(k))
+            pairs.emplace_back(system.segments[k].src, system.segments[k].dst);
+    for (const Face &face : system.faces)
+        for (int side = 0; side < 3; side++)
+            pairs.emplace_back(face.points[side], face.points[(side + 1) % 3]);
+    return pairs;
+}
+
 std::vector<int> wing_points(const KiteSystem &system, int index) {
     const Wing &wing = system.wings[index];
     std::set<int> points;
@@ -206,7 +208,9 @@ std::vector<int> damping_wings(const KiteSystem &system) {
         int body = system.points[k].body;
         return wing_of[k] >= 0 || body < 0 ? wing_of[k] : system.bodies[body].wing;
     };
-    std::vector<std::vector<int>> neighbours = neighbours_of(system);
+    std::vector<std::vector<int>> neighbours(n);
+    for (auto [a, b] : joined_points(system))
+        neighbours[a].push_back(b), neighbours[b].push_back(a);
     std::vector<int> damping = wing_of;
     std::vector<char> seen(n, 0);
     for (int start = 0; start < n; start++) {
@@ -247,7 +251,7 @@ std::vector<int> kites_of(const KiteSystem &system) {
     if (n_wings <= 1) return kite;
     std::vector<std::vector<int>> joined(kite.size());
     auto join = [&](int a, int b) { joined[a].push_back(b), joined[b].push_back(a); };
-    for (const Segment &segment : system.segments) join(segment.src, segment.dst);
+    for (auto [a, b] : joined_points(system)) join(a, b);
     for (const Tube &tube : system.tubes) join(n + tube.body_a, n + tube.body_b);
     std::vector<char> held(kite.size(), 0);
     for (const Winch &winch : system.winches) held[winch.point] = 1;
@@ -277,7 +281,7 @@ int base_point_of(const KiteSystem &system, const std::vector<int> &members) {
     int n = system.points.size(), n_bodies = system.bodies.size();
     if (members.empty()) return -1;
     Groups joined(n + n_bodies);
-    for (const Segment &segment : system.segments) joined.join(segment.src, segment.dst);
+    for (auto [a, b] : joined_points(system)) joined.join(a, b);
     for (const Tube &tube : system.tubes) joined.join(n + tube.body_a, n + tube.body_b);
     for (int k = 0; k < n; k++) {
         const Point &point = system.points[k];

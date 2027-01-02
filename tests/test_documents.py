@@ -46,7 +46,7 @@ def kite():
         pulleys=[dict(name="block", segments=["rope_1", "rope_2"])],
         tethers=[dict(name="tether", segments=["first", "second"])],
         winches=[dict(name="winch", tethers=["tether"], winch_point="ground")],
-        wings=[dict(name="wing", canopy_material="fabric", body=None, aero_mode="none",
+        wings=[dict(name="wing", canopy_material="fabric", canopy_model="membrane", body=None, aero_mode="none",
                     dynamics_type="PARTICLE_DYNAMICS", origin_idx="high",
                     z_ref_points=["high", [["le", 0.5], ["te", 0.5]]],
                     y_ref_points=["right", "left"])],
@@ -254,8 +254,17 @@ def test_what_others_put_in_a_document_is_kept():
     assert written["metadata"]["note"] == "by hand"
     assert {row["colour"] for row in rows(written, "segments")} == {"red"}
     assert [row.get("wing_idx") for row in rows(written, "points")] == ["wing"] * 8 + [None] * 4
-    assert rows(written, "canopy_faces") == rows(document, "canopy_faces")
+    for face, given in zip(rows(written, "canopy_faces"), rows(document, "canopy_faces")):
+        assert {header: face[header] for header in given} == given
     assert is_valid_to_awesio(written)
+
+
+def test_a_written_wing_says_what_its_canopy_is():
+    for given, model, faces in (("membrane", "membrane", ["face"]), ("none", "none", []),
+                                (None, "none", [])):
+        system = read(changed(cell("wings", "canopy_model", given)))
+        assert system.names("faces") == faces
+        assert rows(load(system.document("kite")), "wings")[0]["canopy_model"] == model
 
 
 def test_a_wing_is_written_where_it_was_placed():

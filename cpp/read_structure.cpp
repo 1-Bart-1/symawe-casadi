@@ -242,6 +242,7 @@ public:
         read_points();
         read_winches();
         read_wings();
+        read_faces();
         place_tethers(system, tether_starts);
         for (Pulley &pulley : system.pulleys)
             pulley.length = rest_length(system, {pulley.first, pulley.second});
@@ -314,6 +315,47 @@ private:
             }))
             throw std::invalid_argument("the settings initial depowers need a segment with "
                                         "depower_lengths in the structure");
+    }
+
+    /// The numbers of the material of the canopy of the wing of a `row`, where it is a membrane.
+    std::optional<Value> fabric_of(int row) const {
+        if (wings.at(row, "canopy_model").text() == "none") return {};
+        Value material = wings.at(row, "canopy_material");
+        if (!material.given()) material.refuse("must name the fabric of a canopy that is a membrane");
+        int material_row = find(material_index, material);
+        if (materials.at(material_row, "law").text() != "membrane")
+            material.refuse("must be a material of the law membrane");
+        return materials.at(material_row, "parameters");
+    }
+
+    /// The faces of the canopies that are membranes, as triangles of their fabric.
+    void read_faces() {
+        std::vector<std::optional<Value>> fabrics;
+        for (int row = 0; row < wings.size(); row++) fabrics.push_back(fabric_of(row));
+        Table faces = table("canopy_faces");
+        for (int row = 0; row < faces.size(); row++) {
+            auto at = [&](const char *header) { return faces.at(row, header); };
+            const std::optional<Value> &fabric = fabrics[find(wing_index, at("wing"))];
+            if (!fabric) continue;
+            std::vector<int> corners = find_all(point_index, at("points"));
+            if (corners.size() != 3)
+                at("points").refuse("must be three, a face of fabric being a triangle");
+            auto side = [&](int from, int to) {
+                return (system.points[corners[to]].pos - system.points[corners[from]].pos).norm();
+            };
+            Value cut = at("rest_lengths");
+            Face face{.name = at("name").text(),
+                      .points = {corners[0], corners[1], corners[2]},
+                      .rest_lengths = cut.given() ? vector_of<3>(cut)
+                                                  : Vector3d(side(0, 1), side(1, 2), side(2, 0)),
+                      .stiffness = (*fabric)["membrane_stiffness"].number(),
+                      .poisson_ratio = at("poisson_ratio").number(),
+                      .damping = at("damping").number(),
+                      .areal_density = (*fabric)["areal_density"].number()};
+            if (!closes_triangle(face.rest_lengths))
+                (cut.given() ? cut : at("points")).refuse("must be the sides of a triangle");
+            system.faces.push_back(face);
+        }
     }
 
     void read_pulleys() {

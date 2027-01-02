@@ -12,7 +12,9 @@ const STYLE = (
             "#ec4647"],
     ink="#191919", grid="#e7e7e7", axis="#c2c2c2", segment="#666666",
     panel=("#257de0", 0.35), force="#f47230", frame=("#ec4647", "#008a17", "#6a4ce2"),
-    tension=["#84b9f3", "#0e3d7e"], ghost="#9a9a9a",
+    tension=["#84b9f3", "#0e3d7e"], fabric="#f4c9a8",
+    side=("#191919", 0.25), fabric_tension=["#fdeee2", "#f47230", "#6b1d06"],
+    ghost="#9a9a9a",
     line=2, hairline=1, tube=5, marker=7, point=5, name=16, pick_reach=30)
 
 const THEME = Theme(
@@ -56,8 +58,9 @@ end
 
 # ---- geometry ----
 
-const GEOMETRY_FIELDS = ["pos", "tension", "wing_pos", "axes", "le_b", "te_b",
-                         "panel_force_le", "panel_force_te", "x.body_pos", "x.body_quat"]
+const GEOMETRY_FIELDS = ["pos", "tension", "face_tension", "wing_pos", "axes", "le_b",
+                         "te_b", "panel_force_le", "panel_force_te", "x.body_pos",
+                         "x.body_quat"]
 
 """The parts that the centre line of a tube is drawn in."""
 const TUBE_PARTS = 12
@@ -93,12 +96,14 @@ end
 """
 What is drawn of a system at a state, in the frame of the origin `eye` and the axes `gaze`:
 its `points`; the two ends of every segment and of every part of every tube's centre line,
-one after the other; the `tension` of every segment; the origins of its `bodies`; the wings'
-edges at the sides of their panels, and the sections of each wing among them, its `strips`;
-from the middle of every panel a line along the force on it, the longest of the length
-`reach`; the x, y and z axes of every wing and body, as long; the `centre` of the panels,
-else the first wing's origin, else that of the points; and its `picks`, the bodies at their
-origins before the segments.
+one after the other; the `tension` of every segment; the `markers`, the points that no
+fabric joins; the three corners of every face of `fabric`, one after the other, its `sides`
+as segments are and its higher principal membrane force, the `fabric_tension`; the origins
+of its `bodies`; the wings' edges at the sides of their panels, and the sections of each
+wing among them, its `strips`; from the middle of every panel a line along the force on it,
+the longest of the length `reach`; the x, y and z axes of every wing and body, as long; the
+`centre` of the panels, else the first wing's origin, else that of the points; and its
+`picks`, the bodies at their origins before the segments.
 """
 function geometry(model::Model, x, p, (eye, gaze)=WORLD_VIEW)
     found = evaluate(model, x, p, intersect(GEOMETRY_FIELDS, fields(model))...)
@@ -127,8 +132,13 @@ function geometry(model::Model, x, p, (eye, gaze)=WORLD_VIEW)
                   for (name, origin) in zip(component_names(system, "bodies"), bodies)]
     picks = [body_picks; segment_picks(system, pos)]
     segments = points_of(pos[:, vec(ends(system, "segments"))])
-    return (; points=points_of(pos), segments, tension=vec(found["tension"]), tubes, bodies,
-            picks, frame_axes, drawn...)
+    faces = ends(system, "faces")
+    fabric, sides = (points_of(pos[:, vec(faces[corners, :])])
+                     for corners in (1:3, [1, 2, 2, 3, 3, 1]))
+    fabric_tension = isempty(faces) ? Float64[] : found["face_tension"][2, :]
+    markers = points_of(pos[:, setdiff(axes(pos, 2), faces)])
+    return (; points=points_of(pos), markers, segments, tension=vec(found["tension"]),
+            fabric, sides, fabric_tension, tubes, bodies, picks, frame_axes, drawn...)
 end
 
 """
@@ -270,6 +280,17 @@ function follow_mouse!(ax, in_view, radius, whole)
 end
 
 """
+The colours by its `tension`, one for each of the `inner` ends or corners of a part, of what
+is `drawn`, from the lowest to the highest in view or of all the scenes `known`.
+"""
+function colours_by(tension, inner, colormap, drawn, known)
+    of(now) = getproperty(now, tension)
+    colorrange = isnothing(known) ? lift(now -> extrema(of(now)), drawn) :
+                 extrema(reduce(vcat, (of(scene[1]) for scene in known)))
+    return (; color=lift(now -> repeat(of(now); inner), drawn), colormap, colorrange)
+end
+
+"""
 A figure of the scene in the observable `in_view`, what [`scenery`](@ref) gives of one or
 more models, with the keywords of [`plot_geometry`](@ref). Of the scenes `known`, such as
 those of a flight, all are in view and the tensions of all have a colour.
@@ -280,20 +301,29 @@ function geometry_figure(in_view, known=nothing; tension=false, forces=true, fra
     ax = Axis3(fig[1, 1]; aspect=:data, (isnothing(follow) ? WORLD : FOLLOWED)...)
     drawn = lift(first, in_view)
     of(name) = lift(now -> getproperty(now, name), drawn)
-    if tension
-        colorrange = isnothing(known) ? lift(now -> extrema(now.tension), drawn) :
-                     extrema(reduce(vcat, (scene[1].tension for scene in known)))
-        segments = linesegments!(
-            ax, of(:segments); color=lift(now -> repeat(now.tension; inner=2), drawn),
-            colormap=STYLE.tension, linewidth=STYLE.line, label="segments", colorrange)
-        Colorbar(fig[1, 3], segments; label="tension [N]")
-    else
-        linesegments!(ax, of(:segments); color=STYLE.segment, linewidth=STYLE.line,
-                      label="segments")
+    if !isempty(drawn[].segments)
+        colours = tension ? colours_by(:tension, 2, STYLE.tension, drawn, known) :
+                  (; color=STYLE.segment)
+        segments = linesegments!(ax, of(:segments); linewidth=STYLE.line, label="segments",
+                                 colours...)
+        tension && Colorbar(fig[1, 3], segments; label="tension [N]")
+    end
+    if !isempty(drawn[].fabric)
+        colours = tension ?
+                  (; shading=NoShading, colours_by(:fabric_tension, 3, STYLE.fabric_tension,
+                                                   drawn, known)...) :
+                  (; color=STYLE.fabric)
+        corners = permutedims(reshape(eachindex(drawn[].fabric), 3, :))
+        fabric = mesh!(ax, of(:fabric), corners; backlight=1,
+                       label="fabric" => (; color=STYLE.fabric), colours...)
+        linesegments!(ax, of(:sides); color=STYLE.side, linewidth=STYLE.hairline)
+        place = isempty(drawn[].segments) ? 3 : 4
+        tension && Colorbar(fig[1, place], fabric; label="tension of fabric [N/m]")
     end
     isempty(drawn[].tubes) ||
         linesegments!(ax, of(:tubes); color=STYLE.ink, linewidth=STYLE.tube, label="tubes")
-    scatter!(ax, of(:points); color=STYLE.ink, markersize=STYLE.point, label="points")
+    isempty(drawn[].markers) ||
+        scatter!(ax, of(:markers); color=STYLE.ink, markersize=STYLE.point, label="points")
     isempty(drawn[].bodies) ||
         scatter!(ax, of(:bodies); color=STYLE.ink, marker=:rect, markersize=STYLE.marker,
                  label="bodies")
@@ -320,8 +350,9 @@ function geometry_figure(in_view, known=nothing; tension=false, forces=true, fra
     end
     for other in 2:length(in_view[])
         ghost = lift(scene -> scene[other], in_view)
-        linesegments!(ax, lift(now -> [now.segments; now.tubes], ghost); color=STYLE.ghost,
-                      linewidth=STYLE.hairline, label=other == 2 ? "other models" : nothing)
+        linesegments!(ax, lift(now -> [now.segments; now.sides; now.tubes], ghost);
+                      color=STYLE.ghost, linewidth=STYLE.hairline,
+                      label=other == 2 ? "other models" : nothing)
         scatter!(ax, lift(now -> now.points, ghost); color=STYLE.ghost,
                  markersize=STYLE.point)
     end

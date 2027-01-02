@@ -68,8 +68,8 @@ public:
             {"bodies", bodies()},                {"tubes", tubes()}};
         if (!system.wings.empty()) {
             blocks["wings"] = wings();
-            for (const char *block : {"spanwise_stations", "canopy_faces"})
-                blocks[block] = as_read(block);
+            blocks["spanwise_stations"] = as_read("spanwise_stations");
+            blocks["canopy_faces"] = faces();
         }
         for (const Block &block : structure_blocks()) {
             Table table(source, block.name);
@@ -152,6 +152,17 @@ private:
         });
     }
 
+    /// The faces as read, those of fabric as they are cut.
+    Rows faces() {
+        Rows rows = as_read("canopy_faces");
+        std::map<std::string, int> index = Table(source, "canopy_faces").index();
+        for (const Face &face : system.faces)
+            rows[index.at(face.name)].cells = {{"rest_lengths", yaml(face.rest_lengths)},
+                                               {"poisson_ratio", yaml(face.poisson_ratio)},
+                                               {"damping", yaml(face.damping)}};
+        return rows;
+    }
+
     /// Tethers where they are placed; the damping of their points stands with the points.
     Rows tethers() {
         return rows_of("tethers", system.tethers, [&](const Tether &tether) {
@@ -227,6 +238,7 @@ private:
             if (wing.aero_mode != AeroMode::LAW && !wing.law.name.empty())
                 mode = "{mode: " + mode + ", " + entries(wing.law, "panel_law") + "}";
             cells.emplace_back("aero_mode", mode);
+            cells.emplace_back("canopy_model", yaml(table.at(k, "canopy_model").text()));
             rows.push_back({int(k), cells});
         }
         return rows;

@@ -10,6 +10,7 @@
 #include "bodies.h"
 #include "compiled_network.hpp"
 #include "elimination.hpp"
+#include "fabric.h"
 #include "held.hpp"
 #include "laws.hpp"
 #include "lines.h"
@@ -198,6 +199,7 @@ public:
         if (riders) add_riding_points(*riders);
         add_air();
         add_segments();
+        add_faces();
         add_pulleys();
         add_winches();
         apply<Point>(kernel_point_load, range(n_points),
@@ -758,6 +760,24 @@ private:
                                             {}, {{"force", {{"line_force", members}}}});
                      });
         pull(kernel_segment_of_law, by_law, {{"force", "line_force"}});
+    }
+
+    /// The fabric's pull and weight on its corners.
+    void add_faces() {
+        const std::vector<Face> &faces = system.faces;
+        if (faces.empty()) return;
+        add_fields(names_of(faces), {{"face_tension", 2}});
+        std::map<std::string, Source> inputs;
+        std::map<std::string, std::vector<Target>> outputs = {{"tension", {{"face_tension"}}}};
+        for (int corner = 0; corner < 3; corner++) {
+            Indices points;
+            for (const Face &face : faces) points.push_back(face.points[corner]);
+            std::string number = std::to_string(corner + 1);
+            inputs.insert({{"pos_" + number, {"pos", points}}, {"vel_" + number, {"vel", points}}});
+            outputs["force_" + number] = {{"force", points}};
+            outputs["corner_mass"].push_back({"mass", points});
+        }
+        apply<Face>(kernel_face, range(faces.size()), inputs, {}, outputs);
     }
 
     /// The tables of force that the segments `which` have, over all their strains together; no
