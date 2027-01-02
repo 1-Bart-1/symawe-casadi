@@ -1,0 +1,250 @@
+#!/bin/bash
+set -euo pipefail
+
+usage="Usage: ./bin/release [--dry-run] [--yes] [--sha <commit>]
+Take the next step of the release of SymAWECasADi and stop: run it again for the one after.
+The steps follow from merging a new version with its section of CHANGELOG.md:
+  1. the version is the one of the top section of CHANGELOG.md
+  2. CI passed on the commit
+  3. the release v<version> on GitHub, with its tag
+  4. CI on the tag attaches archives and wheels, and publishes symawe_casadi_jll
+  5. symawe_casadi_jll is registered in the General registry
+  6. SymAWECasADi is registered there
+  -n, --dry-run  show every step and change nothing
+  -y, --yes      ask nothing
+  --sha <commit> release the version of this commit of main, else of its head; it is made from
+                 its tag, else from the newest commit whose CHANGELOG.md opens with it
+  -h, --help     print this
+It ends with 0 where a step was taken, is under way or nothing is left, with 1 where
+something is missing and with 2 where no new version was merged. It needs gh, logged in as
+somebody who may push to this repository and to that of symawe_casadi_jll."
+
+dry_run=false assume_yes=false commit=origin/main
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -n|--dry-run) dry_run=true ;;
+        -y|--yes) assume_yes=true ;;
+        --sha) commit=${2:?--sha needs a commit}; shift ;;
+        -h|--help) echo "$usage"; exit 0 ;;
+        *) echo "$usage" >&2; exit 1 ;;
+    esac
+    shift
+done
+
+fail() {
+    echo "$*" >&2
+    exit 1
+}
+
+# what gh api answers, or nothing where GitHub has no such thing
+lookup() {
+    local answer
+    if answer=$(gh api "$@" 2> "$errors"); then
+        echo "$answer"
+    elif ! grep -q "HTTP 404" "$errors"; then
+        fail "GitHub did not answer: $(<"$errors")"
+    fi
+}
+
+# the newest run of CI for a push of the commit to the branch or tag $1: "<state> <url>"
+ci_run() {
+    lookup "repos/$repository/actions/workflows/CI.yml/runs?event=push&branch=$1&head_sha=$commit" \
+        --jq '.workflow_runs[0] // empty | "\(.conclusion // "running") \(.html_url)"'
+}
+
+# the version in the General registry's folder $1 that is $version, with any build number
+registered() {
+    local versions="https://raw.githubusercontent.com/JuliaRegistries/General/master/$1/Versions.toml"
+    local status
+    status=$(curl -sS --retry 3 -o "$answer_file" -w '%{http_code}' "$versions")
+    case "$status" in
+        200) sed -nE "s/^\[\"(${version//./\\.}(\+[0-9]+)?)\"\]$/\1/p" "$answer_file" | tail -n 1 ;;
+        404) ;;
+        *) fail "$versions answered $status" ;;
+    esac
+}
+
+# the header of the top section of CHANGELOG.md at the commit $1
+top_header() {
+    git show "$1:CHANGELOG.md" | grep -m 1 '^## ' || true
+}
+
+names_version() {
+    [[ " $1 " == *" v$version "* ]]
+}
+
+# the newest commit of main, up to $commit, whose CHANGELOG.md opens with $version, else $commit
+version_commit() {
+    local candidate
+    if git show "$commit:CHANGELOG.md" | grep '^## ' | grep -F "v$version" > /dev/null; then
+        for candidate in $(git rev-list --first-parent "$commit"); do
+            names_version "$(top_header "$candidate")" && { echo "$candidate"; return; }
+        done
+    fi
+    echo "$commit"
+}
+
+# Each check sets `state` (finished, ready, waiting or missing) and `message`.
+
+check_version() {
+    local top
+    top=$(top_header "$commit")
+    if [[ $tagged == true ]] || names_version "$top"; then
+        state=finished message="v$version is the version of the commit ${commit:0:7}"
+    else
+        state=missing message="no new version: CHANGELOG.md opens with \"$top\", not with a section for the v$version of Project.toml"
+    fi
+}
+
+check_tests() {
+    [[ $tagged == true ]] && { state=finished message="passed before the tag was made"; return; }
+    local run
+    run=$(ci_run main)
+    case "$run" in
+        success*) state=finished message="passed: ${run#* }" ;;
+        running*) state=waiting message="under way: ${run#* }" ;;
+        "") state=missing message="CI has not run on main at ${commit:0:7}" ;;
+        *) state=missing message="CI did not pass, run its failed jobs again or merge a fix that keeps v$version on top of CHANGELOG.md: $run" ;;
+    esac
+}
+
+check_tag() {
+    [[ $tagged == true ]] && { state=finished message="the tag v$version is there"; return; }
+    local secrets
+    state=ready message="make the release v$version of ${commit:0:7} on GitHub, with its tag"
+    if ! secrets=$(gh api "repos/$repository/actions/secrets" --jq '.secrets[].name' 2> /dev/null); then
+        message+=" (this login cannot see whether the secret JLL_TOKEN is set, which step 4 needs)"
+    elif ! grep -qx JLL_TOKEN <<< "$secrets"; then
+        state=missing message="$repository has no secret JLL_TOKEN, with which CI publishes symawe_casadi_jll; README.md says what it must allow"
+    fi
+}
+
+take_tag() {
+    notes | gh release create "v$version" --repo "$repository" --target "$commit" \
+        --title "v$version" --notes-file -
+}
+
+check_library() {
+    local known run
+    known=$(registered "$library_folder")
+    [[ -n $known ]] && { state=finished message="symawe_casadi_jll $known is published"; return; }
+    state=waiting message="CI on the tag attaches archives and wheels and publishes $library_repository"
+    [[ $tagged == true ]] || return 0
+    run=$(ci_run "v$version")
+    case "$run" in
+        success*)
+            state=finished message="archives, wheels and symawe_casadi_jll are published"
+            library_commit=$(lookup "repos/$library_repository/commits/main" --jq .sha)
+            ;;
+        running*) message+=": ${run#* }" ;;
+        "") state=missing message="CI has not run on the tag v$version; where it does not start within minutes, delete the release with its tag (gh release delete v$version --cleanup-tag, and git tag -d v$version in a checkout that has it) and run this again" ;;
+        *) state=missing message="CI on the tag did not pass, mend it and run its failed jobs again: $run" ;;
+    esac
+}
+
+# check the registration of package $1, in the registry's folder $2, from commit $4 of $3
+check_registration() {
+    local known request
+    known=$(registered "$2")
+    [[ -n $known ]] && { state=finished message="$1 $known is registered"; return; }
+    state=ready message="ask JuliaRegistrator to register $1 v$version from $3"
+    [[ -n $4 ]] || return 0
+    request=$(lookup "repos/$3/commits/$4/comments?per_page=100" --jq '
+        (map(.body | startswith("@JuliaRegistrator register")) | rindex(true)) as $asked
+        | if $asked == null then empty else
+            ([.[$asked + 1:][] | select(.user.login == "JuliaRegistrator") | .body] | last) as $answer
+            | (if $answer == null then
+                (if now - (.[$asked].created_at | fromdateiso8601) > 3600 then "silent" else "asked" end)
+              elif $answer | contains("Registration pull request") then "accepted" else "refused" end)
+              + " " + .[$asked].html_url + " " + ($answer // "" | gsub("\\s+"; " "))
+          end')
+    case "$request" in
+        "") ;;
+        silent*) state=missing message="JuliaRegistrator has not answered for an hour: install its app on $3, delete the request and run this again: ${request#* }" ;;
+        refused*) state=missing message="JuliaRegistrator refused $1; mend that, delete the request and run this again: ${request#* }" ;;
+        *) state=waiting message="until the registry merges $1: ${request#* }" ;;
+    esac
+}
+
+# ask for the registration of commit $2 of $1, with the release notes $3
+register() {
+    gh api "repos/$1/commits/$2/comments" --jq .html_url \
+        -f body="@JuliaRegistrator register${3:+$'\n\nRelease notes:\n\n'$3}"
+}
+
+check_library_registration() {
+    check_registration symawe_casadi_jll "$library_folder" "$library_repository" \
+        "$library_commit"
+}
+
+take_library_registration() {
+    register "$library_repository" "$library_commit" ""
+}
+
+check_package_registration() {
+    check_registration SymAWECasADi S/SymAWECasADi "$repository" "$commit"
+}
+
+take_package_registration() {
+    register "$repository" "$commit" "$(notes)"
+}
+
+# the top section of the commit's CHANGELOG.md, without its header
+notes() {
+    git show "$commit:CHANGELOG.md" | awk '/^## / {section++; next} section == 1' | sed '/./,$!d'
+}
+
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+errors=$work/errors answer_file=$work/answer
+library_folder=jll/S/symawe_casadi_jll library_commit=""
+
+git fetch --quiet --tags origin main:refs/remotes/origin/main
+commit=$(git rev-parse --verify --quiet "$commit^{commit}") || fail "there is no such commit here"
+git merge-base --is-ancestor "$commit" origin/main || fail "$commit is not on main"
+version=$(git show "$commit:Project.toml" | sed -n 's/^version = "\(.*\)"$/\1/p')
+tagged=false
+if git rev-parse --verify --quiet "v$version^{commit}" > "$work/tagged"; then
+    tagged=true commit=$(<"$work/tagged")
+else
+    commit=$(version_commit)
+fi
+
+status=0 blocked=false number=0
+for step in version tests tag library library_registration package_registration; do
+    if [[ $step == tests ]]; then
+        gh auth token > /dev/null 2>&1 ||
+            fail "gh is not logged in: run gh auth login, or set GH_TOKEN, in CI from the secret JLL_TOKEN"
+        repository=$(lookup "repos/{owner}/{repo}" --jq .full_name)
+        library_repository=${repository%/*}/symawe_casadi_jll.jl
+    fi
+    "check_$step"
+    number=$((number + 1))
+    [[ $blocked == true && $state == ready ]] && state=later
+    printf '%d. %-8s %s\n' "$number" "$state" "$message"
+    [[ $state == finished ]] && continue
+    if [[ $state == missing && $status == 0 ]]; then
+        status=1
+        [[ $step == version ]] && status=2
+    fi
+    if [[ $dry_run == true ]]; then
+        blocked=true
+        continue
+    fi
+    if [[ $state == ready ]]; then
+        if [[ $assume_yes == false ]]; then
+            read -r -p "Do this? [y/N] " reply
+            [[ $reply == [yY] ]] || fail "Nothing was done."
+        fi
+        "take_$step"
+        echo "Done; run this again for the next step."
+    fi
+    exit "$status"
+done
+if [[ $dry_run == true ]]; then
+    echo "Dry run: nothing was changed."
+else
+    echo "v$version is released."
+fi
+exit "$status"

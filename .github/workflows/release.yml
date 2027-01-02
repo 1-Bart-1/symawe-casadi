@@ -1,0 +1,32 @@
+# Takes the next step of a release whose version was merged, by `bin/release`: after every run
+# of CI on main or on a tag, and daily for what waits on the General registry.
+name: Release
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main, 'v*']
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release
+jobs:
+  release:
+    name: The next step
+    if: >-
+      github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'push'
+      && github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: ./bin/release --yes --sha "$COMMIT" || [[ $? == 2 ]] # 2 is no new version
+        env:
+          COMMIT: ${{ github.event.workflow_run.head_sha || 'origin/main' }}
+          GH_TOKEN: ${{ secrets.JLL_TOKEN }}

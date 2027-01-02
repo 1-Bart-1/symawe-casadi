@@ -16,7 +16,7 @@ pip install "VSM @ git+https://github.com/1-Bart-1/symawe-casadi#subdirectory=vs
 using Pkg; Pkg.add(url="https://github.com/1-Bart-1/symawe-casadi", subdir="vsm")
 ```
 
-A release carries the library already compiled for x86_64 (x86-64-v3) and aarch64 Linux, x86_64 and Apple silicon macOS and x86_64 Windows, in the wheels and in the binary package `vortex_step_method_jll` of the Julia package; the README of the repository says how it is made, and how a checkout or another processor gets its library. The Python package installed from source compiles the library for the processor it is installed on. For another one, set the environment variable `VSM_ARCH` to what GCC's `-march` should be, such as `x86-64-v3`.
+The solver has no release of its own from this repository yet. Every run of CI compiles its library for x86_64 (x86-64-v3) and aarch64 Linux, x86_64 and Apple silicon macOS and x86_64 Windows, as the binary package `vortex_step_method_jll` that the Julia package loads; the README of the repository says how a checkout or another processor gets its library. The Python package installed from source compiles the library for the processor it is installed on. For another one, set the environment variable `VSM_ARCH` to what GCC's `-march` should be, such as `x86-64-v3`.
 
 ## Use
 
@@ -39,7 +39,7 @@ vsm::Wing wing({{{0, 5, 0}, {1, 5, 0}, polar}, {{0, -5, 0}, {1, -5, 0}, polar}})
 vsm::Solution found = vsm::solve(vsm::Body({wing}), {.speed = 10, .alpha = 0.14});
 ```
 
-The C++ package is a header over the C functions. A release's library archive holds both with the CMake package `vortex_step_method`: `find_package(vortex_step_method)` gives the target `vortex_step_method::vortex_step_method` where `CMAKE_PREFIX_PATH` names the folder the archive is unpacked in. `solve`, `stability` and `trims` are its functions, `Wing`, `Body`, `Settings` and `Flight` what they take.
+The C++ package is a header over the C functions. The library archive that `bin/build_libraries` of the repository builds holds both with the CMake package `vortex_step_method`: `find_package(vortex_step_method)` gives the target `vortex_step_method::vortex_step_method` where `CMAKE_PREFIX_PATH` names the folder the archive is unpacked in. `solve`, `stability` and `trims` are its functions, `Wing`, `Body`, `Settings` and `Flight` what they take.
 
 `examples/` holds the examples of the three packages.
 

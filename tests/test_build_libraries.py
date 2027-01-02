@@ -18,6 +18,10 @@ case "$*" in
     *deps/build_tarballs.jl*) library=symawe_casadi package=.. ;;
 esac
 [[ -n ${library:-} ]] || exit 0
+if [[ $* == *--skip-build* ]]; then
+    { echo "$@"; ls products; ls -d "$CHECKOUT"/{,vsm/}jll/*; } > "$CHECKOUT/published"
+    exit 0
+fi
 echo built >> ../builds
 mkdir -p products "$package/jll/${library}_jll"
 touch "products/$library.v1.0.0.${*: -1}.tar.gz"
@@ -50,7 +54,8 @@ def builds(checkout, *platforms, julia_exit=0):
     log.unlink(missing_ok=True)
     path = f"{checkout / 'tools'}{os.pathsep}{os.environ['PATH']}"
     run = subprocess.run([checkout / "bin/build_libraries", *platforms], cwd=checkout, text=True,
-                         env={**os.environ, "PATH": path, "JULIA_EXIT": str(julia_exit)},
+                         env={**os.environ, "PATH": path, "JULIA_EXIT": str(julia_exit),
+                              "CHECKOUT": str(checkout)},
                          capture_output=True)
     assert run.returncode == julia_exit, run.stderr
     return log.exists()
@@ -90,3 +95,16 @@ def test_a_deleted_output_is_built_again(checkout, output):
     deleted = checkout / output
     shutil.rmtree(deleted) if deleted.is_dir() else deleted.unlink()
     assert builds(checkout, "x86_64-w64-mingw32")
+
+
+def test_only_the_kite_library_is_published(checkout):
+    platforms = ["x86_64-linux-gnu", "x86_64-w64-mingw32"]
+    for platform in platforms:
+        assert builds(checkout, platform)
+    (checkout / "binaries/products/symawe_casadi-logs.v1.0.0.x86_64-linux-gnu.tar.gz").touch()
+    assert not builds(checkout, "--publish", "owner", *platforms)
+    arguments, *archives, package = (checkout / "published").read_text().splitlines()
+    assert arguments.endswith(
+        "--skip-build --deploy=owner/symawe_casadi_jll.jl x86_64-linux-gnu,x86_64-w64-mingw32")
+    assert archives == [f"symawe_casadi.v1.0.0.{platform}.tar.gz" for platform in platforms]
+    assert package == str(checkout / "vsm/jll/vortex_step_method_jll")
