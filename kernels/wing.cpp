@@ -119,7 +119,7 @@ const Define wing_kinematics{{
                 {"azimuth_acc", dot(q["acc"], sideways) / ground_distance},
                 {"distance_acc", dot(q["acc"], column(tangential, 2))},
                 {"heading", tangential_angle(nose, tangential)},
-                {"course", tangential_angle(q["vel"], tangential)},
+                {"course", tangential_angle(-q["vel"], tangential)},
                 {"turn_rate", seen("omega_b")},
                 {"turn_acc", seen("omega_rate")},
                 {"apparent_wind_b", apparent_wind_b},

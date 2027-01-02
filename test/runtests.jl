@@ -633,6 +633,14 @@ end
             tape=("middle", 0.2, 5.2))
     end
 
+    @testset "the definitions of the documents are those of the repository" begin
+        for name in ("structure_schema", "structure_columns", "settings_schema")
+            @test schema_text(name) ==
+                  read(joinpath(@__DIR__, "..", "schema", "$name.yml"), String)
+        end
+        @test_throws "no definition no_schema" schema_text("no_schema")
+    end
+
     @testset "what others put in a document is written back" begin
         settings = joinpath(V3, "v3_settings.yml")
         foreign = replace(HANGING_LINE, "diameter, material" => "diameter, material, dye",
@@ -664,7 +672,10 @@ end
                             aero_geometry=joinpath(V3, "cfd_aero_geometry.yaml"),
                             vsm_settings=joinpath(V3, "vsm_settings.yaml"))
         edges(model) = evaluate(model, state(model), parameters(model), "le_b", "te_b")
-        for system in (named, read_project(joinpath(V3, "system.yaml")))
+        project = joinpath(V3, "system.yaml")
+        placed = read_system(project_file(project, "structural_geometry"),
+                             project_file(project, "sim_settings"))
+        for system in (named, read_project(project), add_mesh!(placed, project))
             found, given = edges(Model(system)), edges(recorded)
             @test found["le_b"] ≈ given["le_b"] atol = 1e-9
             @test found["te_b"] ≈ given["te_b"] atol = 1e-9

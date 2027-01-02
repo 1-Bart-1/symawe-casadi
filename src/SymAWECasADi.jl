@@ -12,7 +12,7 @@ import CommonSolve: step! # the one of SciML's solvers, so that both can be used
 
 export System, read_system, read_project, project_file, convert_settings, write_system,
     component_names, property_names, ends, tube_lines, add_mesh!, split_lines!,
-    split_tubes!, remove_wing!, use_live_polars!, place!, load_laws, cmake_dir
+    split_tubes!, remove_wing!, use_live_polars!, place!, load_laws, cmake_dir, schema_text
 export Model, VortexSettings, fields, free_points, state, present_state, parameters, part,
     column_names, wing_columns
 export evaluate, rate, linearize, find_equilibrium, steer, find_steady_state, Equilibrium,
@@ -70,6 +70,16 @@ The folder of the CMake package that a library of laws of one's own is built wit
 """
 cmake_dir() =
     joinpath(dirname(dirname(libsymawe_casadi_path)), "share", "symawe_casadi", "cmake")
+
+"""
+    schema_text(name)
+
+The YAML text of a definition of the documents, as the library is built with it:
+`"structure_schema"`, awesIO's own, `"structure_columns"`, the columns read beyond that one,
+or `"settings_schema"`.
+"""
+schema_text(name) =
+    unsafe_string(checked(@ccall library.symawe_definition(name::Cstring)::Cstring))
 
 include("components.jl")
 include("plots.jl")
@@ -154,6 +164,19 @@ function add_mesh!(system::System; aero_geometry=nothing, vsm_settings=nothing)
     checked(@ccall library.symawe_add_mesh(
         system::Ptr{Cvoid}, something(aero_geometry, "")::Cstring,
         something(vsm_settings, "")::Cstring, networks::Cstring)::Cint)
+    return system
+end
+
+"""
+    add_mesh!(system, project)
+
+Give the wing its aerodynamic mesh from the `aero_geometry` and `vsm_settings` that the
+project file `project` names, if any.
+"""
+function add_mesh!(system::System, project)
+    setfield!(system, :version, version(system) + 1)
+    checked(@ccall library.symawe_add_project_mesh(
+        system::Ptr{Cvoid}, project::Cstring, networks::Cstring)::Cint)
     return system
 end
 
@@ -413,10 +436,7 @@ names, with the `conditions` at a path and, if these give no aerodynamic mesh, t
 function read_project(project; conditions=nothing)
     system = read_system(project_file(project, "structural_geometry"),
                          project_file(project, "sim_settings"); conditions)
-    setfield!(system, :version, version(system) + 1)
-    checked(@ccall library.symawe_add_project_mesh(
-        system::Ptr{Cvoid}, project::Cstring, networks::Cstring)::Cint)
-    return system
+    return add_mesh!(system, project)
 end
 
 """

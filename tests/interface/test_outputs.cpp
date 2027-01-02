@@ -43,10 +43,11 @@ void check_a_flying_wing(sc::Model &model, const sc::Numbers &x, const sc::Numbe
 
     Matrix3d tangents = tangential(out["wing_pos"]);
     Matrix3d axes = Eigen::Map<const Matrix3d>(out["axes"].data()); // the wing's, a column each
-    Vector3d velocity = out["wing_vel"], nose = axes.col(0);
+    Vector3d velocity = out["wing_vel"], nose = -axes.col(0);
+    Vector3d zenith = -tangents.col(0), right = -tangents.col(1);
     for (auto [angle, way] : {std::pair("heading", nose), {"course", velocity}})
-        check_close(out[angle](0), std::atan2(way.dot(tangents.col(1)), way.dot(tangents.col(0))),
-                    1e-6, 1e-12, std::string(angle) + " is seen along the tether");
+        check_close(out[angle](0), std::atan2(way.dot(right), way.dot(zenith)), 1e-6, 1e-12,
+                    std::string(angle) + " is from zenith to the right as seen from the ground");
     check_close(out["turn_rate"](2), (axes * out["omega_b"].col(0)).dot(tangents.col(2)), 1e-6,
                 1e-12, "the turn rate is that about the tether");
 }
